@@ -19,13 +19,19 @@ The Chinese desktop interface shows Git changes in an isolated sample, asks for 
 
 ### Local checks and limits
 
-On macOS 27.3 arm64 with Electron 45.8.1 and system Git, the source build and all 70 tests passed with no skips. The suite includes 54 isolation tests with Electron and Git stand-ins, 8 IPC tests (5 with injected transport conditions), 4 desktop tests, 3 CSV tests and 1 system Git workflow. The macOS host test uses Electron in Node mode. Earlier desktop checks covered rejected requests and nine fault cases in separate sample profiles.
+On macOS 27.3 arm64 with Electron 45.8.1 and system Git, the source build and all 82 tests passed with no skips. The suite includes 54 isolation tests with Electron and Git stand-ins, 12 scheduler startup tests, 8 IPC tests (5 with injected transport conditions), 4 desktop tests, 3 CSV tests and 1 system Git workflow. The macOS host test uses Electron in Node mode. Earlier desktop checks covered rejected requests and nine fault cases in separate sample profiles.
 
 After a write with no recorded result, inspect the diff and verify the process before continuing. A recovered write can retain an unknown result. An operation with no confirmed process identity stays locked.
 
+### Internal scheduler startup
+
+When startup checks reject an argument or the working directory as expected, the internal scheduler exits with code 1 before opening the database. It writes one line to standard error with `CX_STARTUP_INVALID` and a short reason, omitting the input, local paths and stack trace.
+
+The 12 startup tests use an Electron stand-in to prepare directories. They then launch the real scheduler directly without a Git stand-in. Nine tests cover expected rejections. Three verify that unexpected I/O errors, programming errors and failures when opening storage retain their diagnostics. Those diagnostics and other logs may contain paths or stack traces.
+
 ### Stopping during a database failure
 
-If the scheduler detects a broken IPC channel while sending a reply, it records one diagnostic and stops sending. It can still exit with a nonzero code. A successful send callback alone cannot confirm that the recipient received the reply.
+If the scheduler detects a broken IPC channel while sending a reply, it records one diagnostic and stops sending. It can still exit with a nonzero code. Neither a successful send callback nor an exit code confirms that the recipient received the reply.
 
 The following observations come from the scheduler revision before the new macOS launcher was integrated. In the local `db-after` test, the sample write completed before the database rejected its result. We requested a stop and compared two shutdown sequences.
 
@@ -33,5 +39,7 @@ The following observations come from the scheduler revision before the new macOS
 - **Controlled shutdown.** In all six Node and Electron runs, the caller received one stop error reply. We waited for the executor and its process group to exit, checked the exit record and read back the task state before closing. The scheduler exited with code 0.
 
 Each interrupted sample had one dispatch and one write. Reopening kept the task locked until the process group had exited and the working tree was verified. The original result stayed unknown. Recovery did not repeat the write or accept the task.
+
+In a separate run with the current development host, all three immediate shutdowns produced one handled `EPIPE` each. The scheduler exited with code 1 and the desktop app with code 0. Each of the three controlled shutdowns delivered one stop error reply and the scheduler exited with code 0. All six tasks retained an unknown result after recovery, without a second write.
 
 With Chromium offline emulation enabled, the page reported `online=false` at load time. Rendering timing, system-wide disconnection, network traffic, other platforms and distribution signing or notarization remain unverified.

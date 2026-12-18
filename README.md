@@ -61,12 +61,15 @@ npm run build
 npm test
 ```
 
-All three commands passed locally. The build repeats the type check and writes the interface to `dist/`. All 70 tests passed with no skips on the Mac above.
+All three commands passed locally. The build repeats the type check and writes the interface to `dist/`. All 82 tests passed with no skips on the Mac above.
 
 - 54 isolation tests use stand-ins for Electron and Git.
+- 12 scheduler startup tests use an Electron stand-in to prepare directories, then launch the real scheduler directly without a Git stand-in. Nine check expected rejections. Three check that unexpected I/O, programming and database startup errors still surface.
 - 8 scheduler IPC tests cover three local workflows and five injected transport conditions.
 - 4 desktop tests cover the footer version and macOS startup. The host integration test uses Electron in Node mode and skips when macOS or the installed runtime is unavailable.
 - 3 tests cover CSV behavior and 1 exercises an isolated system Git workflow.
+
+For expected argument or directory rejections, the internal scheduler now reports only a short reason before opening the database. Other errors can still include diagnostic details. See the [scope of startup diagnostics](CHANGELOG.md).
 
 These checks cover built-in samples. Real coding CLI and model integrations remain untested. See [IPC delivery and recovery limits](CHANGELOG.md).
 
