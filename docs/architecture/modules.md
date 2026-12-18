@@ -1,6 +1,8 @@
 # Corvix 首版模块划分
 
-[返回项目首页](../../README.md)　/　[需求清单](../product/requirements.md)　/　[验收场景](../product/acceptance.md)
+[English](modules.en.md) / [简体中文](modules.md)
+
+[返回项目首页](../../README.zh-CN.md)　/　[需求清单](../product/requirements.md)　/　[验收场景](../product/acceptance.md)
 
 首版围绕一个桌面工作台组织，采用单仓管理公开部分。下面的八个模块按业务职责划分，共用任务标识、版本和证据。模块边界用于规划，代码目录和可独立发布的包尚未确定。
 

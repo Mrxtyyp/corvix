@@ -1,6 +1,8 @@
 # Corvix 首版产品需求
 
-[返回项目首页](../../README.md)　/　[模块划分](../architecture/modules.md)　/　[验收场景](acceptance.md)
+[English](requirements.en.md) / [简体中文](requirements.md)
+
+[返回项目首页](../../README.zh-CN.md)　/　[模块划分](../architecture/modules.md)　/　[验收场景](acceptance.md)
 
 这份概要描述计划实现的行为。功能编号用于关联模块和验收场景，文中的“通过”指预期结果。
 

@@ -1,6 +1,8 @@
 # Corvix 首版验收场景
 
-[返回项目首页](../../README.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
+[English](acceptance.en.md) / [简体中文](acceptance.md)
+
+[返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
 **状态为待执行。** 以下场景定义预期行为，不代表应用已完成测试。建议将固定响应的模拟测试与真实工具兼容性测试分开记录。
 
