@@ -39,10 +39,34 @@ const log = (t, kind, extra = {}) =>
     pid: t.op?.pid,
     ...extra,
   })
+const channelErrors = new Set(['EPIPE', 'ECONNRESET', 'ERR_IPC_CHANNEL_CLOSED', 'ERR_IPC_DISCONNECTED'])
+let closing = false
+let ipcFailed = false
+function closeIPC(stage, error) {
+  if (error && !channelErrors.has(error.code)) throw error
+  // disconnect 与在途发送的回调可能乱序。仅发送失败记为异常，不能由断开事件推断对端意图。
+  if (stage && !ipcFailed) {
+    ipcFailed = true
+    process.exitCode ||= 1
+    audit(root, { event: 'ipc-error', stage, code: error?.code ?? 'NOT_CONNECTED' })
+  }
+  if (closing) return
+  closing = true
+  clearInterval(poll)
+  if (process.connected) process.disconnect()
+}
 function send(id, error) {
+  if (closing) return
+  if (!process.connected) return closeIPC('before-send')
   const tasks = store.all().map((t) => view(t, t.id === selected ? history : 0))
   const data = { tasks, selected, history, epoch, outage, serial: ++serial }
-  process.send({ id, data, error })
+  try {
+    process.send({ id, data, error }, (e) => {
+      if (e) closeIPC('callback', e)
+    })
+  } catch (e) {
+    closeIPC('throw', e)
+  }
 }
 function fail(e, id) {
   if (e.code?.startsWith('ERR_SQLITE')) {
@@ -292,6 +316,8 @@ function dispatch(id, token) {
     .on('line', (line) => wrap(() => handleOutput(id, op, line, receipt)))
   child.on('close', (code, signal) => {
     running.delete(op.id)
+    // 断连后只留真实退出旁证，不再提交结果、释放占用或回发投影。
+    if (closing) return log(t, 'exit', { code, signal })
     wrap(() => {
       const latest = current(id, op)
       log(latest, 'exit', { code, signal })
@@ -324,12 +350,15 @@ function dispatch(id, token) {
   }
 }
 function wrap(fn, id) {
+  // 停止新派发和迟到的状态更新。已启动进程自然收尾，原占用留给重开核实。
+  if (closing) return
   try {
     fn()
-    send(id)
   } catch (e) {
-    fail(e, id)
+    return fail(e, id)
   }
+  // 传输异常不能作为业务失败再发一次。
+  send(id)
 }
 function recover() {
   for (const t of store.all()) {
@@ -456,7 +485,9 @@ function action(req) {
       store.save(t, cmd, 'acquire')
       log(t, 'approved', { alias: !!req.alias })
       if (t.op.fault === 'approved') interrupt(t, 'approved')
-      setImmediate(() => wrap(() => dispatch(t.id, t.op)))
+      setImmediate(() => {
+        if (process.connected) wrap(() => dispatch(t.id, t.op))
+      })
       return
     }
   } else if (type === 'manual') {
@@ -493,21 +524,23 @@ function action(req) {
 }
 recover()
 process.on('message', (req) => wrap(() => action(req), req.id))
-process.on('disconnect', () => process.exit(0))
-setInterval(() => {
-  if (!selected || outage) return
+process.once('disconnect', () => closeIPC())
+const poll = setInterval(() => {
+  if (closing || !selected || outage) return
+  let changed = false
   try {
     const t = store.get(selected)
-    if (!t.op && refresh(t, false)) send()
+    if (!t.op && refresh(t, false)) changed = true
     if (t.op?.observation?.group === true && !running.has(t.op.id) && alive(-t.op.pid) === false) {
       t.op.observation = observe(t)
       t.op.phase = '重启待核实'
       event(t, '原进程组已退出，请核实磁盘')
       store.save(t)
-      send()
+      changed = true
     }
   } catch (e) {
-    fail(e)
+    return fail(e)
   }
+  if (changed) send()
 }, 1200).unref()
 send()
