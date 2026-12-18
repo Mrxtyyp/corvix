@@ -1,0 +1,38 @@
+# Dependencies and local builds
+node_modules/
+dist/
+builds/
+installs/
+release/
+out/
+.cache/
+.npm/
+*.app/
+*.dmg
+*.zip
+*.asar
+
+# Local profiles, sample repositories and test output
+.corvix/
+CorvixData/
+evidence/
+coverage/
+test-results/
+playwright-report/
+*.db
+*.db-*
+*.sqlite*
+*.log
+*.ndjson
+*.patch
+
+# Machine-specific configuration and credentials
+.DS_Store
+.env
+.env.*
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
+*.tsbuildinfo

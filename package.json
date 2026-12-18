@@ -1,0 +1,28 @@
+{
+  "name": "corvix-offline",
+  "version": "0.1.4-rc.5",
+  "private": true,
+  "type": "module",
+  "main": "runtime/main.cjs",
+  "engines": {
+    "node": ">=22.14.0",
+    "npm": ">=11"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && vite build --base ./",
+    "test": "node --test test/*.test.mjs",
+    "runtime": "install-electron",
+    "start": "npm run build && electron ."
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "electron": "45.8.1",
+    "lucide-react": "0.575.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "typescript": "5.9.3",
+    "vite": "7.3.1"
+  }
+}
