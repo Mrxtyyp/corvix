@@ -225,6 +225,86 @@ for (const mode of ['raw', 'raw-fake', 'missing', 'different', 'fake', 'unknown'
   })
 }
 
+// 不预加载 Git 替身。直接等到进程及输出流结束，避免只看到未就绪就误判为拒绝成功。
+function directStartup(f, args, execArgv = []) {
+  const result = spawnSync(process.execPath, [...execArgv, path.join(f.runtime, 'scheduler.cjs'), ...args], {
+    cwd: f.root, env: env(f.root), timeout: 5000, encoding: 'utf8',
+  })
+  assert.ifError(result.error)
+  assert.equal(result.signal, null)
+  assert.equal(result.status, 1)
+  assert.ok(result.stdout === '', '启动失败不应输出正文')
+  return result.stderr
+}
+
+for (const [mode, args, reason] of [
+  ['fault-only', ['--cx-fault=approved'], '启动参数无效'],
+  ['positional', ['position-sentinel'], '启动参数无效'],
+  ['mismatch', ['--cx-test=other-sentinel', '--cx-fault=approved'], '启动目录无效'],
+  ['unknown', options('unknown-sentinel'), '启动参数无效'],
+  ['missing-marker', options(), '启动目录无效'],
+  ['wrong-marker', options(), '启动目录无效'],
+  ['linked-marker', options(), '启动目录无效'],
+  ['linked-samples', options(), '启动目录无效'],
+  ['missing-samples', [], '启动目录无效'],
+]) {
+  test('scheduler 启动拒绝并脱敏 ' + mode, async (t) => {
+    const f = setup(t)
+    await desktop(f, options())
+    const samples = path.join(f.root, 'samples')
+    const marker = path.join(f.root, '.corvix-local')
+    if (mode === 'missing-marker') fs.unlinkSync(marker)
+    if (mode === 'wrong-marker') fs.writeFileSync(marker, 'marker-sentinel')
+    if (mode === 'linked-marker') fs.linkSync(marker, marker + '.alias')
+    if (mode === 'missing-samples' || mode === 'linked-samples') fs.renameSync(samples, samples + '.orig')
+    if (mode === 'linked-samples') fs.symlinkSync('samples.orig', samples)
+
+    // 覆盖库和旁文件、审计、派发与写入旁证，以及样例文件和目录标记。
+    const snapshot = () => fs.readdirSync(f.data, { recursive: true }).sort().map((name) => {
+      const file = path.join(f.data, name)
+      const stat = fs.lstatSync(file)
+      return [name, stat.ino, stat.mtimeMs, stat.isFile() ? sha(fs.readFileSync(file)) : null]
+    })
+    const before = snapshot()
+    const stderr = directStartup(f, args)
+    assert.deepEqual(snapshot(), before)
+    assert.ok(!stderr.includes(f.dir) && !stderr.includes('sentinel') && !args.some((arg) => stderr.includes(arg)),
+      '启动拒绝泄露路径或原始输入')
+    assert.ok(stderr === 'CX_STARTUP_INVALID: ' + reason + '\n', '只能输出一行固定错误码和原因')
+  })
+}
+
+// EIO 是非预期读失败。单有 ENOENT 属性也不能证明是目录系统调用失败。
+for (const code of ['EIO', 'ENOENT']) {
+  test('scheduler 启动校验不吞同名的意外错误 ' + code, async (t) => {
+    const f = setup(t)
+    await desktop(f, options())
+    const probe = path.join(f.dir, 'read-error.cjs')
+    fs.writeFileSync(probe, [
+      "const fs = require('node:fs')",
+      "const marker = require('node:path').join(process.cwd(), '.corvix-local')",
+      'const read = fs.readFileSync',
+      'fs.readFileSync = (file, ...args) => {',
+      `  if (file === marker) throw Object.assign(Error('目录身份待核实'), { code: '${code}' })`,
+      '  return read(file, ...args)',
+      '}',
+    ].join('\n'))
+    const stderr = directStartup(f, options(), ['--require', probe])
+    assert.ok(stderr.includes(code) && !stderr.includes('CX_STARTUP_INVALID'))
+    assert.equal(fs.existsSync(path.join(f.root, 'state.db')), false)
+  })
+}
+
+test('scheduler 启动拒绝不拦截开库阶段的保护异常', async (t) => {
+  const f = setup(t)
+  await desktop(f, options())
+  const { file } = sample(f.root)
+  const stderr = directStartup(f, options())
+  assert.ok(stderr.includes('任务库缺失') && !stderr.includes('CX_STARTUP_INVALID'))
+  assert.equal(fs.existsSync(path.join(f.root, 'state.db')), false)
+  assert.equal(read(file), base)
+})
+
 for (const mode of [
   'stdin', 'ordinary', 'ordinary-stdin', 'test-only', 'other-cwd', 'alias', 'mismatch', 'unknown',
   'number', 'null', 'array', 'boolean', 'object', 'marker', 'different', 'missing',

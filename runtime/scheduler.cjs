@@ -12,17 +12,34 @@ const {
   sha,
   identity,
   requireThat: guard,
+  GuardError,
 } = require('./repository.cjs')
 const { addition, base } = require('./orders.cjs')
-const { open, event, assessment, view, validManual, legacyManual } = require('./state.cjs')
 const { parse, argsFor, checkRoot } = require('./faults.cjs')
 const uuid = crypto.randomUUID
-const root = fs.realpathSync.native(process.cwd())
-const launch = parse(process.argv.slice(2))
-checkRoot(launch.profile, root)
+function validateStartup() {
+  let launch
+  try {
+    launch = parse(process.argv.slice(2))
+    const root = fs.realpathSync.native(process.cwd())
+    checkRoot(launch.profile, root)
+    return { launch, root, rootId: identity(root), sampleId: identity(root + '/samples') }
+  } catch (error) {
+    // 仅脱敏预期的参数与目录拒绝。保留意外 I/O、程序错误和后续开库异常的诊断。
+    const invalidPath =
+      launch &&
+      ['uv_cwd', 'realpath', 'lstat', 'open', 'read'].includes(error?.syscall) &&
+      ['ENOENT', 'ENOTDIR', 'ELOOP', 'EISDIR', 'EACCES', 'EPERM'].includes(error.code)
+    if (!(error instanceof GuardError) && !invalidPath) throw error
+    process.stderr.write(launch ? 'CX_STARTUP_INVALID: 启动目录无效\n' : 'CX_STARTUP_INVALID: 启动参数无效\n')
+    process.exitCode = 1
+  }
+}
+const startup = validateStartup()
+if (!startup) return
+const { launch, root, rootId, sampleId } = startup
 let fault = launch.fault
-const rootId = identity(root)
-const sampleId = identity(root + '/samples')
+const { open, event, assessment, view, validManual, legacyManual } = require('./state.cjs')
 const store = open(root)
 let selected = store.all()[0]?.id,
   history = 0,

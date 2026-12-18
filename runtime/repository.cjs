@@ -16,8 +16,9 @@ const gitEnv = {
   GIT_NO_LAZY_FETCH: '1',
 }
 const sha = (data) => createHash('sha256').update(data).digest('hex')
+class GuardError extends Error {}
 function requireThat(ok, reason = '目录身份待核实') {
-  if (!ok) throw Error(reason)
+  if (!ok) throw new GuardError(reason)
 }
 function identity(dir) {
   const s = fs.lstatSync(dir, { bigint: true })
@@ -180,4 +181,4 @@ function inspect(root, repo, criteria) {
       fs.readFileSync(dir + '/package-lock.json', 'utf8') === lock,
   }
 }
-module.exports = { init, inspect, stamp, resolve, audit, sha, identity, requireThat }
+module.exports = { init, inspect, stamp, resolve, audit, sha, identity, requireThat, GuardError }
