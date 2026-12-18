@@ -22,6 +22,15 @@ We built the source and tested startup, acceptance and reopening with Electron 4
 
 After a write with no recorded result, inspect the diff and verify the process before continuing. A recovered write can retain an unknown result. An operation with no confirmed process identity stays locked.
 
-**Known issue.** In the `db-after` test, disconnecting IPC immediately after requesting a stop can cause `EPIPE` and scheduler exit code 1. Waiting for the stop response, executor exit and a state update before closing the channel gave scheduler exit code 0. Neither exit code establishes the outcome of the interrupted operation.
+### Stopping during a database failure
+
+If the scheduler detects a broken IPC channel while sending a reply, it records one diagnostic and stops sending. It can still exit with a nonzero code. A successful send callback alone cannot confirm that the recipient received the reply.
+
+In the local `db-after` test, the sample write completed before the database rejected its result. We requested a stop and tested two ways of closing the app or channel.
+
+- **Immediate disconnect.** All three direct Node runs recorded one handled `EPIPE` each. The scheduler exited with code 1. In three Electron runs, the app requested quit as soon as it forwarded the stop request. Each send callback succeeded and the scheduler exited with code 0. We observed no stop reply in the main process or the page before shutdown. The timing of IPC disconnection depends on the desktop shutdown sequence.
+- **Controlled shutdown.** In all six Node and Electron runs, the caller received one stop error reply. We waited for the executor and its process group to exit, checked the exit record and read back the task state before closing. The scheduler exited with code 0.
+
+Each interrupted sample had one dispatch and one write. Reopening kept the task locked until the process group had exited and the working tree was verified. The original result stayed unknown. Recovery did not repeat the write or accept the task.
 
 The app uses Chromium offline emulation. System-wide disconnection, network traffic, other platforms and a new signed or notarized package have not been verified.
