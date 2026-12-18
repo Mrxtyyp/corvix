@@ -1,30 +1,62 @@
-# Corvix 鸦序
+[English](README.md) / [简体中文](README.zh-CN.md)
 
-**一个任务里完成代码修改、独立复核和人工验收。**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/corvix-logo-origami-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/corvix-logo-origami-light.svg">
+  <img alt="Corvix" src="docs/assets/corvix-logo-origami-light.svg" width="72" height="72">
+</picture>
 
-Corvix 是面向开发者的本地优先 AI 开发工作台。你可以沿用已登录的编程 CLI，也可以只连接自己的模型服务。两者都有时，可以让一个工具修改代码，另一个模型只看你选定的差异，再把需要解决的问题交回原工具。
+# Corvix
 
-> **项目阶段**　首版需求已确定，当前仓库提供产品与架构文档，尚无可运行的客户端。
+**Inspect Git changes, run checks, and approve each requirement against a specific version.**
 
-## 一次复核如何进行
+Corvix is a local-first workbench for coding agents. This candidate includes only built-in order samples and a simulated executor. The interface is in Chinese.
 
-以“订单导出增加可选备注列”为例，验收条件是默认导出必须兼容旧模板。
+**0.1.4 RC5** is a local source candidate. The proposed tag is `v0.1.4-rc.5`. No release has been published.
 
-1. **实施**　用本机 CLI 修改导出逻辑，查看相对任务基线的差异。
-2. **复核**　选择导出逻辑与测试文件，预览接收方和内容，再发给自配模型。复核时不提供本地工具。
-3. **返工**　模型指出默认导出多了一列，还给出一条命名建议。只勾选兼容问题交给原 CLI。
-4. **验收**　修复后重新测试。默认模板用例通过，换行和引号组合仍未测时，工作台应显示局部通过，并保留上一版记录。
+![The order sample has changes in orders.cjs. Both requirements are still unverified.](docs/assets/corvix-rc5-workbench-diff.png)
 
-## 阅读路线
+*The Chinese interface in a local RC5 sample shows changes to `orders.cjs` with both requirements still unverified. This screenshot comes from the earlier packaged app and does not establish the verification result for this source candidate.*
 
-| 想了解什么 | 文档 |
-| --- | --- |
-| 只有 CLI 或只有模型服务，分别能做什么 | [首版需求与 16 项功能](docs/product/requirements.md) |
-| 哪个模块负责执行、授权、复核与验收 | [8 个模块及职责边界](docs/architecture/modules.md) |
-| 如何验证中断恢复、外发范围及结果过期 | [9 个验收场景](docs/product/acceptance.md) |
+## Quick start (RC5)
 
-## 数据与开放范围
+### Run from source (verification pending)
 
-产品设计以本机保存任务记录为默认。调用远程模型时，获准的材料可能离开设备。外部 CLI 的登录、访问权限和计费由该工具管理。
+This checkout can build the interface. The desktop runtime is pending integration, so the launch instructions below require the complete RC5 source tree.
 
-项目计划逐步开放大部分代码。当前公开内容为文档，具体代码范围和许可证尚未确定。反馈需求时请使用虚构或已脱敏的示例，避免提交真实代码、访问密钥和客户资料。
+We tested the earlier RC5 source locally on macOS 27.3 (Apple silicon, arm64) with Node.js 24.1.0, npm 11.3.0, Apple Git 2.54.0 (`/usr/bin/git`) and Electron 45.8.1. Other environments are unverified.
+
+Run these commands from the root of a fresh, writable copy of the source. The first two steps need internet access to download the locked npm dependencies and Electron. Create the writable `installs` directory before starting the app.
+
+```sh
+npm ci --ignore-scripts
+npm run runtime
+mkdir -p installs
+npm start
+```
+
+`npm start` builds and launches Corvix. Run it again from the same directory to reopen tasks saved in `installs/CorvixData/development/`.
+
+### Try the order export
+
+The simulator edits real files in an isolated Git repository. RC5 supports built-in samples only. Real coding CLI and model integrations are planned. No account or API key is needed.
+
+1. Create the **订单导出新增可选备注列** task (add an optional notes column). Preview and approve the change in **执行** (Run). Inspect the `orders.cjs` diff in **变更与复核** (Changes & review). Expect **待验证** (unverified).
+2. In **执行**, request and approve each check separately. **C1** verifies the original two columns and three fictional orders with the option omitted or `false`. **C2** verifies that `true` appends one column and preserves empty notes, commas, double quotes and embedded line breaks.
+3. Compare the actual and expected CSV in **验收** (Acceptance). When both checks pass for this version, select **确认验收** (Confirm acceptance), then **确认记录** (Save). Quit and reopen Corvix to see the saved decision. Acceptance does not commit changes.
+
+Run C2 on a separate fresh sample before applying the change to see how a missing column blocks acceptance.
+
+**Recovery.** Reopen the task and inspect the diff. In a separate test of the locally packaged RC5 app, the app stopped after a write but before recording its result. The diff survived, the result stayed unknown, and no repeat write was observed. If Corvix cannot identify the writer, the task stays read-only. Changes to the lockfile or acceptance criteria invalidate earlier checks.
+
+**Offline scope.** Tests used Chromium offline emulation. System-wide disconnection and network traffic remain unverified.
+
+## Product and architecture
+
+These documents describe the planned product. Some features are still in development.
+
+- [Product requirements and 16 features (Chinese)](docs/product/requirements.md)
+- [Eight modules and their responsibilities (Chinese)](docs/architecture/modules.md)
+- [Nine acceptance scenarios (Chinese)](docs/product/acceptance.md)
+
+Use fictional or redacted examples in feedback. Keep credentials, private code and customer data out of reports.
