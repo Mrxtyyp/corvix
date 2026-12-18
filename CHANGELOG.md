@@ -4,7 +4,7 @@
 
 ## 0.1.4 RC5 · Unreleased
 
-**Source candidate `v0.1.4-rc.5`.** No prebuilt installer has been published. The source manifest reports `0.1.4-rc.5`. The earlier local macOS test package and the version shown in the workbench are both `0.1.4`. The source candidate includes the runtime changes below. Tests of the earlier package do not cover those changes.
+**Source candidate `v0.1.4-rc.5`.** No prebuilt installer has been published. The workbench footer now shows the full version from the root `package.json`, `0.1.4-rc.5`. The earlier local macOS test ZIP remains at `0.1.4`. Its test results do not cover the source changes below.
 
 ### Order sample
 
@@ -12,13 +12,14 @@ The Chinese desktop interface shows Git changes in an isolated sample, asks for 
 
 ### Changes since the local test package
 
+- The first installation downloads dependencies and Electron. Create `installs` before running `npm start`. On macOS, the launcher builds a separate ad hoc signed `Corvix.app` under `.cache/` with its own development bundle ID and Corvix icon. It verifies the contents and signature before reuse and leaves the official Electron app intact. Tasks remain in `installs/CorvixData/development/`.
 - Fault injection requires a matching isolated test profile. The desktop, scheduler and executor validate the launch arguments and directory identity. Invalid or repeated dedicated options are rejected. The old positional fault argument to the scheduler is no longer supported.
 - A test launch pairs `--cx-test=<name>` with `--cx-fault=<case>`. Use a new name of 1–32 ASCII letters, digits or hyphens. To recover, reopen with the same test name and omit the fault option. A saved fault cannot trigger another interruption when stopping a recovered operation.
 - The executor starts recording test events after validating the launch context and request. Missing events cannot establish what happened before validation.
 
 ### Local checks and limits
 
-We built the source and tested startup, acceptance and reopening with Electron 45.8.1 and system Git on macOS arm64. In fresh sample profiles we exercised rejected requests and all nine fault cases. The 54 isolation tests use stand-ins for Electron and Git. Additional tests exercise CSV output and real local Git repositories. These local checks do not establish release readiness.
+On macOS 27.3 arm64 with Electron 45.8.1 and system Git, the source build and all 70 tests passed with no skips. The suite includes 54 isolation tests with Electron and Git stand-ins, 8 IPC tests (5 with injected transport conditions), 4 desktop tests, 3 CSV tests and 1 system Git workflow. The macOS host test uses Electron in Node mode. Earlier desktop checks covered rejected requests and nine fault cases in separate sample profiles.
 
 After a write with no recorded result, inspect the diff and verify the process before continuing. A recovered write can retain an unknown result. An operation with no confirmed process identity stays locked.
 
@@ -26,11 +27,11 @@ After a write with no recorded result, inspect the diff and verify the process b
 
 If the scheduler detects a broken IPC channel while sending a reply, it records one diagnostic and stops sending. It can still exit with a nonzero code. A successful send callback alone cannot confirm that the recipient received the reply.
 
-In the local `db-after` test, the sample write completed before the database rejected its result. We requested a stop and tested two ways of closing the app or channel.
+The following observations come from the scheduler revision before the new macOS launcher was integrated. In the local `db-after` test, the sample write completed before the database rejected its result. We requested a stop and compared two shutdown sequences.
 
 - **Immediate disconnect.** All three direct Node runs recorded one handled `EPIPE` each. The scheduler exited with code 1. In three Electron runs, the app requested quit as soon as it forwarded the stop request. Each send callback succeeded and the scheduler exited with code 0. We observed no stop reply in the main process or the page before shutdown. The timing of IPC disconnection depends on the desktop shutdown sequence.
 - **Controlled shutdown.** In all six Node and Electron runs, the caller received one stop error reply. We waited for the executor and its process group to exit, checked the exit record and read back the task state before closing. The scheduler exited with code 0.
 
 Each interrupted sample had one dispatch and one write. Reopening kept the task locked until the process group had exited and the working tree was verified. The original result stayed unknown. Recovery did not repeat the write or accept the task.
 
-The app uses Chromium offline emulation. System-wide disconnection, network traffic, other platforms and a new signed or notarized package have not been verified.
+With Chromium offline emulation enabled, the page reported `online=false` at load time. Rendering timing, system-wide disconnection, network traffic, other platforms and distribution signing or notarization remain unverified.

@@ -22,9 +22,9 @@ Corvix is a local-first workbench for coding agents. This candidate includes onl
 
 ### Run from source
 
-We tested this local candidate on macOS 27.3 (Apple silicon, arm64) with Node.js 24.1.0, npm 11.3.0, Apple Git 2.54.0 (`/usr/bin/git`) and Electron 45.8.1. Other environments are unverified.
+We tested on macOS 27.3 (Apple silicon, arm64) with Node.js 24.1.0, npm 11.3.0, Apple Git 2.54.0 (`/usr/bin/git`) and Electron 45.8.1. The macOS launcher uses `sips`, `iconutil`, `plutil` and `codesign` from `/usr/bin`. Other environments are unverified.
 
-Run these commands from the root of a fresh, writable copy of the source. The first two steps need internet access to download the locked npm dependencies and Electron. Create the writable `installs` directory before starting the app.
+Run these commands in a fresh, writable source directory. The first installation needs internet access to download the locked npm dependencies and the official Electron runtime. Create a writable `installs` directory before starting. Allow space for one additional local copy of Electron.
 
 ```sh
 npm ci --ignore-scripts
@@ -33,7 +33,9 @@ mkdir -p installs
 npm start
 ```
 
-`npm start` builds and launches Corvix. Run it again from the same directory to reopen tasks saved in `installs/CorvixData/development/`.
+`npm start` builds the interface and runs `scripts/start.cjs`. On first launch on macOS, it creates an ad hoc signed `Corvix.app` under `.cache/` with a separate development bundle ID and the Corvix icon. The official Electron installation stays intact. Subsequent launches verify the cached app’s contents and signature before reuse.
+
+The workbench footer shows the full version from the root `package.json`, `0.1.4-rc.5`. The earlier local macOS test ZIP remains at `0.1.4`. Run `npm start` again from the same directory to reopen tasks saved in `installs/CorvixData/development/`.
 
 ### Try the order export
 
@@ -47,7 +49,7 @@ Run C2 on a separate fresh sample before applying the change to see how a missin
 
 **Recovery.** Reopen the task and inspect the diff. In a separate test of the locally packaged RC5 app, the app stopped after a write but before recording its result. The diff survived, the result stayed unknown, and no repeat write was observed. If Corvix cannot identify the writer, the task stays read-only. Changes to the lockfile or acceptance criteria invalidate earlier checks.
 
-**Offline scope.** The app enables Chromium offline emulation. Both local launches reported an offline first frame. System-wide disconnection and network traffic remain unverified.
+**Offline scope.** With Chromium offline emulation enabled, the page reported `online=false` at load time. Rendering timing, system-wide disconnection and network traffic have not been verified.
 
 ## Verification
 
@@ -59,7 +61,14 @@ npm run build
 npm test
 ```
 
-All three commands passed locally. The build runs TypeScript checks again and creates the renderer in `dist/`. All 58 tests passed. Of these, 54 use stand-ins for Electron and Git, three check CSV behavior, and one runs an isolated system Git workflow. We separately tested the desktop app with real Git, including recovery. See the [known IPC issue](CHANGELOG.md). This covers the built-in samples. The planned CLI and model integrations remain untested.
+All three commands passed locally. The build repeats the type check and writes the interface to `dist/`. All 70 tests passed with no skips on the Mac above.
+
+- 54 isolation tests use stand-ins for Electron and Git.
+- 8 scheduler IPC tests cover three local workflows and five injected transport conditions.
+- 4 desktop tests cover the footer version and macOS startup. The host integration test uses Electron in Node mode and skips when macOS or the installed runtime is unavailable.
+- 3 tests cover CSV behavior and 1 exercises an isolated system Git workflow.
+
+These checks cover built-in samples. Real coding CLI and model integrations remain untested. See [IPC delivery and recovery limits](CHANGELOG.md).
 
 ## Product and architecture
 

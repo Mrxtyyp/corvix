@@ -22,9 +22,9 @@ Corvix 是面向编码智能体的本地优先工作台。此候选仅提供内�
 
 ### 从源码启动
 
-本机候选已在 macOS 27.3（Apple 芯片，arm64）上验证启动，使用 Node.js 24.1.0、npm 11.3.0、Apple Git 2.54.0（`/usr/bin/git`）和 Electron 45.8.1。其他环境尚未验证。
+本机验证环境为 macOS 27.3（Apple 芯片，arm64）、Node.js 24.1.0、npm 11.3.0、Apple Git 2.54.0（`/usr/bin/git`）和 Electron 45.8.1。macOS 启动器使用 `/usr/bin` 下的 `sips`、`iconutil`、`plutil` 和 `codesign`。其他环境尚未验证。
 
-在全新、可写的源码根目录依次执行以下命令。前两步需联网下载锁定的 npm 依赖和 Electron。首次启动前，先创建可写的 `installs` 目录。
+在全新、可写的源码根目录依次执行以下命令。首次安装需联网下载锁定的 npm 依赖和官方 Electron 运行时。启动前先创建可写的 `installs` 目录，并为一份额外的 Electron 本地副本预留空间。
 
 ```sh
 npm ci --ignore-scripts
@@ -33,7 +33,9 @@ mkdir -p installs
 npm start
 ```
 
-`npm start` 会构建并启动 Corvix。在同一目录再次运行该命令，即可重开保存在 `installs/CorvixData/development/` 中的任务。
+`npm start` 会构建界面并运行 `scripts/start.cjs`。macOS 首次启动时，启动器会在 `.cache/` 下创建本地临时签名的 `Corvix.app`，使用独立的开发标识和 Corvix 图标，保留官方 Electron 原件。后续启动会先校验缓存副本的内容和签名，再复用该副本。
+
+工作台页脚显示根目录 `package.json` 中的完整版本 `0.1.4-rc.5`。此前的 macOS 本机试装 ZIP 仍为 `0.1.4`。在同一目录再次运行 `npm start`，即可重开保存在 `installs/CorvixData/development/` 中的任务。
 
 ### 试用订单导出
 
@@ -47,7 +49,7 @@ npm start
 
 **中断恢复**　重开原任务核对差异。在此前独立进行的本机 RC5 试装包测试中，文件写入后、结果记录前中断，重开后改动仍在，原操作结果仍为未知，未观察到重复写入。无法确认写入进程身份时，任务保持只读。依赖锁文件或验收条件变化后，旧检查结果失效。
 
-**离线范围**　应用会启用 Chromium 离线仿真。本机两次启动的首帧均报告离线。整机断网和系统网络流量仍待验证。
+**离线范围**　页面加载时，Chromium 离线仿真下记录到 `online=false`。绘制时序、整机断网和网络流量均未验证。
 
 ## 验证
 
@@ -59,7 +61,14 @@ npm run build
 npm test
 ```
 
-三条命令在本机均通过。构建会再次检查 TypeScript 类型，并将渲染界面输出到 `dist/`。58 项测试全部通过，其中 54 项使用 Electron 和 Git 替身，3 项核对 CSV，1 项使用系统 Git 验证隔离工作树。另用桌面应用和真实 Git 验证了中断恢复等流程，详见[已知 IPC 问题](CHANGELOG.zh-CN.md)。这些结果适用于内置样例，尚未验证规划中的 CLI 和模型接入。
+三条命令在本机均通过。构建会再次检查类型，并将界面输出到 `dist/`。上述 Mac 环境中 70 项测试全部通过，跳过 0 项。
+
+- 54 项隔离测试使用 Electron 和 Git 替身。
+- 8 项调度器 IPC 测试包括 3 项本机流程和 5 项传输边界注入。
+- 4 项桌面测试覆盖页脚版本和 macOS 启动。宿主集成测试使用 Electron 的 Node 模式，在非 macOS 环境或未安装运行时时会跳过。
+- 3 项测试核对 CSV，1 项使用系统 Git 验证隔离工作树。
+
+这些结果适用于内置样例，尚未验证真实编程 CLI 和模型接入。详见 [IPC 回执与恢复限制](CHANGELOG.zh-CN.md)。
 
 ## 产品与架构
 
