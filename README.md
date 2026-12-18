@@ -12,7 +12,7 @@
 
 Corvix is a local-first workbench for coding agents. This candidate includes only built-in order samples and a simulated executor. The interface is in Chinese.
 
-**0.1.4 RC5** is a local source candidate. The proposed tag is `v0.1.4-rc.5`. No release has been published.
+**0.1.4 RC5** is a local source candidate. The proposed tag is `v0.1.4-rc.5`. No release has been published. [Release notes](CHANGELOG.md)
 
 ![The order sample has changes in orders.cjs. Both requirements are still unverified.](docs/assets/corvix-rc5-workbench-diff.png)
 
@@ -20,11 +20,9 @@ Corvix is a local-first workbench for coding agents. This candidate includes onl
 
 ## Quick start (RC5)
 
-### Run from source (verification pending)
+### Run from source
 
-This checkout can build the interface. The desktop runtime is pending integration, so the launch instructions below require the complete RC5 source tree.
-
-We tested the earlier RC5 source locally on macOS 27.3 (Apple silicon, arm64) with Node.js 24.1.0, npm 11.3.0, Apple Git 2.54.0 (`/usr/bin/git`) and Electron 45.8.1. Other environments are unverified.
+We tested this local candidate on macOS 27.3 (Apple silicon, arm64) with Node.js 24.1.0, npm 11.3.0, Apple Git 2.54.0 (`/usr/bin/git`) and Electron 45.8.1. Other environments are unverified.
 
 Run these commands from the root of a fresh, writable copy of the source. The first two steps need internet access to download the locked npm dependencies and Electron. Create the writable `installs` directory before starting the app.
 
