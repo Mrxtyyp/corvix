@@ -12,7 +12,7 @@
 
 Corvix is a local-first workbench for coding agents. This candidate includes only built-in order samples and a simulated executor. The interface is in Chinese.
 
-**0.1.4 RC5** is a local source candidate. The proposed tag is `v0.1.4-rc.5`. No release has been published. [Release notes](CHANGELOG.md)
+**Source candidate `v0.1.4-rc.5` (0.1.4 RC5).** No prebuilt installer has been published. [Release notes](CHANGELOG.md)
 
 ![The order sample has changes in orders.cjs. Both requirements are still unverified.](docs/assets/corvix-rc5-workbench-diff.png)
 
@@ -47,14 +47,30 @@ Run C2 on a separate fresh sample before applying the change to see how a missin
 
 **Recovery.** Reopen the task and inspect the diff. In a separate test of the locally packaged RC5 app, the app stopped after a write but before recording its result. The diff survived, the result stayed unknown, and no repeat write was observed. If Corvix cannot identify the writer, the task stays read-only. Changes to the lockfile or acceptance criteria invalidate earlier checks.
 
-**Offline scope.** Tests used Chromium offline emulation. System-wide disconnection and network traffic remain unverified.
+**Offline scope.** The app enables Chromium offline emulation. Both local launches reported an offline first frame. System-wide disconnection and network traffic remain unverified.
+
+## Verification
+
+After completing setup on the Mac described above, quit the app and run these commands at the repository root. Keep the system Git executable available and the temporary directory writable.
+
+```sh
+npm run typecheck
+npm run build
+npm test
+```
+
+All three commands passed locally. The build runs TypeScript checks again and creates the renderer in `dist/`. All 58 tests passed. Of these, 54 use stand-ins for Electron and Git, three check CSV behavior, and one runs an isolated system Git workflow. We separately tested the desktop app with real Git, including recovery. See the [known IPC issue](CHANGELOG.md). This covers the built-in samples. The planned CLI and model integrations remain untested.
 
 ## Product and architecture
 
 These documents describe the planned product. Some features are still in development.
 
-- [Product requirements and 16 features (Chinese)](docs/product/requirements.md)
-- [Eight modules and their responsibilities (Chinese)](docs/architecture/modules.md)
-- [Nine acceptance scenarios (Chinese)](docs/product/acceptance.md)
+- [Product requirements and 16 features](docs/product/requirements.en.md)
+- [Eight modules and their responsibilities](docs/architecture/modules.en.md)
+- [Nine acceptance scenarios](docs/product/acceptance.en.md)
 
-Use fictional or redacted examples in feedback. Keep credentials, private code and customer data out of reports.
+We plan to group future commits by feature and create annotated tags at milestones that can be independently reproduced.
+
+## Feedback
+
+Report issues through [GitHub Issues](https://github.com/iquhe/corvix/issues). Include the source version, environment, steps, expected result and actual result. Use fictional or redacted examples. Omit credentials, private code, personal paths and customer data.

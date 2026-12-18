@@ -4,7 +4,7 @@
 
 ## 0.1.4 RC5 · Unreleased
 
-The local source candidate is `0.1.4-rc.5`. The proposed tag is `v0.1.4-rc.5`. The earlier local macOS test package and the version shown in the workbench are both `0.1.4`. The source candidate includes the runtime changes below. Tests of the earlier package do not cover those changes.
+**Source candidate `v0.1.4-rc.5`.** No prebuilt installer has been published. The source manifest reports `0.1.4-rc.5`. The earlier local macOS test package and the version shown in the workbench are both `0.1.4`. The source candidate includes the runtime changes below. Tests of the earlier package do not cover those changes.
 
 ### Order sample
 
