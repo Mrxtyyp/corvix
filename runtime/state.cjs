@@ -1,0 +1,172 @@
+const { DatabaseSync } = require('node:sqlite')
+const fs = require('node:fs')
+const { requireThat } = require('./repository.cjs')
+function open(root) {
+  const file = root + '/state.db'
+  for (const suffix of ['', '-shm', '-wal', '-journal']) {
+    if (fs.existsSync(file + suffix)) {
+      const s = fs.lstatSync(file + suffix)
+      requireThat(s.isFile() && s.nlink === 1)
+    }
+  }
+  requireThat(
+    fs.existsSync(file) || !fs.readdirSync(root + '/samples').some((n) => n !== '.corvix-local'),
+    '任务库缺失',
+  )
+  const db = new DatabaseSync(file)
+  db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+    CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,workspace TEXT UNIQUE,body TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,digest TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS leases(workspace TEXT PRIMARY KEY REFERENCES tasks(workspace),generation INTEGER NOT NULL,owner TEXT UNIQUE);
+  `)
+  requireThat(db.prepare('PRAGMA quick_check').get().quick_check === 'ok')
+  function all() {
+    return db
+      .prepare('SELECT body FROM tasks ORDER BY rowid DESC')
+      .all()
+      .map((row) => JSON.parse(row.body))
+  }
+  function get(id) {
+    const row = db.prepare('SELECT body FROM tasks WHERE id=?').get(id)
+    requireThat(row, '未找到任务')
+    return JSON.parse(row.body)
+  }
+  function own(t, op = t.op) {
+    const row = db.prepare('SELECT * FROM leases WHERE workspace=?').get(t.repo.dir)
+    requireThat(
+      row?.owner === op.id && row.generation === op.generation && t.op?.id === op.id,
+      '占用代次不匹配',
+    )
+  }
+  function save(t, cmd, lease) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      if (cmd) db.prepare('INSERT INTO commands VALUES (?,?)').run(cmd.id, cmd.digest)
+      if (!t.rev) {
+        db.prepare('INSERT INTO tasks VALUES (?,?,?)').run(t.id, t.repo.dir, '{}')
+        db.prepare('INSERT INTO leases VALUES (?,0,NULL)').run(t.repo.dir)
+      } else requireThat(get(t.id).rev === t.rev, '任务已更新')
+      if (lease === 'acquire') {
+        const row = db
+          .prepare(
+            'UPDATE leases SET owner=?, generation=generation+1 WHERE workspace=? AND owner IS NULL RETURNING generation',
+          )
+          .get(t.op.id, t.repo.dir)
+        requireThat(row, '工作树占用中')
+        t.op.generation = row.generation
+        t.generation = row.generation
+      } else if (lease === 'release') {
+        own(t)
+        db.prepare('UPDATE leases SET owner=NULL WHERE workspace=? AND owner=? AND generation=?').run(
+          t.repo.dir,
+          t.op.id,
+          t.op.generation,
+        )
+        t.operations.push(t.op)
+        delete t.op
+      } else if (t.op) own(t)
+      t.rev++
+      db.prepare('UPDATE tasks SET body=? WHERE id=?').run(JSON.stringify(t), t.id)
+      db.exec('COMMIT')
+    } catch (error) {
+      if (db.isTransaction) db.exec('ROLLBACK')
+      throw error
+    }
+  }
+  return {
+    all,
+    get,
+    save,
+    own,
+    db,
+    seen: (id) => db.prepare('SELECT digest FROM commands WHERE id=?').get(id)?.digest,
+  }
+}
+function event(t, title, extra = {}) {
+  t.events.push({
+    seq: t.events.length + 1,
+    at: Date.now(),
+    title,
+    version: t.versions.length,
+    op: t.op?.id,
+    ...extra,
+  })
+}
+function validManual({ verdict, reference, note }) {
+  return (
+    (verdict === 'pass' || verdict === 'fail') &&
+    typeof reference === 'string' &&
+    reference.trim().length > 0 &&
+    reference.length <= 120 &&
+    typeof note === 'string' &&
+    note.trim().length >= 4 &&
+    note.length <= 300
+  )
+}
+// 旧版人工记录的 passed 固定为 true，无法还原用户当时的选择。保留原文，仅作历史。
+function legacyManual(e) {
+  return e.source === 'manual' && (!validManual(e) || e.passed !== (e.verdict === 'pass'))
+}
+function assessment(t, version = t.versions.length) {
+  const v = t.versions[version - 1]
+  const entries = t.evidence.filter(
+    (e) =>
+      e.version === version &&
+      v &&
+      e.hash === v.hash &&
+      v.criteria === e.criteria &&
+      (e.source === 'auto' || (e.source === 'manual' && !legacyManual(e))),
+  )
+  const results = ['C1', 'C2'].map((item) => {
+    const list = entries.filter((e) => e.item === item)
+    const status = list.some((e) => e.passed === false)
+      ? '不通过'
+      : list.some((e) => e.passed) && (v.focus !== item || list.some((e) => e.source === 'manual'))
+        ? '通过'
+        : '待验证'
+    return { item, status, list }
+  })
+  const passed = results.every((e) => e.status === '通过')
+  const old =
+    t.evidence.some((e) => e.version < version || (e.version === version && legacyManual(e))) ||
+    t.decisions.some((e) => e.version < version)
+  const decision = t.decisions.find((e) => e.version === version)
+  return { results, passed, old, decision }
+}
+function view(t, history = 0) {
+  const v = t.versions.at(-1)
+  // 保留最后一次成功的版本供历史查阅，失败的扫描没有可验收的当前版本。
+  const { passed, results, old, decision } = assessment(t, t.versions.length + (t.scanError ? 1 : 0))
+  const readOnly = t.type === 'refund' || !!t.scanError || !!t.issue || !v?.known || (!t.changed && !v.clean)
+  const locked = !!t.op || readOnly || !!decision
+  const state =
+    t.op?.phase ||
+    (readOnly
+      ? '只读'
+      : decision?.label ||
+        (passed
+          ? '待验收'
+          : results.some((c) => c.status === '不通过')
+            ? '检查失败'
+            : old
+              ? '已过期 · 需重验'
+              : t.changed || t.evidence.length
+                ? '待验证'
+                : '待开始'))
+  const hasLegacy = t.evidence.some((e) => e.version === t.versions.length && legacyManual(e))
+  const evidence = history
+    ? t.evidence.map((e) => (legacyManual(e) ? { ...e, legacy: true } : e))
+    : t.evidence.filter((e) => !legacyManual(e))
+  return {
+    ...t,
+    evidence,
+    hasLegacy,
+    state,
+    results: history ? assessment(t, history).results : results,
+    passed,
+    readOnly,
+    locked,
+    old,
+  }
+}
+module.exports = { open, event, assessment, view, validManual, legacyManual }

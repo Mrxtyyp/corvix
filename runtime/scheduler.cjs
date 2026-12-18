@@ -1,0 +1,513 @@
+const fs = require('node:fs')
+const path = require('node:path')
+const crypto = require('node:crypto')
+const { spawn, execFileSync } = require('node:child_process')
+const readline = require('node:readline')
+const {
+  init,
+  inspect,
+  stamp,
+  resolve,
+  audit,
+  sha,
+  identity,
+  requireThat: guard,
+} = require('./repository.cjs')
+const { addition, base } = require('./orders.cjs')
+const { open, event, assessment, view, validManual, legacyManual } = require('./state.cjs')
+const { parse, argsFor, checkRoot } = require('./faults.cjs')
+const uuid = crypto.randomUUID
+const root = fs.realpathSync.native(process.cwd())
+const launch = parse(process.argv.slice(2))
+checkRoot(launch.profile, root)
+let fault = launch.fault
+const rootId = identity(root)
+const sampleId = identity(root + '/samples')
+const store = open(root)
+let selected = store.all()[0]?.id,
+  history = 0,
+  epoch = 0,
+  outage = '',
+  serial = 0
+const running = new Map()
+const log = (t, kind, extra = {}) =>
+  audit(root, {
+    event: kind,
+    task: t.id,
+    op: t.op?.id,
+    generation: t.op?.generation,
+    pid: t.op?.pid,
+    ...extra,
+  })
+function send(id, error) {
+  const tasks = store.all().map((t) => view(t, t.id === selected ? history : 0))
+  const data = { tasks, selected, history, epoch, outage, serial: ++serial }
+  process.send({ id, data, error })
+}
+function fail(e, id) {
+  if (e.code?.startsWith('ERR_SQLITE')) {
+    if (!outage) audit(root, { event: 'sqlite-error', code: e.code, message: e.message })
+    outage = '数据库写入失败 · 结果未知，已停止派发。可安全停止，退出重开后核实。'
+  }
+  send(id, outage || (e.code ? '现场不可用 · ' + e.code : e.message))
+}
+function freeze(t, reason) {
+  if (t.issue !== reason) {
+    t.issue = reason
+    event(t, reason)
+  }
+}
+function scan(t, force = true) {
+  try {
+    guard(identity(root) === rootId)
+    const prev = t.versions.at(-1)
+    if (!force && !t.issue && prev?.marker === stamp(root, t.repo).marker) return
+    const v = inspect(root, t.repo, t.criteria)
+    // 扫描中断期间没有可信的连续现场。即使恢复到同一份内容，也不能沿用旧授权和证据。
+    // 已按旧版人工证据结束的任务保留原决定，但不能把决定继承到当前验收。
+    const legacyDecision = t.decisions.some(
+      (d) => d.version === t.versions.length && d.results?.some((r) => r.list?.some(legacyManual)),
+    )
+    if (legacyDecision || t.scanError || prev?.hash !== v.hash) {
+      t.versions.push({ ...v, focus: t.focus, time: Date.now() })
+      event(t, '记录版本 v1.' + t.versions.length)
+      delete t.preview
+    } else prev.marker = v.marker
+    delete t.scanError
+    if (!v.known) freeze(t, '未知订单代码 · 已保护现场')
+    else if (!t.changed && !v.clean && v.code !== t.op?.after)
+      freeze(t, '已有改动或基线变化 · 文件与索引保持原样')
+    else t.issue = ''
+  } catch (e) {
+    delete t.preview
+    t.scanError = true
+    freeze(t, '当前变更无法核实 · ' + (e.code || e.message))
+  }
+}
+function refresh(t, force = true) {
+  const prev = JSON.stringify(t)
+  scan(t, force)
+  if (prev === JSON.stringify(t)) return false
+  store.save(t)
+  return true
+}
+function current(id, op) {
+  const t = store.get(id)
+  store.own(t, op)
+  return t
+}
+function alive(pid) {
+  if (!Number.isSafeInteger(pid) || Math.abs(pid) <= 1) return null
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return e.code === 'ESRCH' ? false : null
+  }
+}
+function matches(pid, op) {
+  if (alive(pid) !== true) return false
+  try {
+    const output = execFileSync('/bin/ps', ['-p', String(pid), '-ww', '-o', 'pgid=,command='], {
+      encoding: 'utf8',
+      timeout: 800,
+      env: { LC_ALL: 'en_US.UTF-8' },
+    }).trim()
+    return (
+      Number(output.split(/\s/)[0]) === op.pid &&
+      output.includes(path.join(__dirname, 'executor.cjs') + ' ' + op.id + ' ')
+    )
+  } catch {
+    return false
+  }
+}
+function observe(t) {
+  const { pid, child } = t.op
+  const obs = { leader: alive(pid), group: alive(-pid), child: child ? alive(child) : false }
+  log(t, 'observe', obs)
+  return obs
+}
+function stop(t, cmd) {
+  const op = t.op
+  store.own(t)
+  const target = [op.pid, op.child].find((pid) => matches(pid, op))
+  guard(target, '无法确认进程身份，保留占用')
+  op.stopping = true
+  op.phase = '正在停止'
+  event(t, '停止请求已受理')
+  try {
+    store.save(t, cmd)
+  } finally {
+    // 即使数据库拒写，也只向二次核对过的本次受控进程发信号。
+    if (matches(target, op)) {
+      process.kill(target, 'SIGTERM')
+      log(t, 'stop', { target })
+    }
+  }
+  // 重开时数据库中的旧故障只作历史记录，不能再次中断当前调度器。
+  if (running.get(op.id)?.fault === 'stopping') interrupt(t, 'stopping')
+}
+function interrupt(t, point) {
+  log(t, 'fault', { point })
+  process.exit(76)
+}
+function blockDB(t, point) {
+  log(t, 'fault', { point })
+  store.db.exec('PRAGMA query_only=ON')
+}
+function reconcile(t, receipt, cmd) {
+  store.own(t)
+  const op = t.op
+  const live = observe(t)
+  scan(t)
+  const v = t.versions.at(-1)
+  const before = t.versions[op.version - 1]
+  const wrote = op.kind === 'write' && v?.code === op.after
+  const verified =
+    live.group === false &&
+    live.leader === false &&
+    live.child === false &&
+    v &&
+    (v.hash === before.hash || wrote || op.kind !== 'write') &&
+    !t.scanError
+  op.observation = live
+  if (!verified) {
+    op.phase = op.stopping ? '正在停止' : !op.pid ? '重启待核实' : '失联 · 只读'
+    event(
+      t,
+      !op.pid
+        ? '派发缺少进程身份，禁止重试'
+        : live.group
+          ? '进程组仍存活，保留占用'
+          : '尚不能核实现场，保留占用',
+    )
+    store.save(t, cmd)
+    return
+  }
+  if (wrote) {
+    t.changed = true
+    scan(t)
+  }
+  op.end = t.versions.length
+  op.ended = Date.now()
+  op.phase = receipt
+    ? op.stopping
+      ? '已停止'
+      : receipt.code === 0
+        ? '正常退出'
+        : '非零退出'
+    : '已核实退出 · 原结果未知'
+  if (receipt) {
+    op.exit = receipt.code
+    op.signal = receipt.signal
+    event(t, op.phase + ' · ' + (receipt.signal || receipt.code))
+    const result = receipt.result
+    if (
+      !op.stopping &&
+      op.kind !== 'write' &&
+      result?.item === op.kind &&
+      receipt.code === (result.passed ? 0 : 1)
+    ) {
+      t.evidence.push({
+        ...result,
+        source: 'auto',
+        op: op.id,
+        version: op.version,
+        criteria: op.criteria,
+        hash: before.hash,
+        at: Date.now(),
+      })
+      event(t, result.item + (result.passed ? ' 检查通过' : ' 检查失败'), { version: op.version })
+    }
+  }
+  event(t, receipt ? '进程组退出，已核对磁盘' : '进程组与磁盘已核实，原结果未知')
+  log(t, 'reconciled', { hash: v.hash, exit: op.exit, wrote })
+  store.save(t, cmd, 'release')
+}
+function handleOutput(taskId, token, line, receipt) {
+  const t = current(taskId, token)
+  const msg = JSON.parse(line)
+  if (msg.written && token.fault === 'written') interrupt(t, 'written')
+  if (msg.written && token.fault === 'db-after') blockDB(t, 'db-after')
+  if (msg.child) t.op.child = msg.child
+  if (msg.result) receipt.result = msg.result
+  event(
+    t,
+    msg.message ||
+      msg.error ||
+      (msg.child ? '子进程 ' + msg.child + ' 存活' : JSON.stringify(msg.result?.actual)),
+    { output: true },
+  )
+  store.save(t)
+}
+function dispatch(id, token) {
+  const t = current(id, token)
+  const op = t.op
+  guard(op.phase === '已批准' && op.fault === token.fault)
+  checkRoot(launch.profile, root)
+  const v = t.versions[op.version - 1]
+  scan(t)
+  if (t.issue || t.versions.length !== op.version) {
+    op.phase = '授权失效'
+    event(t, '派发前版本变化，授权作废')
+    store.save(t, null, 'release')
+    return
+  }
+  op.phase = '已登记派发'
+  op.consumed = Date.now()
+  event(t, '许可已消费，记录派发意图')
+  if (op.fault === 'db-before') blockDB(t, 'db-before')
+  store.save(t)
+  log(t, 'intent', { kind: op.kind, hash: v.hash })
+  if (op.fault === 'intent') interrupt(t, 'intent')
+  store.own(t)
+  const child = spawn(
+    process.execPath,
+    [
+      path.join(__dirname, 'executor.cjs'),
+      op.id,
+      'worker',
+      t.id,
+      String(op.generation),
+      op.kind,
+      ...argsFor(launch.profile, op.fault),
+    ],
+    {
+      detached: true,
+      stdio: ['pipe', 'pipe', 'ignore'],
+      cwd: root,
+      env: { HOME: root, TMPDIR: root, PATH: '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' },
+    },
+  )
+  const receipt = {}
+  running.set(op.id, { child, fault: token.fault })
+  child.on('error', () => {
+    receipt.failed = true
+  })
+  child.stdin.on('error', () => {
+    receipt.failed = true
+  })
+  readline
+    .createInterface({ input: child.stdout })
+    .on('line', (line) => wrap(() => handleOutput(id, op, line, receipt)))
+  child.on('close', (code, signal) => {
+    running.delete(op.id)
+    wrap(() => {
+      const latest = current(id, op)
+      log(latest, 'exit', { code, signal })
+      if (op.fault === 'orphan' && latest.op.child && alive(latest.op.child)) interrupt(latest, 'orphan')
+      if (!outage) reconcile(latest, receipt.failed ? null : { ...receipt, code, signal })
+    })
+  })
+  if (!child.pid) return
+  op.pid = child.pid
+  op.phase = '执行中'
+  event(t, '进程启动 · PID ' + child.pid)
+  try {
+    store.save(t)
+    log(t, 'spawn')
+    child.stdin.end(
+      JSON.stringify({
+        root,
+        rootId,
+        repo: t.repo,
+        generation: op.generation,
+        kind: op.kind,
+        criteria: t.criteria,
+        hash: v.hash,
+        fault: op.fault,
+      }),
+    )
+  } catch (e) {
+    child.stdin.end()
+    throw e
+  }
+}
+function wrap(fn, id) {
+  try {
+    fn()
+    send(id)
+  } catch (e) {
+    fail(e, id)
+  }
+}
+function recover() {
+  for (const t of store.all()) {
+    if (!t.op) {
+      refresh(t)
+      continue
+    }
+    const op = t.op
+    store.own(t)
+    if (!op.consumed) {
+      scan(t)
+      op.phase = '批准失效'
+      event(t, '重启前未派发，旧许可作废')
+      store.save(t, null, 'release')
+    } else {
+      op.observation = observe(t)
+      scan(t)
+      op.phase = op.stopping ? '正在停止' : op.observation.group ? '失联 · 只读' : '重启待核实'
+      event(t, '重启恢复 · 结果未知，保留占用')
+      store.save(t)
+    }
+  }
+}
+function action(req) {
+  guard(req && req.protocol === 1 && typeof req.id === 'string' && /^[a-f0-9-]{36}$/.test(req.id), '无效请求')
+  guard(!Object.hasOwn(req, 'fault'), '请求不能指定测试故障')
+  const { type, item } = req
+  if (type === 'read') return
+  const cmd = { id: req.id, digest: sha(JSON.stringify(req)) }
+  const prior = store.seen(cmd.id)
+  if (prior) {
+    guard(prior === cmd.digest, '请求编号已被占用')
+    return
+  }
+  guard(req.epoch === epoch, '视图已切换')
+  if (type === 'select') {
+    const t = store.get(req.task)
+    guard(Number.isInteger(req.history) && req.history >= 0 && req.history < t.versions.length + 1)
+    if (!t.op && !outage) refresh(t)
+    selected = t.id
+    history = req.history
+    epoch++
+    return
+  }
+  guard(!history, '历史版本只读')
+  guard(!outage || type === 'stop', '数据库不可用')
+  if (type === 'new') {
+    guard(['order', 'refund'].includes(item))
+    guard(identity(root) === rootId && identity(root + '/samples') === sampleId, '样例目录身份已改变')
+    const id = uuid()
+    const repo = init(root, id)
+    if (path.basename(root).startsWith('test-'))
+      fs.symlinkSync(path.join('samples', id), root + '/alias-' + id)
+    const t = {
+      id,
+      repo,
+      type: item,
+      title: item === 'order' ? '订单导出新增可选备注列' : '退款订单核对',
+      rev: 0,
+      criteria: 1,
+      events: [],
+      versions: [],
+      operations: [],
+      evidence: [],
+      decisions: [],
+      changed: false,
+    }
+    scan(t)
+    guard(!t.issue, '样例初始化失败')
+    event(t, '创建隔离任务 · Git 基线 ' + repo.baseline.slice(0, 7))
+    store.save(t, cmd)
+    selected = id
+    epoch++
+    return
+  }
+  guard(req.task === selected, '任务已切换')
+  const t = store.get(selected)
+  guard(req.version === t.versions.length || type === 'stop' || type === 'verify', '版本已变化')
+  if (type === 'stop' || type === 'verify') {
+    guard(t.op && t.op.id === req.op && t.op.generation === req.generation, '占用已改变')
+    if (type === 'stop') return stop(t, cmd)
+    guard(!running.has(t.op.id), '原进程仍在运行')
+    return reconcile(t, null, cmd)
+  }
+  if (type === 'refresh') {
+    if (!t.op) refresh(t)
+    return
+  }
+  if (type === 'approve' && t.op && t.op.id === req.op) {
+    resolve(root, t.repo, req.alias)
+    store.own(t)
+    log(t, 'duplicate-blocked', { alias: !!req.alias })
+    return
+  }
+  guard(!t.op, '工作树已有占用')
+  guard(!refresh(t) && req.rev === t.rev, '版本或状态已变化，请重新确认')
+  const state = view(t)
+  guard(!state.locked, '任务当前只读')
+  const v = t.versions.at(-1)
+  const basis = { version: t.versions.length, criteria: t.criteria, hash: v.hash }
+  if (fault && (type === 'preview' || type === 'approve')) checkRoot(launch.profile, root)
+  if (type === 'preview') {
+    guard(['C1', 'C2', 'write'].includes(item))
+    guard(item !== 'write' || (v.clean && !t.changed), '仅可写入干净样例一次')
+    t.preview = { ...basis, id: uuid(), kind: item, patch: item === 'write' ? addition(fault) : undefined }
+    event(t, '申请' + (item === 'write' ? '修改订单代码' : item + ' 本地检查'))
+  } else if (type === 'reject' || type === 'approve') {
+    const p = t.preview
+    guard(
+      p && req.op === p.id && v.hash === p.hash && p.version === basis.version && p.criteria === t.criteria,
+      '许可已失效',
+    )
+    guard(!req.alias || path.basename(root).startsWith('test-'))
+    resolve(root, t.repo, req.alias)
+    delete t.preview
+    if (type === 'reject') {
+      t.operations.push({ ...p, phase: '拒绝', at: Date.now() })
+      event(t, '已拒绝 · ' + p.kind, { op: p.id })
+    } else {
+      guard(p.kind !== 'write' || (p.patch === addition(fault) && v.clean && !t.changed), '补丁或前像变化')
+      t.op = { ...p, approved: Date.now(), phase: '已批准', fault, after: sha(base + addition(fault)) }
+      fault = ''
+      event(t, '命令已受理 · 单次批准')
+      store.save(t, cmd, 'acquire')
+      log(t, 'approved', { alias: !!req.alias })
+      if (t.op.fault === 'approved') interrupt(t, 'approved')
+      setImmediate(() => wrap(() => dispatch(t.id, t.op)))
+      return
+    }
+  } else if (type === 'manual') {
+    guard(
+      ['C1', 'C2'].includes(item) && validManual(req) && !Object.hasOwn(req, 'passed'),
+      '请选择通过或不通过，并填写来源和实测依据',
+    )
+    t.evidence.push({
+      ...basis,
+      item,
+      source: 'manual',
+      reference: req.reference.trim(),
+      verdict: req.verdict,
+      note: req.note.trim(),
+      at: Date.now(),
+      passed: req.verdict === 'pass',
+    })
+    event(t, item + ' · 本机用户核实' + (req.verdict === 'pass' ? '通过' : '不通过'))
+  } else if (type === 'criteria') {
+    guard(['C1', 'C2'].includes(item))
+    t.criteria++
+    t.focus = item
+    scan(t)
+    event(t, '条件修订 ' + t.criteria + ' · ' + item + ' 需另附人工依据')
+  } else if (type === 'accept' || type === 'risk') {
+    const a = assessment(t)
+    guard(type === 'accept' ? a.passed : !a.passed, '验收条件已变化')
+    const label = type === 'accept' ? '已验收' : '带风险结束'
+    t.decisions.push({ ...basis, label, at: Date.now(), results: a.results })
+    delete t.preview
+    event(t, label)
+  } else throw Error('不支持此操作')
+  store.save(t, cmd)
+}
+recover()
+process.on('message', (req) => wrap(() => action(req), req.id))
+process.on('disconnect', () => process.exit(0))
+setInterval(() => {
+  if (!selected || outage) return
+  try {
+    const t = store.get(selected)
+    if (!t.op && refresh(t, false)) send()
+    if (t.op?.observation?.group === true && !running.has(t.op.id) && alive(-t.op.pid) === false) {
+      t.op.observation = observe(t)
+      t.op.phase = '重启待核实'
+      event(t, '原进程组已退出，请核实磁盘')
+      store.save(t)
+      send()
+    }
+  } catch (e) {
+    fail(e)
+  }
+}, 1200).unref()
+send()

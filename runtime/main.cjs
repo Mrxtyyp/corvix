@@ -1,0 +1,199 @@
+const { app, BrowserWindow, ipcMain, session, Menu } = require('electron')
+const { fork } = require('node:child_process')
+const { pathToFileURL } = require('node:url')
+const path = require('node:path')
+const fs = require('node:fs')
+const { identity } = require('./repository.cjs')
+const { parse, argsFor, checkDir, checkRoot } = require('./faults.cjs')
+const { profile, fault } = parse(process.argv, true)
+const isolated = !!profile
+process.umask(0o077)
+const parent = fs.realpathSync.native(
+  app.isPackaged ? path.resolve(process.execPath, '../../../..') : path.resolve(__dirname, '../installs'),
+)
+if (isolated) checkRoot(profile, path.join(parent, 'CorvixData', 'test-' + profile), true)
+function ownDir(parent, name) {
+  const p = path.join(parent, name)
+  const marker = p + '/.corvix-local'
+  try {
+    fs.mkdirSync(p, { mode: 0o700 })
+    fs.writeFileSync(marker, identity(p), { flag: 'wx' })
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e
+  }
+  checkDir(p)
+  return p
+}
+const root = ownDir(
+  ownDir(parent, 'CorvixData'),
+  isolated ? 'test-' + profile : app.isPackaged ? 'local' : 'development',
+)
+const chrome = ownDir(root, 'profile')
+ownDir(root, 'samples')
+app.setPath('userData', chrome)
+app.setPath('sessionData', chrome)
+app.setPath('crashDumps', ownDir(root, 'crashes'))
+app.setAppLogsPath(ownDir(root, 'logs'))
+for (const flag of [
+  'disable-background-networking',
+  'disable-component-update',
+  'disable-sync',
+  'use-mock-keychain',
+])
+  app.commandLine.appendSwitch(flag)
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND')
+app.enableSandbox()
+const entry = path.join(__dirname, '../dist/index.html')
+let win,
+  worker,
+  latest,
+  lost = false
+const log = (event, detail = {}) =>
+  fs.appendFileSync(
+    root + '/logs/desktop.ndjson',
+    JSON.stringify({ at: Date.now(), event, pid: process.pid, ...detail }) + '\n',
+    {
+      flag: fs.constants.O_APPEND | fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW,
+    },
+  )
+function post(msg) {
+  if (win && !win.isDestroyed()) win.webContents.send('projection', msg)
+}
+function disconnect(code) {
+  if (lost) return
+  lost = true
+  log('disconnected', { code })
+  post({ lost })
+}
+async function start() {
+  const ses = session.defaultSession
+  ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+  ses.setPermissionCheckHandler(() => false)
+  ses.enableNetworkEmulation({ offline: true })
+  ses.webRequest.onBeforeRequest((details, cb) => {
+    const url = new URL(details.url)
+    const deny = !['file:', 'data:'].includes(url.protocol)
+    if (deny) log('denied', { protocol: url.protocol })
+    cb({ cancel: deny })
+  })
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      { label: 'Corvix', submenu: [{ role: 'hide' }, { role: 'quit' }] },
+      { role: 'editMenu' },
+    ]),
+  )
+  win = new BrowserWindow({
+    title: 'Corvix 鸦序',
+    width: 1280,
+    height: 810,
+    minWidth: 720,
+    minHeight: 520,
+    useContentSize: true,
+    backgroundColor: '#0D1017',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      sandbox: true,
+      nodeIntegration: false,
+      contextIsolation: true,
+      webSecurity: true,
+      devTools: false,
+      spellcheck: false,
+    },
+  })
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', (event) => event.preventDefault())
+  win.webContents.on('will-attach-webview', (event) => event.preventDefault())
+  const allowed = new Set([
+    'read',
+    'select',
+    'new',
+    'preview',
+    'approve',
+    'reject',
+    'refresh',
+    'verify',
+    'stop',
+    'manual',
+    'accept',
+    'risk',
+    'criteria',
+  ])
+  ipcMain.on('command', (event, req) => {
+    if (
+      event.sender !== win.webContents ||
+      event.senderFrame !== win.webContents.mainFrame ||
+      event.senderFrame.url !== pathToFileURL(entry).href
+    )
+      return
+    if (!req || !allowed.has(req.type) || JSON.stringify(req).length > 1800) return
+    if (lost) return post({ lost })
+    if (req.type === 'read' && latest) return post({ data: latest })
+    if (!isolated) delete req.alias
+    worker.send(req)
+  })
+  worker = fork(path.join(__dirname, 'scheduler.cjs'), argsFor(profile, fault), {
+    cwd: root,
+    execArgv: [],
+    env: { PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root, ELECTRON_RUN_AS_NODE: '1' },
+    silent: true,
+  })
+  log('boot', {
+    scheduler: worker.pid,
+    profile: path.basename(root),
+    offlinePolicy: true,
+    version: app.getVersion(),
+    arch: process.arch,
+  })
+  worker.on('message', (msg) => {
+    latest = msg.data
+    post(msg)
+  })
+  worker.on('exit', disconnect)
+  worker.on('error', () => disconnect('error'))
+  worker.stderr.on('data', (d) =>
+    log('runtime-error', {
+      error: d.toString().replaceAll(root, '<data>').replaceAll(parent, '<install>').slice(0, 500),
+    }),
+  )
+  await win.loadURL('about:blank')
+  log('renderer-ready')
+  win.webContents.once('did-finish-load', async () => {
+    const online = await win.webContents.executeJavaScript('navigator.onLine')
+    log('loaded', { online })
+  })
+  // Finder 冷启也在加载第一帧前启用 Chromium 离线仿真。仅用进程内通道，不开放端口。
+  async function emulate() {
+    const cdp = win.webContents.debugger
+    cdp.attach()
+    await cdp.sendCommand('Network.enable')
+    await cdp.sendCommand('Network.emulateNetworkConditions', {
+      offline: true,
+      latency: 0,
+      downloadThroughput: 0,
+      uploadThroughput: 0,
+    })
+    log('chromium-offline')
+  }
+  try {
+    await Promise.race([
+      emulate(),
+      new Promise((_, reject) => setTimeout(() => reject(Error('timeout')), 1800)),
+    ])
+  } catch (e) {
+    log('offline-emulation-unavailable', { code: e.code })
+  }
+  win.loadFile(entry)
+}
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.on('second-instance', () => {
+    log('second-instance')
+    win?.show()
+    win?.focus()
+  })
+  app.on('window-all-closed', () => app.quit())
+  app.on('will-quit', () => {
+    if (worker?.connected) worker.disconnect()
+  })
+  app.whenReady().then(start)
+}
