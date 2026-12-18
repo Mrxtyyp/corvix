@@ -7,6 +7,8 @@ import logo from './logo.svg'
 import './tokens.css'
 import './style.css'
 
+declare const __CORVIX_VERSION__: string
+
 function App() {
   const [data, update] = useState<Data>()
   const [lost, disconnect] = useState(false)
@@ -135,7 +137,7 @@ function App() {
         </div>
         <footer>
           <ShieldCheck />
-          离线工作台 <code className="end">0.1.4</code>
+          离线工作台 <code className="end">{__CORVIX_VERSION__}</code>
         </footer>
       </aside>
       <main>
