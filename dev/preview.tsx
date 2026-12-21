@@ -1,5 +1,5 @@
 // 界面预览：用假数据模拟调度器，在浏览器里查看各个场景。只用于开发，不进构建产物。
-// 场景：empty | running | review | approve | stale | accept | unknown
+// 场景：empty | running | review | approve | stale | stale-failed | history | accept | unknown
 import type { Data, Task } from '../src/model'
 
 const scene = new URLSearchParams(location.search).get('scene') ?? 'review'
@@ -195,6 +195,20 @@ function make(): Data {
       operations: [implementOp, { ...implementOp, id: 'op-r', kind: 'rework', version: 2, ended: at(60) }],
     })
   }
+  // 旧版本复核仍有效、当前版本的新复核失败：过期提示必须还在。
+  if (scene === 'stale-failed') {
+    const v3hash = 'c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3'
+    const v3 = { ...task().versions[1], hash: v3hash }
+    t = task({
+      state: '待复验',
+      versions: [...task().versions, v3],
+      reviews: [
+        review(2, hash2, true),
+        { ...review(3, v3hash, false), status: 'failed' as const, findings: undefined, usage: undefined, error: 'HTTP 502 · Bad Gateway' },
+      ],
+      operations: [implementOp, { ...implementOp, id: 'op-r', kind: 'rework', version: 2, ended: at(60) }],
+    })
+  }
   if (scene === 'accept')
     t = task({
       state: '待验证',
@@ -211,6 +225,8 @@ function make(): Data {
     })
   data.tasks = [t, task({ id: 'a7b8c9d0-0000-4000-8000-000000000002', title: '修复登录超时', state: '已验收', repo: { ...t.repo, source: '/Users/demo/code/account', branch: 'corvix/a7b8c9d0' } })]
   data.selected = t.id
+  // 历史版本：查看 v1.1，复核记录属于 v1.2，不能混进来。
+  if (scene === 'history') data.history = 1
   return data
 }
 
@@ -228,9 +244,18 @@ window.workbench = {
   command(req: any) {
     // 只模拟少量交互，足够查看界面。
     setTimeout(() => {
-      if (req.type === 'pick-repo' || req.type === 'open-repo') return emit(req.id)
+      // 打开仓库：结果带上请求编号。路径里含 fail 时模拟打开失败（调度器会作废旧结果）。
+      if (req.type === 'pick-repo' || req.type === 'open-repo') {
+        const path = req.path ?? '/Users/demo/code/order-service'
+        if (/fail/.test(path)) {
+          data = { ...data, opened: null }
+          return emit(req.id, '不是 Git 仓库：' + path)
+        }
+        data = { ...data, opened: { branch: 'main', head: 'a1b2c3d4e5f6', dirty: false, dirtyCount: 0, path, req: req.id } }
+        return emit(req.id)
+      }
       if (req.type === 'select') {
-        data = { ...data, selected: req.task }
+        data = { ...data, selected: req.task, history: req.history ?? 0 }
         return emit(req.id)
       }
       emit(req.id, req.type === 'read' ? undefined : '预览页只模拟显示，不执行「' + req.type + '」')
