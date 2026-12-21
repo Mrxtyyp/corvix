@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, session, Menu } = require('electron')
+const { app, BrowserWindow, ipcMain, session, Menu, dialog } = require('electron')
 const { fork } = require('node:child_process')
 const { pathToFileURL } = require('node:url')
 const path = require('node:path')
@@ -117,24 +117,54 @@ async function start() {
     'accept',
     'risk',
     'criteria',
+    'open-repo',
+    'detect',
+    'pick-repo',
   ])
-  ipcMain.on('command', (event, req) => {
+  ipcMain.on('command', async (event, req) => {
     if (
       event.sender !== win.webContents ||
       event.senderFrame !== win.webContents.mainFrame ||
       event.senderFrame.url !== pathToFileURL(entry).href
     )
       return
-    if (!req || !allowed.has(req.type) || JSON.stringify(req).length > 1800) return
+    // 真实任务要带目标和验收条件，上限从 1800 提到 8 KB。
+    if (!req || !allowed.has(req.type) || JSON.stringify(req).length > 8192) return
     if (lost) return post({ lost })
     if (req.type === 'read' && latest) return post({ data: latest })
     if (!isolated) delete req.alias
+    // 选目录只在主进程弹系统对话框，拿到路径后按 open-repo 转给调度器。页面本身拿不到文件系统。
+    if (req.type === 'pick-repo') {
+      const picked = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: '选择本地 Git 仓库' })
+      if (picked.canceled || !picked.filePaths[0]) return
+      req = { ...req, type: 'open-repo', path: picked.filePaths[0] }
+    }
     worker.send(req)
   })
+  // 调度器自身仍以数据档为 HOME。Codex 需要用户真实的 HOME 和 PATH 才能找到登录信息，单独传入。
+  // 复核密钥只转给调度器，调度器不会把它交给 Codex。
+  const host = process.env || {}
+  const env = {
+    PATH: '/usr/bin:/bin',
+    HOME: root,
+    TMPDIR: root,
+    ELECTRON_RUN_AS_NODE: '1',
+    CORVIX_USER_HOME: require('node:os').homedir(),
+    CORVIX_USER_PATH: host.PATH || '/usr/bin:/bin:/usr/sbin:/sbin',
+  }
+  for (const key of [
+    'TMPDIR',
+    'CODEX_HOME',
+    'CORVIX_CODEX_PATH',
+    'CORVIX_REVIEW_BASE_URL',
+    'CORVIX_REVIEW_API_KEY',
+    'CORVIX_REVIEW_MODEL',
+  ])
+    if (host[key]) env[key === 'TMPDIR' ? 'CORVIX_USER_TMPDIR' : key] = host[key]
   worker = fork(path.join(__dirname, 'scheduler.cjs'), argsFor(profile, fault), {
     cwd: root,
     execArgv: [],
-    env: { PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root, ELECTRON_RUN_AS_NODE: '1' },
+    env,
     silent: true,
   })
   log('boot', {

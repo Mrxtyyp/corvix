@@ -117,7 +117,9 @@ function assessment(t, version = t.versions.length) {
       v.criteria === e.criteria &&
       (e.source === 'auto' || (e.source === 'manual' && !legacyManual(e))),
   )
-  const results = ['C1', 'C2'].map((item) => {
+  // 真实仓库任务的验收条件由用户填写，订单样例固定为 C1、C2。
+  const items = t.type === 'repo' ? t.conditions.map((c) => c.id) : ['C1', 'C2']
+  const results = items.map((item) => {
     const list = entries.filter((e) => e.item === item)
     const status = list.some((e) => e.passed === false)
       ? '不通过'
@@ -137,7 +139,10 @@ function view(t, history = 0) {
   const v = t.versions.at(-1)
   // 保留最后一次成功的版本供历史查阅，失败的扫描没有可验收的当前版本。
   const { passed, results, old, decision } = assessment(t, t.versions.length + (t.scanError ? 1 : 0))
-  const readOnly = t.type === 'refund' || !!t.scanError || !!t.issue || !v?.known || (!t.changed && !v.clean)
+  const readOnly =
+    t.type === 'repo'
+      ? !!t.scanError || !!t.issue || !v
+      : t.type === 'refund' || !!t.scanError || !!t.issue || !v?.known || (!t.changed && !v.clean)
   const locked = !!t.op || readOnly || !!decision
   const state =
     t.op?.phase ||

@@ -16,6 +16,10 @@ const {
 } = require('./repository.cjs')
 const { addition, base } = require('./orders.cjs')
 const { parse, argsFor, checkRoot } = require('./faults.cjs')
+// 真实仓库任务（type: 'repo'）。订单样例任务保留原路径，供测试和演示使用。
+const { openRepo, createWorkspace, resolveWorkspace } = require('./repo.cjs')
+const snapshots = require('./snapshot.cjs')
+const codex = require('./codex.cjs')
 const uuid = crypto.randomUUID
 function validateStartup() {
   let launch
@@ -46,6 +50,9 @@ let selected = store.all()[0]?.id,
   epoch = 0,
   outage = '',
   serial = 0
+// Codex 检测结果和最近打开的仓库，只用于展示。检测按需进行，启动时不调用外部程序。
+let tools = null,
+  opened = null
 const running = new Map()
 const log = (t, kind, extra = {}) =>
   audit(root, {
@@ -76,7 +83,7 @@ function send(id, error) {
   if (closing) return
   if (!process.connected) return closeIPC('before-send')
   const tasks = store.all().map((t) => view(t, t.id === selected ? history : 0))
-  const data = { tasks, selected, history, epoch, outage, serial: ++serial }
+  const data = { tasks, selected, history, epoch, outage, serial: ++serial, tools, opened }
   try {
     process.send({ id, data, error }, (e) => {
       if (e) closeIPC('callback', e)
@@ -98,7 +105,29 @@ function freeze(t, reason) {
     event(t, reason)
   }
 }
+// 真实仓库没有轻量标记可比，每次都重拍快照，按哈希判断是否形成新版本。
+function scanRepo(t, force) {
+  try {
+    guard(identity(root) === rootId)
+    resolveWorkspace(t.repo)
+    const prev = t.versions.at(-1)
+    const snap = snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
+    if (!force && !t.issue && !t.scanError && prev?.hash === snap.hash) return
+    if (t.scanError || prev?.hash !== snap.hash) {
+      t.versions.push({ ...snapshots.version(snap, t.criteria), time: Date.now() })
+      event(t, '记录版本 v1.' + t.versions.length)
+      delete t.preview
+    }
+    delete t.scanError
+    t.issue = ''
+  } catch (e) {
+    delete t.preview
+    t.scanError = true
+    freeze(t, '当前变更无法核实 · ' + (e.code || e.message))
+  }
+}
 function scan(t, force = true) {
+  if (t.type === 'repo') return scanRepo(t, force)
   try {
     guard(identity(root) === rootId)
     const prev = t.versions.at(-1)
@@ -154,9 +183,10 @@ function matches(pid, op) {
       timeout: 800,
       env: { LC_ALL: 'en_US.UTF-8' },
     }).trim()
+    const script = op.kind === 'implement' ? 'codex-runner.cjs' : 'executor.cjs'
     return (
       Number(output.split(/\s/)[0]) === op.pid &&
-      output.includes(path.join(__dirname, 'executor.cjs') + ' ' + op.id + ' ')
+      output.includes(path.join(__dirname, script) + ' ' + op.id + ' ')
     )
   } catch {
     return false
@@ -229,6 +259,7 @@ function reconcile(t, receipt, cmd) {
     t.changed = true
     scan(t)
   }
+  if (op.kind === 'implement' && t.versions.length > op.version) t.changed = true
   op.end = t.versions.length
   op.ended = Date.now()
   op.phase = receipt
@@ -241,6 +272,12 @@ function reconcile(t, receipt, cmd) {
   if (receipt) {
     op.exit = receipt.code
     op.signal = receipt.signal
+    if (receipt.done) {
+      // Codex 自己的退出码与包装进程的退出码分开记录。
+      op.toolExit = receipt.done.code
+      op.lastMessage = receipt.done.lastMessage
+      if (receipt.done.sessionId) op.session = receipt.done.sessionId
+    }
     event(t, op.phase + ' · ' + (receipt.signal || receipt.code))
     const result = receipt.result
     if (
@@ -265,9 +302,31 @@ function reconcile(t, receipt, cmd) {
   log(t, 'reconciled', { hash: v.hash, exit: op.exit, wrote })
   store.save(t, cmd, 'release')
 }
+function handleRepoOutput(t, msg, receipt) {
+  const op = t.op
+  if (Number.isSafeInteger(msg.started)) op.child = msg.started
+  if (msg.done) receipt.done = msg.done
+  const e = msg.event
+  if (e?.sessionId) {
+    op.session = e.sessionId
+    t.session = { id: e.sessionId, op: op.id }
+  }
+  if (e?.usage) op.usage = e.usage
+  const title =
+    e?.text ??
+    msg.error ??
+    (msg.started
+      ? 'Codex 进程 ' + msg.started + ' 已启动'
+      : msg.done
+        ? 'Codex 已结束 · 退出码 ' + (msg.done.code ?? '未知')
+        : '')
+  if (title) event(t, title, { output: true, kind: e?.type ?? (msg.error ? 'error' : 'status'), final: e?.final || undefined })
+  store.save(t)
+}
 function handleOutput(taskId, token, line, receipt) {
   const t = current(taskId, token)
   const msg = JSON.parse(line)
+  if (t.type === 'repo') return handleRepoOutput(t, msg, receipt)
   if (msg.written && token.fault === 'written') interrupt(t, 'written')
   if (msg.written && token.fault === 'db-after') blockDB(t, 'db-after')
   if (msg.child) t.op.child = msg.child
@@ -302,24 +361,26 @@ function dispatch(id, token) {
   log(t, 'intent', { kind: op.kind, hash: v.hash })
   if (op.fault === 'intent') interrupt(t, 'intent')
   store.own(t)
-  const child = spawn(
-    process.execPath,
-    [
-      path.join(__dirname, 'executor.cjs'),
-      op.id,
-      'worker',
-      t.id,
-      String(op.generation),
-      op.kind,
-      ...argsFor(launch.profile, op.fault),
-    ],
-    {
-      detached: true,
-      stdio: ['pipe', 'pipe', 'ignore'],
-      cwd: root,
-      env: { HOME: root, TMPDIR: root, PATH: '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' },
-    },
-  )
+  const isRepo = t.type === 'repo'
+  if (isRepo) resolveWorkspace(t.repo)
+  // 真实仓库任务启动 Codex 包装进程，订单样例任务启动原执行器。两者都自成进程组，命令行带操作编号。
+  const argv = isRepo
+    ? [path.join(__dirname, 'codex-runner.cjs'), op.id, 'worker', t.id, String(op.generation)]
+    : [
+        path.join(__dirname, 'executor.cjs'),
+        op.id,
+        'worker',
+        t.id,
+        String(op.generation),
+        op.kind,
+        ...argsFor(launch.profile, op.fault),
+      ]
+  const child = spawn(process.execPath, argv, {
+    detached: true,
+    stdio: ['pipe', 'pipe', 'ignore'],
+    cwd: isRepo ? t.repo.workspace : root,
+    env: { HOME: root, TMPDIR: root, PATH: '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' },
+  })
   const receipt = {}
   running.set(op.id, { child, fault: token.fault })
   child.on('error', () => {
@@ -350,16 +411,26 @@ function dispatch(id, token) {
     store.save(t)
     log(t, 'spawn')
     child.stdin.end(
-      JSON.stringify({
-        root,
-        rootId,
-        repo: t.repo,
-        generation: op.generation,
-        kind: op.kind,
-        criteria: t.criteria,
-        hash: v.hash,
-        fault: op.fault,
-      }),
+      JSON.stringify(
+        isRepo
+          ? {
+              workspace: t.repo.workspace,
+              prompt: op.prompt,
+              bin: op.tool.path,
+              runDir: path.join(root, 'runs', op.id),
+              env: codex.env(process.env),
+            }
+          : {
+              root,
+              rootId,
+              repo: t.repo,
+              generation: op.generation,
+              kind: op.kind,
+              criteria: t.criteria,
+              hash: v.hash,
+              fault: op.fault,
+            },
+      ),
     )
   } catch (e) {
     child.stdin.end()
@@ -399,6 +470,54 @@ function recover() {
     }
   }
 }
+const conditionIds = (t) => (t.type === 'repo' ? t.conditions.map((c) => c.id) : ['C1', 'C2'])
+function checkWorkspace(t, alias) {
+  if (t.type === 'repo') resolveWorkspace(t.repo)
+  else resolve(root, t.repo, alias)
+}
+function text(value, max, name) {
+  guard(typeof value === 'string' && value.trim().length > 0 && value.length <= max, name + '不能为空，且不超过 ' + max + ' 字')
+  return value.trim()
+}
+// 只基于已提交的代码建工作树。源仓库有未提交改动时拒绝建任务，避免用户以为这些改动也在任务里。
+function createRepoTask(req, cmd) {
+  const source = openRepo(req.path)
+  opened = source
+  guard(
+    !source.dirty,
+    '源仓库有 ' + source.dirtyCount + ' 处未提交改动。Corvix 只基于已提交的代码建工作树，请先提交或暂存后再建任务。',
+  )
+  const title = text(req.title, 80, '任务标题')
+  const goal = text(req.goal, 2000, '任务目标')
+  guard(Array.isArray(req.conditions) && req.conditions.length >= 1 && req.conditions.length <= 10, '验收条件需要 1 到 10 条')
+  const conditions = req.conditions.map((c, i) => ({ id: 'C' + (i + 1), text: text(c, 300, '验收条件') }))
+  guard(identity(root) === rootId, '数据目录身份已改变')
+  const id = uuid()
+  const repo = createWorkspace(source, root, id, req.baseRef ?? 'HEAD')
+  const t = {
+    id,
+    type: 'repo',
+    repo,
+    title,
+    goal,
+    conditions,
+    rev: 0,
+    criteria: 1,
+    events: [],
+    versions: [],
+    operations: [],
+    evidence: [],
+    decisions: [],
+    reviews: [],
+    changed: false,
+  }
+  scan(t)
+  guard(!t.issue, '工作树初始化失败 · ' + t.issue)
+  event(t, '创建工作树 · 分支 ' + repo.branch + ' · 基线 ' + repo.baseline.slice(0, 7))
+  store.save(t, cmd)
+  selected = id
+  epoch++
+}
 function action(req) {
   guard(req && req.protocol === 1 && typeof req.id === 'string' && /^[a-f0-9-]{36}$/.test(req.id), '无效请求')
   guard(!Object.hasOwn(req, 'fault'), '请求不能指定测试故障')
@@ -420,8 +539,19 @@ function action(req) {
     epoch++
     return
   }
+  // 打开仓库和检测 Codex 只读不写，不创建任务。
+  if (type === 'open-repo') {
+    opened = openRepo(req.path)
+    tools = codex.detect(process.env)
+    return
+  }
+  if (type === 'detect') {
+    tools = codex.detect(process.env)
+    return
+  }
   guard(!history, '历史版本只读')
   guard(!outage || type === 'stop', '数据库不可用')
+  if (type === 'new' && item === 'repo') return createRepoTask(req, cmd)
   if (type === 'new') {
     guard(['order', 'refund'].includes(item))
     guard(identity(root) === rootId && identity(root + '/samples') === sampleId, '样例目录身份已改变')
@@ -465,7 +595,7 @@ function action(req) {
     return
   }
   if (type === 'approve' && t.op && t.op.id === req.op) {
-    resolve(root, t.repo, req.alias)
+    checkWorkspace(t, req.alias)
     store.own(t)
     log(t, 'duplicate-blocked', { alias: !!req.alias })
     return
@@ -477,7 +607,21 @@ function action(req) {
   const v = t.versions.at(-1)
   const basis = { version: t.versions.length, criteria: t.criteria, hash: v.hash }
   if (fault && (type === 'preview' || type === 'approve')) checkRoot(launch.profile, root)
-  if (type === 'preview') {
+  if (type === 'preview' && t.type === 'repo') {
+    guard(item === 'implement', '不支持此操作')
+    // 预览前重新检测，避免沿用过期的登录状态。
+    tools = codex.detect(process.env)
+    guard(tools.status !== 'missing', '未找到 Codex。请安装 Codex，或设置 CORVIX_CODEX_PATH')
+    guard(tools.status === 'runnable', 'Codex 登录状态未知，请先在终端运行 codex login')
+    t.preview = {
+      ...basis,
+      id: uuid(),
+      kind: 'implement',
+      prompt: codex.prompt(t),
+      tool: { path: tools.path, version: tools.version },
+    }
+    event(t, '申请由 Codex 实施 · ' + tools.version)
+  } else if (type === 'preview') {
     guard(['C1', 'C2', 'write'].includes(item))
     guard(item !== 'write' || (v.clean && !t.changed), '仅可写入干净样例一次')
     t.preview = { ...basis, id: uuid(), kind: item, patch: item === 'write' ? addition(fault) : undefined }
@@ -489,14 +633,15 @@ function action(req) {
       '许可已失效',
     )
     guard(!req.alias || path.basename(root).startsWith('test-'))
-    resolve(root, t.repo, req.alias)
+    checkWorkspace(t, req.alias)
     delete t.preview
     if (type === 'reject') {
       t.operations.push({ ...p, phase: '拒绝', at: Date.now() })
       event(t, '已拒绝 · ' + p.kind, { op: p.id })
     } else {
       guard(p.kind !== 'write' || (p.patch === addition(fault) && v.clean && !t.changed), '补丁或前像变化')
-      t.op = { ...p, approved: Date.now(), phase: '已批准', fault, after: sha(base + addition(fault)) }
+      t.op = { ...p, approved: Date.now(), phase: '已批准', fault }
+      if (t.type !== 'repo') t.op.after = sha(base + addition(fault))
       fault = ''
       event(t, '命令已受理 · 单次批准')
       store.save(t, cmd, 'acquire')
@@ -509,7 +654,7 @@ function action(req) {
     }
   } else if (type === 'manual') {
     guard(
-      ['C1', 'C2'].includes(item) && validManual(req) && !Object.hasOwn(req, 'passed'),
+      conditionIds(t).includes(item) && validManual(req) && !Object.hasOwn(req, 'passed'),
       '请选择通过或不通过，并填写来源和实测依据',
     )
     t.evidence.push({
@@ -524,7 +669,7 @@ function action(req) {
     })
     event(t, item + ' · 本机用户核实' + (req.verdict === 'pass' ? '通过' : '不通过'))
   } else if (type === 'criteria') {
-    guard(['C1', 'C2'].includes(item))
+    guard(t.type !== 'repo' && ['C1', 'C2'].includes(item))
     t.criteria++
     t.focus = item
     scan(t)
