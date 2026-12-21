@@ -16,11 +16,11 @@ import {
 import { detail, summary, items, time, type Model, type Task } from './model'
 
 export function Badge({ text }: { text: string }) {
-  const color = /风险|失败|失联|不通过/.test(text)
+  const color = /风险|失败|失联|不通过|未找到/.test(text)
     ? 'red'
-    : /只读|过期|核实|停止/.test(text)
+    : /只读|过期|核实|停止|旧版本|未知|未能解析|待返工|待复验/.test(text)
       ? 'yellow'
-      : /已验收|^通过$/.test(text)
+      : /已验收|^通过$|^干净$|^可运行/.test(text)
         ? 'green'
         : 'neutral'
   return <span className={'badge ' + color}>{text}</span>
