@@ -365,7 +365,8 @@ test('真实仓库任务：Codex 在隔离工作树里实施，退出码、会�
   assert.deepEqual(t1.versions.at(-1).untracked.map((u) => u.file), ['notes.txt'])
   assert.ok(t1.events.some((e) => e.output && e.kind === 'message' && e.final))
   assert.ok(t1.events.some((e) => e.output && e.kind === 'usage'))
-  assert.equal(t1.state, '待验证')
+  // A3 起，实施完成但当前版本还没有复核时显示“待复核”。
+  assert.equal(t1.state, '待复核')
 
   // 写入只发生在工作树里，源仓库不变。
   assert.equal(fs.readFileSync(path.join(t1.repo.workspace, 'notes.txt'), 'utf8'), 'hello\n')

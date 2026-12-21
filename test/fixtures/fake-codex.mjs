@@ -14,10 +14,12 @@ const scenario = process.env.FAKE_CODEX_SCENARIO || 'write'
 process.on('SIGTERM', () => {
   if (!process.env.FAKE_CODEX_IGNORE_TERM) process.exit(143)
 })
-if (process.env.FAKE_CODEX_RECORD) {
+function record(extra = {}) {
+  if (!process.env.FAKE_CODEX_RECORD) return
   const env = Object.keys(process.env).filter((k) => !k.startsWith('FAKE_CODEX_')).sort()
-  fs.appendFileSync(process.env.FAKE_CODEX_RECORD, JSON.stringify({ args, env, cwd: process.cwd() }) + '\n')
+  fs.appendFileSync(process.env.FAKE_CODEX_RECORD, JSON.stringify({ args, env, cwd: process.cwd(), ...extra }) + '\n')
 }
+if (args[0] !== 'exec') record()
 if (args[0] === '--version') {
   console.log('codex-cli 0.0.0-fake')
   process.exit(0)
@@ -30,6 +32,7 @@ const last = args[args.indexOf('-o') + 1]
 let prompt = ''
 process.stdin.setEncoding('utf8')
 for await (const chunk of process.stdin) prompt += chunk
+record({ prompt })
 const emit = (event) => console.log(JSON.stringify(event))
 
 emit({ type: 'thread.started', thread_id: 'fake-thread-0001' })
@@ -40,7 +43,8 @@ if (scenario === 'slow') {
 } else {
   const command = "/bin/zsh -lc \"printf 'hello\\\\n' > notes.txt\""
   emit({ type: 'item.started', item: { id: 'item_1', type: 'command_execution', command, aggregated_output: '', exit_code: null, status: 'in_progress' } })
-  fs.writeFileSync(path.join(dir, 'notes.txt'), 'hello\n')
+  // 追加而不是覆盖：返工时内容会变化，才能形成新版本。
+  fs.appendFileSync(path.join(dir, 'notes.txt'), 'hello\n')
   emit({ type: 'item.completed', item: { id: 'item_1', type: 'command_execution', command, aggregated_output: '', exit_code: 0, status: 'completed' } })
   emit({ type: 'item.completed', item: { id: 'item_2', type: 'agent_message', text: '已新建 notes.txt。提示词长度 ' + prompt.length, phase: 'final_answer' } })
   emit({ type: 'turn.completed', usage: { input_tokens: 100, cached_input_tokens: 20, cache_write_input_tokens: 0, output_tokens: 10, reasoning_output_tokens: 0 } })

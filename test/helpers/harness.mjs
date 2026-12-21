@@ -1,0 +1,216 @@
+// 真实仓库任务的测试工具：样例仓库、Codex 替身、复核模拟服务、调度器驱动。
+// A3 起的测试共用这里；A5 的端到端测试也可以直接引用。
+import assert from 'node:assert/strict'
+import { fork, spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import http from 'node:http'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+
+const require = createRequire(import.meta.url)
+const { identity } = require('../../runtime/repository.cjs')
+const fake = path.join(import.meta.dirname, '../fixtures/fake-codex.mjs')
+
+export const KEY = 'sk-test-review-key-must-not-leak'
+
+export function git(dir, ...args) {
+  const r = spawnSync('/usr/bin/git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost.invalid', ...args], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { PATH: '/usr/bin:/bin', HOME: dir, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+  })
+  assert.equal(r.status, 0, r.stderr)
+  return r.stdout.trim()
+}
+
+export async function until(check, ms = 15000) {
+  const end = Date.now() + ms
+  while (!check()) {
+    assert.ok(Date.now() < end, '超时 ' + check)
+    await sleep(20)
+  }
+}
+
+export function alive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    if (e.code !== 'ESRCH') throw e
+    return false
+  }
+}
+
+export function tempDir(t, prefix) {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(tmpdir(), prefix)))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+export function makeRepo(t) {
+  const dir = path.join(tempDir(t, 'cx-src-'), 'orders')
+  fs.mkdirSync(dir)
+  git(dir, 'init', '-q', '-b', 'main')
+  fs.writeFileSync(path.join(dir, 'orders.csv'), 'id,qty\nA001,1\n')
+  git(dir, 'add', '.')
+  git(dir, 'commit', '-qm', 'base')
+  return dir
+}
+
+// Codex 只拿得到白名单环境变量，所以场景变量要写死在包装脚本里。
+export function fakeCodex(dir, vars = {}) {
+  const file = path.join(dir, 'codex')
+  const lines = Object.entries(vars).map(([k, v]) => `export ${k}='${v}'`)
+  fs.writeFileSync(file, ['#!/bin/sh', ...lines, `exec '${process.execPath}' '${fake}' "$@"`, ''].join('\n'), {
+    mode: 0o755,
+  })
+  return file
+}
+
+// 复核模拟服务：只监听回环地址，逐字节记录请求，按 respond 返回。
+export async function mockReview(t, respond) {
+  const requests = []
+  const server = http.createServer((req, res) => {
+    const chunks = []
+    req.on('data', (c) => chunks.push(c))
+    req.on('end', () => {
+      const body = Buffer.concat(chunks).toString('utf8')
+      requests.push({ method: req.method, url: req.url, headers: req.headers, body })
+      // respond 返回 null 表示一直不回复，用来模拟请求在途。
+      const reply = respond(body, requests.length)
+      if (!reply) return
+      res.writeHead(reply.status ?? 200, { 'content-type': 'application/json' })
+      res.end(reply.text)
+    })
+  })
+  await new Promise((done) => server.listen(0, '127.0.0.1', done))
+  t.after(() => {
+    server.closeAllConnections()
+    return new Promise((done) => server.close(done))
+  })
+  return { base: `http://127.0.0.1:${server.address().port}/v1`, requests }
+}
+
+export function chatReply(content, usage = { prompt_tokens: 1200, completion_tokens: 80 }) {
+  return JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }], usage })
+}
+
+export function harness(t, { vars = {}, env = {} } = {}) {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(tmpdir(), 'cx-h-')))
+  const runtime = path.join(dir, 'runtime')
+  fs.cpSync(path.join(import.meta.dirname, '../../runtime'), runtime, { recursive: true })
+  const data = path.join(dir, 'installs', 'CorvixData')
+  const root = path.join(data, 'test-h')
+  fs.mkdirSync(path.join(root, 'samples'), { recursive: true })
+  for (const folder of [data, root, path.join(root, 'samples')])
+    fs.writeFileSync(path.join(folder, '.corvix-local'), identity(folder), { flag: 'wx' })
+  const record = path.join(dir, 'codex-calls.ndjson')
+  const bin = fakeCodex(dir, { FAKE_CODEX_RECORD: record, ...vars })
+  const workers = []
+  const groups = new Set()
+  t.after(async () => {
+    for (const w of workers) await w.close()
+    for (const pid of groups) {
+      try {
+        process.kill(-pid, 'SIGTERM')
+      } catch {}
+      await until(() => !alive(pid), 20000)
+    }
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  function launch() {
+    const child = fork(path.join(runtime, 'scheduler.cjs'), ['--cx-test=h'], {
+      cwd: root,
+      execArgv: [],
+      silent: true,
+      env: {
+        HOME: root,
+        TMPDIR: root,
+        PATH: '/usr/bin:/bin',
+        CORVIX_USER_HOME: dir,
+        CORVIX_USER_PATH: process.env.PATH,
+        CORVIX_CODEX_PATH: bin,
+        ...env,
+      },
+    })
+    let data
+    let stderr = ''
+    const replies = []
+    child.stderr.on('data', (c) => (stderr += c))
+    child.on('message', (m) => {
+      data = m.data
+      if (m.id) replies.push(m)
+      for (const x of data?.tasks ?? []) if (x.op?.pid) groups.add(x.op.pid)
+    })
+    const task = () => data?.tasks.find((x) => x.id === data.selected)
+    async function command(type, extra = {}, expected) {
+      const item = task()
+      const id = randomUUID()
+      child.send({
+        protocol: 1,
+        type,
+        id,
+        epoch: data.epoch,
+        task: item?.id,
+        version: item?.versions.length,
+        rev: item?.rev,
+        op: item?.op?.id ?? item?.preview?.id,
+        generation: item?.op?.generation,
+        ...extra,
+      })
+      await until(() => replies.some((m) => m.id === id) || child.exitCode !== null)
+      const reply = replies.find((m) => m.id === id)
+      assert.ok(reply, type)
+      if (expected) assert.match(reply.error ?? '', expected)
+      else assert.equal(reply.error, undefined, type + ' · ' + reply.error)
+      return reply
+    }
+    async function close() {
+      if (child.connected) child.disconnect()
+      await until(() => child.exitCode !== null || child.signalCode !== null)
+    }
+    const w = {
+      child,
+      task,
+      command,
+      close,
+      ready: () => until(() => data),
+      get data() {
+        return data
+      },
+      get stderr() {
+        return stderr
+      },
+    }
+    workers.push(w)
+    return w
+  }
+  const calls = () =>
+    fs.existsSync(record) ? fs.readFileSync(record, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []
+  return { dir, root, launch, calls }
+}
+
+export async function newTask(w, repo, conditions = ['notes.txt 存在', '不改动 orders.csv']) {
+  await w.ready()
+  await w.command('new', {
+    item: 'repo',
+    path: repo,
+    title: '新增备注文件',
+    goal: '在仓库根目录新建 notes.txt',
+    conditions,
+  })
+  return w.task()
+}
+
+// 实施一轮并等到占用释放。
+export async function implement(w, item = 'implement', extra = {}) {
+  const before = w.task().operations.length
+  await w.command('preview', { item, ...extra })
+  await w.command('approve')
+  await until(() => !w.task().op && w.task().operations.length > before)
+  return w.task().operations.at(-1)
+}
