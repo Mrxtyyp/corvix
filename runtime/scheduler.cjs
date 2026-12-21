@@ -515,7 +515,12 @@ function previewCodex(t, req, basis, item) {
   guard(r.hash === basis.hash, '这条复核属于旧版本，请先对当前版本重新复核')
   guard(Array.isArray(req.findings) && req.findings.length >= 1, '请至少勾选一个问题')
   guard(new Set(req.findings).size === req.findings.length, '勾选的问题有重复')
-  const picked = req.findings.map((id) => r.findings.find((f) => f.id === id))
+  // 解析时已保证同一次复核里编号唯一；这里再核一次，任何编号匹配到不止一条就拒绝。
+  const picked = req.findings.map((id) => {
+    const hits = r.findings.filter((f) => f.id === id)
+    guard(hits.length <= 1, '复核结果里的问题编号不唯一，不能用于返工')
+    return hits[0]
+  })
   guard(picked.every(Boolean), '勾选的问题不在这条复核里')
   const tool = ensureCodex()
   t.preview = {
@@ -544,6 +549,7 @@ function previewReview(t, req, basis) {
   guard(snap.hash === basis.hash, '版本已变化，请刷新后重新选择')
   const built = review.build({ task: t, snap, files: req.files, model: cfg.model })
   guard(!built.missing.length, '所选文件不在当前差异里：' + built.missing.slice(0, 3).join('、'))
+  guard(!review.containsKey(built.body, process.env), '所选内容里出现了复核密钥，已停止。请取消选择相关文件')
   t.preview = {
     ...basis,
     id: uuid(),
@@ -570,6 +576,7 @@ function approveReview(t, p, cmd) {
   guard(snap.hash === p.hash, '许可已失效')
   const built = review.build({ task: t, snap, files: p.selected, model: p.model })
   guard(built.body === p.body && built.bodySha === p.bodySha, '请求内容与预览不一致，已停止发送')
+  guard(!review.containsKey(p.body, process.env), '待发正文里出现了复核密钥，已停止发送')
   const dir = path.join(root, 'runs', 'review-' + p.id)
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   fs.writeFileSync(path.join(dir, 'request.json'), p.body, { mode: 0o600, flag: 'wx' })

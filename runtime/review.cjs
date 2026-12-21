@@ -12,9 +12,16 @@ const SYSTEM = [
   '你是一名独立的代码复核者。只根据用户提供的需求、验收条件和代码差异做判断，不要假设看不到的代码，也不要替作者辩护。',
   '用中文写。只输出一个 JSON 对象，不要输出任何其他内容。格式：',
   '{"findings":[{"id":"F1","file":"相对路径","line":行号或null,"severity":"blocker|major|minor","title":"一句话说明问题","detail":"问题依据和修改建议"}]}',
+  '每条问题的六个字段都必须给出：id 依次用 F1、F2……且不能重复；file 写问题所在文件的相对路径；line 不确定时写 null；detail 不能为空。',
   'blocker 表示不满足验收条件或会造成错误结果；major 表示明显缺陷；minor 表示改进建议。',
   '没有发现问题就返回 {"findings":[]}。',
 ].join('\n')
+
+// 统一的敏感信息处理：服务返回的任何文本，在解析、展示、落盘和交给返工之前，先把密钥抹成 ***。
+function redactor(env) {
+  const key = env.CORVIX_REVIEW_API_KEY
+  return (text) => (key ? String(text).replaceAll(key, '***') : String(text))
+}
 
 // 读取复核配置。地址只允许 https，或者本机回环地址上的 http（本地模型和测试用）。
 function config(env = process.env) {
@@ -29,6 +36,9 @@ function config(env = process.env) {
     return { ok: false, reason: '复核服务地址无效' }
   }
   if (url.username || url.password) return { ok: false, reason: '复核服务地址里不能带用户名或密码' }
+  // 地址会显示在预览里、写进复核记录，所以不能夹带密钥。
+  if (url.href.includes(env.CORVIX_REVIEW_API_KEY) || decodeURIComponent(url.href).includes(env.CORVIX_REVIEW_API_KEY))
+    return { ok: false, reason: '复核服务地址里不能包含密钥' }
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK.has(url.hostname)))
     return { ok: false, reason: '复核服务地址必须是 https，或本机回环地址上的 http' }
   return { ok: true, url: url.href, host: url.host, model: String(model).slice(0, 200) }
@@ -39,6 +49,16 @@ function materials(snap) {
   const list = snap.layers.map((l) => ({ path: l.file, layer: l.layer, text: l.text }))
   for (const u of snap.untracked) if (u.text) list.push({ path: u.file, layer: '新文件', text: u.text })
   return list
+}
+
+// 按 UTF-8 字节截取原文的有效前缀：只在完整字符的边界上截，不切坏多字节字符，也不超过上限。
+function prefix(text, limit) {
+  const buf = Buffer.from(text)
+  if (buf.length <= limit) return text
+  let end = limit
+  // buf[end] 是第一个不保留的字节；若它是续字节（10xxxxxx），说明边界落在某个字符中间，往前退到字符起点。
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--
+  return buf.subarray(0, end).toString('utf8')
 }
 
 // 生成请求。同样的输入一定得到同样的字节，便于批准后核对“发出去的就是预览的”。
@@ -53,11 +73,12 @@ function build({ task, snap, files, model }) {
     const bytes = Buffer.byteLength(m.text)
     let text = m.text
     if (bytes > budget) {
-      text = Buffer.from(m.text).subarray(0, Math.max(budget, 0)).toString('utf8')
+      text = prefix(m.text, Math.max(budget, 0))
       truncated = true
     }
-    budget -= Buffer.byteLength(text)
-    summary.push({ path: m.path, layer: m.layer, bytes, sent: Buffer.byteLength(text) })
+    const sent = Buffer.byteLength(text)
+    budget -= sent
+    summary.push({ path: m.path, layer: m.layer, bytes, sent, omitted: sent === 0 || undefined })
     if (text) parts.push(`### ${m.layer} · ${m.path}\n\`\`\`diff\n${text}\n\`\`\``)
   }
   const user = [
@@ -86,7 +107,9 @@ const clip = (text, n = 4000) => {
   return s.length > n ? s.slice(0, n) + '…' : s
 }
 
-// 只接受结构完整的问题列表。结构不对就整体标为“未能解析”并保留原文，不猜、不补问题。
+const text = (v, max) => typeof v === 'string' && v.trim().length > 0 && v.length <= max
+// 严格校验：必须是 {"findings":[...]}，每条问题六个字段齐全、类型正确、编号唯一。
+// 任何一条不合格，整份结果都标为“未能解析”并保留（已脱敏的）原文：不补字段、不改编号、不生成可选问题。
 function findings(content) {
   let s = String(content ?? '').trim()
   const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/)
@@ -97,25 +120,27 @@ function findings(content) {
   } catch {
     return null
   }
-  const list = Array.isArray(parsed) ? parsed : parsed?.findings
-  if (!Array.isArray(list) || list.length > 50) return null
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.findings)) return null
+  const list = parsed.findings
+  if (list.length > 50) return null
   const seen = new Set()
   const out = []
-  for (const [i, f] of list.entries()) {
-    if (!f || typeof f !== 'object' || typeof f.title !== 'string' || !f.title.trim()) return null
-    let id = typeof f.id === 'string' && /^[\w-]{1,20}$/.test(f.id) ? f.id : 'F' + (i + 1)
-    if (seen.has(id)) id = 'F' + (i + 1) + '-' + i
-    seen.add(id)
-    out.push({
-      id,
-      file: typeof f.file === 'string' && f.file ? clip(f.file, 300) : null,
-      line: Number.isSafeInteger(f.line) && f.line > 0 ? f.line : null,
-      severity: SEVERITIES.includes(f.severity) ? f.severity : 'unrated',
-      title: clip(f.title.trim(), 300),
-      detail: clip(typeof f.detail === 'string' ? f.detail : '', 3000),
-    })
+  for (const f of list) {
+    if (!f || typeof f !== 'object' || Array.isArray(f)) return null
+    if (typeof f.id !== 'string' || !/^[A-Za-z][\w-]{0,19}$/.test(f.id) || seen.has(f.id)) return null
+    if (!text(f.file, 300) || !text(f.title, 1000) || !text(f.detail, 5000)) return null
+    if (!SEVERITIES.includes(f.severity)) return null
+    if (!Object.hasOwn(f, 'line') || !(f.line === null || (Number.isSafeInteger(f.line) && f.line > 0))) return null
+    seen.add(f.id)
+    out.push({ id: f.id, file: f.file, line: f.line, severity: f.severity, title: f.title.trim(), detail: f.detail })
   }
   return out
+}
+
+// 待发正文里出现密钥时拒绝发送（例如用户选中的文件里恰好写着同一个密钥）。
+function containsKey(text, env = process.env) {
+  const key = env.CORVIX_REVIEW_API_KEY
+  return !!key && String(text).includes(key)
 }
 
 function parse(status, text) {
@@ -134,10 +159,10 @@ function parse(status, text) {
   return list ? { status: 'done', findings: list, usage } : { status: 'unparsed', raw: clip(content), usage }
 }
 
-// 非流式、不重试。任何错误信息里都抹掉密钥。
+// 非流式、不重试。响应正文一拿到就先脱敏，之后的解析、问题列表、用量、留档和返工都只接触脱敏后的文本。
 async function send({ url, body, env = process.env, timeout = 120000 }) {
   const key = env.CORVIX_REVIEW_API_KEY
-  const redact = (s) => (key ? String(s).replaceAll(key, '***') : String(s))
+  const redact = redactor(env)
   try {
     const res = await fetch(url, {
       method: 'POST',
@@ -146,15 +171,12 @@ async function send({ url, body, env = process.env, timeout = 120000 }) {
       redirect: 'error',
       signal: AbortSignal.timeout(timeout),
     })
-    const text = await res.text()
-    const result = parse(res.status, text)
-    if (result.error) result.error = redact(result.error)
-    if (result.raw) result.raw = redact(result.raw)
-    return { ...result, responseText: redact(text) }
+    const text = redact(await res.text())
+    return { ...parse(res.status, text), responseText: text }
   } catch (e) {
     const reason = e.name === 'TimeoutError' ? '超时' : e.cause?.code || e.code || e.message
     return { status: 'failed', error: '请求未完成 · ' + redact(reason) }
   }
 }
 
-module.exports = { config, materials, build, findings, parse, send, sha, MAX_MATERIAL }
+module.exports = { config, materials, build, findings, parse, send, sha, prefix, redactor, containsKey, MAX_MATERIAL }
