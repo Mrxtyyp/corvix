@@ -117,7 +117,9 @@ function assessment(t, version = t.versions.length) {
       v.criteria === e.criteria &&
       (e.source === 'auto' || (e.source === 'manual' && !legacyManual(e))),
   )
-  const results = ['C1', 'C2'].map((item) => {
+  // 真实仓库任务的验收条件由用户填写，订单样例固定为 C1、C2。
+  const items = t.type === 'repo' ? t.conditions.map((c) => c.id) : ['C1', 'C2']
+  const results = items.map((item) => {
     const list = entries.filter((e) => e.item === item)
     const status = list.some((e) => e.passed === false)
       ? '不通过'
@@ -133,12 +135,39 @@ function assessment(t, version = t.versions.length) {
   const decision = t.decisions.find((e) => e.version === version)
   return { results, passed, old, decision }
 }
+// 真实仓库任务的状态。复核结果只要与当前版本哈希不同，就属于旧版本，不能当作当前版本已复核。
+function repoState(t, { passed, results, old, decision, readOnly }) {
+  if (t.op) return t.op.phase
+  if (readOnly) return '只读'
+  if (decision) return decision.label
+  const reviews = t.reviews ?? []
+  if (reviews.some((r) => r.status === 'sending')) return '复核中'
+  if (passed) return '待验收'
+  if (results.some((c) => c.status === '不通过')) return '检查失败'
+  if (old) return '已过期 · 需重验'
+  const hash = t.versions.at(-1)?.hash
+  const current = reviews.filter((r) => r.hash === hash && r.status === 'done')
+  const lastRun = [...t.operations].reverse().find((o) => ['implement', 'rework'].includes(o.kind) && o.ended)
+  if (lastRun?.kind === 'rework' && !current.length) return '待复验'
+  if (current.some((r) => r.findings.some((f) => f.severity === 'blocker'))) return '待返工'
+  if (t.changed && !current.length) return '待复核'
+  if (t.changed || t.evidence.length) return '待验证'
+  return '待开始'
+}
 function view(t, history = 0) {
   const v = t.versions.at(-1)
   // 保留最后一次成功的版本供历史查阅，失败的扫描没有可验收的当前版本。
   const { passed, results, old, decision } = assessment(t, t.versions.length + (t.scanError ? 1 : 0))
-  const readOnly = t.type === 'refund' || !!t.scanError || !!t.issue || !v?.known || (!t.changed && !v.clean)
+  const readOnly =
+    t.type === 'repo'
+      ? !!t.scanError || !!t.issue || !v
+      : t.type === 'refund' || !!t.scanError || !!t.issue || !v?.known || (!t.changed && !v.clean)
   const locked = !!t.op || readOnly || !!decision
+  if (t.type === 'repo') {
+    const state = repoState(t, { passed, results, old, decision, readOnly })
+    const reviews = (t.reviews ?? []).map((r) => ({ ...r, stale: r.hash !== v?.hash }))
+    return { ...t, reviews, evidence: t.evidence, hasLegacy: false, state, results: history ? assessment(t, history).results : results, passed, readOnly, locked, old }
+  }
   const state =
     t.op?.phase ||
     (readOnly

@@ -16,6 +16,13 @@ const {
 } = require('./repository.cjs')
 const { addition, base } = require('./orders.cjs')
 const { parse, argsFor, checkRoot } = require('./faults.cjs')
+// 真实仓库任务（type: 'repo'）。订单样例任务保留原路径，供测试和演示使用。
+const { openRepo, createWorkspace, resolveWorkspace } = require('./repo.cjs')
+const snapshots = require('./snapshot.cjs')
+const codex = require('./codex.cjs')
+const review = require('./review.cjs')
+// 由 Codex 包装进程执行的操作类型。
+const CODEX_KINDS = ['implement', 'rework']
 const uuid = crypto.randomUUID
 function validateStartup() {
   let launch
@@ -38,6 +45,8 @@ function validateStartup() {
 const startup = validateStartup()
 if (!startup) return
 const { launch, root, rootId, sampleId } = startup
+// 停止请求发出后，超过这个时间仍未确认退出，就明确标为状态未知。测试档可以用环境变量缩短。
+const STOP_TIMEOUT = (launch.profile && Number(process.env.CORVIX_STOP_TIMEOUT_MS)) || 15000
 let fault = launch.fault
 const { open, event, assessment, view, validManual, legacyManual } = require('./state.cjs')
 const store = open(root)
@@ -46,6 +55,9 @@ let selected = store.all()[0]?.id,
   epoch = 0,
   outage = '',
   serial = 0
+// Codex 检测结果和最近打开的仓库，只用于展示。检测按需进行，启动时不调用外部程序。
+let tools = null,
+  opened = null
 const running = new Map()
 const log = (t, kind, extra = {}) =>
   audit(root, {
@@ -76,7 +88,7 @@ function send(id, error) {
   if (closing) return
   if (!process.connected) return closeIPC('before-send')
   const tasks = store.all().map((t) => view(t, t.id === selected ? history : 0))
-  const data = { tasks, selected, history, epoch, outage, serial: ++serial }
+  const data = { tasks, selected, history, epoch, outage, serial: ++serial, tools, opened }
   try {
     process.send({ id, data, error }, (e) => {
       if (e) closeIPC('callback', e)
@@ -98,7 +110,29 @@ function freeze(t, reason) {
     event(t, reason)
   }
 }
+// 真实仓库没有轻量标记可比，每次都重拍快照，按哈希判断是否形成新版本。
+function scanRepo(t, force) {
+  try {
+    guard(identity(root) === rootId)
+    resolveWorkspace(t.repo)
+    const prev = t.versions.at(-1)
+    const snap = snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
+    if (!force && !t.issue && !t.scanError && prev?.hash === snap.hash) return
+    if (t.scanError || prev?.hash !== snap.hash) {
+      t.versions.push({ ...snapshots.version(snap, t.criteria, review.redactor(process.env)), time: Date.now() })
+      event(t, '记录版本 v1.' + t.versions.length)
+      delete t.preview
+    }
+    delete t.scanError
+    t.issue = ''
+  } catch (e) {
+    delete t.preview
+    t.scanError = true
+    freeze(t, '当前变更无法核实 · ' + (e.code || e.message))
+  }
+}
 function scan(t, force = true) {
+  if (t.type === 'repo') return scanRepo(t, force)
   try {
     guard(identity(root) === rootId)
     const prev = t.versions.at(-1)
@@ -154,9 +188,10 @@ function matches(pid, op) {
       timeout: 800,
       env: { LC_ALL: 'en_US.UTF-8' },
     }).trim()
+    const script = CODEX_KINDS.includes(op.kind) ? 'codex-runner.cjs' : 'executor.cjs'
     return (
       Number(output.split(/\s/)[0]) === op.pid &&
-      output.includes(path.join(__dirname, 'executor.cjs') + ' ' + op.id + ' ')
+      output.includes(path.join(__dirname, script) + ' ' + op.id + ' ')
     )
   } catch {
     return false
@@ -171,9 +206,24 @@ function observe(t) {
 function stop(t, cmd) {
   const op = t.op
   store.own(t)
+  if (op.stopping && t.type === 'repo') {
+    // 重复停止保持幂等：首次停止时间、当前阶段（包括“状态未知”）和占用都不变，只记一笔。
+    event(t, '收到重复的停止请求 · 保持原状态（' + op.phase + '）')
+    log(t, 'stop-repeat')
+    store.save(t, cmd)
+    return
+  }
   const target = [op.pid, op.child].find((pid) => matches(pid, op))
+  if (!target && t.type === 'repo' && !op.unverified) {
+    // 身份核不上就不发信号。明确标为状态未知，保留占用，等人工核实。
+    op.unverified = true
+    op.phase = '状态未知 · 无法核实进程身份'
+    event(t, '无法核实进程身份，未发停止信号，保留占用，请人工核实')
+    store.save(t, cmd)
+  }
   guard(target, '无法确认进程身份，保留占用')
   op.stopping = true
+  op.stopAt = Date.now()
   op.phase = '正在停止'
   event(t, '停止请求已受理')
   try {
@@ -229,11 +279,16 @@ function reconcile(t, receipt, cmd) {
     t.changed = true
     scan(t)
   }
+  if (CODEX_KINDS.includes(op.kind) && t.versions.length > op.version) t.changed = true
   op.end = t.versions.length
   op.ended = Date.now()
+  // 发过停止信号不等于是被信号停下的：真实仓库任务里，工具若自己正常退出，要如实记录。
+  const selfExit = t.type === 'repo' && receipt && !(receipt.signal || receipt.code === 143)
   op.phase = receipt
     ? op.stopping
-      ? '已停止'
+      ? selfExit
+        ? '停止期间自行退出'
+        : '已停止'
       : receipt.code === 0
         ? '正常退出'
         : '非零退出'
@@ -241,6 +296,12 @@ function reconcile(t, receipt, cmd) {
   if (receipt) {
     op.exit = receipt.code
     op.signal = receipt.signal
+    if (receipt.done) {
+      // Codex 自己的退出码与包装进程的退出码分开记录。
+      op.toolExit = receipt.done.code
+      op.lastMessage = review.redactor(process.env)(receipt.done.lastMessage ?? '')
+      if (receipt.done.sessionId) op.session = receipt.done.sessionId
+    }
     event(t, op.phase + ' · ' + (receipt.signal || receipt.code))
     const result = receipt.result
     if (
@@ -265,9 +326,36 @@ function reconcile(t, receipt, cmd) {
   log(t, 'reconciled', { hash: v.hash, exit: op.exit, wrote })
   store.save(t, cmd, 'release')
 }
+function handleRepoOutput(t, msg, receipt) {
+  const op = t.op
+  if (Number.isSafeInteger(msg.started)) op.child = msg.started
+  if (msg.done) receipt.done = msg.done
+  const e = msg.event
+  if (e?.sessionId) {
+    op.session = e.sessionId
+    t.session = { id: e.sessionId, op: op.id }
+  }
+  if (e?.usage) op.usage = e.usage
+  const title =
+    e?.text ??
+    msg.error ??
+    (msg.started
+      ? 'Codex 进程 ' + msg.started + ' 已启动'
+      : msg.done
+        ? 'Codex 已结束 · 退出码 ' + (msg.done.code ?? '未知')
+        : '')
+  if (title)
+    event(t, review.redactor(process.env)(title), {
+      output: true,
+      kind: e?.type ?? (msg.error ? 'error' : 'status'),
+      final: e?.final || undefined,
+    })
+  store.save(t)
+}
 function handleOutput(taskId, token, line, receipt) {
   const t = current(taskId, token)
   const msg = JSON.parse(line)
+  if (t.type === 'repo') return handleRepoOutput(t, msg, receipt)
   if (msg.written && token.fault === 'written') interrupt(t, 'written')
   if (msg.written && token.fault === 'db-after') blockDB(t, 'db-after')
   if (msg.child) t.op.child = msg.child
@@ -302,26 +390,28 @@ function dispatch(id, token) {
   log(t, 'intent', { kind: op.kind, hash: v.hash })
   if (op.fault === 'intent') interrupt(t, 'intent')
   store.own(t)
-  const child = spawn(
-    process.execPath,
-    [
-      path.join(__dirname, 'executor.cjs'),
-      op.id,
-      'worker',
-      t.id,
-      String(op.generation),
-      op.kind,
-      ...argsFor(launch.profile, op.fault),
-    ],
-    {
-      detached: true,
-      stdio: ['pipe', 'pipe', 'ignore'],
-      cwd: root,
-      env: { HOME: root, TMPDIR: root, PATH: '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' },
-    },
-  )
+  const isRepo = t.type === 'repo'
+  if (isRepo) resolveWorkspace(t.repo)
+  // 真实仓库任务启动 Codex 包装进程，订单样例任务启动原执行器。两者都自成进程组，命令行带操作编号。
+  const argv = isRepo
+    ? [path.join(__dirname, 'codex-runner.cjs'), op.id, 'worker', t.id, String(op.generation)]
+    : [
+        path.join(__dirname, 'executor.cjs'),
+        op.id,
+        'worker',
+        t.id,
+        String(op.generation),
+        op.kind,
+        ...argsFor(launch.profile, op.fault),
+      ]
+  const child = spawn(process.execPath, argv, {
+    detached: true,
+    stdio: ['pipe', 'pipe', 'ignore'],
+    cwd: isRepo ? t.repo.workspace : root,
+    env: { HOME: root, TMPDIR: root, PATH: '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' },
+  })
   const receipt = {}
-  running.set(op.id, { child, fault: token.fault })
+  running.set(op.id, { child, fault: token.fault, task: t.id })
   child.on('error', () => {
     receipt.failed = true
   })
@@ -350,16 +440,28 @@ function dispatch(id, token) {
     store.save(t)
     log(t, 'spawn')
     child.stdin.end(
-      JSON.stringify({
-        root,
-        rootId,
-        repo: t.repo,
-        generation: op.generation,
-        kind: op.kind,
-        criteria: t.criteria,
-        hash: v.hash,
-        fault: op.fault,
-      }),
+      JSON.stringify(
+        isRepo
+          ? {
+              workspace: t.repo.workspace,
+              prompt: op.prompt,
+              bin: op.tool.path,
+              runDir: path.join(root, 'runs', op.id),
+              env: codex.env(process.env),
+              // 只供包装进程在写日志前遮蔽，不会进入 Codex 的环境变量。
+              secrets: [process.env.CORVIX_REVIEW_API_KEY].filter(Boolean),
+            }
+          : {
+              root,
+              rootId,
+              repo: t.repo,
+              generation: op.generation,
+              kind: op.kind,
+              criteria: t.criteria,
+              hash: v.hash,
+              fault: op.fault,
+            },
+      ),
     )
   } catch (e) {
     child.stdin.end()
@@ -379,6 +481,7 @@ function wrap(fn, id) {
 }
 function recover() {
   for (const t of store.all()) {
+    if (loseReviews(t)) store.save(t)
     if (!t.op) {
       refresh(t)
       continue
@@ -398,6 +501,193 @@ function recover() {
       store.save(t)
     }
   }
+}
+function ensureCodex() {
+  // 预览前重新检测，避免沿用过期的登录状态。
+  tools = codex.detect(process.env)
+  guard(tools.status !== 'missing', '未找到 Codex。请安装 Codex，或设置 CORVIX_CODEX_PATH')
+  guard(tools.status === 'runnable', 'Codex 登录状态未知，请先在终端运行 codex login')
+  return { path: tools.path, version: tools.version }
+}
+// 实施和返工都由 Codex 在任务工作树里执行。返工一律开新会话，提示词带上选中的问题。
+function previewCodex(t, req, basis, item) {
+  if (item === 'implement') {
+    const tool = ensureCodex()
+    t.preview = { ...basis, id: uuid(), kind: 'implement', prompt: codex.prompt(t), tool }
+    event(t, '申请由 Codex 实施 · ' + tool.version)
+    return
+  }
+  const r = (t.reviews ?? []).find((x) => x.id === req.review)
+  guard(r && r.status === 'done', '找不到可用的复核结果')
+  guard(r.hash === basis.hash, '这条复核属于旧版本，请先对当前版本重新复核')
+  guard(Array.isArray(req.findings) && req.findings.length >= 1, '请至少勾选一个问题')
+  guard(new Set(req.findings).size === req.findings.length, '勾选的问题有重复')
+  // 解析时已保证同一次复核里编号唯一；这里再核一次，任何编号匹配到不止一条就拒绝。
+  const picked = req.findings.map((id) => {
+    const hits = r.findings.filter((f) => f.id === id)
+    guard(hits.length <= 1, '复核结果里的问题编号不唯一，不能用于返工')
+    return hits[0]
+  })
+  guard(picked.every(Boolean), '勾选的问题不在这条复核里')
+  const tool = ensureCodex()
+  t.preview = {
+    ...basis,
+    id: uuid(),
+    kind: 'rework',
+    review: r.id,
+    findings: picked,
+    prompt: codex.reworkPrompt(t, picked),
+    tool,
+  }
+  event(t, '申请返工 · 新会话，已附所选 ' + picked.length + ' 个问题')
+}
+// 复核预览：按当前快照生成完整请求体，原样存进预览，供用户查看。
+function previewReview(t, req, basis) {
+  const cfg = review.config(process.env)
+  guard(cfg.ok, cfg.reason)
+  guard(
+    Array.isArray(req.files) &&
+      req.files.length >= 1 &&
+      req.files.length <= 200 &&
+      req.files.every((f) => typeof f === 'string' && f.length <= 1024),
+    '请至少选择一个文件',
+  )
+  const snap = snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
+  guard(snap.hash === basis.hash, '版本已变化，请刷新后重新选择')
+  const built = review.build({ task: t, snap, files: req.files, model: cfg.model })
+  guard(!built.missing.length, '所选文件不在当前差异里：' + built.missing.slice(0, 3).join('、'))
+  guard(!review.containsKey(built.body, process.env), '所选内容里出现了复核密钥，已停止。请取消选择相关文件')
+  t.preview = {
+    ...basis,
+    id: uuid(),
+    kind: 'review',
+    url: cfg.url,
+    host: cfg.host,
+    model: cfg.model,
+    selected: [...req.files],
+    files: built.files,
+    totalBytes: built.totalBytes,
+    truncated: built.truncated,
+    bodySha: built.bodySha,
+    body: built.body,
+    cost: '未知',
+  }
+  event(t, '申请独立复核 · ' + cfg.host + ' · ' + built.files.length + ' 个文件 · ' + built.totalBytes + ' 字节')
+}
+// 批准后重新生成请求体，与预览逐字节比对，一致才发送。复核不写工作树，所以不占用写入锁。
+function approveReview(t, p, cmd) {
+  const cfg = review.config(process.env)
+  guard(cfg.ok, cfg.reason)
+  guard(cfg.url === p.url && cfg.model === p.model, '复核服务配置已变化，请重新预览')
+  const snap = snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
+  guard(snap.hash === p.hash, '许可已失效')
+  const built = review.build({ task: t, snap, files: p.selected, model: p.model })
+  guard(built.body === p.body && built.bodySha === p.bodySha, '请求内容与预览不一致，已停止发送')
+  guard(!review.containsKey(p.body, process.env), '待发正文里出现了复核密钥，已停止发送')
+  const dir = path.join(root, 'runs', 'review-' + p.id)
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  fs.writeFileSync(path.join(dir, 'request.json'), p.body, { mode: 0o600, flag: 'wx' })
+  t.reviews ??= []
+  t.reviews.push({
+    id: p.id,
+    version: p.version,
+    hash: p.hash,
+    url: p.url,
+    host: p.host,
+    model: p.model,
+    files: p.files,
+    sentBytes: p.totalBytes,
+    truncated: p.truncated,
+    bodySha: p.bodySha,
+    status: 'sending',
+    at: Date.now(),
+  })
+  event(t, '复核请求已发送 · ' + p.host + ' · ' + p.totalBytes + ' 字节')
+  store.save(t, cmd)
+  log(t, 'review-sent', { review: p.id, host: p.host, bytes: p.totalBytes, bodySha: p.bodySha })
+  review.send({ url: p.url, body: p.body, env: process.env }).then((result) => {
+    if (!closing) wrap(() => finishReview(t.id, p.id, result))
+  })
+}
+const REVIEW_LABELS = { done: '复核完成', unparsed: '复核回复未能解析', failed: '复核请求失败' }
+function finishReview(taskId, reviewId, result) {
+  const t = store.get(taskId)
+  const r = (t.reviews ?? []).find((x) => x.id === reviewId)
+  if (!r || r.status !== 'sending') return
+  const { responseText, ...rest } = result
+  Object.assign(r, rest, { ended: Date.now() })
+  fs.writeFileSync(path.join(root, 'runs', 'review-' + reviewId, 'response.json'), responseText ?? '', { mode: 0o600 })
+  const detail =
+    r.status === 'done' ? ' · ' + r.findings.length + ' 个问题' : r.status === 'failed' ? ' · ' + r.error : ''
+  event(t, (REVIEW_LABELS[r.status] ?? r.status) + detail, { kind: 'review' })
+  log(t, 'review-' + r.status, { review: reviewId, findings: r.findings?.length ?? null })
+  store.save(t)
+}
+// 调度器重启时还在途的复核：请求可能已经发出并计费，但结果收不到了，如实标为未知。
+function loseReviews(t) {
+  let lost = false
+  for (const r of t.reviews ?? [])
+    if (r.status === 'sending') {
+      r.status = 'unknown'
+      r.error = '调度器重启时请求仍未返回，结果未知，可能已发送并计费'
+      r.ended = Date.now()
+      lost = true
+    }
+  if (lost) event(t, '复核结果未知 · 调度器重启时请求仍在途')
+  return lost
+}
+const conditionIds = (t) => (t.type === 'repo' ? t.conditions.map((c) => c.id) : ['C1', 'C2'])
+function checkWorkspace(t, alias) {
+  if (t.type === 'repo') resolveWorkspace(t.repo)
+  else resolve(root, t.repo, alias)
+}
+function text(value, max, name) {
+  guard(typeof value === 'string' && value.trim().length > 0 && value.length <= max, name + '不能为空，且不超过 ' + max + ' 字')
+  return value.trim()
+}
+// 只基于已提交的代码建工作树。源仓库有未提交改动时拒绝建任务，避免用户以为这些改动也在任务里。
+function createRepoTask(req, cmd) {
+  const source = openRepo(req.path)
+  // 只能给界面上最近一次成功打开的那个仓库建任务；界面带了打开请求的编号时，编号也要对得上。
+  guard(
+    opened && opened.path === source.path && (req.openReq == null || req.openReq === opened.req),
+    '要建任务的仓库和界面上最近打开的仓库不一致，请重新打开后再建',
+  )
+  opened = { ...source, req: opened.req }
+  guard(
+    !source.dirty,
+    '源仓库有 ' + source.dirtyCount + ' 处未提交改动。Corvix 只基于已提交的代码建工作树，请先提交或暂存后再建任务。',
+  )
+  const title = text(req.title, 80, '任务标题')
+  const goal = text(req.goal, 2000, '任务目标')
+  guard(Array.isArray(req.conditions) && req.conditions.length >= 1 && req.conditions.length <= 10, '验收条件需要 1 到 10 条')
+  const conditions = req.conditions.map((c, i) => ({ id: 'C' + (i + 1), text: text(c, 300, '验收条件') }))
+  guard(identity(root) === rootId, '数据目录身份已改变')
+  const id = uuid()
+  const repo = createWorkspace(source, root, id, req.baseRef ?? 'HEAD')
+  const t = {
+    id,
+    type: 'repo',
+    repo,
+    title,
+    goal,
+    conditions,
+    rev: 0,
+    criteria: 1,
+    events: [],
+    versions: [],
+    operations: [],
+    evidence: [],
+    decisions: [],
+    reviews: [],
+    changed: false,
+  }
+  scan(t)
+  guard(!t.issue, '工作树初始化失败 · ' + t.issue)
+  event(t, '创建工作树 · 分支 ' + repo.branch + ' · 基线 ' + repo.baseline.slice(0, 7))
+  store.save(t, cmd)
+  selected = id
+  epoch++
 }
 function action(req) {
   guard(req && req.protocol === 1 && typeof req.id === 'string' && /^[a-f0-9-]{36}$/.test(req.id), '无效请求')
@@ -420,8 +710,21 @@ function action(req) {
     epoch++
     return
   }
+  // 打开仓库和检测 Codex 只读不写，不创建任务。
+  if (type === 'open-repo') {
+    // 先作废上一次的结果：这次打开失败时，界面上不会留下一个仍可用来建任务的旧仓库。
+    opened = null
+    opened = { ...openRepo(req.path), req: typeof req.id === 'string' ? req.id : null }
+    tools = codex.detect(process.env)
+    return
+  }
+  if (type === 'detect') {
+    tools = codex.detect(process.env)
+    return
+  }
   guard(!history, '历史版本只读')
   guard(!outage || type === 'stop', '数据库不可用')
+  if (type === 'new' && item === 'repo') return createRepoTask(req, cmd)
   if (type === 'new') {
     guard(['order', 'refund'].includes(item))
     guard(identity(root) === rootId && identity(root + '/samples') === sampleId, '样例目录身份已改变')
@@ -465,7 +768,7 @@ function action(req) {
     return
   }
   if (type === 'approve' && t.op && t.op.id === req.op) {
-    resolve(root, t.repo, req.alias)
+    checkWorkspace(t, req.alias)
     store.own(t)
     log(t, 'duplicate-blocked', { alias: !!req.alias })
     return
@@ -477,7 +780,13 @@ function action(req) {
   const v = t.versions.at(-1)
   const basis = { version: t.versions.length, criteria: t.criteria, hash: v.hash }
   if (fault && (type === 'preview' || type === 'approve')) checkRoot(launch.profile, root)
-  if (type === 'preview') {
+  if (type === 'preview' && t.type === 'repo') {
+    guard(['implement', 'review', 'rework'].includes(item), '不支持此操作')
+    // 复核请求在途时不再申请新操作，避免结果回来时对不上版本。
+    guard(!(t.reviews ?? []).some((r) => r.status === 'sending'), '复核请求还在进行中')
+    if (item === 'review') previewReview(t, req, basis)
+    else previewCodex(t, req, basis, item)
+  } else if (type === 'preview') {
     guard(['C1', 'C2', 'write'].includes(item))
     guard(item !== 'write' || (v.clean && !t.changed), '仅可写入干净样例一次')
     t.preview = { ...basis, id: uuid(), kind: item, patch: item === 'write' ? addition(fault) : undefined }
@@ -489,14 +798,19 @@ function action(req) {
       '许可已失效',
     )
     guard(!req.alias || path.basename(root).startsWith('test-'))
-    resolve(root, t.repo, req.alias)
+    checkWorkspace(t, req.alias)
     delete t.preview
     if (type === 'reject') {
-      t.operations.push({ ...p, phase: '拒绝', at: Date.now() })
+      // 请求正文和提示词不进历史，只留摘要。取消复核时不会发出任何请求。
+      const { body, prompt, ...rest } = p
+      t.operations.push({ ...rest, phase: '拒绝', at: Date.now() })
       event(t, '已拒绝 · ' + p.kind, { op: p.id })
+    } else if (p.kind === 'review') {
+      return approveReview(t, p, cmd)
     } else {
       guard(p.kind !== 'write' || (p.patch === addition(fault) && v.clean && !t.changed), '补丁或前像变化')
-      t.op = { ...p, approved: Date.now(), phase: '已批准', fault, after: sha(base + addition(fault)) }
+      t.op = { ...p, approved: Date.now(), phase: '已批准', fault }
+      if (t.type !== 'repo') t.op.after = sha(base + addition(fault))
       fault = ''
       event(t, '命令已受理 · 单次批准')
       store.save(t, cmd, 'acquire')
@@ -509,7 +823,7 @@ function action(req) {
     }
   } else if (type === 'manual') {
     guard(
-      ['C1', 'C2'].includes(item) && validManual(req) && !Object.hasOwn(req, 'passed'),
+      conditionIds(t).includes(item) && validManual(req) && !Object.hasOwn(req, 'passed'),
       '请选择通过或不通过，并填写来源和实测依据',
     )
     t.evidence.push({
@@ -524,7 +838,7 @@ function action(req) {
     })
     event(t, item + ' · 本机用户核实' + (req.verdict === 'pass' ? '通过' : '不通过'))
   } else if (type === 'criteria') {
-    guard(['C1', 'C2'].includes(item))
+    guard(t.type !== 'repo' && ['C1', 'C2'].includes(item))
     t.criteria++
     t.focus = item
     scan(t)
@@ -542,9 +856,36 @@ function action(req) {
 recover()
 process.on('message', (req) => wrap(() => action(req), req.id))
 process.once('disconnect', () => closeIPC())
-const poll = setInterval(() => {
-  if (closing || !selected || outage) return
+// 停止超时：仍在运行、已请求停止、超过期限的真实仓库任务，标为状态未知并保留占用。
+function stopTimeouts() {
   let changed = false
+  for (const [opId, r] of running) {
+    if (!r.task) continue
+    const t = store.get(r.task)
+    const op = t.op
+    if (t.type !== 'repo' || op?.id !== opId || !op.stopping || op.stopTimedOut) continue
+    if (Date.now() - op.stopAt < STOP_TIMEOUT) continue
+    op.stopTimedOut = true
+    op.phase = '状态未知 · 停止未确认'
+    event(t, '停止请求已超过 ' + Math.round(STOP_TIMEOUT / 1000) + ' 秒仍未确认退出，状态未知，保留占用，请人工核实')
+    log(t, 'stop-timeout')
+    store.save(t)
+    changed = true
+  }
+  return changed
+}
+const poll = setInterval(() => {
+  if (closing || outage) return
+  let changed = false
+  try {
+    changed = stopTimeouts()
+  } catch (e) {
+    return fail(e)
+  }
+  if (!selected) {
+    if (changed) send()
+    return
+  }
   try {
     const t = store.get(selected)
     if (!t.op && refresh(t, false)) changed = true

@@ -1,0 +1,201 @@
+// 独立复核：把用户选中的差异整理成一次请求，发给 OpenAI Chat Completions 兼容端点，再把回复解析成问题列表。
+// 请求体在预览时就生成，批准后原样发送；发送前会重新生成一遍，与预览逐字节比对。
+// 密钥只在发送那一刻从环境变量读取，不写进任务记录、日志或请求留档。
+const { createHash } = require('node:crypto')
+const { scrubber, deepScrub, exposes } = require('./redact.cjs')
+
+const sha = (data) => createHash('sha256').update(data).digest('hex')
+const MAX_MATERIAL = 120 * 1024
+const SEVERITIES = ['blocker', 'major', 'minor']
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
+
+const SYSTEM = [
+  '你是一名独立的代码复核者。只根据用户提供的需求、验收条件和代码差异做判断，不要假设看不到的代码，也不要替作者辩护。',
+  '用中文写。只输出一个 JSON 对象，不要输出任何其他内容。格式：',
+  '{"findings":[{"id":"F1","file":"相对路径","line":行号或null,"severity":"blocker|major|minor","title":"一句话说明问题","detail":"问题依据和修改建议"}]}',
+  '每条问题的六个字段都必须给出：id 依次用 F1、F2……且不能重复；file 写问题所在文件的相对路径；line 不确定时写 null；detail 不能为空。',
+  'blocker 表示不满足验收条件或会造成错误结果；major 表示明显缺陷；minor 表示改进建议。',
+  '没有发现问题就返回 {"findings":[]}。',
+].join('\n')
+
+// 统一的敏感信息处理：服务返回的任何文本，在解析、展示、落盘和交给返工之前，先把密钥抹成 ***。
+// 规则见 redact.cjs：字面和解开 \uXXXX 转义后的形式都要检查。
+function redactor(env) {
+  return scrubber([env.CORVIX_REVIEW_API_KEY])
+}
+
+// 读取复核配置。地址只允许 https，或者本机回环地址上的 http（本地模型和测试用）。
+function config(env = process.env) {
+  const base = env.CORVIX_REVIEW_BASE_URL
+  const model = env.CORVIX_REVIEW_MODEL
+  if (!base || !model || !env.CORVIX_REVIEW_API_KEY)
+    return { ok: false, reason: '未配置复核服务：需要设置 CORVIX_REVIEW_BASE_URL、CORVIX_REVIEW_API_KEY、CORVIX_REVIEW_MODEL' }
+  let url
+  try {
+    url = new URL(base.replace(/\/+$/, '') + '/chat/completions')
+  } catch {
+    return { ok: false, reason: '复核服务地址无效' }
+  }
+  if (url.username || url.password) return { ok: false, reason: '复核服务地址里不能带用户名或密码' }
+  // 地址会显示在预览里、写进复核记录，所以不能夹带密钥。
+  if (url.href.includes(env.CORVIX_REVIEW_API_KEY) || decodeURIComponent(url.href).includes(env.CORVIX_REVIEW_API_KEY))
+    return { ok: false, reason: '复核服务地址里不能包含密钥' }
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK.has(url.hostname)))
+    return { ok: false, reason: '复核服务地址必须是 https，或本机回环地址上的 http' }
+  return { ok: true, url: url.href, host: url.host, model: String(model).slice(0, 200) }
+}
+
+// 可选的复核材料：已跟踪文件的各层差异，加上有正文的新文件。
+function materials(snap) {
+  const list = snap.layers.map((l) => ({ path: l.file, layer: l.layer, text: l.text }))
+  for (const u of snap.untracked) if (u.text) list.push({ path: u.file, layer: '新文件', text: u.text })
+  return list
+}
+
+// 按 UTF-8 字节截取原文的有效前缀：只在完整字符的边界上截，不切坏多字节字符，也不超过上限。
+function prefix(text, limit) {
+  const buf = Buffer.from(text)
+  if (buf.length <= limit) return text
+  let end = limit
+  // buf[end] 是第一个不保留的字节；若它是续字节（10xxxxxx），说明边界落在某个字符中间，往前退到字符起点。
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--
+  return buf.subarray(0, end).toString('utf8')
+}
+
+// 生成请求。同样的输入一定得到同样的字节，便于批准后核对“发出去的就是预览的”。
+function build({ task, snap, files, model }) {
+  const wanted = new Set(files)
+  const chosen = materials(snap).filter((m) => wanted.has(m.path))
+  let budget = MAX_MATERIAL
+  let truncated = false
+  const parts = []
+  const summary = []
+  for (const m of chosen) {
+    const bytes = Buffer.byteLength(m.text)
+    let text = m.text
+    if (bytes > budget) {
+      text = prefix(m.text, Math.max(budget, 0))
+      truncated = true
+    }
+    const sent = Buffer.byteLength(text)
+    budget -= sent
+    summary.push({ path: m.path, layer: m.layer, bytes, sent, omitted: sent === 0 || undefined })
+    if (text) parts.push(`### ${m.layer} · ${m.path}\n\`\`\`diff\n${text}\n\`\`\``)
+  }
+  const user = [
+    '## 需求',
+    task.goal,
+    '',
+    '## 验收条件',
+    ...task.conditions.map((c) => `${c.id}. ${c.text}`),
+    '',
+    `## 代码差异（${summary.length} 个文件${truncated ? '，超过 120 KB 的部分已截断' : ''}）`,
+    ...parts,
+  ].join('\n')
+  const body = JSON.stringify({
+    model,
+    stream: false,
+    messages: [
+      { role: 'system', content: SYSTEM },
+      { role: 'user', content: user },
+    ],
+  })
+  return { body, bodySha: sha(body), files: summary, missing: files.filter((f) => !chosen.some((m) => m.path === f)), truncated, totalBytes: Buffer.byteLength(body) }
+}
+
+const clip = (text, n = 4000) => {
+  const s = String(text ?? '')
+  return s.length > n ? s.slice(0, n) + '…' : s
+}
+
+const text = (v, max) => typeof v === 'string' && v.trim().length > 0 && v.length <= max
+// 严格校验：必须是 {"findings":[...]}，每条问题六个字段齐全、类型正确、编号唯一。
+// 任何一条不合格，整份结果都标为“未能解析”并保留（已脱敏的）原文：不补字段、不改编号、不生成可选问题。
+function findings(content) {
+  let s = String(content ?? '').trim()
+  const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/)
+  if (fence) s = fence[1].trim()
+  let parsed
+  try {
+    parsed = JSON.parse(s)
+  } catch {
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.findings)) return null
+  const list = parsed.findings
+  if (list.length > 50) return null
+  const seen = new Set()
+  const out = []
+  for (const f of list) {
+    if (!f || typeof f !== 'object' || Array.isArray(f)) return null
+    if (typeof f.id !== 'string' || !/^[A-Za-z][\w-]{0,19}$/.test(f.id) || seen.has(f.id)) return null
+    if (!text(f.file, 300) || !text(f.title, 1000) || !text(f.detail, 5000)) return null
+    if (!SEVERITIES.includes(f.severity)) return null
+    if (!Object.hasOwn(f, 'line') || !(f.line === null || (Number.isSafeInteger(f.line) && f.line > 0))) return null
+    seen.add(f.id)
+    out.push({ id: f.id, file: f.file, line: f.line, severity: f.severity, title: f.title.trim(), detail: f.detail })
+  }
+  return out
+}
+
+// 待发正文里出现密钥时拒绝发送（例如用户选中的文件里恰好写着同一个密钥）。
+function containsKey(text, env = process.env) {
+  return exposes(text, [env.CORVIX_REVIEW_API_KEY])
+}
+
+// 解析服务回复。整段 JSON 逐层遮蔽（content 里嵌套的问题列表 JSON 也解析进去处理），返回值里的问题、原文、错误和留档都只来自遮蔽后的数据。
+// responseText 是要写进留档的内容：遮蔽后的结构重新编码。遮蔽后仍能读出密钥的（例如藏在无法解析的转义里），整份不留档，只留说明。
+const WITHHELD = JSON.stringify({ withheld: '回复中含无法安全保留的内容，未留档' })
+function parse(status, text, redact = (s) => String(s), keys = []) {
+  let json
+  try {
+    json = deepScrub(JSON.parse(text), redact)
+  } catch {
+    json = undefined
+  }
+  let responseText = json === undefined ? redact(text) : JSON.stringify(json)
+  if (exposes(responseText, keys)) responseText = WITHHELD
+  if (status < 200 || status >= 300) return { status: 'failed', error: `HTTP ${status} · ${clip(responseText, 300)}`, responseText }
+  if (json === undefined) return { status: 'unparsed', raw: clip(responseText), responseText }
+  const u = json?.usage
+  const usage = u ? { input: u.prompt_tokens ?? null, output: u.completion_tokens ?? null } : null
+  const content = json?.choices?.[0]?.message?.content
+  if (typeof content !== 'string') return { status: 'unparsed', raw: clip(responseText), usage, responseText }
+  const list = findings(content)
+  return list
+    ? { status: 'done', findings: deepScrub(list, redact), usage, responseText }
+    : { status: 'unparsed', raw: clip(redact(content)), usage, responseText }
+}
+
+// 非流式、不重试。
+async function send({ url, body, env = process.env, timeout = 120000 }) {
+  const key = env.CORVIX_REVIEW_API_KEY
+  const redact = redactor(env)
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+      body,
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeout),
+    })
+    return parse(res.status, redact(await res.text()), redact, [key])
+  } catch (e) {
+    const reason = e.name === 'TimeoutError' ? '超时' : e.cause?.code || e.code || e.message
+    return { status: 'failed', error: '请求未完成 · ' + redact(reason) }
+  }
+}
+
+module.exports = {
+  config,
+  materials,
+  build,
+  findings,
+  parse,
+  send,
+  sha,
+  prefix,
+  redactor,
+  containsKey,
+  MAX_MATERIAL,
+}

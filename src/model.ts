@@ -4,8 +4,40 @@ export type Version = {
   focus?: string
   head: string
   ref: string
-  diff: { layer: string; file: string; text: string }[]
+  diff: { layer: string; file: string; text: string; bytes?: number }[]
+  untracked?: { file: string; bytes: number; text?: string; skipped?: string }[]
+  truncated?: boolean
 }
+// 真实仓库任务（type: 'repo'）用到的字段。订单样例任务没有这些字段。
+export type Finding = {
+  id: string
+  file: string
+  line: number | null
+  severity: 'blocker' | 'major' | 'minor'
+  title: string
+  detail: string
+}
+export type ReviewRecord = {
+  id: string
+  version: number
+  hash: string
+  url: string
+  host: string
+  model: string
+  files: { path: string; layer: string; bytes: number; sent: number; omitted?: boolean }[]
+  sentBytes: number
+  truncated?: boolean
+  status: 'sending' | 'done' | 'unparsed' | 'failed' | 'unknown'
+  findings?: Finding[]
+  raw?: string
+  error?: string
+  usage?: { input: number | null; output: number | null } | null
+  at: number
+  ended?: number
+  stale: boolean
+}
+export type Tools = { status: 'missing' | 'login-unknown' | 'runnable'; path?: string; version?: string; reason?: string }
+export type Opened = { path: string; branch: string | null; head: string; dirty: boolean; dirtyCount: number; req?: string | null }
 export type Evidence = {
   item: string
   passed: boolean
@@ -29,18 +61,42 @@ export type Op = {
   observation?: { leader: boolean | null; group: boolean | null }
   version: number
   patch?: string
+  // 真实仓库任务
+  prompt?: string
+  tool?: { path: string; version: string }
+  session?: string
+  exit?: number | null
+  toolExit?: number | null
+  lastMessage?: string
+  usage?: { input: number | null; cached: number | null; output: number | null }
+  stopping?: boolean
+  ended?: number
+  // 复核预览
+  url?: string
+  host?: string
+  model?: string
+  files?: ReviewRecord['files']
+  totalBytes?: number
+  truncated?: boolean
+  body?: string
+  cost?: string
+  review?: string
+  findings?: Finding[]
 }
 export type Task = {
   id: string
   title: string
   type: string
   state: string
-  repo: { baseline: string }
+  goal?: string
+  conditions?: { id: string; text: string }[]
+  reviews?: ReviewRecord[]
+  repo: { baseline: string; source?: string; workspace?: string; branch?: string }
   rev: number
   versions: Version[]
-  events: { seq: number; title: string; version: number; at: number; output?: boolean; op?: string }[]
+  events: { seq: number; title: string; version: number; at: number; output?: boolean; op?: string; kind?: string; final?: boolean }[]
   evidence: Evidence[]
-  decisions: { version: number; label: string }[]
+  decisions: { version: number; label: string; at?: number }[]
   op?: Op
   preview?: Op
   operations: Op[]
@@ -60,6 +116,8 @@ export type Data = {
   tasks: Task[]
   outage: string
   serial: number
+  tools?: Tools | null
+  opened?: Opened | null
 }
 export type Command = (type: string, extra?: Record<string, unknown>) => void
 export type Model = {
