@@ -502,6 +502,16 @@ test('复核修正 · 停止超时后明确标为状态未知，保留占用，�
   assert.equal(w.task().locked, true)
   assert.ok(w.task().events.some((e) => /状态未知，保留占用/.test(e.title)))
   await w.command('preview', { item: 'implement' }, /工作树已有占用/)
+  // R 复审：超时后再次停止不能覆盖“状态未知”，也不能重置停止时间。
+  const firstStopAt = w.task().op.stopAt
+  await w.command('stop')
+  await new Promise((r) => setTimeout(r, 3000))
+  await w.command('read')
+  assert.equal(w.task().op.phase, '状态未知 · 停止未确认')
+  assert.equal(w.task().op.stopAt, firstStopAt)
+  assert.equal(w.task().locked, true)
+  assert.ok(w.task().events.some((e) => /重复的停止请求/.test(e.title)))
+  await w.command('preview', { item: 'implement' }, /工作树已有占用/)
   // 人工处理：测试强制结束整个进程组，之后才释放占用。
   process.kill(-pid, 'SIGKILL')
   await until(() => !w.task().op, 15000)

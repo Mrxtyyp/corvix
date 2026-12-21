@@ -203,6 +203,13 @@ function observe(t) {
 function stop(t, cmd) {
   const op = t.op
   store.own(t)
+  if (op.stopping && t.type === 'repo') {
+    // 重复停止保持幂等：首次停止时间、当前阶段（包括“状态未知”）和占用都不变，只记一笔。
+    event(t, '收到重复的停止请求 · 保持原状态（' + op.phase + '）')
+    log(t, 'stop-repeat')
+    store.save(t, cmd)
+    return
+  }
   const target = [op.pid, op.child].find((pid) => matches(pid, op))
   if (!target && t.type === 'repo' && !op.unverified) {
     // 身份核不上就不发信号。明确标为状态未知，保留占用，等人工核实。
