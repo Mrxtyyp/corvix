@@ -7,6 +7,7 @@
 //   FAKE_CODEX_IGNORE_TERM = 1 时忽略 SIGTERM
 //   FAKE_CODEX_ECHO = 工作树里的文件名：把该文件内容原样写进输出、错误输出和最后一条消息，
 //                     另以 JSON 转义（首字符写成 \uXXXX）再写一行，模拟 Codex 读到用户文件里的敏感值
+//   FAKE_CODEX_LINGER = 毫秒：输出写完后再等这么久才退出，供测试在运行中扫描文件
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -30,7 +31,8 @@ if (args[0] === 'login' && args[1] === 'status') process.exit(process.env.FAKE_C
 if (args[0] !== 'exec') process.exit(2)
 
 const dir = args[args.indexOf('-C') + 1]
-const last = args[args.indexOf('-o') + 1]
+// Corvix 已不再传 -o；保留兼容，传了才写。
+const last = args.includes('-o') ? args[args.indexOf('-o') + 1] : null
 let prompt = ''
 process.stdin.setEncoding('utf8')
 for await (const chunk of process.stdin) prompt += chunk
@@ -57,7 +59,9 @@ if (scenario === 'slow') {
     const escaped = '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0') + c.slice(1)
     console.log('{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"转义 ' + escaped + '","phase":"commentary"}}')
     console.error('错误输出 ' + c)
-    fs.writeFileSync(last, '最后一条 ' + c)
-  } else fs.writeFileSync(last, '已新建 notes.txt')
-  process.exit(scenario === 'fail' ? 1 : 0)
+    emit({ type: 'item.completed', item: { id: 'item_5', type: 'agent_message', text: '最后一条 ' + c, phase: 'final_answer' } })
+    if (last) fs.writeFileSync(last, '最后一条 ' + c)
+  } else if (last) fs.writeFileSync(last, '已新建 notes.txt')
+  const linger = Number(process.env.FAKE_CODEX_LINGER || 0)
+  setTimeout(() => process.exit(scenario === 'fail' ? 1 : 0), linger)
 }

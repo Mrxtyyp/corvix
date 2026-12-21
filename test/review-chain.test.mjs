@@ -8,6 +8,7 @@ import test from 'node:test'
 import { KEY, chatReply, harness, implement, makeRepo, mockReview, newTask, until } from './helpers/harness.mjs'
 
 const require = createRequire(import.meta.url)
+const { unescapeAll } = require('../runtime/redact.cjs')
 const review = require('../runtime/review.cjs')
 
 const FINDINGS = {
@@ -289,13 +290,17 @@ test('复核在途时调度器崩溃：重启后标为结果未知，并说明�
 })
 
 // 数据目录下的每个文件（含 SQLite 的 -wal、-shm）都不含密钥。
+// 逐个文件检查：字面不能出现密钥，把文件里所有 \uXXXX 转义（任意层）解开后也不能出现。
+// 这样等于把每个 JSON 文件按格式解析、包括嵌套在字符串里的 JSON 也解析后再比较。
 function assertNoKey(root, key, skip = []) {
   const files = fs
     .readdirSync(root, { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile() && !skip.some((d) => path.join(e.parentPath, e.name).startsWith(d + path.sep)))
   for (const e of files) {
     const file = path.join(e.parentPath, e.name)
-    assert.ok(!fs.readFileSync(file).includes(key), file)
+    const bytes = fs.readFileSync(file)
+    assert.ok(!bytes.includes(key), '字面 · ' + file)
+    assert.ok(!unescapeAll(bytes.toString('latin1')).includes(key) && !unescapeAll(bytes.toString('utf8')).includes(key), '转义 · ' + file)
   }
   return files.map((e) => e.name)
 }
@@ -362,36 +367,60 @@ for (const [name, reply] of [
     } else assert.ok(JSON.stringify(r).includes('***'), r.status)
     const names = assertNoKey(h.root, key)
     assert.ok(names.includes('state.db') && names.includes('response.json'))
+    // 按数据格式读回留档：外层 JSON 解析后，content 里的问题列表再解析一次，都不能还原出密钥。
+    const archived = fs.readFileSync(path.join(h.root, 'runs', 'review-' + r.id, 'response.json'), 'utf8')
+    const outer = JSON.parse(archived)
+    const content = outer?.choices?.[0]?.message?.content
+    let inner = content
+    try {
+      inner = JSON.parse(content)
+    } catch {}
+    assert.ok(!JSON.stringify(outer).includes(key) && !JSON.stringify(inner ?? '').includes(key), '留档读回')
+    for (const f of inner?.findings ?? []) assert.ok(!f.detail.includes(key), '留档里的问题')
   })
 }
 
-test('工作树里出现复核密钥：刷新后快照正文已遮蔽、版本照常变化；Codex 输出也遮蔽；拒绝外发', async (t) => {
+test('工作树里出现复核密钥：快照正文、Codex 日志、事件和最后一条消息在运行中和结束后都不含明文；版本照常变化；拒绝外发', async (t) => {
   const mock = await mockReview(t, () => ({ text: chatReply(JSON.stringify(FINDINGS)) }))
   const repo = makeRepo(t)
-  // 替身会把 secret.txt 的内容写进输出、错误输出和最后一条消息，模拟 Codex 读到用户文件。
-  const h = harness(t, { env: env(mock.base), vars: { FAKE_CODEX_ECHO: 'secret.txt' } })
+  // 替身把 secret.txt 的内容写进输出（含首字符转义的一行）、错误输出和最终回答，然后停留 2 秒才退出。
+  // 文件内容直接以密钥开头，所以转义的正是密钥本身的首字符。
+  const h = harness(t, { env: env(mock.base), vars: { FAKE_CODEX_ECHO: 'secret.txt', FAKE_CODEX_LINGER: '2000' } })
   const w = h.launch()
   await newTask(w, repo)
   const workspace = w.task().repo.workspace
-  fs.writeFileSync(path.join(workspace, 'secret.txt'), 'token=' + KEY + '\n')
+  fs.writeFileSync(path.join(workspace, 'secret.txt'), KEY + '\n')
   await w.command('refresh')
   const before = w.task().versions.length
-  await implement(w)
+  const shown0 = JSON.stringify(w.task().versions.at(-1))
+  assert.ok(shown0.includes('***') && !shown0.includes(KEY), '刷新后快照正文已遮蔽')
+  await w.command('preview', { item: 'implement' })
+  await w.command('approve')
+  // 运行中：等到转义那一行已经写进日志，再扫描一次。
+  await until(() => w.task().events.some((e) => e.title.startsWith('转义 ')))
+  assert.ok(w.task().op, '此时 Codex 仍在运行')
+  assertNoKey(h.root, KEY, [workspace])
+  await until(() => !w.task().op)
   assert.ok(w.task().versions.length > before, '版本照常变化')
   const latest = w.task().versions.at(-1)
-  const shown = JSON.stringify(latest)
-  assert.ok(shown.includes('token=***') && !shown.includes(KEY), '快照正文已遮蔽')
-  // 再改一次含密钥的文件，版本仍能区分。
-  fs.appendFileSync(path.join(workspace, 'secret.txt'), 'token2=' + KEY + '\n')
+  assert.ok(!JSON.stringify(latest).includes(KEY), '快照正文已遮蔽')
+  fs.appendFileSync(path.join(workspace, 'secret.txt'), KEY + '-2\n')
   await w.command('refresh')
   assert.notEqual(w.task().versions.at(-1).hash, latest.hash)
   const events = w.task().events.map((e) => e.title).join('\n')
-  assert.ok(events.includes('读到 token=***') && events.includes('转义 token=***'), events)
+  assert.ok(events.includes('读到 ***') && events.includes('转义 ***'), events)
+  const op = w.task().operations.at(-1)
+  assert.equal(op.lastMessage, '最后一条 ***')
   assert.ok(!JSON.stringify(w.data).includes(KEY), 'IPC 投影')
   await w.command('preview', { item: 'review', files: ['secret.txt'] }, /出现了复核密钥/)
   assert.equal(mock.requests.length, 0)
   const names = assertNoKey(h.root, KEY, [workspace])
-  assert.ok(['state.db', 'stdout.jsonl', 'stderr.log', 'last.txt'].every((n) => names.includes(n)), names.join(','))
+  assert.ok(['state.db', 'stdout.jsonl', 'stderr.log'].every((n) => names.includes(n)), names.join(','))
+  assert.ok(!names.includes('last.txt'))
+  // 按格式读回原始日志：每行解析后都不含密钥。
+  const runDir = path.join(h.root, 'runs', op.id)
+  for (const line of fs.readFileSync(path.join(runDir, 'stdout.jsonl'), 'utf8').trim().split('\n'))
+    assert.ok(!JSON.stringify(JSON.parse(line)).includes(KEY) && !JSON.parse(line)?.item?.text?.includes(KEY), line)
 })
 
 test('请求在途时代码被改：迟到的结果只属于旧版本，不能用来返工', async (t) => {

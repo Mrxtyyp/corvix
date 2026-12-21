@@ -104,8 +104,9 @@ test('认不出的事件原样保留，不丢弃', () => {
 })
 
 test('启动参数固定为 workspace-write，不含任何跳过确认的参数', () => {
-  const args = codex.execArgs({ workspace: '/w', last: '/r/last.txt' })
-  assert.deepEqual(args, ['exec', '--json', '-C', '/w', '-s', 'workspace-write', '-o', '/r/last.txt', '-'])
+  const args = codex.execArgs({ workspace: '/w' })
+  // 不传 -o：最后一条消息从已遮蔽的事件流里取，避免 Codex 先写明文文件。
+  assert.deepEqual(args, ['exec', '--json', '-C', '/w', '-s', 'workspace-write', '-'])
   for (const flag of codex.FORBIDDEN) assert.ok(!args.includes(flag), flag)
 })
 
@@ -359,7 +360,7 @@ test('真实仓库任务：Codex 在隔离工作树里实施，退出码、会�
   assert.equal(op.exit, 0)
   assert.equal(op.toolExit, 0)
   assert.equal(op.session, 'fake-thread-0001')
-  assert.equal(op.lastMessage, '已新建 notes.txt')
+  assert.match(op.lastMessage, /^已新建 notes\.txt。提示词长度 \d+$/)
   assert.equal(t1.changed, true)
   assert.equal(t1.versions.length, 2)
   assert.deepEqual(t1.versions.at(-1).untracked.map((u) => u.file), ['notes.txt'])
@@ -378,8 +379,10 @@ test('真实仓库任务：Codex 在隔离工作树里实施，退出码、会�
   assert.deepEqual(exec.args.slice(0, 6), ['exec', '--json', '-C', t1.repo.workspace, '-s', 'workspace-write'])
   assert.equal(fs.realpathSync.native(exec.cwd), t1.repo.workspace)
   assert.ok(!exec.env.some((k) => k.startsWith('CORVIX_')))
-  for (const file of ['stdout.jsonl', 'stderr.log', 'last.txt'])
+  for (const file of ['stdout.jsonl', 'stderr.log'])
     assert.ok(fs.existsSync(path.join(root, 'runs', op.id, file)), file)
+  // Codex 不再自己写最后一条消息文件。
+  assert.ok(!fs.existsSync(path.join(root, 'runs', op.id, 'last.txt')))
   const stored = fs.readFileSync(path.join(root, 'state.db'))
   assert.ok(!stored.includes(KEY), '任务库里不能出现复核密钥')
   assert.ok(!fs.readFileSync(path.join(root, 'audit.ndjson'), 'utf8').includes(KEY))
