@@ -79,6 +79,7 @@ async function main() {
       lastMessage = fs.readFileSync(last, 'utf8').slice(0, 4000)
     } catch {}
     print({ done: { code, signal, sessionId, lastMessage, stopped: stopping } })
-    process.exitCode = stopping ? 143 : (code ?? 1)
+    // 退出码如实反映 Codex 的结果：被信号终止记 143，自己退出就用它的退出码。
+    process.exitCode = code ?? (signal ? 143 : 1)
   })
 }

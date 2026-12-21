@@ -42,6 +42,8 @@ function validateStartup() {
 const startup = validateStartup()
 if (!startup) return
 const { launch, root, rootId, sampleId } = startup
+// 停止请求发出后，超过这个时间仍未确认退出，就明确标为状态未知。测试档可以用环境变量缩短。
+const STOP_TIMEOUT = (launch.profile && Number(process.env.CORVIX_STOP_TIMEOUT_MS)) || 15000
 let fault = launch.fault
 const { open, event, assessment, view, validManual, legacyManual } = require('./state.cjs')
 const store = open(root)
@@ -202,8 +204,16 @@ function stop(t, cmd) {
   const op = t.op
   store.own(t)
   const target = [op.pid, op.child].find((pid) => matches(pid, op))
+  if (!target && t.type === 'repo' && !op.unverified) {
+    // 身份核不上就不发信号。明确标为状态未知，保留占用，等人工核实。
+    op.unverified = true
+    op.phase = '状态未知 · 无法核实进程身份'
+    event(t, '无法核实进程身份，未发停止信号，保留占用，请人工核实')
+    store.save(t, cmd)
+  }
   guard(target, '无法确认进程身份，保留占用')
   op.stopping = true
+  op.stopAt = Date.now()
   op.phase = '正在停止'
   event(t, '停止请求已受理')
   try {
@@ -262,9 +272,13 @@ function reconcile(t, receipt, cmd) {
   if (op.kind === 'implement' && t.versions.length > op.version) t.changed = true
   op.end = t.versions.length
   op.ended = Date.now()
+  // 发过停止信号不等于是被信号停下的：真实仓库任务里，工具若自己正常退出，要如实记录。
+  const selfExit = t.type === 'repo' && receipt && !(receipt.signal || receipt.code === 143)
   op.phase = receipt
     ? op.stopping
-      ? '已停止'
+      ? selfExit
+        ? '停止期间自行退出'
+        : '已停止'
       : receipt.code === 0
         ? '正常退出'
         : '非零退出'
@@ -382,7 +396,7 @@ function dispatch(id, token) {
     env: { HOME: root, TMPDIR: root, PATH: '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' },
   })
   const receipt = {}
-  running.set(op.id, { child, fault: token.fault })
+  running.set(op.id, { child, fault: token.fault, task: t.id })
   child.on('error', () => {
     receipt.failed = true
   })
@@ -687,9 +701,36 @@ function action(req) {
 recover()
 process.on('message', (req) => wrap(() => action(req), req.id))
 process.once('disconnect', () => closeIPC())
-const poll = setInterval(() => {
-  if (closing || !selected || outage) return
+// 停止超时：仍在运行、已请求停止、超过期限的真实仓库任务，标为状态未知并保留占用。
+function stopTimeouts() {
   let changed = false
+  for (const [opId, r] of running) {
+    if (!r.task) continue
+    const t = store.get(r.task)
+    const op = t.op
+    if (t.type !== 'repo' || op?.id !== opId || !op.stopping || op.stopTimedOut) continue
+    if (Date.now() - op.stopAt < STOP_TIMEOUT) continue
+    op.stopTimedOut = true
+    op.phase = '状态未知 · 停止未确认'
+    event(t, '停止请求已超过 ' + Math.round(STOP_TIMEOUT / 1000) + ' 秒仍未确认退出，状态未知，保留占用，请人工核实')
+    log(t, 'stop-timeout')
+    store.save(t)
+    changed = true
+  }
+  return changed
+}
+const poll = setInterval(() => {
+  if (closing || outage) return
+  let changed = false
+  try {
+    changed = stopTimeouts()
+  } catch (e) {
+    return fail(e)
+  }
+  if (!selected) {
+    if (changed) send()
+    return
+  }
   try {
     const t = store.get(selected)
     if (!t.op && refresh(t, false)) changed = true

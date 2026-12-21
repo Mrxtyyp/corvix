@@ -3,37 +3,52 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { createHash } = require('node:crypto')
 const { git } = require('./repo.cjs')
+const { requireThat: guard } = require('./repository.cjs')
 
 const sha = (data) => createHash('sha256').update(data).digest('hex')
 const DIFF_OPTIONS = ['--no-ext-diff', '--no-textconv', '--no-color', '--no-renames']
+// 新文件超过 1 MB 不生成差异正文（不进复核材料），但仍参与版本判断。
 const MAX_UNTRACKED = 1024 * 1024
+// 不超过 16 MB 的新文件按完整内容算摘要；更大的文件按大小、修改时间、变更时间和 inode 算摘要，任何写入都会改变它们。
+const MAX_CONTENT_HASH = 16 * 1024 * 1024
 // 存进任务记录的差异正文上限。哈希按完整正文计算，展示时超出部分截断并标明。
 const MAX_STORED = 2 * 1024 * 1024
 
-function split(layer, raw, into) {
-  for (const part of raw.split(/(?=^diff --git )/m).filter(Boolean)) {
-    const file = part.split('\n')[0].split(' b/').pop()
-    into.push({ layer, file, bytes: Buffer.byteLength(part), text: part })
-  }
+// 文件路径取自 Git 的 NUL 分隔列表，不从差异头里截取，避免“目录名含 ' b/'”之类的路径被截错。
+// 列表与差异块按同一顺序一一对应，数量对不上就拒绝核实。
+function layer(dir, name, args, into) {
+  const files = git(dir, ['diff', ...DIFF_OPTIONS, '--name-only', '-z', ...args]).split('\0').filter(Boolean)
+  const parts = git(dir, ['diff', ...DIFF_OPTIONS, ...args]).split(/(?=^diff --git )/m).filter(Boolean)
+  guard(files.length === parts.length, '差异与文件列表对不上，无法核实当前版本')
+  files.forEach((file, i) => into.push({ layer: name, file, bytes: Buffer.byteLength(parts[i]), text: parts[i] }))
+}
+
+function fileDigest(full, stat) {
+  if (stat.size <= MAX_CONTENT_HASH) return { sha: sha(fs.readFileSync(full)), basis: 'content' }
+  const sig = [stat.size, stat.mtimeNs, stat.ctimeNs, stat.ino].join(':')
+  return { sha: sha('stat:' + sig), basis: 'stat' }
 }
 
 function snapshot(dir, baseline, criteria) {
   const head = git(dir, ['rev-parse', '--verify', 'HEAD']).trim()
   const ref = git(dir, ['symbolic-ref', '--short', '-q', 'HEAD'], { ok: [0, 1] }).trim()
   const layers = []
-  if (head !== baseline) split('已提交', git(dir, ['diff', ...DIFF_OPTIONS, baseline, head, '--']), layers)
-  split('已暂存', git(dir, ['diff', ...DIFF_OPTIONS, '--cached', head, '--']), layers)
-  split('未暂存', git(dir, ['diff', ...DIFF_OPTIONS, '--']), layers)
-  // 只列未被 .gitignore 排除的新文件。大文件和非普通文件只记名称，不读内容。
+  if (head !== baseline) layer(dir, '已提交', [baseline, head, '--'], layers)
+  layer(dir, '已暂存', ['--cached', head, '--'], layers)
+  layer(dir, '未暂存', ['--'], layers)
+  // 只列未被 .gitignore 排除的新文件。非普通文件只记名称；所有普通文件都参与版本判断。
   const untracked = git(dir, ['ls-files', '--others', '--exclude-standard', '-z'])
     .split('\0')
     .filter(Boolean)
     .map((file) => {
-      const stat = fs.lstatSync(path.join(dir, file))
-      if (!stat.isFile()) return { file, bytes: stat.size, sha: null, skipped: '非普通文件' }
-      if (stat.size > MAX_UNTRACKED) return { file, bytes: stat.size, sha: null, skipped: '超过 1 MB' }
+      const full = path.join(dir, file)
+      const stat = fs.lstatSync(full, { bigint: true })
+      const bytes = Number(stat.size)
+      if (!stat.isFile()) return { file, bytes, sha: sha('type:' + stat.mode), skipped: '非普通文件' }
+      const digest = fileDigest(full, stat)
+      if (bytes > MAX_UNTRACKED) return { file, bytes, ...digest, skipped: '超过 1 MB，不生成差异正文' }
       const text = git(dir, ['diff', ...DIFF_OPTIONS, '--no-index', '--', '/dev/null', file], { ok: [0, 1] })
-      return { file, bytes: stat.size, sha: sha(fs.readFileSync(path.join(dir, file))), text }
+      return { file, bytes, ...digest, text }
     })
   const index = sha(git(dir, ['ls-files', '--stage', '-z']))
   const hash = sha(
@@ -44,7 +59,7 @@ function snapshot(dir, baseline, criteria) {
       index,
       criteria,
       layers: layers.map((l) => [l.layer, l.file, l.text]),
-      untracked: untracked.map((u) => [u.file, u.bytes, u.sha, u.skipped ?? '']),
+      untracked: untracked.map((u) => [u.file, u.bytes, u.sha, u.basis ?? '', u.skipped ?? '']),
     }),
   )
   return { hash, head, ref, index, layers, untracked }

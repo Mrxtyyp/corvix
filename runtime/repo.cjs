@@ -68,8 +68,20 @@ function openRepo(input) {
   guard(head, '仓库还没有任何提交')
   const branch = git(real, ['symbolic-ref', '--short', '-q', 'HEAD'], { ok: [0, 1] }).trim() || null
   const status = git(real, ['status', '--porcelain=v1', '-z', '--untracked-files=normal'], { timeout: 30000 })
-  const dirtyCount = status.split('\0').filter(Boolean).filter((e) => /^[ MADRCU?!]{2} /.test(e)).length
-  return { path: real, id: identity(real), branch, head, dirty: dirtyCount > 0, dirtyCount }
+  // 只要 Git 报告了任何状态就算有改动，不靠白名单字母判断（例如类型变化 T 也算）。
+  return { path: real, id: identity(real), branch, head, dirty: status.length > 0, dirtyCount: countStatus(status) }
+}
+
+// 按 NUL 分隔的记录计数。重命名和复制（R、C）后面还跟一条原路径记录，要跳过。
+function countStatus(raw) {
+  const records = raw.split('\0')
+  let n = 0
+  for (let i = 0; i < records.length; i++) {
+    if (!records[i]) continue
+    n++
+    if (/^[RC]|^.[RC]/.test(records[i])) i++
+  }
+  return n
 }
 
 function createWorkspace(source, root, taskId, baseRef = 'HEAD') {
@@ -107,4 +119,4 @@ function resolveWorkspace(repo) {
   return real
 }
 
-module.exports = { git, openRepo, createWorkspace, resolveWorkspace, gitEnv }
+module.exports = { git, openRepo, createWorkspace, resolveWorkspace, countStatus, gitEnv }
