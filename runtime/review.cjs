@@ -2,6 +2,7 @@
 // 请求体在预览时就生成，批准后原样发送；发送前会重新生成一遍，与预览逐字节比对。
 // 密钥只在发送那一刻从环境变量读取，不写进任务记录、日志或请求留档。
 const { createHash } = require('node:crypto')
+const { scrubber, deepScrub, exposes } = require('./redact.cjs')
 
 const sha = (data) => createHash('sha256').update(data).digest('hex')
 const MAX_MATERIAL = 120 * 1024
@@ -18,19 +19,9 @@ const SYSTEM = [
 ].join('\n')
 
 // 统一的敏感信息处理：服务返回的任何文本，在解析、展示、落盘和交给返工之前，先把密钥抹成 ***。
+// 规则见 redact.cjs：字面和解开 \uXXXX 转义后的形式都要检查。
 function redactor(env) {
-  const key = env.CORVIX_REVIEW_API_KEY
-  return (text) => (key ? String(text).replaceAll(key, '***') : String(text))
-}
-
-// 逐层脱敏：JSON 解码之后，对象和数组里每个字符串值都再抹一次密钥。
-// 只在原始文本上替换不够：服务可以用 \u0073 这类转义写出同一个值，解码后才会还原成明文。
-function deepRedact(value, redact) {
-  if (typeof value === 'string') return redact(value)
-  if (Array.isArray(value)) return value.map((v) => deepRedact(v, redact))
-  if (value && typeof value === 'object')
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [redact(k), deepRedact(v, redact)]))
-  return value
+  return scrubber([env.CORVIX_REVIEW_API_KEY])
 }
 
 // 读取复核配置。地址只允许 https，或者本机回环地址上的 http（本地模型和测试用）。
@@ -149,20 +140,21 @@ function findings(content) {
 
 // 待发正文里出现密钥时拒绝发送（例如用户选中的文件里恰好写着同一个密钥）。
 function containsKey(text, env = process.env) {
-  const key = env.CORVIX_REVIEW_API_KEY
-  return !!key && String(text).includes(key)
+  return exposes(text, [env.CORVIX_REVIEW_API_KEY])
 }
 
-// 解析服务回复。每解码一层 JSON 都逐层脱敏；返回值里的所有文本（问题、原文、错误、留档）都只来自脱敏后的数据。
-// responseText 是要写进留档的内容：能解析时存“解码并脱敏后再编码”的 JSON，不存原始转义文本。
-function parse(status, text, redact = (s) => String(s)) {
+// 解析服务回复。整段 JSON 逐层遮蔽（content 里嵌套的问题列表 JSON 也解析进去处理），返回值里的问题、原文、错误和留档都只来自遮蔽后的数据。
+// responseText 是要写进留档的内容：遮蔽后的结构重新编码。遮蔽后仍能读出密钥的（例如藏在无法解析的转义里），整份不留档，只留说明。
+const WITHHELD = JSON.stringify({ withheld: '回复中含无法安全保留的内容，未留档' })
+function parse(status, text, redact = (s) => String(s), keys = []) {
   let json
   try {
-    json = deepRedact(JSON.parse(text), redact)
+    json = deepScrub(JSON.parse(text), redact)
   } catch {
     json = undefined
   }
-  const responseText = json === undefined ? redact(text) : JSON.stringify(json)
+  let responseText = json === undefined ? redact(text) : JSON.stringify(json)
+  if (exposes(responseText, keys)) responseText = WITHHELD
   if (status < 200 || status >= 300) return { status: 'failed', error: `HTTP ${status} · ${clip(responseText, 300)}`, responseText }
   if (json === undefined) return { status: 'unparsed', raw: clip(responseText), responseText }
   const u = json?.usage
@@ -170,10 +162,9 @@ function parse(status, text, redact = (s) => String(s)) {
   const content = json?.choices?.[0]?.message?.content
   if (typeof content !== 'string') return { status: 'unparsed', raw: clip(responseText), usage, responseText }
   const list = findings(content)
-  // 问题列表是第二层 JSON（content 里的文本），解码后再脱敏一次。
   return list
-    ? { status: 'done', findings: deepRedact(list, redact), usage, responseText }
-    : { status: 'unparsed', raw: clip(content), usage, responseText }
+    ? { status: 'done', findings: deepScrub(list, redact), usage, responseText }
+    : { status: 'unparsed', raw: clip(redact(content)), usage, responseText }
 }
 
 // 非流式、不重试。
@@ -188,7 +179,7 @@ async function send({ url, body, env = process.env, timeout = 120000 }) {
       redirect: 'error',
       signal: AbortSignal.timeout(timeout),
     })
-    return parse(res.status, redact(await res.text()), redact)
+    return parse(res.status, redact(await res.text()), redact, [key])
   } catch (e) {
     const reason = e.name === 'TimeoutError' ? '超时' : e.cause?.code || e.code || e.message
     return { status: 'failed', error: '请求未完成 · ' + redact(reason) }
@@ -205,7 +196,6 @@ module.exports = {
   sha,
   prefix,
   redactor,
-  deepRedact,
   containsKey,
   MAX_MATERIAL,
 }

@@ -5,6 +5,7 @@ const path = require('node:path')
 const readline = require('node:readline')
 const { spawn } = require('node:child_process')
 const { normalize, execArgs } = require('./codex.cjs')
+const { scrubber, scrubLine } = require('./redact.cjs')
 
 const [op, role] = process.argv.slice(2)
 const print = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -21,15 +22,15 @@ async function main() {
   process.stdin.setEncoding('utf8')
   for await (const chunk of process.stdin) input += chunk
   const { workspace, prompt, bin, runDir, env, secrets = [] } = JSON.parse(input)
-  // 已知密钥只留在本进程内存里用于遮蔽，不进入 Codex 的环境变量。原始日志、事件和最后一条消息写出前都先遮蔽。
-  const hide = (text) => secrets.reduce((s, k) => (k ? s.replaceAll(k, '***') : s), String(text ?? ''))
+  // 已知密钥只留在本进程内存里用于遮蔽，不进入 Codex 的环境变量。
+  // 原始日志逐行解码后遮蔽再编码，事件、错误输出和最后一条消息写出前都先遮蔽（字面和转义形式都查）。
+  const hide = scrubber(secrets)
   if (fs.realpathSync.native(process.cwd()) !== workspace) throw Error('工作目录与任务工作树不符')
   fs.mkdirSync(runDir, { recursive: true, mode: 0o700 })
-  const last = path.join(runDir, 'last.txt')
   const raw = fs.openSync(path.join(runDir, 'stdout.jsonl'), 'a', 0o600)
   const errors = fs.openSync(path.join(runDir, 'stderr.log'), 'a', 0o600)
 
-  const child = spawn(bin, execArgs({ workspace, last }), {
+  const child = spawn(bin, execArgs({ workspace }), {
     cwd: workspace,
     env,
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -37,13 +38,16 @@ async function main() {
   let stopping = false
   let sessionId = ''
   let closed = false
+  // 最后一条消息取自已遮蔽的事件流：优先最终回答，没有就用最后一条消息。
+  let lastMessage = ''
+  let lastFinal = false
   child.on('error', (e) => {
     print({ event: { type: 'error', text: '无法启动 Codex · ' + (e.code || e.message) } })
     // 启动失败时不一定还有 close 事件，补一条结束回执，避免调度器一直等。
     setTimeout(() => {
       if (closed) return
       closed = true
-      print({ done: { code: null, signal: null, sessionId, lastMessage: '', stopped: stopping, failed: true } })
+      print({ done: { code: null, signal: null, sessionId, lastMessage, stopped: stopping, failed: true } })
       process.exitCode = 127
     }, 1000).unref()
   })
@@ -52,10 +56,14 @@ async function main() {
   if (child.pid) print({ started: child.pid })
 
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
-    fs.writeSync(raw, hide(line) + '\n')
-    // 先遮蔽原文，再解析；解析会解码 JSON 转义，所以解码后的文本再遮蔽一次。
-    const event = normalize(hide(line))
+    const safe = scrubLine(line, hide)
+    fs.writeSync(raw, safe + '\n')
+    const event = normalize(safe)
     if (event?.text) event.text = hide(event.text)
+    if (event?.type === 'message' && (event.final || !lastFinal)) {
+      lastMessage = event.text.slice(0, 4000)
+      lastFinal = !!event.final
+    }
     if (event?.sessionId) sessionId = event.sessionId
     if (event) print({ event })
   })
@@ -79,13 +87,6 @@ async function main() {
   child.on('close', (code, signal) => {
     if (closed) return
     closed = true
-    let lastMessage = ''
-    try {
-      const full = fs.readFileSync(last, 'utf8')
-      // Codex 自己写的最后一条消息文件，也改写为遮蔽后的内容。
-      if (secrets.length && hide(full) !== full) fs.writeFileSync(last, hide(full))
-      lastMessage = hide(full).slice(0, 4000)
-    } catch {}
     print({ done: { code, signal, sessionId, lastMessage, stopped: stopping } })
     // 退出码如实反映 Codex 的结果：被信号终止记 143，自己退出就用它的退出码。
     process.exitCode = code ?? (signal ? 143 : 1)

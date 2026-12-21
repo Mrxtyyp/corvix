@@ -68,8 +68,10 @@ function detect(source = process.env, fallback = BUNDLED) {
   return { status: login.status === 0 ? 'runnable' : 'login-unknown', path: bin, version, at: Date.now() }
 }
 
-function execArgs({ workspace, last }) {
-  const args = ['exec', '--json', '-C', workspace, '-s', 'workspace-write', '-o', last, '-']
+// 不再用 -o 让 Codex 自己写最后一条消息：那个文件会先以明文落盘，再由我们改写，中间有窗口。
+// 最后一条消息改由包装进程从已遮蔽的事件流里取。
+function execArgs({ workspace }) {
+  const args = ['exec', '--json', '-C', workspace, '-s', 'workspace-write', '-']
   if (args.some((a) => FORBIDDEN.includes(a))) throw Error('启动参数包含禁止项')
   return args
 }
