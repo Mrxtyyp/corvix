@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import { Badge, Modal } from './views'
 import { time, type Command, type Data, type Finding, type Model, type ReviewRecord, type Task } from './model'
+import * as pick from './open-request'
 
 const SEVERITY: Record<Finding['severity'], string> = { blocker: '阻断', major: '主要', minor: '建议' }
 const REVIEW_STATUS: Record<ReviewRecord['status'], string> = {
@@ -38,28 +39,26 @@ const conditionText = (t: Task, id: string) => t.conditions?.find((c) => c.id ==
 // ---------- 新建任务 ----------
 
 export function NewTask({ data, send, close }: { data: Data; send: Command; close: () => void }) {
-  const [path, setPath] = useState(data.opened?.path ?? '')
+  // 路径输入和打开请求的规则见 open-request.ts：手动编辑会作废正在等待或已返回的打开结果。
+  const [sel, setSel] = useState(() => pick.initial(data.opened?.path ?? ''))
   const [title, setTitle] = useState('')
   const [goal, setGoal] = useState('')
   const [conditions, setConditions] = useState<string[]>([''])
-  // 最近一次“打开”或“选择仓库”的请求编号。只有这次请求成功返回的结果，才能用来建任务。
-  const [asked, setAsked] = useState<string | null>(null)
   const tools = data.tools
-  // 不是这次请求的结果（旧结果、或这次打开失败后调度器已作废）一律不算。
-  const opened = asked && data.opened?.req === asked ? data.opened : null
+  const path = sel.path
+  const opened = pick.current(sel, data.opened)
+  // 这次请求的结果回来时，把输入框规范成仓库的真实路径。
   useEffect(() => {
-    if (opened?.path) setPath(opened.path)
-  }, [opened?.path, opened?.req])
+    setSel((s) => pick.adopt(s, data.opened))
+  }, [data.opened?.req, data.opened?.path])
   const ask = (type: string, extra: Record<string, unknown> = {}) => {
     const id = crypto.randomUUID()
-    setAsked(id)
+    setSel((s) => pick.ask(s, id))
     send(type, { id, ...extra })
   }
-  // 打开之后又改了路径：旧结果不再有建任务的资格，要重新打开。
-  const edited = !!opened && path.trim() !== opened.path
   const filled = conditions.map((c) => c.trim()).filter(Boolean)
   const ready =
-    !!opened && !edited && !opened.dirty && !!title.trim() && title.length <= 80 && !!goal.trim() && goal.length <= 2000 &&
+    pick.canCreate(sel, data.opened) && !!title.trim() && title.length <= 80 && !!goal.trim() && goal.length <= 2000 &&
     filled.length >= 1 && filled.length <= 10 && conditions.every((c) => c.length <= 300)
   return (
     <Modal title="新建任务" close={close}>
@@ -78,15 +77,15 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
             aria-label="仓库路径"
             placeholder="或者粘贴仓库根目录的绝对路径"
             value={path}
-            onChange={(e) => setPath(e.target.value)}
+            onChange={(e) => setSel((s) => pick.edit(s, e.target.value))}
           />
           <button disabled={!path.trim()} onClick={() => ask('open-repo', { path: path.trim() })}>
             打开
           </button>
         </div>
-        {asked && !opened && <p className="muted">等待打开结果。取消了选择或打开失败时（原因显示在页面顶部），请重新选择或粘贴路径后打开。</p>}
-        {edited && <p className="conflict">路径已修改，请点“打开”核对这个仓库后再建任务。</p>}
-        {opened && !edited && (
+        {sel.asked && !opened && <p className="muted">等待打开结果。取消了选择或打开失败时（原因显示在页面顶部），请重新选择或粘贴路径后打开。</p>}
+        {!sel.asked && !!path.trim() && <p className="conflict">请点“打开”核对这个仓库后再建任务。</p>}
+        {opened && (
           <dl>
             <dt>仓库</dt>
             <dd>
@@ -102,7 +101,7 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
             </dd>
           </dl>
         )}
-        {opened?.dirty && !edited && (
+        {opened?.dirty && (
           <p className="conflict">
             Corvix 只基于已提交的代码建任务工作树。请先在源仓库提交这些改动，或用 git stash 等方式移走，让工作区恢复干净，再重新打开。建好之后，你在源仓库继续改代码不影响任务。
           </p>
