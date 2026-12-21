@@ -10,6 +10,10 @@ import path from 'node:path'
 
 const args = process.argv.slice(2)
 const scenario = process.env.FAKE_CODEX_SCENARIO || 'write'
+// 一启动就装好信号处理，避免停止信号早于处理函数到达时被默认动作杀掉。
+process.on('SIGTERM', () => {
+  if (!process.env.FAKE_CODEX_IGNORE_TERM) process.exit(143)
+})
 if (process.env.FAKE_CODEX_RECORD) {
   const env = Object.keys(process.env).filter((k) => !k.startsWith('FAKE_CODEX_')).sort()
   fs.appendFileSync(process.env.FAKE_CODEX_RECORD, JSON.stringify({ args, env, cwd: process.cwd() }) + '\n')
@@ -32,9 +36,6 @@ emit({ type: 'thread.started', thread_id: 'fake-thread-0001' })
 emit({ type: 'turn.started' })
 if (scenario === 'slow') {
   emit({ type: 'item.completed', item: { id: 'item_0', type: 'agent_message', text: '开始一个很慢的任务', phase: 'commentary' } })
-  process.on('SIGTERM', () => {
-    if (!process.env.FAKE_CODEX_IGNORE_TERM) process.exit(143)
-  })
   setTimeout(() => process.exit(0), 60000)
 } else {
   const command = "/bin/zsh -lc \"printf 'hello\\\\n' > notes.txt\""

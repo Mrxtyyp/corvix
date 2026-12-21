@@ -218,7 +218,7 @@ test('快照哈希在修改、新增、只改暂存区、切换分支时都会�
 
 // ---------- 调度器集成 ----------
 
-function harness(t, vars = {}) {
+function harness(t, vars = {}, extraEnv = {}) {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(tmpdir(), 'cx-a2-')))
   const runtime = path.join(dir, 'runtime')
   fs.cpSync(path.join(import.meta.dirname, '../runtime'), runtime, { recursive: true })
@@ -256,6 +256,7 @@ function harness(t, vars = {}) {
         CORVIX_USER_PATH: process.env.PATH,
         CORVIX_CODEX_PATH: bin,
         CORVIX_REVIEW_API_KEY: KEY,
+        ...extraEnv,
       },
     })
     let data
@@ -429,6 +430,97 @@ test('调度器重启时 Codex 仍在运行：保留占用、任务锁定，不�
   // 清理：测试自己结束替身进程组。
   process.kill(-pid, 'SIGTERM')
   await until(() => !alive(pid), 20000)
+})
+
+// ---------- R 复核（12-21）指出的问题 ----------
+
+test('复核修正 · 只改文件类型（T）也算有改动；重命名只计一处', (t) => {
+  const repo = makeRepo(t)
+  fs.rmSync(path.join(repo, 'orders.csv'))
+  fs.symlinkSync('missing-target', path.join(repo, 'orders.csv'))
+  const typed = openRepo(repo)
+  assert.equal(typed.dirty, true)
+  assert.equal(typed.dirtyCount, 1)
+  git(repo, 'checkout', '--', 'orders.csv')
+  assert.equal(openRepo(repo).dirty, false)
+  git(repo, 'mv', 'orders.csv', 'renamed.csv')
+  const renamed = openRepo(repo)
+  assert.equal(renamed.dirty, true)
+  assert.equal(renamed.dirtyCount, 1)
+})
+
+test('复核修正 · 超过 1 MB 的新文件等长改写，快照会变化', (t) => {
+  const repo = makeRepo(t)
+  const baseline = git(repo, 'rev-parse', 'HEAD')
+  const file = path.join(repo, 'big.txt')
+  fs.writeFileSync(file, 'A'.repeat(1024 * 1024 + 1))
+  const a = snapshot(repo, baseline, 1)
+  assert.equal(a.untracked[0].basis, 'content')
+  assert.equal(a.untracked[0].text, undefined, '超过 1 MB 不生成差异正文')
+  fs.writeFileSync(file, 'B'.repeat(1024 * 1024 + 1))
+  assert.notEqual(snapshot(repo, baseline, 1).hash, a.hash)
+
+  // 超过 16 MB 按文件元数据判断，任何写入都会改变摘要。
+  const huge = path.join(repo, 'huge.bin')
+  fs.writeFileSync(huge, Buffer.alloc(16 * 1024 * 1024 + 1, 1))
+  const b = snapshot(repo, baseline, 1)
+  assert.equal(b.untracked.find((u) => u.file === 'huge.bin').basis, 'stat')
+  fs.writeFileSync(huge, Buffer.alloc(16 * 1024 * 1024 + 1, 2))
+  assert.notEqual(snapshot(repo, baseline, 1).hash, b.hash)
+})
+
+test('复核修正 · 路径含“ b/”时，差异与文件一一对应，不会归到同名文件', (t) => {
+  const repo = makeRepo(t)
+  fs.mkdirSync(path.join(repo, 'demo b'))
+  fs.writeFileSync(path.join(repo, 'demo b', 'abc.txt'), 'one\n')
+  fs.writeFileSync(path.join(repo, 'abc.txt'), 'root\n')
+  git(repo, 'add', '.')
+  git(repo, 'commit', '-qm', 'two files')
+  const baseline = git(repo, 'rev-parse', 'HEAD')
+  fs.writeFileSync(path.join(repo, 'demo b', 'abc.txt'), 'one changed\n')
+  fs.writeFileSync(path.join(repo, 'abc.txt'), 'root changed\n')
+  git(repo, 'add', 'demo b/abc.txt')
+  const s = snapshot(repo, baseline, 1)
+  assert.deepEqual(s.layers.map((l) => [l.layer, l.file]), [['已暂存', 'demo b/abc.txt'], ['未暂存', 'abc.txt']])
+  assert.match(s.layers[0].text, /one changed/)
+  assert.match(s.layers[1].text, /root changed/)
+})
+
+test('复核修正 · 停止超时后明确标为状态未知，保留占用，拒绝新的写入', async (t) => {
+  const repo = makeRepo(t)
+  const { launch } = harness(t, { FAKE_CODEX_SCENARIO: 'slow', FAKE_CODEX_IGNORE_TERM: '1' }, { CORVIX_STOP_TIMEOUT_MS: '1500' })
+  const w = launch()
+  await newTask(w, repo)
+  await w.command('preview', { item: 'implement' })
+  await w.command('approve')
+  // 等替身真正开始工作（收到它的第一条消息）再请求停止。
+  await until(() => w.task().events.some((e) => e.title === '开始一个很慢的任务'))
+  const { pid } = w.task().op
+  await w.command('stop')
+  assert.equal(w.task().op.phase, '正在停止')
+  await until(() => w.task().op?.phase === '状态未知 · 停止未确认', 10000)
+  assert.equal(w.task().locked, true)
+  assert.ok(w.task().events.some((e) => /状态未知，保留占用/.test(e.title)))
+  await w.command('preview', { item: 'implement' }, /工作树已有占用/)
+  // 人工处理：测试强制结束整个进程组，之后才释放占用。
+  process.kill(-pid, 'SIGKILL')
+  await until(() => !w.task().op, 15000)
+  assert.equal(w.task().operations.at(-1).phase, '已停止')
+})
+
+test('产品决定 · 建任务后源仓库再变脏，不影响在任务工作树里派发', async (t) => {
+  // 任务只在自己的工作树里写入；用户在源仓库继续工作是正常用法。建任务时源仓库必须干净，之后不再要求。
+  const repo = makeRepo(t)
+  const { launch, calls } = harness(t)
+  const w = launch()
+  await newTask(w, repo)
+  fs.writeFileSync(path.join(repo, 'wip.txt'), '用户在源仓库继续工作\n')
+  await w.command('preview', { item: 'implement' })
+  await w.command('approve')
+  await until(() => !w.task().op && w.task().operations.at(-1)?.phase === '正常退出')
+  assert.equal(calls().filter((c) => c.args[0] === 'exec').length, 1)
+  assert.equal(fs.readFileSync(path.join(repo, 'wip.txt'), 'utf8'), '用户在源仓库继续工作\n')
+  assert.ok(!fs.existsSync(path.join(repo, 'notes.txt')))
 })
 
 test('Codex 登录状态未知时拒绝申请实施', async (t) => {
