@@ -17,7 +17,7 @@ const { identity } = require('../runtime/repository.cjs')
 
 const fixtures = path.join(import.meta.dirname, 'fixtures')
 const fake = path.join(fixtures, 'fake-codex.mjs')
-const KEY = 'sk-test-review-key-must-not-leak'
+const KEY = 'sk-test-' + randomUUID()
 
 function git(dir, ...args) {
   const r = spawnSync('/usr/bin/git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost.invalid', ...args], {

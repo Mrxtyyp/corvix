@@ -1,5 +1,6 @@
 // A3 · 复核与返工链路。复核服务用回环地址上的模拟服务，Codex 用替身。
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -51,7 +52,7 @@ test('请求体：只含所选文件，同样输入得到同样字节，超过 1
   assert.equal(cut.files[0].sent, review.MAX_MATERIAL)
 })
 
-test('解析：结构完整才算完成；结构不对整体标为未能解析，不补、不猜', () => {
+test('解析：六个字段齐全且编号唯一才算完成；任何一条不合格整份标为未能解析，不补、不猜', () => {
   assert.equal(review.parse(200, chatReply(JSON.stringify(FINDINGS))).findings.length, 2)
   const fenced = review.parse(200, chatReply('```json\n' + JSON.stringify(FINDINGS) + '\n```'))
   assert.equal(fenced.status, 'done')
@@ -59,13 +60,63 @@ test('解析：结构完整才算完成；结构不对整体标为未能解析�
   assert.deepEqual([empty.status, empty.findings], ['done', []])
   const prose = review.parse(200, chatReply('我觉得代码不错，没有大问题。'))
   assert.deepEqual([prose.status, prose.raw], ['unparsed', '我觉得代码不错，没有大问题。'])
-  assert.equal(review.parse(200, chatReply('{"findings":[{"detail":"缺标题"}]}')).status, 'unparsed')
   assert.equal(review.parse(200, 'not json').status, 'unparsed')
   assert.equal(review.parse(502, 'bad gateway').status, 'failed')
-  // 缺编号或编号重复时只补编号，不改问题内容。
-  const ids = review.findings(JSON.stringify([{ title: 'a' }, { id: 'X', title: 'b' }, { id: 'X', title: 'c' }]))
-  assert.deepEqual(ids.map((f) => f.id), ['F1', 'X', 'F3-2'])
-  assert.equal(review.findings(JSON.stringify([{ title: 'a', severity: 'critical' }]))[0].severity, 'unrated')
+
+  const good = FINDINGS.findings[0]
+  const bad = (patch, label) => {
+    const list = [{ ...good, ...patch }]
+    for (const [k, v] of Object.entries(patch)) if (v === undefined) delete list[0][k]
+    assert.equal(review.findings(JSON.stringify({ findings: list })), null, label)
+  }
+  // R 复核反例：只有标题的残缺记录。
+  assert.equal(review.parse(200, chatReply('{"findings":[{"title":"only"}]}')).status, 'unparsed')
+  bad({ id: undefined }, '缺编号')
+  bad({ id: '1x' }, '编号格式不对')
+  bad({ file: undefined }, '缺文件')
+  bad({ file: '' }, '文件为空')
+  bad({ line: undefined }, '缺 line 字段')
+  bad({ line: 0 }, '行号为 0')
+  bad({ severity: 'critical' }, '严重度不合法')
+  bad({ detail: '' }, '说明为空')
+  bad({ title: '   ' }, '标题为空')
+  assert.equal(review.findings(JSON.stringify([good])), null, '必须是 {findings: [...]} 对象')
+  // 明确的 null 行号可以接受。
+  assert.equal(review.findings(JSON.stringify({ findings: [{ ...good, line: null }] })).length, 1)
+  // R 复核反例：同一次复核里编号重复（F3-2 / X / X），整份不合格，不能拿来返工。
+  const dup = { findings: ['F3-2', 'X', 'X'].map((id, i) => ({ ...good, id, title: 'item' + i })) }
+  assert.equal(review.findings(JSON.stringify(dup)), null)
+})
+
+test('截断：只在完整字符边界截，不超过 120 KB，正文是原文的有效前缀', () => {
+  const task = { goal: 'g', conditions: [{ id: 'C1', text: 'c' }] }
+  // R 复核反例：122879 个 ASCII 字节后跟一个三字节字符，上限正好落在字符中间。
+  const one = 'a'.repeat(review.MAX_MATERIAL - 1) + '字' + 'tail'
+  const cut = review.build({ task, snap: { layers: [{ layer: '未暂存', file: 'a', text: one }], untracked: [] }, files: ['a'], model: 'm' })
+  assert.equal(cut.files[0].sent, review.MAX_MATERIAL - 1)
+  assert.ok(!JSON.parse(cut.body).messages[1].content.includes('\uFFFD'))
+  // 多文件共用预算，含四字节字符。
+  const emoji = '😀'.repeat(20000)
+  const multi = review.build({
+    task,
+    snap: {
+      layers: [
+        { layer: '未暂存', file: 'x', text: 'x'.repeat(100 * 1024) },
+        { layer: '未暂存', file: 'y', text: emoji },
+        { layer: '未暂存', file: 'z', text: 'never' },
+      ],
+      untracked: [],
+    },
+    files: ['x', 'y', 'z'],
+    model: 'm',
+  })
+  const sent = multi.files.reduce((n, f) => n + f.sent, 0)
+  assert.ok(sent <= review.MAX_MATERIAL)
+  assert.equal(multi.files[1].sent % 4, 0, '四字节字符不能被切开')
+  assert.ok(emoji.startsWith(review.prefix(emoji, multi.files[1].sent)))
+  assert.deepEqual([multi.files[2].sent, multi.files[2].omitted], [0, true])
+  assert.ok(!multi.body.includes('\uFFFD'))
+  assert.equal(multi.totalBytes, Buffer.byteLength(multi.body))
 })
 
 // ---------- 集成：调度器 + 模拟复核服务 + Codex 替身 ----------
@@ -150,7 +201,8 @@ test('重复批准只发一次；含中文、引号、反斜杠和换行的正�
   await until(() => w.task().reviews?.[0]?.status === 'done')
   await new Promise((r) => setTimeout(r, 300))
   assert.equal(mock.requests.length, 1)
-  assert.equal(Buffer.compare(Buffer.from(mock.requests[0].body), Buffer.from(body)), 0)
+  // 用收到的原始字节比对，不经字符串转换。
+  assert.equal(Buffer.compare(mock.requests[0].raw, Buffer.from(body)), 0)
 })
 
 test('取消预览：模拟服务收不到任何请求', async (t) => {
@@ -215,6 +267,65 @@ test('复核在途时调度器崩溃：重启后标为结果未知，并说明�
   assert.equal(r.status, 'unknown')
   assert.match(r.error, /可能已发送并计费/)
   assert.notEqual(again.task().state, '复核中')
+})
+
+// 数据目录下的每个文件（含 SQLite 的 -wal、-shm）都不含密钥。
+function assertNoKey(root, key) {
+  const files = fs.readdirSync(root, { recursive: true, withFileTypes: true }).filter((e) => e.isFile())
+  for (const e of files) {
+    const file = path.join(e.parentPath, e.name)
+    assert.ok(!fs.readFileSync(file).includes(key), file)
+  }
+  return files.map((e) => e.name)
+}
+
+test('R 复核反例：正常回复里回显密钥，任务库、WAL、留档、投影和返工提示词都不含明文', async (t) => {
+  const key = 'sk-echo-' + randomUUID()
+  const echoed = { findings: [{ ...FINDINGS.findings[0], detail: '服务回显了 ' + key + ' 这个值' }] }
+  const mock = await mockReview(t, () => ({ text: chatReply(JSON.stringify(echoed)) }))
+  const repo = makeRepo(t)
+  const h = harness(t, { env: { CORVIX_REVIEW_BASE_URL: mock.base, CORVIX_REVIEW_API_KEY: key, CORVIX_REVIEW_MODEL: 'm' } })
+  const w = h.launch()
+  await newTask(w, repo)
+  await implement(w)
+  await w.command('preview', { item: 'review', files: ['notes.txt'] })
+  await w.command('approve')
+  await until(() => w.task().reviews?.[0]?.status === 'done')
+  const r = w.task().reviews[0]
+  assert.equal(r.findings[0].detail, '服务回显了 *** 这个值')
+  assert.equal(mock.requests[0].headers.authorization, 'Bearer ' + key)
+  assert.ok(!JSON.stringify(w.data).includes(key), 'IPC 投影')
+  await w.command('preview', { item: 'rework', review: r.id, findings: ['F1'] })
+  assert.ok(w.task().preview.prompt.includes('***') && !w.task().preview.prompt.includes(key), '返工提示词')
+  await w.command('reject')
+  const names = assertNoKey(h.root, key)
+  assert.ok(names.includes('state.db'))
+})
+
+test('所选文件里出现复核密钥：拒绝预览，不发请求', async (t) => {
+  const { mock, w } = await setup(t)
+  fs.appendFileSync(path.join(w.task().repo.workspace, 'notes.txt'), 'token=' + KEY + '\n')
+  await w.command('refresh')
+  await w.command('preview', { item: 'review', files: ['notes.txt'] }, /出现了复核密钥/)
+  assert.equal(mock.requests.length, 0)
+})
+
+test('请求在途时代码被改：迟到的结果只属于旧版本，不能用来返工', async (t) => {
+  let release
+  const gate = new Promise((r) => (release = r))
+  const { mock, w } = await setup(t, () => gate.then(() => ({ text: chatReply(JSON.stringify(FINDINGS)) })))
+  await w.command('preview', { item: 'review', files: ['notes.txt'] })
+  await w.command('approve')
+  await until(() => mock.requests.length === 1)
+  const before = w.task().versions.length
+  fs.appendFileSync(path.join(w.task().repo.workspace, 'notes.txt'), '在途期间的外部修改\n')
+  await until(() => w.task().versions.length > before)
+  release()
+  await until(() => w.task().reviews[0].status === 'done')
+  const r = w.task().reviews[0]
+  assert.equal(r.stale, true)
+  assert.equal(w.task().state, '待复核')
+  await w.command('preview', { item: 'rework', review: r.id, findings: ['F1'] }, /属于旧版本/)
 })
 
 test('缺少复核配置或所选文件不在差异里：拒绝预览', async (t) => {

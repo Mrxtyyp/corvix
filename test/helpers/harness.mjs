@@ -14,7 +14,8 @@ const require = createRequire(import.meta.url)
 const { identity } = require('../../runtime/repository.cjs')
 const fake = path.join(import.meta.dirname, '../fixtures/fake-codex.mjs')
 
-export const KEY = 'sk-test-review-key-must-not-leak'
+// 每次运行随机生成，源码里不出现固定的测试密钥。
+export const KEY = 'sk-test-' + randomUUID()
 
 export function git(dir, ...args) {
   const r = spawnSync('/usr/bin/git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost.invalid', ...args], {
@@ -76,11 +77,12 @@ export async function mockReview(t, respond) {
   const server = http.createServer((req, res) => {
     const chunks = []
     req.on('data', (c) => chunks.push(c))
-    req.on('end', () => {
-      const body = Buffer.concat(chunks).toString('utf8')
-      requests.push({ method: req.method, url: req.url, headers: req.headers, body })
-      // respond 返回 null 表示一直不回复，用来模拟请求在途。
-      const reply = respond(body, requests.length)
+    req.on('end', async () => {
+      const raw = Buffer.concat(chunks)
+      const body = raw.toString('utf8')
+      requests.push({ method: req.method, url: req.url, headers: req.headers, body, raw })
+      // respond 返回 null 表示一直不回复（模拟请求在途）；也可以返回 Promise，稍后再回复。
+      const reply = await respond(body, requests.length)
       if (!reply) return
       res.writeHead(reply.status ?? 200, { 'content-type': 'application/json' })
       res.end(reply.text)
