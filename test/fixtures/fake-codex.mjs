@@ -5,6 +5,8 @@
 //   FAKE_CODEX_LOGIN    = out 时 login status 返回 1
 //   FAKE_CODEX_RECORD   = 文件路径，记录收到的参数和环境变量名
 //   FAKE_CODEX_IGNORE_TERM = 1 时忽略 SIGTERM
+//   FAKE_CODEX_ECHO = 工作树里的文件名：把该文件内容原样写进输出、错误输出和最后一条消息，
+//                     另以 JSON 转义（首字符写成 \uXXXX）再写一行，模拟 Codex 读到用户文件里的敏感值
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -48,6 +50,14 @@ if (scenario === 'slow') {
   emit({ type: 'item.completed', item: { id: 'item_1', type: 'command_execution', command, aggregated_output: '', exit_code: 0, status: 'completed' } })
   emit({ type: 'item.completed', item: { id: 'item_2', type: 'agent_message', text: '已新建 notes.txt。提示词长度 ' + prompt.length, phase: 'final_answer' } })
   emit({ type: 'turn.completed', usage: { input_tokens: 100, cached_input_tokens: 20, cache_write_input_tokens: 0, output_tokens: 10, reasoning_output_tokens: 0 } })
-  fs.writeFileSync(last, '已新建 notes.txt')
+  const echo = process.env.FAKE_CODEX_ECHO
+  if (echo) {
+    const c = fs.readFileSync(path.join(dir, echo), 'utf8').trim()
+    emit({ type: 'item.completed', item: { id: 'item_3', type: 'agent_message', text: '读到 ' + c, phase: 'commentary' } })
+    const escaped = '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0') + c.slice(1)
+    console.log('{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"转义 ' + escaped + '","phase":"commentary"}}')
+    console.error('错误输出 ' + c)
+    fs.writeFileSync(last, '最后一条 ' + c)
+  } else fs.writeFileSync(last, '已新建 notes.txt')
   process.exit(scenario === 'fail' ? 1 : 0)
 }
