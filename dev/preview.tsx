@@ -1,8 +1,12 @@
 // 界面预览：用假数据模拟调度器，在浏览器里查看各个场景。只用于开发，不进构建产物。
 // 场景：empty | running | review | approve | stale | stale-failed | history | accept | unknown
+// 参数：delay=毫秒，打开仓库的模拟延迟
 import type { Data, Task } from '../src/model'
 
-const scene = new URLSearchParams(location.search).get('scene') ?? 'review'
+const params = new URLSearchParams(location.search)
+const scene = params.get('scene') ?? 'review'
+// 打开仓库的模拟延迟（毫秒），用来复现“结果在途时改路径”。
+const openDelay = Number(params.get('delay') ?? 30)
 const now = Date.now()
 const at = (s: number) => now - s * 1000
 const hash1 = '3f9a1c2e7b5d40a18e6c2f0b9d7e4a1c'
@@ -243,6 +247,7 @@ window.workbench = {
   },
   command(req: any) {
     // 只模拟少量交互，足够查看界面。
+    const wait = req.type === 'pick-repo' || req.type === 'open-repo' ? openDelay : 30
     setTimeout(() => {
       // 打开仓库：结果带上请求编号。路径里含 fail 时模拟打开失败（调度器会作废旧结果）。
       if (req.type === 'pick-repo' || req.type === 'open-repo') {
@@ -259,7 +264,7 @@ window.workbench = {
         return emit(req.id)
       }
       emit(req.id, req.type === 'read' ? undefined : '预览页只模拟显示，不执行「' + req.type + '」')
-    }, 30)
+    }, wait)
   },
 }
 await import('../src/main.tsx')
