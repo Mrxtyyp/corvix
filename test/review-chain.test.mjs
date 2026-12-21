@@ -133,6 +133,26 @@ test('完整链路：预览 → 发送 → 问题列表 → 勾选返工 → 旧
   assert.equal(fs.readFileSync(path.join(h.root, 'runs', 'review-' + r.id, 'request.json'), 'utf8'), p.body)
 })
 
+test('重复批准只发一次；含中文、引号、反斜杠和换行的正文与预览逐字节一致', async (t) => {
+  const { mock, h, w } = await setup(t)
+  // Codex 收到的提示词包含目标和每一条验收条件（替身记录了真实 stdin）。
+  const first = h.calls().find((c) => c.args[0] === 'exec')
+  for (const text of ['在仓库根目录新建 notes.txt', 'notes.txt 存在', '不改动 orders.csv'])
+    assert.ok(first.prompt.includes(text), text)
+
+  fs.appendFileSync(path.join(w.task().repo.workspace, 'notes.txt'), '备注："加急,周五"\\n\t\\\\路径\n第二行\n')
+  await w.command('refresh')
+  await w.command('preview', { item: 'review', files: ['notes.txt'] })
+  const body = w.task().preview.body
+  assert.ok(body.includes('加急'))
+  await w.command('approve')
+  await w.command('approve', {}, /许可已失效/)
+  await until(() => w.task().reviews?.[0]?.status === 'done')
+  await new Promise((r) => setTimeout(r, 300))
+  assert.equal(mock.requests.length, 1)
+  assert.equal(Buffer.compare(Buffer.from(mock.requests[0].body), Buffer.from(body)), 0)
+})
+
 test('取消预览：模拟服务收不到任何请求', async (t) => {
   const { mock, w } = await setup(t)
   await w.command('preview', { item: 'review', files: ['notes.txt'] })
