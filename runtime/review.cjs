@@ -23,6 +23,16 @@ function redactor(env) {
   return (text) => (key ? String(text).replaceAll(key, '***') : String(text))
 }
 
+// 逐层脱敏：JSON 解码之后，对象和数组里每个字符串值都再抹一次密钥。
+// 只在原始文本上替换不够：服务可以用 \u0073 这类转义写出同一个值，解码后才会还原成明文。
+function deepRedact(value, redact) {
+  if (typeof value === 'string') return redact(value)
+  if (Array.isArray(value)) return value.map((v) => deepRedact(v, redact))
+  if (value && typeof value === 'object')
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [redact(k), deepRedact(v, redact)]))
+  return value
+}
+
 // 读取复核配置。地址只允许 https，或者本机回环地址上的 http（本地模型和测试用）。
 function config(env = process.env) {
   const base = env.CORVIX_REVIEW_BASE_URL
@@ -143,23 +153,30 @@ function containsKey(text, env = process.env) {
   return !!key && String(text).includes(key)
 }
 
-function parse(status, text) {
-  if (status < 200 || status >= 300) return { status: 'failed', error: `HTTP ${status} · ${clip(text, 300)}` }
+// 解析服务回复。每解码一层 JSON 都逐层脱敏；返回值里的所有文本（问题、原文、错误、留档）都只来自脱敏后的数据。
+// responseText 是要写进留档的内容：能解析时存“解码并脱敏后再编码”的 JSON，不存原始转义文本。
+function parse(status, text, redact = (s) => String(s)) {
   let json
   try {
-    json = JSON.parse(text)
+    json = deepRedact(JSON.parse(text), redact)
   } catch {
-    return { status: 'unparsed', raw: clip(text) }
+    json = undefined
   }
+  const responseText = json === undefined ? redact(text) : JSON.stringify(json)
+  if (status < 200 || status >= 300) return { status: 'failed', error: `HTTP ${status} · ${clip(responseText, 300)}`, responseText }
+  if (json === undefined) return { status: 'unparsed', raw: clip(responseText), responseText }
   const u = json?.usage
   const usage = u ? { input: u.prompt_tokens ?? null, output: u.completion_tokens ?? null } : null
   const content = json?.choices?.[0]?.message?.content
-  if (typeof content !== 'string') return { status: 'unparsed', raw: clip(text), usage }
+  if (typeof content !== 'string') return { status: 'unparsed', raw: clip(responseText), usage, responseText }
   const list = findings(content)
-  return list ? { status: 'done', findings: list, usage } : { status: 'unparsed', raw: clip(content), usage }
+  // 问题列表是第二层 JSON（content 里的文本），解码后再脱敏一次。
+  return list
+    ? { status: 'done', findings: deepRedact(list, redact), usage, responseText }
+    : { status: 'unparsed', raw: clip(content), usage, responseText }
 }
 
-// 非流式、不重试。响应正文一拿到就先脱敏，之后的解析、问题列表、用量、留档和返工都只接触脱敏后的文本。
+// 非流式、不重试。
 async function send({ url, body, env = process.env, timeout = 120000 }) {
   const key = env.CORVIX_REVIEW_API_KEY
   const redact = redactor(env)
@@ -171,12 +188,24 @@ async function send({ url, body, env = process.env, timeout = 120000 }) {
       redirect: 'error',
       signal: AbortSignal.timeout(timeout),
     })
-    const text = redact(await res.text())
-    return { ...parse(res.status, text), responseText: text }
+    return parse(res.status, redact(await res.text()), redact)
   } catch (e) {
     const reason = e.name === 'TimeoutError' ? '超时' : e.cause?.code || e.code || e.message
     return { status: 'failed', error: '请求未完成 · ' + redact(reason) }
   }
 }
 
-module.exports = { config, materials, build, findings, parse, send, sha, prefix, redactor, containsKey, MAX_MATERIAL }
+module.exports = {
+  config,
+  materials,
+  build,
+  findings,
+  parse,
+  send,
+  sha,
+  prefix,
+  redactor,
+  deepRedact,
+  containsKey,
+  MAX_MATERIAL,
+}

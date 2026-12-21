@@ -66,7 +66,8 @@ function snapshot(dir, baseline, criteria) {
 }
 
 // 转成任务记录里的版本。正文超过上限时只保留前面的部分，哈希仍是完整正文的哈希。
-function version(snap, criteria) {
+// redact 用于在正文落盘、进入界面之前遮蔽已知密钥（例如用户文件里恰好写着复核密钥）。版本判断不受影响。
+function version(snap, criteria, redact = (s) => s) {
   let budget = MAX_STORED
   let truncated = false
   const keep = (text) => {
@@ -79,8 +80,8 @@ function version(snap, criteria) {
     budget -= out.length
     return out
   }
-  const diff = snap.layers.map(({ layer, file, bytes, text }) => ({ layer, file, bytes, text: keep(text) }))
-  const untracked = snap.untracked.map(({ text, ...rest }) => ({ ...rest, text: text ? keep(text) : undefined }))
+  const diff = snap.layers.map(({ layer, file, bytes, text }) => ({ layer, file, bytes, text: redact(keep(text)) }))
+  const untracked = snap.untracked.map(({ text, ...rest }) => ({ ...rest, text: text ? redact(keep(text)) : undefined }))
   return {
     hash: snap.hash,
     marker: snap.hash,

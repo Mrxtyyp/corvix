@@ -119,7 +119,7 @@ function scanRepo(t, force) {
     const snap = snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
     if (!force && !t.issue && !t.scanError && prev?.hash === snap.hash) return
     if (t.scanError || prev?.hash !== snap.hash) {
-      t.versions.push({ ...snapshots.version(snap, t.criteria), time: Date.now() })
+      t.versions.push({ ...snapshots.version(snap, t.criteria, review.redactor(process.env)), time: Date.now() })
       event(t, '记录版本 v1.' + t.versions.length)
       delete t.preview
     }
@@ -299,7 +299,7 @@ function reconcile(t, receipt, cmd) {
     if (receipt.done) {
       // Codex 自己的退出码与包装进程的退出码分开记录。
       op.toolExit = receipt.done.code
-      op.lastMessage = receipt.done.lastMessage
+      op.lastMessage = review.redactor(process.env)(receipt.done.lastMessage ?? '')
       if (receipt.done.sessionId) op.session = receipt.done.sessionId
     }
     event(t, op.phase + ' · ' + (receipt.signal || receipt.code))
@@ -344,7 +344,12 @@ function handleRepoOutput(t, msg, receipt) {
       : msg.done
         ? 'Codex 已结束 · 退出码 ' + (msg.done.code ?? '未知')
         : '')
-  if (title) event(t, title, { output: true, kind: e?.type ?? (msg.error ? 'error' : 'status'), final: e?.final || undefined })
+  if (title)
+    event(t, review.redactor(process.env)(title), {
+      output: true,
+      kind: e?.type ?? (msg.error ? 'error' : 'status'),
+      final: e?.final || undefined,
+    })
   store.save(t)
 }
 function handleOutput(taskId, token, line, receipt) {
@@ -443,6 +448,8 @@ function dispatch(id, token) {
               bin: op.tool.path,
               runDir: path.join(root, 'runs', op.id),
               env: codex.env(process.env),
+              // 只供包装进程在写日志前遮蔽，不会进入 Codex 的环境变量。
+              secrets: [process.env.CORVIX_REVIEW_API_KEY].filter(Boolean),
             }
           : {
               root,
