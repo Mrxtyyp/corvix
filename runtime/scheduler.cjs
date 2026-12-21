@@ -648,7 +648,12 @@ function text(value, max, name) {
 // 只基于已提交的代码建工作树。源仓库有未提交改动时拒绝建任务，避免用户以为这些改动也在任务里。
 function createRepoTask(req, cmd) {
   const source = openRepo(req.path)
-  opened = source
+  // 只能给界面上最近一次成功打开的那个仓库建任务；界面带了打开请求的编号时，编号也要对得上。
+  guard(
+    opened && opened.path === source.path && (req.openReq == null || req.openReq === opened.req),
+    '要建任务的仓库和界面上最近打开的仓库不一致，请重新打开后再建',
+  )
+  opened = { ...source, req: opened.req }
   guard(
     !source.dirty,
     '源仓库有 ' + source.dirtyCount + ' 处未提交改动。Corvix 只基于已提交的代码建工作树，请先提交或暂存后再建任务。',
@@ -707,7 +712,9 @@ function action(req) {
   }
   // 打开仓库和检测 Codex 只读不写，不创建任务。
   if (type === 'open-repo') {
-    opened = openRepo(req.path)
+    // 先作废上一次的结果：这次打开失败时，界面上不会留下一个仍可用来建任务的旧仓库。
+    opened = null
+    opened = { ...openRepo(req.path), req: typeof req.id === 'string' ? req.id : null }
     tools = codex.detect(process.env)
     return
   }

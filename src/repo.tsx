@@ -31,7 +31,8 @@ const REVIEW_STATUS: Record<ReviewRecord['status'], string> = {
   failed: '请求失败',
   unknown: '结果未知',
 }
-const kb = (n: number) => (n < 1024 ? n + ' B' : (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB')
+// 大于 1 KB 时同时给出精确字节数，方便和预览里的 totalBytes 核对。
+const kb = (n: number) => (n < 1024 ? n + ' B' : (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB（' + n + ' 字节）')
 const conditionText = (t: Task, id: string) => t.conditions?.find((c) => c.id === id)?.text ?? ''
 
 // ---------- 新建任务 ----------
@@ -41,14 +42,24 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
   const [title, setTitle] = useState('')
   const [goal, setGoal] = useState('')
   const [conditions, setConditions] = useState<string[]>([''])
-  const opened = data.opened
+  // 最近一次“打开”或“选择仓库”的请求编号。只有这次请求成功返回的结果，才能用来建任务。
+  const [asked, setAsked] = useState<string | null>(null)
   const tools = data.tools
+  // 不是这次请求的结果（旧结果、或这次打开失败后调度器已作废）一律不算。
+  const opened = asked && data.opened?.req === asked ? data.opened : null
   useEffect(() => {
     if (opened?.path) setPath(opened.path)
-  }, [opened?.path])
+  }, [opened?.path, opened?.req])
+  const ask = (type: string, extra: Record<string, unknown> = {}) => {
+    const id = crypto.randomUUID()
+    setAsked(id)
+    send(type, { id, ...extra })
+  }
+  // 打开之后又改了路径：旧结果不再有建任务的资格，要重新打开。
+  const edited = !!opened && path.trim() !== opened.path
   const filled = conditions.map((c) => c.trim()).filter(Boolean)
   const ready =
-    !!opened && !opened.dirty && !!title.trim() && title.length <= 80 && !!goal.trim() && goal.length <= 2000 &&
+    !!opened && !edited && !opened.dirty && !!title.trim() && title.length <= 80 && !!goal.trim() && goal.length <= 2000 &&
     filled.length >= 1 && filled.length <= 10 && conditions.every((c) => c.length <= 300)
   return (
     <Modal title="新建任务" close={close}>
@@ -58,7 +69,7 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
           1 · 选择本地 Git 仓库
         </h3>
         <div className="row">
-          <button onClick={() => send('pick-repo')}>
+          <button onClick={() => ask('pick-repo')}>
             <FolderOpen />
             选择仓库…
           </button>
@@ -69,11 +80,13 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
             value={path}
             onChange={(e) => setPath(e.target.value)}
           />
-          <button disabled={!path.trim()} onClick={() => send('open-repo', { path: path.trim() })}>
+          <button disabled={!path.trim()} onClick={() => ask('open-repo', { path: path.trim() })}>
             打开
           </button>
         </div>
-        {opened && (
+        {asked && !opened && <p className="muted">等待打开结果。取消了选择或打开失败时（原因显示在页面顶部），请重新选择或粘贴路径后打开。</p>}
+        {edited && <p className="conflict">路径已修改，请点“打开”核对这个仓库后再建任务。</p>}
+        {opened && !edited && (
           <dl>
             <dt>仓库</dt>
             <dd>
@@ -89,9 +102,9 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
             </dd>
           </dl>
         )}
-        {opened?.dirty && (
+        {opened?.dirty && !edited && (
           <p className="conflict">
-            Corvix 只基于已提交的代码建任务工作树。请先在源仓库提交或暂存这些改动，再建任务。建好之后，你在源仓库继续改代码不影响任务。
+            Corvix 只基于已提交的代码建任务工作树。请先在源仓库提交这些改动，或用 git stash 等方式移走，让工作区恢复干净，再重新打开。建好之后，你在源仓库继续改代码不影响任务。
           </p>
         )}
       </section>
@@ -169,7 +182,14 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
           className="primary"
           disabled={!ready}
           onClick={() => {
-            send('new', { item: 'repo', path: opened!.path, title: title.trim(), goal: goal.trim(), conditions: filled })
+            send('new', {
+              item: 'repo',
+              path: opened!.path,
+              openReq: opened!.req,
+              title: title.trim(),
+              goal: goal.trim(),
+              conditions: filled,
+            })
             close()
           }}
         >
@@ -431,17 +451,22 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
   )
 }
 
+// 复核记录是否属于正在查看的版本（当前版本或所选历史版本）。
+const ofVersion = (r: ReviewRecord, v: { hash: string }) => r.hash === v.hash
+
 function ReviewCard({ m, r }: { m: Model; r: ReviewRecord }) {
   const [picked, setPicked] = useState<string[]>([])
   const usable = r.status === 'done' && !r.stale && !m.locked && !m.history && !!r.findings?.length
+  const own = ofVersion(r, m.v)
+  const label = own ? (m.history ? '属于本版 v1.' + m.n : '当前版本') : '属于 v1.' + r.version + ' · 不是当前所看版本'
   return (
-    <article className={'review ' + (r.stale ? 'stale' : '')}>
+    <article className={'review ' + (own && !m.history ? '' : 'stale')}>
       <h3>
         <ShieldCheck />
         独立复核 · {r.model}
         <span className="end" />
         <Badge text={REVIEW_STATUS[r.status]} />
-        {r.stale ? <Badge text={'属于旧版本 v1.' + r.version} /> : <Badge text="当前版本" />}
+        <Badge text={label} />
       </h3>
       <p className="muted">
         {time(r.at)} 发往 {r.host} · {r.files.length} 个文件 · 请求 {kb(r.sentBytes)}
@@ -511,6 +536,9 @@ function ReviewTab({ m }: { m: Model }) {
   }
   const reviews = [...(t.reviews ?? [])].reverse()
   const sending = reviews.some((r) => r.status === 'sending')
+  // 差异、意见按所看的版本对齐。其他版本的复核单独分区，只在当前版本页列出，历史页不混入。
+  const own = reviews.filter((r) => ofVersion(r, v))
+  const others = m.history ? [] : reviews.filter((r) => !ofVersion(r, v))
   const canReview = !m.history && !m.locked && !m.unverified && !sending
   return (
     <>
@@ -543,10 +571,24 @@ function ReviewTab({ m }: { m: Model }) {
           </button>
         </div>
       )}
-      {reviews.map((r) => (
+      {own.map((r) => (
         <ReviewCard m={m} r={r} key={r.id} />
       ))}
-      {!reviews.length && <p className="muted">还没有复核。选好要外发的文件后申请复核，发送前会先预览完整请求。</p>}
+      {!own.length && (
+        <p className="muted">
+          {m.history
+            ? 'v1.' + m.n + ' 没有对应的复核记录。'
+            : '当前版本还没有复核。选好要外发的文件后申请复核，发送前会先预览完整请求。'}
+        </p>
+      )}
+      {others.length > 0 && (
+        <>
+          <h3 className="muted">其他版本的复核（只能查看，不计入当前版本）</h3>
+          {others.map((r) => (
+            <ReviewCard m={m} r={r} key={r.id} />
+          ))}
+        </>
+      )}
     </>
   )
 }
@@ -567,7 +609,8 @@ function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void }) {
     note.trim().length >= 4 &&
     note.length <= 300
   const decision = !m.unverified && t.decisions.find((d) => d.version === n)
-  const current = (t.reviews ?? []).filter((r) => !r.stale && r.status === 'done')
+  // 只汇总正在查看的这个版本的复核意见；历史页就是那个历史版本自己的。
+  const current = (t.reviews ?? []).filter((r) => ofVersion(r, m.v) && r.status === 'done')
   const open = (item: string) => {
     write('')
     setReference('')
@@ -594,7 +637,7 @@ function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void }) {
               <span className="end" />
               <Badge text={status} />
             </h3>
-            {!rows.length && <p className="muted">{m.unverified ? '当前变更无法核实，旧证据不能用于验收。' : '当前版本还没有核实记录'}</p>}
+            {!rows.length && <p className="muted">{m.unverified ? '当前变更无法核实，旧证据不能用于验收。' : history ? 'v1.' + n + ' 没有核实记录' : '当前版本还没有核实记录'}</p>}
             {rows.map((e, i) => (
               <div key={i} className="evidence">
                 <div className="row">
@@ -619,7 +662,7 @@ function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void }) {
         <article>
           <h3>
             <ShieldCheck />
-            当前版本的复核意见（参考）
+            {history ? 'v1.' + n + ' 的复核意见（参考）' : '当前版本的复核意见（参考）'}
           </h3>
           {current.flatMap((r) => r.findings ?? []).length === 0 ? (
             <p>复核没有发现问题。</p>
@@ -912,10 +955,13 @@ export function RepoInspector({ m, go, data }: { m: Model; go: (i: number) => vo
 }
 
 // 最近一次复核属于旧版本时的提示。不可关闭，直到对当前版本重新复核。
+// 新增的复核中、失败、结果未知、未能解析的记录，都不算当前版本已有有效复核，不能让提示消失。
 export function staleBanner(t: Task | undefined, history: boolean): string {
   if (!t || history || t.type !== 'repo') return ''
   const reviews = t.reviews ?? []
-  const last = reviews[reviews.length - 1]
-  if (!last || !last.stale || last.status === 'sending') return ''
-  return `代码已变化：最近一次复核属于旧版本 v1.${last.version}，只能查看。请对当前版本重新复核后再返工或验收。`
+  if (reviews.some((r) => !r.stale && r.status === 'done')) return ''
+  const old = reviews.filter((r) => r.stale && r.status === 'done').at(-1)
+  if (!old) return ''
+  const pending = reviews.some((r) => !r.stale && r.status === 'sending') ? '当前版本的复核正在进行，结果回来之前，' : ''
+  return `代码已变化：${pending}已有的复核属于旧版本 v1.${old.version}，只能查看。请对当前版本完成复核后再返工或验收。`
 }

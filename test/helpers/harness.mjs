@@ -198,6 +198,8 @@ export function harness(t, { vars = {}, env = {} } = {}) {
 
 export async function newTask(w, repo, conditions = ['notes.txt 存在', '不改动 orders.csv']) {
   await w.ready()
+  // 和界面一样：先打开仓库，再给这个仓库建任务。
+  await w.command('open-repo', { path: repo })
   await w.command('new', {
     item: 'repo',
     path: repo,

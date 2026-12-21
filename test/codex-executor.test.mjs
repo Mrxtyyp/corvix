@@ -339,6 +339,7 @@ test('真实仓库任务：Codex 在隔离工作树里实施，退出码、会�
 
   // 源仓库有未提交改动时拒绝建任务。
   fs.writeFileSync(path.join(repo, 'wip.txt'), 'x')
+  await w.command('open-repo', { path: repo })
   await w.command('new', { item: 'repo', path: repo, title: 't', goal: 'g', conditions: ['c'] }, /未提交改动/)
   fs.rmSync(path.join(repo, 'wip.txt'))
   const sourceStatus = git(repo, 'status', '--porcelain')
@@ -544,6 +545,7 @@ test('Codex 登录状态未知时拒绝申请实施', async (t) => {
   await until(() => w.data)
   await w.command('open-repo', { path: repo })
   assert.equal(w.data.tools.status, 'login-unknown')
+  await w.command('open-repo', { path: repo })
   await w.command('new', { item: 'repo', path: repo, title: 't', goal: 'g', conditions: ['c'] })
   await w.command('preview', { item: 'implement' }, /登录状态未知/)
   assert.equal(w.task().preview, undefined)

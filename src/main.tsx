@@ -41,7 +41,7 @@ function App() {
   }, [])
   const send: Command = (type, extra = {}) => {
     warn('')
-    const id = crypto.randomUUID()
+    const id = typeof extra.id === 'string' ? extra.id : crypto.randomUUID()
     latest.current.request = id
     const req = {
       id,
@@ -192,15 +192,20 @@ function App() {
             </div>
           </nav>
         )}
-        {(failure || error || banner) && (
+        {/* 持续状态（失联、过期复核、状态未知等）不可关闭；操作报错单独一条，可以关闭，不会顶掉持续提示。 */}
+        {(failure || banner) && (
           <div role="alert">
             <AlertTriangle />
-            {failure || error || banner}
-            {error && !failure && (
-              <button className="end" onClick={() => warn('')}>
-                关闭
-              </button>
-            )}
+            {failure || banner}
+          </div>
+        )}
+        {error && !failure && (
+          <div role="alert">
+            <AlertTriangle />
+            {error}
+            <button className="end" onClick={() => warn('')}>
+              关闭
+            </button>
           </div>
         )}
         {!m ? (

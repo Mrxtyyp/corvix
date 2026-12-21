@@ -37,7 +37,7 @@ export type ReviewRecord = {
   stale: boolean
 }
 export type Tools = { status: 'missing' | 'login-unknown' | 'runnable'; path?: string; version?: string; reason?: string }
-export type Opened = { path: string; branch: string | null; head: string; dirty: boolean; dirtyCount: number }
+export type Opened = { path: string; branch: string | null; head: string; dirty: boolean; dirtyCount: number; req?: string | null }
 export type Evidence = {
   item: string
   passed: boolean
