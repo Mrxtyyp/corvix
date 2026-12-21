@@ -92,6 +92,34 @@ function prompt(task) {
   ].join('\n')
 }
 
+// 返工一律开新会话（exec resume 会退回只读沙箱），所以要把原需求和选中的问题完整带上。
+function reworkPrompt(task, findings) {
+  const conditions = task.conditions.map((c) => c.id + '. ' + c.text).join('\n')
+  const items = findings
+    .map((f, i) => {
+      const where = f.file ? `（${f.file}${f.line ? ':' + f.line : ''}）` : ''
+      return `${i + 1}. [${f.severity}] ${f.title}${where}\n   ${f.detail || '无补充说明'}`
+    })
+    .join('\n')
+  return [
+    '你在 Corvix 为这个任务建立的独立 Git 工作树里工作。这是一次返工，当前目录里已经有上一轮的改动。',
+    '',
+    '任务目标：',
+    task.goal,
+    '',
+    '验收条件：',
+    conditions,
+    '',
+    '独立复核指出了下面这些问题，用户选定由你修复：',
+    items,
+    '',
+    '要求：',
+    '- 只修改当前目录里的文件，只处理上面列出的问题。',
+    '- 不要执行 git commit、git push，也不要切换或新建分支。改动保持未提交状态。',
+    '- 完成后逐条说明每个问题是怎么处理的；没有处理的，说明原因。',
+  ].join('\n')
+}
+
 const clip = (text, n = 2000) => {
   const s = String(text ?? '')
   return s.length > n ? s.slice(0, n) + '…' : s
@@ -153,4 +181,4 @@ function normalize(line) {
   }
 }
 
-module.exports = { BUNDLED, FORBIDDEN, locate, env, detect, execArgs, prompt, normalize }
+module.exports = { BUNDLED, FORBIDDEN, locate, env, detect, execArgs, prompt, reworkPrompt, normalize }
