@@ -1,0 +1,48 @@
+// 测试用 Codex 替身，只模拟 Corvix 用到的三条命令：--version、login status、exec。
+// 输出格式照抄 codex-real-events.jsonl（2026-12-21 真实运行录制）。
+// 场景由环境变量决定，测试会生成一个 shell 包装脚本把变量写进去：
+//   FAKE_CODEX_SCENARIO = write（默认）| fail | slow
+//   FAKE_CODEX_LOGIN    = out 时 login status 返回 1
+//   FAKE_CODEX_RECORD   = 文件路径，记录收到的参数和环境变量名
+//   FAKE_CODEX_IGNORE_TERM = 1 时忽略 SIGTERM
+import fs from 'node:fs'
+import path from 'node:path'
+
+const args = process.argv.slice(2)
+const scenario = process.env.FAKE_CODEX_SCENARIO || 'write'
+if (process.env.FAKE_CODEX_RECORD) {
+  const env = Object.keys(process.env).filter((k) => !k.startsWith('FAKE_CODEX_')).sort()
+  fs.appendFileSync(process.env.FAKE_CODEX_RECORD, JSON.stringify({ args, env, cwd: process.cwd() }) + '\n')
+}
+if (args[0] === '--version') {
+  console.log('codex-cli 0.0.0-fake')
+  process.exit(0)
+}
+if (args[0] === 'login' && args[1] === 'status') process.exit(process.env.FAKE_CODEX_LOGIN === 'out' ? 1 : 0)
+if (args[0] !== 'exec') process.exit(2)
+
+const dir = args[args.indexOf('-C') + 1]
+const last = args[args.indexOf('-o') + 1]
+let prompt = ''
+process.stdin.setEncoding('utf8')
+for await (const chunk of process.stdin) prompt += chunk
+const emit = (event) => console.log(JSON.stringify(event))
+
+emit({ type: 'thread.started', thread_id: 'fake-thread-0001' })
+emit({ type: 'turn.started' })
+if (scenario === 'slow') {
+  emit({ type: 'item.completed', item: { id: 'item_0', type: 'agent_message', text: '开始一个很慢的任务', phase: 'commentary' } })
+  process.on('SIGTERM', () => {
+    if (!process.env.FAKE_CODEX_IGNORE_TERM) process.exit(143)
+  })
+  setTimeout(() => process.exit(0), 60000)
+} else {
+  const command = "/bin/zsh -lc \"printf 'hello\\\\n' > notes.txt\""
+  emit({ type: 'item.started', item: { id: 'item_1', type: 'command_execution', command, aggregated_output: '', exit_code: null, status: 'in_progress' } })
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'hello\n')
+  emit({ type: 'item.completed', item: { id: 'item_1', type: 'command_execution', command, aggregated_output: '', exit_code: 0, status: 'completed' } })
+  emit({ type: 'item.completed', item: { id: 'item_2', type: 'agent_message', text: '已新建 notes.txt。提示词长度 ' + prompt.length, phase: 'final_answer' } })
+  emit({ type: 'turn.completed', usage: { input_tokens: 100, cached_input_tokens: 20, cache_write_input_tokens: 0, output_tokens: 10, reasoning_output_tokens: 0 } })
+  fs.writeFileSync(last, '已新建 notes.txt')
+  process.exit(scenario === 'fail' ? 1 : 0)
+}
