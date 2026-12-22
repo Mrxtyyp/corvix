@@ -11,7 +11,7 @@ const path = require('node:path')
 const readline = require('node:readline')
 const { randomUUID } = require('node:crypto')
 const tools = require('./agent-tools.cjs')
-const { scrubber, scrubFields, rowText, scrubLine, exposes } = require('./redact.cjs')
+const { scrubber, scrubFields, rowText, scrubLine, intact, exposes } = require('./redact.cjs')
 const { assistantTurn } = require('./review.cjs')
 
 const [op, role] = process.argv.slice(2)
@@ -337,7 +337,10 @@ async function main() {
     usage.input += body.usage?.prompt_tokens ?? 0
     usage.output += body.usage?.completion_tokens ?? 0
     // 先解析，再遮蔽正文；字段名和调用编号不动。原文不进日志，也不展示。
-    const msg = scrubFields(body.choices?.[0]?.message, hide, rowText)
+    const raw = body.choices?.[0]?.message
+    const msg = scrubFields(raw, hide, rowText)
+    // 参数里有已知密钥的调用不执行：遮蔽后的参数已经不是模型的原意，不能拿去给用户批准。
+    const tainted = new Set((Array.isArray(msg?.tool_calls) ? msg.tool_calls : []).filter((c, i) => c?.function?.arguments !== raw.tool_calls[i]?.function?.arguments).map((c) => c?.id))
     if (!msg) {
       failure = '模型服务返回里没有消息'
       break
@@ -382,7 +385,9 @@ async function main() {
       try {
         argsIn = JSON.parse(call.function?.arguments || '{}')
       } catch {}
-      const result = broken.has(call.id)
+      const result = tainted.has(call.id)
+        ? { error: '参数里出现了已知密钥，已拒绝，没有执行。不要在参数里写入密钥' }
+        : broken.has(call.id)
         ? { error: '工具参数不是合法的 JSON，没有执行，请重新调用' }
         : await runTool(call.function?.name, argsIn)
       const content = hide(JSON.stringify(result)).slice(0, 64 * 1024)
@@ -494,9 +499,9 @@ async function main() {
         say('error', '补丁无效 · ' + p.error)
         return { error: p.error }
       }
-      const files = p.plan.map((f) => ({ path: f.path, action: f.action, bytes: f.bytes, diff: hide(f.diff) }))
-      // 遮蔽改变了差异内容时，界面看到的就不是将写入的内容：拒绝这个补丁。
-      if (p.plan.some((f, i) => files[i].diff !== f.diff)) return { error: '补丁内容里出现了已知密钥，已拒绝' }
+      const files = p.plan.map((f) => ({ path: f.path, action: f.action, bytes: f.bytes, diff: f.diff }))
+      // 界面会遮住的内容，用户看不到将要写入什么：拒绝这个补丁。
+      if (!intact(files, known)) return { error: '补丁内容里出现了已知密钥，已拒绝' }
       say('file-change', '提出补丁，等待批准 · ' + p.plan.map((f) => f.action + ' ' + f.path).join('、'))
       const d = await ask({ kind: 'patch', summary: hide(String(a.summary ?? '')).slice(0, 500), files }, '这个补丁还没有得到批准，没有写入')
       if (d.halted) return { halted: true }
@@ -505,7 +510,7 @@ async function main() {
         return { rejected: true, note: '用户拒绝了这个补丁，工作区未改动' }
       }
       // 等待批准期间可能新保存了密钥：真正写入前按原计划再核对一次。
-      if (exposes(JSON.stringify([a.summary, a.files]), known)) return late('补丁')
+      if (!intact(files, known)) return late('补丁')
       const done = tools.applyPatch(workspace, p.plan)
       print({ outcome: { id: d.id, results: done.results } })
       print({ checkpoint: true })
@@ -523,12 +528,13 @@ async function main() {
       const args = (a.args ?? []).map(String)
       if (args.length > tools.LIMITS.args) return { error: `参数有 ${args.length} 个，超过 ${tools.LIMITS.args} 个，请拆分` }
       if ([a.cmd, ...args].some((x) => x.length > 2000)) return { error: '单个参数过长' }
+      if (!intact([a.cmd, ...args], known)) return { error: '命令里出现了已知密钥，已拒绝' }
       say('command', '提出命令，等待批准 · ' + [a.cmd, ...args].join(' '))
       const d = await ask(
         {
           kind: 'command',
-          cmd: hide(a.cmd),
-          args: args.map(hide),
+          cmd: a.cmd,
+          args,
           cwd: fs.realpathSync.native(workspace),
           timeoutMs: tools.LIMITS.timeout,
           purpose: hide(String(a.purpose ?? '')).slice(0, 300),
@@ -540,7 +546,7 @@ async function main() {
         say('stop', '命令未获批准，未运行')
         return { rejected: true, status: '未运行', note: '用户拒绝了这条命令' }
       }
-      if (exposes(JSON.stringify([a.cmd, ...args, a.purpose]), known)) return late('命令')
+      if (!intact([a.cmd, ...args], known)) return late('命令')
       const r = await tools.runCommand(workspace, { cmd: a.cmd, args }, {
         path: userPath,
         home,

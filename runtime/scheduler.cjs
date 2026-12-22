@@ -490,15 +490,16 @@ function closeIPC(stage, error) {
 // 给界面的任务：每次都用当前已知的密钥遮蔽正文，不依赖磁盘上的清理是否已经完成。
 // 同一个任务没变、已知密钥也没变时用缓存，避免每次刷新都重新处理大段差异。
 const projected = new Map()
-// 等待批准的内容里有没有已知密钥。有的话界面上显示的是遮过的，和实际将要执行的不一样。
-const maskedPending = (op) =>
-  !!op?.pending && (op.masked === op.pending.id || JSON.stringify(redaction.scrubFields(op.pending, redactAll(), redaction.taskText)) !== JSON.stringify(op.pending))
+// 界面上显示的正文。投影和批准判断共用这一个函数，不会出现“显示遮过了、却还能批准”。
+const shown = (value) => redaction.scrubFields(value, redaction.cleaner(knownSecrets()), redaction.taskText)
+// 等待批准的内容被遮过：和实际将要执行的不一样，只能拒绝。
+const maskedPending = (op) => !!op?.pending && (op.masked === op.pending.id || JSON.stringify(shown(op.pending)) !== JSON.stringify(op.pending))
 function projection(t) {
   const h = t.id === selected ? history : 0
   const mark = [t.rev, h, knownSecrets().length].join('-')
   const hit = projected.get(t.id)
   if (hit?.mark === mark) return hit.value
-  const value = redaction.scrubFields(view(t, h), redaction.cleaner(knownSecrets()), redaction.taskText)
+  const value = shown(view(t, h))
   if (maskedPending(t.op)) value.op.masked = t.op.pending.id
   projected.set(t.id, { mark, value })
   return value
@@ -767,7 +768,7 @@ function handleRepoOutput(t, msg, receipt) {
   if (msg.pending && typeof msg.pending.id === 'string' && ['patch', 'command', 'conflict', 'limit'].includes(msg.pending.kind)) {
     op.pending = { ...msg.pending, at: Date.now() }
     // 提出和到达之间刚好保存了新密钥：遮住，并且只允许拒绝。
-    const safe = redaction.scrubFields(op.pending, redactAll(), redaction.taskText)
+    const safe = shown(op.pending)
     if (JSON.stringify(safe) !== JSON.stringify(op.pending)) op.masked = op.pending.id
     op.pending = safe
     log(t, 'agent-pending', { kind: msg.pending.kind, pending: msg.pending.id })

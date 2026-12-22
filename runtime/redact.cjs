@@ -97,6 +97,10 @@ function cleaner(keys) {
 
 // 看起来就是普通字段名的键（纯字母和下划线）不当成密钥：有人拿 generation 这样的词当密钥时，不能把结构改坏。
 const isField = (k) => /^[A-Za-z_]{1,32}$/.test(k)
+// 给界面看的内容统一用 cleaner 遮蔽。遮过就和实际将要执行的不一样，不能让用户批准：
+// 调度器生成投影、判断能不能批准，执行进程在提出和执行前核对，都用这一套规则。
+const intact = (value, keys) => JSON.stringify(deepScrub(value, cleaner(keys), 0, true)) === JSON.stringify(value)
+
 // 对解析出来的 JSON 结构逐个字符串遮蔽（含对象里不像字段名的键）。没有命中的字符串原样返回，不改格式。
 // 字符串本身若是一段 JSON，它的键也是正文，不是我们的字段：连键一起遮蔽后再编码回去。
 function deepScrub(value, scrub, depth = 0, content = false) {
@@ -163,4 +167,4 @@ function scrubLine(line, scrub) {
   }
 }
 
-module.exports = { unescapeAll, exposes, scrubber, traces, cleaner, deepScrub, scrubFields, skeleton, residue, taskText, rowText, scrubLine }
+module.exports = { unescapeAll, exposes, scrubber, traces, cleaner, intact, deepScrub, scrubFields, skeleton, residue, taskText, rowText, scrubLine }

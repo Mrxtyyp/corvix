@@ -326,3 +326,63 @@ test('执行进程自己也会在写入前核对：批准已经发出，但刚�
   assert.ok(!fs.existsSync(path.join(ws, 'x.txt')))
   assert.ok(lines.some((l) => /刚保存的密钥，没有执行/.test(l.event?.text ?? '')))
 })
+
+// 展示和执行必须一致：界面会遮住的，一律不能执行；没遮住的，批准后照原样执行一次。
+const PIECES = { 完整: (k) => k, 前半截: (k) => k.slice(0, 18), 后半截: (k) => k.slice(-18), 无关: () => 'plain-text-0001' }
+for (const [name, piece] of Object.entries(PIECES))
+  for (const kind of ['patch', 'command'])
+    test('R 复核反例：审批展示与执行一致（' + name + ' · ' + (kind === 'patch' ? '补丁' : '命令') + '）', async (t) => {
+      const key = 'sk-piece-' + randomUUID()
+      const word = piece(key)
+      const offer = kind === 'patch' ? call('propose_patch', { summary: '写', files: [{ path: 'x.txt', action: 'create', content: word }] }) : call('run_command', { cmd: '/usr/bin/touch', args: [word], purpose: '写' })
+      const { w, h, seen, save } = await openChat(t, (b) => (b.messages.at(-1).role === 'user' ? { ...offer, tool_calls: [{ ...offer.tool_calls[0], id: 'c-' + randomUUID() }] } : { content: '好' }))
+      await w.command('chat-access', { access: 'write' })
+      const wt = w.task().repo.workspace
+      const made = () => fs.readdirSync(wt).filter((f) => f === 'x.txt' || f === word)
+      const pending = () => w.task().op?.pending
+      const shown = () => (kind === 'patch' ? pending().files[0].diff : pending().args[0])
+      const run = (sql) => {
+        const db = new DatabaseSync(path.join(h.root, 'state.db'))
+        db.exec(sql)
+        db.close()
+      }
+      // 等待批准期间才保存密钥，而且清理失败。
+      await w.command('chat-send', { text: '动手' })
+      await until(pending)
+      assert.ok(shown().includes(word))
+      run("CREATE TRIGGER block BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT, 'blocked'); END")
+      const saved = { action: 'save-profile', profile: { name: '乙', baseUrl: 'http://127.0.0.1:9/v1', model: 'm' }, key }
+      if (name === '无关') await w.command('settings', saved)
+      else await w.command('settings', saved, /还没能清理/)
+      run('DROP TRIGGER block')
+      const decide = (decision, expected) => w.command('agent-decide', { pending: pending().id, decision }, expected)
+      // 看得到原文：能批准，并且照原样执行。看不到：批准会被拒绝，什么都不发生。
+      const settle = async () => {
+        const visible = shown().includes(word)
+        assert.equal(!!w.task().op.masked, !visible)
+        if (visible) await decide('approve')
+        else {
+          await decide('approve', /只能拒绝/)
+          await decide('reject')
+        }
+        await idle(w)
+        assert.equal(w.task().operations.at(-1).phase, '正常退出')
+        assert.equal(made().length, visible ? 1 : 0)
+        if (visible && kind === 'patch') assert.equal(fs.readFileSync(path.join(wt, 'x.txt'), 'utf8'), word)
+        for (const f of made()) fs.rmSync(path.join(wt, f))
+        return visible
+      }
+      const visible = await settle()
+      if (name === '完整') assert.equal(visible, false)
+      if (name === '无关') assert.equal(visible, true)
+      // 密钥早就保存过：要么同样看得到原文，要么根本不会提到用户面前。
+      await save('丙', 'm3')
+      const n = seen.length
+      await w.command('chat-send', { text: '再试一次' })
+      await until(() => !w.task().op || pending())
+      if (pending()) return void assert.equal(await settle(), true)
+      assert.equal(visible, false)
+      assert.equal(seen.length, n + 2)
+      assert.match(seen.at(-1).messages.at(-1).content, /已知密钥，已拒绝/)
+      assert.deepEqual(made(), [])
+    })
