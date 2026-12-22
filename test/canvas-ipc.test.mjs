@@ -1,0 +1,138 @@
+// 画布接进调度器和主进程之后（A10）：接收方、密钥遮蔽、重启接着取，以及显示图片视频的专用地址。
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import test from 'node:test'
+import { createRequire } from 'node:module'
+import { harness, tempDir, until } from './helpers/harness.mjs'
+import { png, studio } from './helpers/media.mjs'
+
+const files = createRequire(import.meta.url)('../runtime/media-files.cjs')
+function ask(w, kind, extra = {}) {
+  const id = randomUUID()
+  return new Promise((done) => {
+    const on = (m) => {
+      if (m.canvas?.id !== id) return
+      w.child.off('message', on)
+      done(m.canvas)
+    }
+    w.child.on('message', on)
+    w.child.send({ protocol: 1, type: 'canvas', id, kind, ...extra })
+  })
+}
+async function open(t, opts) {
+  const s = await studio(t, opts)
+  const key = 'sk-board-' + randomUUID()
+  const h = harness(t, { env: { CORVIX_MEDIA_EVERY: '40' } })
+  const w = h.launch()
+  await w.ready()
+  await w.command('settings', { action: 'save-profile', profile: { name: '演示服务', baseUrl: s.base, model: 'x' }, key })
+  const profile = w.data.settings.profiles[0].id
+  const { canvas } = await ask(w, 'create', { title: '宣传片' })
+  const save = async (x, cards, edges = []) => {
+    const { doc } = await ask(x, 'open', { canvas })
+    return ask(x, 'save', { canvas, rev: doc.rev, doc: { title: '宣传片', cards, edges } })
+  }
+  return { ...s, key, h, w, profile, canvas, save }
+}
+const at = { x: 0, y: 0, w: 240 }
+
+test('从新建到出图：没同意不发，同意绑定这个接收方；进展主动推给界面；重新绑定 Key 后要重新同意', async (t) => {
+  const { w, profile, canvas, save, posts, key } = await open(t)
+  const pushed = []
+  w.child.on('message', (m) => m.canvas?.event === 'run' && pushed.push(m.canvas.run.status))
+  await save(w, [{ id: 'g', kind: 'gen-image', ...at, profile, model: 'acme/paint', text: '乌鸦' }])
+  const { models } = await ask(w, 'models', { profile })
+  assert.deepEqual(models.map((m) => [m.id, m.kind]), [['acme/paint', 'image'], ['acme/film', 'video']])
+  assert.ok(!('skus' in models[1]))
+  const { quote } = await ask(w, 'quote', { canvas, card: 'g' })
+  assert.equal(quote.granted, false)
+  assert.match((await ask(w, 'run', { canvas, card: 'g', hash: quote.hash })).error, /还没有同意/)
+  assert.match((await ask(w, 'grant', { canvas, card: 'g', bind: 'x' })).error, /刚刚变了/)
+  assert.equal((await ask(w, 'grant', { canvas, card: 'g', bind: quote.bind })).error, undefined)
+  assert.equal((await ask(w, 'run', { canvas, card: 'g', hash: quote.hash })).error, undefined)
+  await until(() => pushed.includes('done'))
+  assert.deepEqual([...new Set(pushed)], ['queued', 'working', 'done'])
+  assert.equal(posts()[0].auth, 'Bearer ' + key)
+  const { runs } = await ask(w, 'open', { canvas })
+  assert.equal(runs[0].files.length, 1)
+  // 换一个 Key 就是另一个接收方。
+  await w.command('settings', { action: 'save-profile', profile: { id: profile, name: '演示服务', baseUrl: w.data.settings.profiles[0].baseUrl, model: 'x' }, key: 'sk-other-' + randomUUID() })
+  const again = await ask(w, 'quote', { canvas, card: 'g' })
+  assert.equal(again.quote.granted, false)
+  assert.match((await ask(w, 'run', { canvas, card: 'g', hash: again.quote.hash })).error, /还没有同意/)
+  assert.equal(posts().length, 1)
+})
+
+test('没绑定 Key、服务删掉、内容里有密钥，都说清；提示词里后来才保存的密钥也遮住', async (t) => {
+  const { w, profile, canvas, save, key } = await open(t)
+  const later = 'sk-later-' + randomUUID()
+  assert.match((await save(w, [{ id: 't', kind: 'text', ...at, text: '用 ' + key }])).error, /已保存的密钥/)
+  await save(w, [{ id: 'g', kind: 'gen-image', ...at, profile, model: 'acme/paint', text: '用 ' + later }])
+  await w.command('settings', { action: 'save-profile', profile: { name: '另一个', baseUrl: 'https://x.example.invalid/v1', model: 'm' }, key: later })
+  assert.ok(!JSON.stringify(await ask(w, 'open', { canvas })).includes(later))
+  const q = (await ask(w, 'quote', { canvas, card: 'g' })).quote
+  assert.match(q.problem, /已保存的密钥/)
+  assert.equal(q.hash, undefined)
+  await save(w, [{ id: 'g', kind: 'gen-image', ...at, profile: 'gone', model: 'acme/paint', text: '画' }])
+  assert.match((await ask(w, 'quote', { canvas, card: 'g' })).quote.problem, /不在设置里/)
+  for (const kind of ['nope', undefined]) assert.match((await ask(w, kind, { canvas })).error, /无效请求/)
+  assert.match((await ask(w, 'open', { canvas: '../x' })).error, /没有这张画布/)
+})
+
+test('视频生成中退出 Corvix 再打开：调度器能马上退出，重开后自己接着取，只提交一次', async (t) => {
+  const { h, w, profile, canvas, save, posts } = await open(t, { polls: [...Array(40).fill('in_progress'), 'completed'] })
+  await save(w, [{ id: 'v', kind: 'gen-video', ...at, profile, model: 'acme/film', text: '平移', params: { duration: 4, resolution: '720p' } }])
+  const { quote } = await ask(w, 'quote', { canvas, card: 'v' })
+  await ask(w, 'grant', { canvas, card: 'v', bind: quote.bind })
+  await ask(w, 'run', { canvas, card: 'v', hash: quote.hash })
+  await until(() => posts().length === 1)
+  await until(async () => (await ask(w, 'open', { canvas })).runs[0].job)
+  const from = Date.now()
+  await w.close()
+  assert.ok(Date.now() - from < 3000, '退出不等生成')
+  const w2 = h.launch()
+  await w2.ready()
+  let run
+  for (let i = 0; i < 200 && run?.status !== 'done'; i++) {
+    run = (await ask(w2, 'open', { canvas })).runs[0]
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  assert.deepEqual([run.status, run.cost, posts().length], ['done', 0.6, 1])
+})
+
+test('画布文件坏了：只影响那一张，任务和别的画布照常打开', async (t) => {
+  const { h, w, canvas } = await open(t)
+  await ask(w, 'create', { title: '好的' })
+  await w.close()
+  fs.writeFileSync(path.join(h.root, 'canvases', canvas, 'canvas.json'), '{坏')
+  const w2 = h.launch()
+  await w2.ready()
+  const { list } = await ask(w2, 'list')
+  assert.deepEqual(list.map((c) => [c.title, !!c.error]).sort(), [['好的', false], ['打不开的画布', true]].sort())
+  assert.match((await ask(w2, 'open', { canvas })).error, /没有改动它/)
+})
+
+test('专用地址只给画布里登记过的文件；区间按要求给；链接、越界、别的名字都是 404', async (t) => {
+  const base = tempDir(t, 'cx-media-')
+  const id = randomUUID()
+  const name = 'a'.repeat(64) + '.png'
+  fs.mkdirSync(path.join(base, id, 'media'), { recursive: true })
+  const data = png(20, 20)
+  fs.writeFileSync(path.join(base, id, 'media', name), data)
+  fs.writeFileSync(path.join(base, id, 'canvas.json'), '{}')
+  fs.symlinkSync('/etc/hosts', path.join(base, id, 'media', 'b'.repeat(64) + '.png'))
+  const get = async (url, range) => {
+    const r = files.serve(base, new Request(url, range ? { headers: { range } } : {}))
+    return [r.status, Buffer.from(await r.arrayBuffer()), r.headers]
+  }
+  const url = `corvix-media://${id}/${name}`
+  const [ok, all, head] = await get(url)
+  assert.deepEqual([ok, all.equals(data), head.get('content-type')], [200, true, 'image/png'])
+  const [part, some, h2] = await get(url, 'bytes=2-5')
+  assert.deepEqual([part, some.equals(data.subarray(2, 6)), h2.get('content-range')], [206, true, `bytes 2-5/${data.length}`])
+  assert.ok((await get(url, 'bytes=-3'))[1].equals(data.subarray(-3)))
+  for (const bad of ['bytes=9999-', 'bytes=5-2', 'bytes=', 'x']) assert.equal((await get(url, bad))[0], 416, bad)
+  for (const bad of [`corvix-media://${id}/canvas.json`, `corvix-media://${id}/../canvas.json`, `corvix-media://${id}/${'b'.repeat(64)}.png`, `corvix-media://${id}/${'c'.repeat(64)}.png`, `corvix-media://x/${name}`, `file:///${name}`]) assert.equal((await get(bad))[0], 404, bad)
+})

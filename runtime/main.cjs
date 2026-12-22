@@ -1,10 +1,11 @@
-const { app, BrowserWindow, ipcMain, session, Menu, dialog, nativeTheme } = require('electron')
+const { app, BrowserWindow, ipcMain, session, Menu, dialog, nativeTheme, protocol } = require('electron')
 const { fork } = require('node:child_process')
 const { pathToFileURL } = require('node:url')
 const path = require('node:path')
 const fs = require('node:fs')
 const { identity } = require('./repository.cjs')
 const settingsStore = require('./settings.cjs')
+const media = require('./media-files.cjs')
 const { parse, argsFor, checkDir, checkRoot } = require('./faults.cjs')
 const { profile, fault } = parse(process.argv, true)
 const isolated = !!profile
@@ -44,6 +45,8 @@ for (const flag of [
   app.commandLine.appendSwitch(flag)
 app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND')
 app.enableSandbox()
+// 画布里的图片和视频用专用地址显示，页面仍然不能读文件、不能联网。要在 ready 之前登记。
+protocol.registerSchemesAsPrivileged([{ scheme: media.SCHEME, privileges: { standard: true, secure: true, stream: true } }])
 const entry = path.join(__dirname, '../dist/index.html')
 let win,
   worker,
@@ -82,10 +85,11 @@ async function start() {
   ses.enableNetworkEmulation({ offline: true })
   ses.webRequest.onBeforeRequest((details, cb) => {
     const url = new URL(details.url)
-    const deny = !['file:', 'data:'].includes(url.protocol)
+    const deny = !['file:', 'data:', media.SCHEME + ':'].includes(url.protocol)
     if (deny) log('denied', { protocol: url.protocol })
     cb({ cancel: deny })
   })
+  protocol.handle(media.SCHEME, (req) => media.serve(path.join(root, 'canvases'), req))
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       { label: 'Corvix', submenu: [{ role: 'hide' }, { role: 'quit' }] },
@@ -144,6 +148,7 @@ async function start() {
     'pick-repo',
     'files',
     'skills',
+    'canvas',
   ])
   ipcMain.on('command', async (event, req) => {
     if (
@@ -153,7 +158,7 @@ async function start() {
     )
       return
     // 真实任务要带目标和验收条件，上限 8 KB；对话消息最长 2 万字，单独放宽。
-    if (!req || !allowed.has(req.type) || JSON.stringify(req).length > (req.type === 'skills' ? 600000 : ['chat-send', 'chat-plan'].includes(req.type) ? 65536 : 8192)) return
+    if (!req || !allowed.has(req.type) || JSON.stringify(req).length > (req.type === 'canvas' ? (req.kind === 'paste' ? 36 * 1024 * 1024 : 4.5 * 1024 * 1024) : req.type === 'skills' ? 600000 : ['chat-send', 'chat-plan'].includes(req.type) ? 65536 : 8192)) return
     if (lost) return post({ lost })
     if (req.type === 'read' && latest) return post({ data: latest })
     if (!isolated) delete req.alias
@@ -177,6 +182,25 @@ async function start() {
       } else if (req.kind === 'export') {
         const name = /^[a-z0-9-]{1,64}$/.test(req.name) ? req.name : 'skill'
         const picked = await dialog.showSaveDialog(win, { title: '导出技能', defaultPath: name + '.zip', filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }] })
+        if (picked.canceled || !picked.filePath) return canceled()
+        req = { ...req, to: picked.filePath }
+      }
+    }
+    // 画布的导入和另存同样只认系统对话框选的路径。
+    if (req.type === 'canvas') {
+      const { paths, to, ...rest } = req
+      req = rest
+      if (req.kind === 'import') return
+      const canceled = () => post({ canvas: { id: req.id, kind: req.kind, canceled: true } })
+      if (req.kind === 'pick') {
+        const picked = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], title: '导入图片', filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] })
+        if (picked.canceled || !picked.filePaths.length) return canceled()
+        req = { ...req, kind: 'import', paths: picked.filePaths }
+      } else if (req.kind === 'export') {
+        if (!media.NAME.test(req.media)) return
+        const name = String(req.title ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').trim().slice(0, 60) || '画布'
+        const ext = req.media.split('.')[1].replace('jpeg', 'jpg')
+        const picked = await dialog.showSaveDialog(win, { title: '存到电脑', defaultPath: name + '.' + ext, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] })
         if (picked.canceled || !picked.filePath) return canceled()
         req = { ...req, to: picked.filePath }
       }
@@ -219,7 +243,7 @@ async function start() {
   })
   worker.on('message', (msg) => {
     // 逐字显示的片段、目录和文件内容不是完整投影，直接转给界面。
-    if (msg.live || msg.files || msg.skills) return post(msg)
+    if (msg.live || msg.files || msg.skills || msg.canvas) return post(msg)
     latest = msg.data
     const next = msg.data?.settings?.theme
     if (next && next !== theme) paint(next)

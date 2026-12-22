@@ -33,6 +33,8 @@ const { settle } = require('./usage.cjs')
 const skillKit = require('./skills.cjs')
 const skillStore = require('./skill-store.cjs')
 const skillCopies = require('./skill-copies.cjs')
+const canvasStore = require('./canvas-store.cjs')
+const canvasRuns = require('./canvas-runs.cjs')
 const localPaths = require('./local-paths.cjs')
 const redaction = require('./redact.cjs')
 // 由 Codex 包装进程执行的操作类型。
@@ -511,6 +513,7 @@ function closeIPC(stage, error) {
   if (closing) return
   closing = true
   clearInterval(poll)
+  boards.close()
   // 内置智能体和 Codex 对话要等人批准、会继续调用外部服务：调度器断开时主动取消，不让它们自己跑下去。
   for (const [opId, r] of running) {
     const t = r.task && store.get(r.task)
@@ -2354,7 +2357,51 @@ async function viewSkills(req) {
     closeIPC('throw', e)
   }
 }
-process.on('message', (req) => (req?.type === 'files' ? viewFiles(req) : req?.type === 'skills' ? void viewSkills(req) : wrap(() => action(req), req.id)))
+// 图像视频画布。和任务无关，不进投影；生成的进展主动推给界面。
+function sendCanvas(msg) {
+  if (closing || !process.connected) return
+  try {
+    process.send({ canvas: redaction.deepScrub(msg, redactAll()) }, (e) => {
+      if (e) closeIPC('callback', e)
+    })
+  } catch (e) {
+    closeIPC('throw', e)
+  }
+}
+const boards = canvasRuns.create({
+  root,
+  store: canvasStore.create({ root, exposes: (s) => redaction.exposes(s, knownSecrets()) }),
+  secrets: knownSecrets,
+  exposes: (s) => redaction.exposes(s, knownSecrets()),
+  clean: (s) => redaction.cleaner(knownSecrets())(String(s)),
+  every: launch.profile ? Number(process.env.CORVIX_MEDIA_EVERY) || undefined : undefined,
+  emit: (x) => sendCanvas({ event: 'run', canvas: x.id, run: x.run }),
+  service(id) {
+    const p = settings.profiles.find((x) => x.id === id)
+    if (!p) return { ok: false, reason: '这个模型服务已经不在设置里，请重新选' }
+    const key = profileKey(p)
+    if (!key) return { ok: false, reason: '“' + p.name + '”还没有绑定 API Key，请到设置里输入' }
+    // 换了服务、地址或 Key，都算另一个接收方，要重新同意。
+    return { ok: true, id: p.id, name: p.name, host: p.host, base: p.baseUrl, key, bind: crypto.createHash('sha256').update(JSON.stringify([p.id, p.baseUrl, p.keyRef, p.keyHost])).digest('hex') }
+  },
+})
+async function viewCanvas(req) {
+  if (closing || !process.connected) return
+  const head = { id: String(req.id).slice(0, 64), kind: String(req.kind).slice(0, 20) }
+  try {
+    guard(req.protocol === 1, '无效请求')
+    sendCanvas({ ...(await boards.handle(req)), ...head })
+  } catch (e) {
+    sendCanvas({ ...head, error: e.code && !/[\u4e00-\u9fff]/.test(e.message) ? '操作失败 · ' + e.code : e.message })
+  }
+}
+try {
+  boards.restore()
+} catch (e) {
+  // 画布读不了不能挡住任务和对话。
+  audit(root, { event: 'canvas-restore-error', code: e.code ?? 'ERROR' })
+}
+process.on('message', (req) => (req?.type === 'files' ? viewFiles(req) : req?.type === 'canvas' ? void viewCanvas(req) : req?.type === 'skills' ? void viewSkills(req) : wrap(() => action(req), req.id)))
 process.once('disconnect', () => closeIPC())
 // 停止超时：仍在运行、已请求停止、超过期限的真实仓库任务，标为状态未知并保留占用。
 function stopTimeouts() {

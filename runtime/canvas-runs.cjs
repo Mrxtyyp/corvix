@@ -261,7 +261,71 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
     look()
   }
 
+  // 界面的每个请求。路径只来自主进程的系统对话框，画布和文件都用编号。
+  async function handle(req) {
+    const id = req.canvas
+    switch (req.kind) {
+      case 'list':
+        return { list: store.list() }
+      case 'create':
+        return { canvas: store.make(req.title) }
+      case 'open': {
+        const doc = store.doc(id)
+        return { canvas: id, doc, runs: store.runs(id).runs.map(view) }
+      }
+      case 'save':
+        return { canvas: id, rev: store.save(id, req.rev, req.doc).rev }
+      case 'remove':
+        guard(!store.runs(id).runs.some(busy), '还有卡片正在生成，等它结束或先停止')
+        return { canvas: id, kept: path.basename(store.remove(id)) }
+      case 'import': {
+        const files = Array.isArray(req.paths) ? req.paths.slice(0, 30) : []
+        const done = []
+        const bad = []
+        for (const f of files)
+          try {
+            done.push(store.importPicture(id, f))
+          } catch (e) {
+            bad.push(path.basename(String(f)).slice(0, 80) + '：' + e.message)
+          }
+        return { canvas: id, pictures: done, bad }
+      }
+      case 'paste': {
+        guard(typeof req.data === 'string' && req.data.length <= 36 * 1024 * 1024, '图片超过 25 MB')
+        store.doc(id)
+        return { canvas: id, pictures: [store.addMedia(id, Buffer.from(req.data, 'base64'), 'image')], bad: [] }
+      }
+      case 'models': {
+        const s = connect(req.profile)
+        const list = await models(s.base, req.fresh === true)
+        guard(list.length, s.name + ' 没有图片和视频的生成接口')
+        return { profile: s.id, models: list.map(({ skus, needs, fallback, format, ...m }) => ({ ...m, picture: needs?.includes('image') || m.refs.min > 0 || undefined })) }
+      }
+      case 'quote':
+        return { canvas: id, quote: show(await quote(id, req.card)) }
+      case 'grant': {
+        // 同意的是现在这个接收方：编号对不上说明设置刚变过，重新看一眼再点。
+        const s = connect(store.doc(id).cards.find((c) => c.id === req.card)?.profile)
+        guard(s.bind === req.bind, '模型服务的设置刚刚变了，请看过再同意')
+        store.change(id, (all) => all.grants.includes(s.bind) || all.grants.push(s.bind))
+        return { canvas: id }
+      }
+      case 'run':
+        return { canvas: id, ...(await run(id, req.card, req.hash)) }
+      case 'stop':
+        return stop(id, req.run), { canvas: id }
+      case 'resume':
+        return resume(id, req.run), { canvas: id }
+      case 'export':
+        store.saveAs(id, req.media, req.to)
+        return { canvas: id, saved: path.basename(req.to) }
+      default:
+        return fail('无效请求')
+    }
+  }
+
   return {
+    handle,
     models,
     connect,
     quote: async (id, card) => show(await quote(id, card)),
@@ -276,8 +340,15 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
     },
     runs: (id) => store.runs(id).runs.map(view),
     active: (id) => store.runs(id).runs.some(busy),
+    // 调度器要退出：不结束正在生成的进程，只放开它们，让它们自己收尾。
     close() {
       closed = true
+      for (const { child } of live.values()) {
+        if (!child) continue
+        child.stdin.destroy()
+        child.stdout.destroy()
+        child.unref()
+      }
     },
   }
 }
