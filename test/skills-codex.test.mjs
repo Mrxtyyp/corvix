@@ -262,3 +262,65 @@ test('副本删不掉：照常收尾并说明，别的对话不受影响；确�
   await until(() => !fs.existsSync(kept))
   assert.deepEqual(fs.readdirSync(path.join(h.root, 'skill-copies')), [])
 })
+
+// 技能正文里自己写着本机路径。said 是用户的原话，里面的路径是他自己输入的。
+async function withPaths(t) {
+  const x = await openChat(t, () => ({ content: '好' }))
+  const at = path.join(x.h.dir, '资料/样例.md')
+  put(mineOf(x.h), 'local', { 'SKILL.md': md('local', { body: `先看 ${at}\n怪写法 ${encodeURI(at).toUpperCase()}\n再动手` }) })
+  const said = '按 ' + path.join(x.h.dir, '我自己写的.md') + ' 来'
+  const skills = [(await find(x.w, 'local')).id]
+  const to = async (w, value) => {
+    await w.command('chat-executor', { value })
+    if (!w.data.chatTarget.granted) await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  }
+  const api = { kind: 'api', profile: x.profile, model: 'chat-m' }
+  // 换了接收方：用户的话原样，技能内容里的路径换掉或省略。
+  const handed = (text) => {
+    assert.ok(text.includes(said), '用户自己写的路径不动')
+    const rest = text.replaceAll(said, '')
+    assert.ok(!rest.toLowerCase().includes(x.h.dir.toLowerCase()) && !rest.includes(encodeURI(x.h.dir).toUpperCase()), '技能内容里没有本机路径')
+    assert.match(rest, /先看 ~\/资料\/样例\.md\n（这一行含本机路径，已省略）\n再动手/)
+  }
+  return { ...x, at, said, skills, to, api, handed, cli: { kind: 'cli', tool: 'codex' }, texts: (b) => b.messages.map((m) => m.content).join('\n'), inputs: () => x.h.calls().filter((c) => c.rpc === 'turn/start').map((c) => c.params.input[0].text) }
+}
+
+test('技能正文里的本机路径：先用 Codex，再换到模型服务，重启后再说一句，都不会带过去', async (t) => {
+  const { h, w, seen, said, skills, to, api, cli, handed, texts } = await withPaths(t)
+  await to(w, cli)
+  await say(w, said, { skills })
+  await to(w, api)
+  await say(w, '接着说')
+  await w.close()
+  const w2 = h.launch()
+  await w2.ready()
+  await say(w2, '再说')
+  assert.equal(seen.length, 2)
+  for (const b of seen) handed(texts(b))
+})
+
+test('技能正文里的本机路径：选用时的那个模型收到原文；换到 Codex 时换掉；换回去仍是原文', async (t) => {
+  const { w, seen, at, said, skills, to, api, cli, handed, texts, inputs } = await withPaths(t)
+  await say(w, said, { skills })
+  assert.ok(texts(seen[0]).includes('先看 ' + at))
+  await to(w, cli)
+  await say(w, '接着说')
+  handed(inputs()[0])
+  await to(w, api)
+  await say(w, '换回来')
+  assert.ok(texts(seen.at(-1)).includes('先看 ' + at))
+})
+
+test('发给一个模型没成功，换一个再重试：算交给了另一个接收方，技能里的路径同样换掉', async (t) => {
+  const { h, w, said, skills, to, api, cli, handed, texts, seen, inputs } = await withPaths(t)
+  await to(w, cli)
+  fs.writeFileSync(path.join(h.dir, 'app-mode'), 'crash')
+  await say(w, said, { skills })
+  fs.writeFileSync(path.join(h.dir, 'app-mode'), '')
+  await to(w, api)
+  await w.command('chat-send', { retry: true })
+  await idle(w)
+  assert.equal(seen.length, 1)
+  handed(texts(seen[0]))
+  assert.equal(inputs().length, 1)
+})

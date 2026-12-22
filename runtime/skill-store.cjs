@@ -152,8 +152,8 @@ function create({ root, home, exposes, clean, env = process.env }) {
     return { path: r.path, totalLines: lines.length, from, to, content: lines.slice(from - 1, to).join('\n') }
   }
   // 整份交给会自己读文件的工具之前：除了授权，每个文件名和内容都要过一遍，和导出用同一套规则。
-  function share(project, used) {
-    const files = still(project, used)
+  function share(project, used, list) {
+    const files = still(project, used, list)
     return { files, blocked: kit.check(files, exposes).blocked.length }
   }
   // 用过、现在仍然可用、而且带附件的技能，按对话里的叫法给出。

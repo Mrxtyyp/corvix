@@ -988,8 +988,8 @@ function byMaker(t, rows, mine) {
   return groups.toReversed().map((g) => ({ ...g, rows: g.rows.toReversed() }))
 }
 function chatHistory(t, tool) {
-  const all = sendable(store.chat(t.id))
   const local = withoutPaths(t)
+  const all = outgoing(store.chat(t.id), makerOf(tool), local)
   const summary = all.findLast((r) => r.kind === 'summary')
   const from = summary ? all.findIndex((r) => r.id === summary.body.before) : 0
   const list = summary ? [{ id: summary.id, message: { role: 'user', content: '之前对话的摘要（原文已省略）：\n' + local.text(summary.body.text) } }] : []
@@ -1075,6 +1075,14 @@ function sendable(rows) {
   const dropped = new Set(rows.flatMap((r) => r.body.drop ?? []))
   return dropped.size ? rows.map((r) => (dropped.has(r.id) ? { ...r, body: { role: 'user', content: r.body.said } } : r)) : rows
 }
+// 准备交给 maker 的对话记录，chatHistory 和 codexRows 都从这里取。用户自己写的话始终原样；
+// 附加的技能内容，如果当初是发给别的接收方的，里面的本机路径要换掉，换不干净的行省略。
+const outgoing = (rows, maker, local) =>
+  sendable(rows).map((r) => {
+    if (r.kind !== 'user' || !r.body.skills || r.body.to === maker) return r
+    const { said, content } = r.body
+    return { ...r, body: { ...r.body, content: said + (content.startsWith(said) ? local.text(content.slice(said.length)) : '\n\n（当时选用的技能内容已省略）') } }
+  })
 // 现在仍算在这个对话里的技能，去掉已经移除的。
 const liveSkills = (t) => sendable(store.chat(t.id)).flatMap((r) => r.body.skills ?? [])
 // 最后一段还没有得到回复的用户消息里，带着技能的那几条。
@@ -1139,8 +1147,8 @@ function answerSkill(t, ask) {
 // unsure：上一轮已受理、但没等到结束就断了，不知道有没有存进会话，下次接续时先核实；echo：那一轮的回复已经在会话里，不用再带。
 function codexRows(t, after) {
   const scrub = redactAll()
-  const rows = sendable(store.chat(t.id, after))
   const local = withoutPaths(t)
+  const rows = outgoing(store.chat(t.id, after), makerOf({ name: 'codex' }), local)
   const results = toolResults(rows)
   return rows
     .filter((r) => ['user', 'assistant'].includes(r.kind))
@@ -1259,7 +1267,7 @@ function chatSend(t, req, cmd) {
     guard(!redaction.exposes(content, knownSecrets()), '选用的技能里出现了已保存的密钥，不能发出')
     const drop = waitingSkills(t).filter((r) => skills.stale(projectOf(t), r.skills).length)
     if (drop.length) rows.push(note(t, '前面没发成功的消息里，选用的技能 ' + [...new Set(drop.flatMap((r) => r.skills.map((s) => s.title)))].join('、') + ' 已停用或内容变了，这次没有带上'))
-    rows.push(row(t, 'user', { role: 'user', content, ...(picked.length ? { said: value, skills: picked.map((s) => s.mark) } : {}), ...(drop.length ? { drop: drop.map((r) => r.id) } : {}) }, req.id))
+    rows.push(row(t, 'user', { role: 'user', content, ...(picked.length ? { said: value, skills: picked.map((s) => s.mark), to: makerOf(tool) } : {}), ...(drop.length ? { drop: drop.map((r) => r.id) } : {}) }, req.id))
     if (!t.chat.titled) {
       t.title = value.split('\n')[0].slice(0, 40)
       t.chat.titled = true
@@ -1529,8 +1537,9 @@ function dispatch(id, token) {
     // 正在输出的文字只转给界面看，不入库、不触发整份投影。
     .on('line', (line) => (line.startsWith('{"live":') ? sendLive(id, line) : wrap(() => handleOutput(id, op, line, receipt))))
   child.on('close', (code, signal) => {
-    const left = running.get(op.id)?.copies && !copies.clear(id)
+    const had = running.get(op.id)?.copies
     running.delete(op.id)
+    const left = had && !copies.clear(id)
     // 运行期间保存过密钥：现在日志不再写入，可以清理了。
     if (todo.dirs.has(op.id) && sweepDir(op.id)) sweepDone()
     // 断连后只留真实退出旁证，不再提交结果、释放占用或回发投影。
@@ -2200,7 +2209,7 @@ const skills = skillStore.create({
   exposes: (s) => redaction.exposes(s, knownSecrets()),
   clean: (s) => redaction.cleaner(knownSecrets())(String(s)),
 })
-const copies = skillCopies.create({ root, share: skills.share, log: (x) => audit(root, x) })
+const copies = skillCopies.create({ root, share: skills.share, known: skills.all, log: (x) => audit(root, x) })
 let copiesAt = 0
 const projectOf = (t) => (t?.repo?.workspace ? { source: t.repo.source ?? t.repo.workspace, dir: t.repo.workspace } : null)
 recover()
