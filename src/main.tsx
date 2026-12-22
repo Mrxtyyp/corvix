@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { AlertTriangle, Bot, FolderGit2, Menu, MessageSquare, PanelRight, Plus, RefreshCw, Settings as Gear, ShieldCheck } from 'lucide-react'
 import { Badge } from './views'
 import { NewTask, RepoApproval, RepoInspector, RepoTask, staleBanner } from './repo'
-import { ChatGoal, ChatTab, NewChat } from './chat'
+import { ChatGoal, ChatTab, NewChat, PlanPanel } from './chat'
 import { SettingsPage } from './settings'
 import { type Data, type Model, type Command } from './model'
 import logo from './logo.svg'
@@ -261,7 +261,7 @@ function App() {
               </div>
             )}
             {side && (
-              <RepoInspector m={m} go={go} data={data}>
+              <RepoInspector m={m} go={go} data={data} top={chat && <PlanPanel m={m} data={data} go={go} key={t?.id} />}>
                 {chat && <ChatGoal m={m} key={t?.id} />}
               </RepoInspector>
             )}

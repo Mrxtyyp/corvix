@@ -228,7 +228,7 @@ function repoState(t, { passed, results, old, decision, readOnly }) {
   const reviews = t.reviews ?? []
   if (reviews.some((r) => r.status === 'sending')) return '复核中'
   // 还没写验收条件的对话：只说有没有改动，不进入复核和验收的状态。
-  if (t.mode === 'chat' && !results.length) return t.changed ? '有改动' : '对话中'
+  if (t.mode === 'chat' && !results.length) return t.changed ? '有改动' : t.plan?.length && t.plan.every((s) => s.status === 'done') ? '计划完成' : '对话中'
   if (passed) return '待验收'
   if (results.some((c) => c.status === '不通过')) return '检查失败'
   if (old) return '已过期 · 需重验'

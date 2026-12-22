@@ -982,3 +982,73 @@ pre.diff .hunk {
     min-height: 360px;
   }
 }
+
+/* 分步计划 */
+article.plan > ol {
+  margin: 12px 0;
+  padding-left: 22px;
+  display: grid;
+  gap: 12px;
+}
+article.plan ol p {
+  margin: 2px 0;
+}
+article.plan ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+button.more {
+  margin-top: 14px;
+}
+.planstep textarea {
+  min-height: 56px;
+}
+ol.steps {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+  counter-reset: step;
+  display: grid;
+  gap: 12px;
+}
+ol.steps:empty {
+  display: none;
+}
+ol.steps li {
+  counter-increment: step;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 8px;
+}
+ol.steps li::before {
+  content: counter(step);
+  width: 20px;
+  height: 20px;
+  line-height: 18px;
+  text-align: center;
+  font-size: 11px;
+  border: 1px solid var(--cx-border-strong);
+  border-radius: 50%;
+  color: var(--muted);
+}
+ol.steps li.done::before {
+  content: '✓';
+  color: var(--cx-success-text);
+  border-color: var(--cx-success-border);
+  background: var(--cx-success-bg);
+}
+ol.steps li.doing::before {
+  color: var(--violet);
+  border-color: var(--cx-accent-border);
+  background: var(--cx-accent-subtle);
+}
+ol.steps li > div {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+ol.steps li.todo strong {
+  font-weight: 500;
+}

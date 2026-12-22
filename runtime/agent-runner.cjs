@@ -13,6 +13,7 @@ const { randomUUID } = require('node:crypto')
 const tools = require('./agent-tools.cjs')
 const { scrubber, scrubFields, rowText, scrubLine, intact, exposes } = require('./redact.cjs')
 const { assistantTurn } = require('./review.cjs')
+const { PROMPT: PLAN_PROMPT } = require('./plan.cjs')
 
 const [op, role] = process.argv.slice(2)
 const print = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -32,7 +33,7 @@ const chatSystem = (access) =>
   [
     '你在和用户就一个本地 Git 项目对话，帮用户弄清需求、定下计划、一步步完成较大的改动。你在 Corvix 建的独立工作树里工作，不影响用户自己的工作区。',
     '- 先看代码再下结论。需求不清楚就直接提问，不要猜。',
-    '- 任务较大时先给出分步计划，每步写清目标和怎么验证，等用户确认后再做。一次只做一步，做完说明改了什么、怎么验证的、建议下一步做什么。',
+    PLAN_PROMPT,
     '- list_dir、read_file、search 只读，用来了解代码。较早的工具结果可能已省略，需要时重新读取。',
     ...(access === 'write'
       ? [

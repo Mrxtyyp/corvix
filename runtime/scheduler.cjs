@@ -18,6 +18,9 @@ const { addition, base } = require('./orders.cjs')
 const { parse, argsFor, checkRoot } = require('./faults.cjs')
 // 真实仓库任务（type: 'repo'）。订单样例任务保留原路径，供测试和演示使用。
 const { openRepo, createWorkspace, resolveWorkspace } = require('./repo.cjs')
+const checkpoint = require('./repo.cjs')
+const plans = require('./plan.cjs')
+const { excludedFile } = require('./agent-tools.cjs')
 const snapshots = require('./snapshot.cjs')
 const codex = require('./codex.cjs')
 const review = require('./review.cjs')
@@ -903,6 +906,11 @@ function chatHistory(t) {
   return list.map((x) => ({ ...x, message: redaction.scrubFields(x.message, redactAll(), redaction.rowText) }))
 }
 
+// 回复里带计划时，把代码块换成可以采用的计划卡片。
+function planItem(content, cut) {
+  const p = plans.extract(content)
+  return p ? { text: cut(p.rest, 40000), plan: p.steps ? { steps: p.steps } : { error: p.error } } : { text: cut(content, 40000) }
+}
 function wellFormed(calls, list) {
   const seen = new Set(list.flatMap((x) => (x.message.tool_calls ?? []).map((c) => c.id)))
   return calls.every((c) => typeof c.id === 'string' && c.id.trim() && !seen.has(c.id) && seen.add(c.id))
@@ -933,7 +941,7 @@ function chatView(t) {
     else if (r.kind === 'assistant')
       chatCache.items.push({
         ...base,
-        text: cut(String(b.content ?? ''), 40000),
+        ...planItem(String(b.content ?? ''), cut),
         calls: (b.tool_calls ?? []).map((c) => ({ id: c.id, name: String(c.function?.name ?? ''), args: cut(String(c.function?.arguments ?? ''), 400) })),
       })
     else if (r.kind === 'user') chatCache.items.push({ ...base, text: cut(String(b.content ?? ''), 40000) })
@@ -1006,7 +1014,8 @@ function chatSend(t, req, cmd) {
     const { review: r, picked } = pickFindings(t, req, t.versions.at(-1).hash)
     value = chatText(codex.findingsText(picked))
     rows.push(note(t, '交回复核问题 · 来自 ' + r.model + ' 对 v1.' + r.version + ' 的复核'))
-  } else value = chatText(req.text)
+  } else if (req.step) value = startStep(t, req.step)
+  else value = chatText(req.text)
   const tool = ensureExecutor()
   if (value) {
     rows.push(row(t, 'user', { role: 'user', content: value }, req.id))
@@ -1025,7 +1034,71 @@ function chatSend(t, req, cmd) {
     if (process.connected) wrap(() => dispatch(t.id, op))
   })
 }
-// 对话的设置：同意接收方、切换权限、补写目标和验收条件。都要在没有运行时进行。
+// 开始一步：把这一步的目标和条件设为当前的，返回要发给模型的话。
+function startStep(t, id) {
+  const i = (t.plan ?? []).findIndex((s) => s.id === id)
+  const step = t.plan?.[i]
+  guard(step?.status === 'todo', '这一步不存在，或已经开始')
+  guard(!t.plan.some((s) => s.status === 'doing'), '还有一步没有验收，请先完成它')
+  guard(!t.plan.slice(0, i).some((s) => s.status === 'todo'), '请按顺序进行，或先调整计划')
+  guard(t.chat.access === 'write', '这一步要改代码，请先切换到“允许改代码”')
+  const who = checkpoint.author(t.repo.source, process.env.CORVIX_USER_HOME)
+  step.status = 'doing'
+  t.chat.author = who && who.name + ' <' + who.email + '>'
+  t.goal = step.goal
+  t.conditions = step.conditions
+  t.criteria++
+  scan(t)
+  event(t, '开始第 ' + (i + 1) + ' 步 · ' + step.title)
+  return chatText(plans.stepMessage(step, i + 1, t.plan.length))
+}
+// 当前这一步验收通过：把验收过的内容提交到 corvix/ 任务分支，作为下一步的起点。
+// 只提交验收的那一版：算出树对象前后各核对一次版本哈希，内容变了就不提交。
+function commitStep(t, req) {
+  const step = t.plan?.find((s) => s.status === 'doing')
+  if (!step) return null
+  const who = checkpoint.author(t.repo.source, process.env.CORVIX_USER_HOME)
+  guard(who, '没有读到 Git 身份。请在源仓库设置 user.name 和 user.email，再验收')
+  const shown = who.name + ' <' + who.email + '>'
+  if (req.author !== shown) {
+    t.chat.author = shown
+    store.save(t)
+    throw new GuardError('提交身份和界面上显示的不一致，已更新为 ' + shown + '，请重新确认')
+  }
+  const v = t.versions.at(-1)
+  const same = () => snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
+  const snap = same()
+  guard(snap.hash === v.hash, '版本已变化，请重新核实')
+  const files = [...new Set([...snap.layers.map((l) => l.file), ...snap.untracked.map((u) => u.file)])]
+  const risky = files.filter((f) => excludedFile(path.basename(f)))
+  guard(!risky.length, '改动里有凭据类文件，不能自动提交：' + risky.slice(0, 3).join('、') + '。请移走，或加进 .gitignore 后重新核实')
+  guard(![...snap.layers, ...snap.untracked].some((x) => redaction.exposes(x.text ?? '', knownSecrets())), '改动里出现了已保存的密钥，不能自动提交，请先删掉')
+  const tree = checkpoint.worktreeTree(t.repo.workspace, path.join(root, 'index-' + uuid()))
+  guard(same().hash === v.hash, '提交前工作树又有变化，请重新核实')
+  const body = [step.goal, '', ...step.conditions.map((c) => '- ' + c.text)].join('\n')
+  return { step, commit: checkpoint.commitTree(t.repo, tree, who, step.title + '\n\n' + body) }
+}
+// 提交之后：新的提交成为基线，目标和条件清空，等下一步开始。
+function finishStep(t, { step, commit }) {
+  const none = commit === t.repo.baseline
+  step.status = 'done'
+  step.at = Date.now()
+  step.commit = none ? null : commit
+  // 到这个版本为止的复核都属于这一步，不再拿来提醒后面的步骤。
+  step.until = t.versions.length
+  t.repo.origin ??= t.repo.baseline
+  t.repo.baseline = commit
+  t.goal = ''
+  t.conditions = []
+  t.criteria++
+  t.changed = false
+  scan(t)
+  const i = t.plan.indexOf(step) + 1
+  const words = '第 ' + i + ' 步已验收' + (none ? '，没有改动要提交' : '，已提交到 ' + t.repo.branch + ' · ' + commit.slice(0, 7))
+  event(t, words)
+  return [note(t, words + (i === t.plan.length ? '。计划全部完成，合并由你自己决定' : ''))]
+}
+// 对话的设置：同意接收方、切换权限、补写目标和验收条件、确认计划。都要在没有运行时进行。
 function chatConfigure(t, req, cmd) {
   const rows = []
   if (req.type === 'chat-grant') {
@@ -1040,6 +1113,19 @@ function chatConfigure(t, req, cmd) {
     t.chat.access = req.access
     const direct = settings.executor?.kind === 'cli'
     rows.push(note(t, req.access === 'read' ? '已切回只读讨论' : direct ? '已允许改代码：Codex 在沙箱里直接改工作树，要联网或写到外面时会来问你' : '已允许改代码：每个补丁、每条命令仍要逐次批准'))
+  } else if (req.type === 'chat-plan') {
+    // 只替换还没开始的步骤；做完的和正在做的保持不变。
+    const kept = (t.plan ?? []).filter((s) => s.status !== 'todo')
+    const next = Array.isArray(req.steps) && !req.steps.length && kept.length ? { steps: [] } : plans.normalize(req.steps)
+    guard(!next.error, next.error)
+    guard(kept.length + next.steps.length <= plans.MAX_STEPS, '计划最多 ' + plans.MAX_STEPS + ' 步')
+    guard(!redaction.exposes(JSON.stringify(next.steps), knownSecrets()), '计划里出现了已保存的密钥，请删掉')
+    t.chat.steps ??= 0
+    // 记下这份计划来自哪条回复，界面上那张卡片就不再显示“采用”。
+    if (typeof req.from === 'string' && req.from.length <= 64) t.chat.planFrom = req.from
+    t.plan = [...kept, ...next.steps.map((s) => ({ id: 'S' + ++t.chat.steps, status: 'todo', ...s }))]
+    event(t, '计划已确认 · 共 ' + t.plan.length + ' 步')
+    rows.push(note(t, '计划已确认，共 ' + t.plan.length + ' 步，还有 ' + next.steps.length + ' 步没开始'))
   } else {
     const goal = text(req.goal, 2000, '目标')
     const conditions = readConditions(req.conditions)
@@ -1047,6 +1133,8 @@ function chatConfigure(t, req, cmd) {
     guard(!(t.reviews ?? []).some((r) => r.status === 'sending'), '复核请求还在进行中')
     t.goal = goal
     t.conditions = conditions
+    const doing = t.plan?.find((s) => s.status === 'doing')
+    if (doing) Object.assign(doing, { goal, conditions })
     // 条件变了，之前的复核和核实都属于旧版本。
     t.criteria++
     delete t.preview
@@ -1056,7 +1144,7 @@ function chatConfigure(t, req, cmd) {
   }
   store.save(t, cmd, undefined, rows)
 }
-const CHAT_CONFIG = ['chat-grant', 'chat-access', 'chat-conditions']
+const CHAT_CONFIG = ['chat-grant', 'chat-access', 'chat-conditions', 'chat-plan']
 
 function handleOutput(taskId, token, line, receipt) {
   const t = current(taskId, token)
@@ -1763,9 +1851,13 @@ function action(req) {
     const a = assessment(t)
     guard(type === 'accept' ? a.passed : !a.passed, '验收条件已变化')
     const label = type === 'accept' ? '已验收' : '带风险结束'
+    const doing = t.plan?.find((s) => s.status === 'doing')
+    guard(type === 'accept' || !doing, '分步对话里不能带风险结束。请继续修改，或调整这一步的验收条件')
+    const done = commitStep(t, req)
     t.decisions.push({ ...basis, label, at: Date.now(), results: a.results })
     delete t.preview
     event(t, label)
+    if (done) return store.save(t, cmd, undefined, finishStep(t, done))
   } else throw Error('不支持此操作')
   store.save(t, cmd)
 }

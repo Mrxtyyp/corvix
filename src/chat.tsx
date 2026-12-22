@@ -1,10 +1,10 @@
 // 项目对话的界面：打开项目 → 同意接收方 → 多轮对话。改代码时的补丁和命令仍在这里逐次批准，
 // 改完去“变更与复核”，条件写好后去“验收”，流程和单个任务相同。
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowUp, Check, ChevronRight, FolderOpen, ListChecks, Loader, MessageSquare, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, ChevronRight, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
 import { Modal } from './views'
 import { AgentPending, PickRepo, RunActions } from './repo'
-import { time, type ChatItem, type Command, type Data, type Model, type Task } from './model'
+import { time, type ChatItem, type Command, type Data, type Model, type PlanStep, type Task } from './model'
 import * as pick from './open-request'
 
 // ---------- 打开项目 ----------
@@ -65,6 +65,8 @@ export function ChatTab({ m, data, error, configure }: { m: Model; data: Data; e
     const el = list.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
   }, [tail])
+  // 只有最近一份计划可以采用，旧的只供查看。
+  const lastPlan = items.filter((x) => x.plan).at(-1)?.id
   const results = useMemo(() => new Map(items.filter((x) => x.kind === 'tool').map((x) => [x.call, x.text])), [items])
   return (
     <>
@@ -79,7 +81,7 @@ export function ChatTab({ m, data, error, configure }: { m: Model; data: Data; e
         {!!chat?.earlier && <p className="muted middle">更早的 {chat.earlier} 条记录没有显示，全文保存在本机</p>}
         {!items.length && <Welcome t={t} />}
         {items.map((x) => (
-          <Item key={x.id} x={x} results={results} live={!!op} />
+          <Item key={x.id} x={x} results={results} live={!!op} m={m} latest={x.id === lastPlan} />
         ))}
         {op?.pending && <AgentPending m={m} />}
         {op?.queued?.map((q) => (
@@ -117,7 +119,7 @@ function Welcome({ t }: { t: Task }) {
   )
 }
 
-function Item({ x, results, live }: { x: ChatItem; results: Map<string | undefined, string>; live: boolean }) {
+function Item({ x, results, live, m, latest }: { x: ChatItem; results: Map<string | undefined, string>; live: boolean; m: Model; latest: boolean }) {
   if (x.kind === 'tool') return null
   if (x.kind === 'user')
     return (
@@ -138,6 +140,7 @@ function Item({ x, results, live }: { x: ChatItem; results: Map<string | undefin
   return (
     <div className="bubble">
       {x.text && <Rich text={x.text} />}
+      {x.plan && <PlanCard plan={x.plan} from={x.id} m={m} latest={latest} />}
       {x.tone === 'partial' && <span className="small warn">这条回复没有说完</span>}
       {x.calls?.map((c) => (
         <Step key={c.id} name={c.name} args={c.args} result={results.get(c.id)} live={live} />
@@ -332,6 +335,177 @@ function Composer({ m, data, error, granted, blocked, configure }: { m: Model; d
         </button>
       </div>
     </div>
+  )
+}
+
+// ---------- 分步计划 ----------
+
+// 模型给出的计划。用户可以直接采用，也可以先修改；采用后才生效。
+function PlanCard({ plan, from, m, latest }: { plan: NonNullable<ChatItem['plan']>; from: string; m: Model; latest: boolean }) {
+  const [editing, edit] = useState(false)
+  const { t, send } = m
+  if (plan.error || !plan.steps) return <p className="conflict">模型给出了分步计划，但格式不对：{plan.error}。可以让它重新给一份，或在右侧自己写。</p>
+  const steps = plan.steps
+  const off = !!t.op || !!m.failure || m.history
+  return (
+    <article className="plan">
+      <h3>
+        <ListOrdered />
+        分步计划 <span className="end small">{steps.length} 步</span>
+      </h3>
+      <ol>
+        {steps.map((s, i) => (
+          <li key={i}>
+            <strong>{s.title}</strong>
+            <p>{s.goal}</p>
+            <ul>
+              {s.conditions.map((c) => (
+                <li key={c.id}>{c.text}</li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ol>
+      {t.chat?.planFrom === from ? (
+        <p className="muted">已按这份计划确认，在右侧逐步进行。</p>
+      ) : latest ? (
+        <div className="actions inline">
+          <button disabled={off} onClick={() => edit(true)}>
+            先修改
+          </button>
+          <button className="primary" disabled={off} onClick={() => send('chat-plan', { steps, from })}>
+            <Check />
+            采用这个计划
+          </button>
+        </div>
+      ) : (
+        <p className="muted">后面有更新的计划。</p>
+      )}
+      {editing && <PlanForm initial={steps} from={from} t={t} send={send} close={() => edit(false)} />}
+    </article>
+  )
+}
+
+function PlanForm({ initial, from, t, send, close }: { initial: PlanStep[]; from?: string; t: Task; send: Command; close: () => void }) {
+  const [steps, setSteps] = useState(() => initial.map((s) => ({ title: s.title, goal: s.goal, conditions: s.conditions.map((c) => c.text).join('\n') })))
+  const kept = (t.plan ?? []).filter((s) => s.status !== 'todo').length
+  const set = (i: number, change: Partial<(typeof steps)[number]>) => setSteps(steps.map((s, k) => (k === i ? { ...s, ...change } : s)))
+  const move = (i: number, by: number) => {
+    const next = [...steps]
+    const [x] = next.splice(i, 1)
+    next.splice(i + by, 0, x)
+    setSteps(next)
+  }
+  const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean)
+  const ready = (steps.length > 0 || kept > 0) && steps.every((s) => s.title.trim() && s.goal.trim() && lines(s.conditions).length >= 1 && lines(s.conditions).length <= 10 && lines(s.conditions).every((c) => c.length <= 300))
+  return (
+    <Modal title="修改计划" close={close}>
+      <p className="muted">{kept ? `前 ${kept} 步已经开始或完成，不在这里修改。` : ''}每步单独复核和验收，验收后自动提交到任务分支 {t.repo.branch}，不合并，不推送。</p>
+      {steps.map((s, i) => (
+        <section className="form planstep" key={i}>
+          <div className="row">
+            <code className="accent">第 {kept + i + 1} 步</code>
+            <input className="grow" type="text" aria-label={'第 ' + (kept + i + 1) + ' 步标题'} value={s.title} maxLength={80} placeholder="一句话标题" onChange={(e) => set(i, { title: e.target.value })} />
+            <button className="quiet" aria-label="上移" disabled={!i} onClick={() => move(i, -1)}>
+              <ArrowUp />
+            </button>
+            <button className="quiet" aria-label="下移" disabled={i === steps.length - 1} onClick={() => move(i, 1)}>
+              <ArrowDown />
+            </button>
+            <button className="quiet" aria-label="删除这一步" onClick={() => setSteps(steps.filter((_, k) => k !== i))}>
+              <Trash2 />
+            </button>
+          </div>
+          <label className="field">
+            目标
+            <textarea value={s.goal} maxLength={2000} onChange={(e) => set(i, { goal: e.target.value })} />
+          </label>
+          <label className="field">
+            验收条件（每行一条，1 到 10 条）
+            <textarea value={s.conditions} onChange={(e) => set(i, { conditions: e.target.value })} />
+          </label>
+        </section>
+      ))}
+      <button className="more" disabled={kept + steps.length >= 12} onClick={() => setSteps([...steps, { title: '', goal: '', conditions: '' }])}>
+        <Plus />
+        添加一步
+      </button>
+      <div className="actions">
+        <button onClick={close}>取消</button>
+        <button
+          className="primary"
+          disabled={!ready}
+          onClick={() => {
+            send('chat-plan', { steps: steps.map((s) => ({ title: s.title, goal: s.goal, conditions: lines(s.conditions) })), from })
+            close()
+          }}
+        >
+          <Check />
+          确认计划
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
+// 检视栏里的计划进度。
+export function PlanPanel({ m, data, go }: { m: Model; data: Data; go: (i: number) => void }) {
+  const { t, send } = m
+  const [editing, edit] = useState(false)
+  if (m.history) return null
+  const plan = t.plan ?? []
+  const next = plan.find((s) => s.status === 'todo')
+  const doing = plan.some((s) => s.status === 'doing')
+  const granted = data.chatTarget?.ok && t.chat?.grant?.bind === data.chatTarget.bind
+  const off = !!t.op || !!m.failure || t.readOnly === true
+  const commits = plan.filter((s) => s.commit).length
+  return (
+    <section>
+      <h3>
+        <ListOrdered />
+        分步计划
+        {plan.length > 0 && (
+          <span className="end small">
+            {plan.filter((s) => s.status === 'done').length} / {plan.length}
+          </span>
+        )}
+      </h3>
+      {!plan.length && <p className="muted">大任务可以让它先给出分步计划，逐步复核和验收；也可以自己写。</p>}
+      <ol className="steps">
+        {plan.map((s) => (
+          <li key={s.id} className={s.status}>
+            <div>
+              <strong>{s.title}</strong>
+              {s.status === 'done' && <span className="small">{s.commit ? '已验收 · 提交 ' + s.commit.slice(0, 7) : '已验收 · 没有改动'}</span>}
+              {s.status === 'doing' && <span className="small">进行中，做完去复核和验收</span>}
+              {s === next && !doing && (
+                <button
+                  className="primary"
+                  disabled={off || !granted || t.chat?.access !== 'write'}
+                  onClick={() => {
+                    send('chat-send', { step: s.id })
+                    go(0)
+                  }}
+                >
+                  <Play />
+                  开始这一步
+                </button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ol>
+      {next && !doing && t.chat?.access !== 'write' && <p className="muted">先在输入框旁切换到“允许改代码”，再开始。</p>}
+      {plan.length > 0 && !next && !doing && (
+        <p className="muted">
+          计划全部完成。任务分支 <code>{t.repo.branch}</code> 上有 {commits} 个提交，由你自己决定怎么合并。
+        </p>
+      )}
+      <button disabled={off} onClick={() => edit(true)}>
+        {plan.length ? '调整后面的步骤' : '自己写计划'}
+      </button>
+      {editing && <PlanForm initial={plan.filter((s) => s.status === 'todo')} t={t} send={send} close={() => edit(false)} />}
+    </section>
   )
 }
 

@@ -20,7 +20,7 @@ const gitEnv = {
 }
 const MAX_OUTPUT = 8 * 1024 * 1024
 
-function run(dir, args, timeout) {
+function run(dir, args, timeout, extra) {
   return spawnSync(
     '/usr/bin/git',
     [
@@ -34,13 +34,13 @@ function run(dir, args, timeout) {
       'color.ui=false',
       ...args,
     ],
-    { cwd: dir, timeout, maxBuffer: MAX_OUTPUT, encoding: 'utf8', env: gitEnv },
+    { cwd: dir, timeout, maxBuffer: MAX_OUTPUT, encoding: 'utf8', env: extra ? { ...gitEnv, ...extra } : gitEnv },
   )
 }
 
 // ok 列出可以接受的退出码。输出超过上限时明确报错，不拿截断的结果继续核对。
-function git(dir, args, { timeout = 15000, ok = [0] } = {}) {
-  const r = run(dir, args, timeout)
+function git(dir, args, { timeout = 15000, ok = [0], env } = {}) {
+  const r = run(dir, args, timeout, env)
   if (r.error?.code === 'ENOBUFS') throw new GuardError('Git 输出超过 8 MB，无法完整核对')
   if (r.error) throw new GuardError('Git 无法运行 · ' + (r.error.code || r.error.message))
   guard(ok.includes(r.status), 'Git 命令失败 · ' + firstLine(r.stderr))
@@ -107,6 +107,46 @@ function createWorkspace(source, root, taskId, baseRef = 'HEAD') {
   }
 }
 
+// 读取用户在源仓库里生效的 Git 身份（含全局配置和按目录区分的配置）。只读配置，不执行别的。读不到返回 null。
+function author(source, home) {
+  const read = (key) => {
+    const r = spawnSync('/usr/bin/git', ['config', '--get', key], { cwd: source, timeout: 5000, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: home, LC_ALL: 'C' } })
+    return r.status === 0 ? r.stdout.trim() : ''
+  }
+  const [name, email] = [read('user.name'), read('user.email')]
+  return name && email && !/[<>\n]/.test(name + email) ? { name, email } : null
+}
+
+// 把工作树的当前内容算成一个 Git 树对象，不动真正的暂存区。遵守 .gitignore。
+function worktreeTree(dir, index) {
+  const env = { GIT_INDEX_FILE: index }
+  try {
+    git(dir, ['read-tree', 'HEAD'], { env })
+    git(dir, ['add', '-A', '--', '.'], { env, timeout: 60000 })
+    return git(dir, ['write-tree'], { env }).trim()
+  } finally {
+    for (const f of [index, index + '.lock']) fs.rmSync(f, { force: true })
+  }
+}
+// 把一个树提交到任务分支。只动 corvix/ 分支：当前必须在这个分支上，且分支头没有被别人改过。不跑钩子，不签名，不推送。
+// 内容和分支头相同时不产生空提交，直接返回分支头。
+function commitTree(repo, tree, who, message) {
+  const dir = repo.workspace
+  guard(/^corvix\/[0-9a-f]{8}$/.test(repo.branch), '不是 Corvix 的任务分支，不能自动提交')
+  const ref = git(dir, ['symbolic-ref', '-q', 'HEAD'], { ok: [0, 1] }).trim()
+  guard(ref === 'refs/heads/' + repo.branch, '工作树已经不在任务分支 ' + repo.branch + ' 上，不能自动提交')
+  const head = git(dir, ['rev-parse', '--verify', 'HEAD']).trim()
+  if (git(dir, ['rev-parse', 'HEAD^{tree}']).trim() === tree) return head
+  const env = { GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.email, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email }
+  const commit = git(dir, ['commit-tree', tree, '-p', head, '-m', message], { env }).trim()
+  // 带上旧值：期间分支头变了就失败，不会盖掉别的提交。
+  git(dir, ['update-ref', '-m', 'corvix: 步骤验收', ref, commit, head])
+  // 暂存区对齐到新提交，工作树文件一个字节都不动。
+  git(dir, ['read-tree', commit])
+  git(dir, ['update-index', '-q', '--refresh'], { ok: [0, 1] })
+  return commit
+}
+
 // 每次批准和派发前核对：工作树仍在原位置、没有被换成链接或另一个目录。
 function resolveWorkspace(repo) {
   let real
@@ -121,4 +161,4 @@ function resolveWorkspace(repo) {
   return real
 }
 
-module.exports = { git, openRepo, createWorkspace, resolveWorkspace, countStatus, gitEnv }
+module.exports = { git, author, worktreeTree, commitTree, openRepo, createWorkspace, resolveWorkspace, countStatus, gitEnv }

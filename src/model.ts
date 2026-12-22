@@ -109,6 +109,9 @@ export type Op = {
   review?: string
   findings?: Finding[]
 }
+// 分步计划里的一步。
+export type PlanStep = { title: string; goal: string; conditions: { id: string; text: string }[] }
+export type Step = PlanStep & { id: string; status: 'todo' | 'doing' | 'done'; commit?: string | null; at?: number; until?: number }
 // 项目对话里的一条记录。tool 的 call 对应 assistant 里 calls 的 id。
 export type ChatItem = {
   id: string
@@ -118,6 +121,8 @@ export type ChatItem = {
   tone?: string
   call?: string
   calls?: { id: string; name: string; args: string }[]
+  // assistant：回复里带的分步计划
+  plan?: { steps?: PlanStep[]; error?: string }
   // step：Codex 执行过的命令、文件改动等
   name?: string
   title?: string
@@ -130,7 +135,8 @@ export type Task = {
   id: string
   // 项目对话；没有这个字段的是先定目标的单个任务
   mode?: 'chat'
-  chat?: { access: 'read' | 'write'; grant: { bind: string; host: string; model: string; at: number } | null; unsent?: { id: string; text: string } }
+  chat?: { access: 'read' | 'write'; grant: { bind: string; host: string; model: string; at: number } | null; unsent?: { id: string; text: string }; author?: string | null; planFrom?: string }
+  plan?: Step[]
   readOnly?: boolean
   title: string
   type: string
