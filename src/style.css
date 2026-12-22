@@ -1204,9 +1204,7 @@ ol.steps li.todo strong {
 }
 /* 换模型的菜单、设置页里一个服务的多个模型 */
 .switcher {
-  min-width: 0;
-  max-width: 260px;
-  text-overflow: ellipsis;
+  max-width: 290px;
 }
 .composer > p.small {
   margin: 0;
@@ -1235,13 +1233,13 @@ select,
   appearance: base-select;
 }
 select {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
   /* 名称再长也不撑开所在的行；放不下的部分截掉，展开后能看到全名。 */
   min-width: 0;
   max-width: 100%;
+  padding-right: 38px;
   white-space: nowrap;
   overflow: hidden;
   --face: var(--raise);
@@ -1268,16 +1266,13 @@ select:disabled {
 /* 箭头固定在右边，底色和控件相同，盖住放不下的文字。 */
 select::picker-icon {
   content: '';
-  position: sticky;
-  right: 12px;
-  flex: none;
-  align-self: stretch;
+  position: absolute;
+  inset: 0 10px 0 auto;
   width: 14px;
-  min-height: 14px;
   background: var(--face) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='%238994A9' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 5.2 4 4 4-4'/%3E%3C/svg%3E") center / 14px no-repeat;
   box-shadow:
     -8px 0 8px var(--face),
-    12px 0 0 var(--face);
+    10px 0 0 var(--face);
 }
 select:open::picker-icon {
   scale: 1 -1;
@@ -1368,4 +1363,9 @@ option::checkmark {
   ::picker(select) {
     transition: none;
   }
+}
+/* 顶部的版本切换字数固定，不随标题变长而收窄。 */
+header select {
+  flex: none;
+  padding-right: 36px;
 }
