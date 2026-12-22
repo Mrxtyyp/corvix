@@ -14,6 +14,7 @@ export * from './panes'
 export { Overview } from './overview'
 export { AgentPending, ChangesPane, RepoAcceptance, ReviewsPane, RunActions } from './repo'
 export { ChatTab } from './chat'
+export { SkillsPage } from './skills'
 export { createElement } from 'react'
 export { renderToStaticMarkup } from 'react-dom/server'`,
     resolveDir: path.resolve(import.meta.dirname, '../src'),
@@ -30,7 +31,7 @@ export { renderToStaticMarkup } from 'react-dom/server'`,
 const mod = { exports: {} }
 vm.runInThisContext('(function(module,exports,require){' + out.outputFiles[0].text + '\n})')(mod, mod.exports, createRequire(import.meta.url))
 const ui = mod.exports
-const render = (C, props) => ui.renderToStaticMarkup(ui.createElement(C, { go() {}, ...props }))
+const render = (C, props) => ui.renderToStaticMarkup(ui.createElement(C, { go() {}, skills: { list: [], project: '', error: '', ready: true, reload: async () => {} }, manage() {}, ...props }))
 const plainText = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
 const button = (html, text) => [...html.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].find(([, , body]) => plainText(body).trim() === text)
 
@@ -200,4 +201,23 @@ test('差异不重复显示文件头，但新增、删除、改名、改权限�
   assert.deepEqual(show('diff --git a/x b/y\nsimilarity index 90%\nrename from x\nrename to y\n'), ['similarity index 90%', 'rename from x', 'rename to y'])
   assert.deepEqual(show('diff --git a/x b/x\nold mode 100644\nnew mode 100755\n'), ['old mode 100644', 'new mode 100755'])
   assert.deepEqual(show('diff --git a/x b/x\ndeleted file mode 100644\nindex 1..0\n--- a/x\n+++ /dev/null\n@@ -1 +0,0 @@\n-旧\n'), ['deleted file mode 100644', '@@ -1 +0,0 @@', '-旧'])
+})
+
+test('Skills 页面：内容只当文字显示；坏的说明原因且不能启用；没打开项目时没有“这个项目”', () => {
+  const skill = (name, more = {}) => ({ id: name, name, description: '用途', origin: 'mine', enabled: true, warnings: [], files: [{ path: 'SKILL.md', bytes: 10 }], hash: 'h', place: '~/.agents/skills/' + name, ...more })
+  const list = [skill('good', { description: '<img src=x onerror=alert(1)>' }), skill('bad', { enabled: false, error: '缺少用途说明' }), skill('moved', { origin: 'project', enabled: false, changed: true })]
+  const page = (more = {}, library = {}) => render(ui.SkillsPage, { library: { list, project: 'demo', error: '', ready: true, reload: async () => {}, ...library }, task: 't1', blocked: false, chosen: 'good', choose() {}, use() {}, menu: null, ...more })
+  const html = page()
+  assert.ok(!html.includes('<img'), '技能里的标签不能变成页面内容')
+  const toggle = (h, name) => new RegExp('<button[^>]*aria-label="启用 ' + name + '"[^>]*>').exec(h)[0]
+  assert.match(toggle(html, 'good'), /aria-checked="true"/)
+  assert.match(toggle(html, 'bad'), /disabled/)
+  assert.match(plainText(html), /缺少用途说明/)
+  assert.match(plainText(html), /内容变了/)
+  assert.match(plainText(html), /这个项目 1/)
+  assert.doesNotMatch(plainText(page({}, { project: '', list: [list[0]] })), /这个项目/)
+  // 失联时都不能点。
+  assert.match(toggle(page({ blocked: true }), 'good'), /disabled/)
+  assert.match(button(page({ blocked: true }), '新建技能')[1], /disabled/)
+  assert.match(plainText(page({}, { list: [], ready: true })), /把常用的做法写成技能/)
 })

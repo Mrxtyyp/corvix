@@ -80,6 +80,9 @@ const TOOL_DEFS = [
   fn('finish', '结束任务并给出总结', { summary: { type: 'string' } }, ['summary']),
 ]
 
+// 只有用过带附件的技能时才提供。只能读，范围是技能自己的文件夹。
+const SKILL_TOOL = fn('read_skill_file', '读取用户选用的技能附带的文件（只读）', { skill: { type: 'string', description: '技能名称' }, path: { type: 'string', description: '技能文件夹里的相对路径' }, start_line: { type: 'integer' }, end_line: { type: 'integer' } }, ['skill', 'path'])
+
 // 每个调用都要有唯一的编号、类型和工具名，历史里也不能有同样的编号。
 function validCalls(calls, messages) {
   if (!Array.isArray(calls)) return false
@@ -115,7 +118,7 @@ async function main() {
   const lines = readline.createInterface({ input: process.stdin })[Symbol.asyncIterator]()
   const first = await lines.next()
   const cfg = JSON.parse(first.value)
-  const { workspace, prompt, url, model, key, runDir, home, userPath, secrets = [], refuse, chat } = cfg
+  const { workspace, prompt, url, model, key, runDir, home, userPath, secrets = [], refuse, chat, skills = [] } = cfg
   // 三项上限：轮数、token 总量、总时长。总时长从开始（或上次“继续”）算起，请求、命令、等待批准都计入；
   // 到达上限后的暂停不计时。requestMs 是单次请求的上限，与总时长分开。
   // context：项目对话单次请求的上下文预算（估算的 token 数），超过就先压缩较早的内容。
@@ -179,6 +182,10 @@ async function main() {
       }
       if (Array.isArray(m?.secrets)) learn(m.secrets)
       if (chat && typeof m?.user?.text === 'string') queued.push(m.user)
+      if (m?.skill?.id) {
+        replies.set(m.skill.id, m.skill.reply)
+        waiter?.()
+      }
       if (m?.decision?.id) {
         decisions.set(m.decision.id, !!m.decision.approved)
         waiter?.()
@@ -186,6 +193,17 @@ async function main() {
     }
     cancel('调度器已断开')
   })()
+  // ---- 读技能附件：由调度器核对授权后给出内容，这里不直接碰技能文件夹 ----
+  const replies = new Map()
+  const skillFile = async (a) => {
+    const id = randomUUID()
+    let expired = false
+    const timer = setTimeout(() => ((expired = true), waiter?.()), 15000)
+    print({ skill: { id, label: a.skill, path: a.path, start: a.start_line, end: a.end_line } })
+    while (!replies.has(id) && !stopping && !expired) await new Promise((r) => (waiter = r))
+    clearTimeout(timer)
+    return replies.get(id) ?? { error: '没有读到技能文件' }
+  }
   // 等待某个请求的决定；waitMs 到期返回 expired（没有决定，既不是批准也不是拒绝）。
   const decide = async (id, waitMs) => {
     let expired = false
@@ -252,7 +270,8 @@ async function main() {
         { role: 'user', content: prompt },
       ]
   const allowed = chat ? [...READ_TOOLS, ...(chat.access === 'write' ? WRITE_TOOLS : [])] : TOOL_DEFS.map((d) => d.function.name)
-  const toolDefs = TOOL_DEFS.filter((d) => allowed.includes(d.function.name))
+  if (skills.length) allowed.push('read_skill_file')
+  const toolDefs = [...TOOL_DEFS, SKILL_TOOL].filter((d) => allowed.includes(d.function.name))
   // 对话消息的编号：历史的由调度器给出，新消息在这里生成。整理摘要时用它标明从哪一条开始保留原文。
   const ids = new Map(chat ? chat.history.map((h) => [h.message, h.id]) : [])
   const push = (kind, message, id = randomUUID()) => {
@@ -559,6 +578,11 @@ async function main() {
     if (name === 'search') {
       say('command', '搜索 · ' + a.query)
       return tools.search(workspace, a.query, a.path || '.')
+    }
+    if (name === 'read_skill_file') {
+      say('command', '读取技能文件 · ' + a.skill + '/' + a.path)
+      const r = await skillFile(a)
+      return r.error ? r : { skill: a.skill, ...r }
     }
     if (name === 'finish') return { ok: true }
     if (name === 'propose_patch') {

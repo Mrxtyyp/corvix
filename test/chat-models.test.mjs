@@ -72,7 +72,7 @@ test('模型服务和 Codex 互换：各同意一次，换回来不再问；做�
   await w.command('chat-grant', { bind: w.data.chatTarget.bind })
   await say(w, '第二问')
   const starts = () => h.calls().filter((c) => c.rpc === 'turn/start').map((c) => c.params.input[0].text)
-  assert.match(starts()[0], /【用户】第一问[\s\S]*（操作）补丁“加说明”：a\.txt 已写入[\s\S]*（操作）运行 cat a\.txt，退出码 0\na\n[\s\S]*【助手】模型服务的回答[\s\S]*第二问$/)
+  assert.match(starts()[0], /【用户】第一问[\s\S]*（操作）补丁“加说明”：a\.txt 已写入[\s\S]*（操作）运行 cat a\.txt，退出码 0\n\n[\s\S]*【助手】模型服务的回答[\s\S]*第二问$/)
   await pick(w, api('other-m'))
   assert.equal(w.data.chatTarget.granted, true, '这个服务同意过')
   await say(w, '第三问')

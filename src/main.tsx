@@ -10,6 +10,7 @@ import { Boundary } from './boundary'
 import { paneList, type Pane } from './panes'
 import { SettingsPage } from './settings'
 import { mark, Sidebar } from './sidebar'
+import { pickSkill, SkillsPage, useLibrary, type Pick } from './skills'
 import { type Data, type Live, type Model, type Command } from './model'
 import logo from './logo.svg'
 import logoInk from './logo-ink.svg'
@@ -37,11 +38,25 @@ function App() {
   const [configuring, configure] = useState(false)
   const [live, setLive] = useState<Live>()
   const [mentioned, bump] = useState(0)
+  // Skills 页面：开没开，选中了哪个；carry 是要带进下一个新对话的技能
+  const [skilling, showSkills] = useState(false)
+  const [skill, chooseSkill] = useState('')
+  const [carry, setCarry] = useState<Pick>()
+  const library = useLibrary(data?.selected ?? null, !!data)
   const latest = useRef({ serial: 0, epoch: 0, request: '' })
+  // 点“在对话里用”时正开着的任务，换到别的才算新对话
+  const carried = useRef<string | undefined>(undefined)
   const tasks = data?.tasks.filter((r) => r.type === 'repo') ?? []
   const t = tasks.find((r) => r.id === data?.selected)
   // 换了任务（包括刚建好的新任务）就回到“概况”。
   useEffect(() => setPane('info'), [t?.id])
+  // 从 Skills 页面开的新对话：建好以后把技能放进它的输入框。
+  useEffect(() => {
+    if (!carry || !t || t.mode !== 'chat' || carried.current === t.id) return
+    pickSkill(t.id, carry)
+    setCarry(undefined)
+    bump((n) => n + 1)
+  }, [t?.id])
   const theme = data?.settings?.theme ?? 'blade'
   useEffect(() => {
     if (data) document.documentElement.dataset.theme = theme
@@ -105,6 +120,8 @@ function App() {
   const chat = t?.mode === 'chat'
   const select = (task: string, h = 0) => {
     toggle(false)
+    showSkills(false)
+    setCarry(undefined)
     send('select', { task, history: h })
   }
   const n = (history ? data.history : 0) || t?.versions.length || 0
@@ -133,15 +150,37 @@ function App() {
   const label = t?.op?.pending && !failure ? now?.text : state
   const panes = m ? paneList(m) : []
   const at = panes.some(([k]) => k === pane) ? pane : 'info'
+  const toSkills = () => {
+    toggle(false)
+    showSkills(true)
+    void library.reload()
+  }
+  // 正开着对话就放进它的输入框，否则先开一个新对话。
+  const useSkill = (s: Pick) => {
+    if (t && chat && !history) {
+      pickSkill(t.id, s)
+      bump((n) => n + 1)
+      return showSkills(false)
+    }
+    carried.current = t?.id
+    setCarry(s)
+    open('chat')
+  }
+  const drawerButton = (
+    <button className="mobile" aria-label="任务导航" onClick={() => toggle(!drawer)}>
+      <Menu />
+    </button>
+  )
   return (
-    <div className={'shell ' + (t && side ? (['changes', 'reviews', 'accept'].includes(at) ? 'wide' : 'aside') : '')}>
+    <div className={'shell ' + (skilling ? (library.list.some((s) => s.id === skill) ? 'aside' : '') : t && side ? (['changes', 'reviews', 'accept'].includes(at) ? 'wide' : 'aside') : '')}>
       {drawer && <button className="shade" aria-label="关闭任务导航" onClick={() => toggle(false)} />}
-      <Sidebar tasks={tasks} chosen={t} state={state} lost={lost} failure={failure} theme={theme} opened={drawer} select={(id) => select(id)} open={open} configure={() => configure(true)} send={send} />
+      <Sidebar tasks={tasks} chosen={t} state={state} lost={lost} failure={failure} theme={theme} opened={drawer} skills={{ count: library.list.length, on: skilling, show: toSkills }} select={(id) => select(id)} open={open} configure={() => configure(true)} send={send} />
+      {skilling ? (
+        <SkillsPage library={library} task={data.selected ?? null} blocked={!!failure} notice={failure || undefined} chosen={skill} choose={chooseSkill} use={useSkill} menu={drawerButton} />
+      ) : (
       <main>
         <header>
-          <button className="mobile" aria-label="任务导航" onClick={() => toggle(!drawer)}>
-            <Menu />
-          </button>
+          {drawerButton}
           <h1 title={t?.title}>{t?.title || 'Corvix 鸦序'}</h1>
           {t && (
             <>
@@ -215,7 +254,7 @@ function App() {
               // 对话页不随版本变化重建，否则每写入一次补丁就会丢掉滚动位置。
               <div className="center chat" key={t?.id}>
                 <Boundary>
-                  <ChatTab m={m} data={data} live={live} error={error} mentioned={mentioned} configure={() => configure(true)} />
+                  <ChatTab m={m} data={data} live={live} error={error} mentioned={mentioned} configure={() => configure(true)} skills={library} manage={toSkills} />
                 </Boundary>
               </div>
             ) : (
@@ -229,7 +268,8 @@ function App() {
           </>
         )}
       </main>
-      {m && side && (
+      )}
+      {!skilling && m && side && (
         <aside className="panel" aria-label="右栏">
           <nav>
             {panes.map(([k, name, count]) => (
@@ -274,7 +314,19 @@ function App() {
         </aside>
       )}
       {creating === 'task' && <NewTask data={data} send={send} close={() => create('')} />}
-      {creating === 'chat' && <NewChat data={data} from={from} send={send} close={() => create('')} />}
+      {creating === 'chat' && <NewChat
+          data={data}
+          from={from}
+          send={(type, extra) => {
+            // 真的开始了新对话才离开 Skills 页面
+            if (type === 'new') showSkills(false)
+            send(type, extra)
+          }}
+          close={(started) => {
+            create('')
+            if (!started) setCarry(undefined)
+          }}
+        />}
       {configuring && !lost && <SettingsPage data={data} send={send} error={error} close={() => configure(false)} />}
     </div>
   )

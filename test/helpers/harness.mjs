@@ -166,7 +166,7 @@ export function harness(t, { vars = {}, env = {} } = {}) {
     child.on('message', (m) => {
       if (m.live) return void lives.push(m.live)
       // 目录和文件内容的查询结果也不带投影，由用到的测试自己监听。
-      if (m.files) return
+      if (m.files || m.skills) return
       data = m.data
       if (m.id) replies.push(m)
       for (const x of data?.tasks ?? []) if (x.op?.pid) groups.add(x.op.pid)
