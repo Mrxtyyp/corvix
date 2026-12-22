@@ -858,6 +858,8 @@ const MODEL_ROWS = ['user', 'assistant', 'tool']
 // partial：没说完的回复。重试时不带上；用户接着说新的话时，带上并注明不完整。
 const row = (t, kind, body, id = uuid()) => ({ id, kind, body: redaction.scrubFields(body, redaction.cleaner(knownSecrets()), redaction.rowText), at: Date.now(), op: t.op?.id })
 const note = (t, text, tone) => row(t, 'note', { text: String(text).slice(0, 2000), tone })
+// 用户自己改设置留下的记录：换模型、同意接收方、切权限。界面只合并这一种，别的提醒都单独显示。
+const setup = (t, text) => row(t, 'note', { text: String(text).slice(0, 2000), setup: true })
 
 function handleChatOutput(t, msg) {
   const op = t.op
@@ -1065,7 +1067,7 @@ function chatView(t) {
     else if (r.kind === 'user') chatCache.items.push({ ...base, text: cut(String(b.content ?? ''), 40000) })
     else if (r.kind === 'step') chatCache.items.push({ ...base, name: b.name, title: b.title, status: b.status, exit: b.exit, files: b.files, text: cut(String(b.text ?? ''), 2000) })
     else if (r.kind === 'partial') chatCache.items.push({ ...base, kind: 'assistant', tone: 'partial', text: cut(String(b.content ?? ''), 40000) })
-    else chatCache.items.push({ ...base, text: b.text, tone: b.tone })
+    else chatCache.items.push({ ...base, text: b.text, tone: b.tone, setup: b.setup === true || undefined })
   }
   chatCache.items = chatCache.items.slice(-CHAT_ITEMS)
   const { tail, items, total } = chatCache
@@ -1279,7 +1281,7 @@ function chatConfigure(t, req, cmd) {
     guard(req.bind === target.bind, '接收方刚刚变了，请重新核对后再同意')
     t.chat.grants = [...new Set([...(t.chat.grants ?? []), target.bind])].slice(-50)
     t.chat.grant = { bind: target.bind, host: target.host, model: target.model, at: Date.now() }
-    rows.push(note(t, '已同意把这个对话的消息和读到的文件发给 ' + target.host + ' · ' + target.model))
+    rows.push(setup(t, '已同意把这个对话的消息和读到的文件发给 ' + target.host + ' · ' + target.model))
   } else if (req.type === 'chat-executor') {
     // 只换这个对话的，不动设置。Codex 沿用设置里的路径和模型（如果设置里选的就是它）。
     const v = req.value
@@ -1292,14 +1294,14 @@ function chatConfigure(t, req, cmd) {
     const from = settingsStore.resolve(settings, chatRole(t))
     const same = role.kind === 'api' ? from?.p.id === role.profile && from.model === role.model : chatRole(t)?.kind === 'cli' && chatRole(t).tool === 'codex'
     t.chat.executor = role
-    if (!same) rows.push(note(t, '已换成 ' + (target.kind === 'codex' ? target.model : target.name + ' · ' + target.model) + (store.chat(t.id).some((r) => r.kind === 'user') ? '，前面的对话会一起交给它' : '')))
+    if (!same) rows.push(setup(t, '已换成 ' + (target.kind === 'codex' ? target.model : target.name + ' · ' + target.model) + (store.chat(t.id).some((r) => r.kind === 'user') ? '，前面的对话会一起交给它' : '')))
   } else if (req.type === 'chat-access') {
     guard(['read', 'write'].includes(req.access), '无效的权限')
     guard(req.access === 'read' || !t.repo.plain, NO_GIT)
     if (t.chat.access === req.access) return
     t.chat.access = req.access
     const direct = chatRole(t)?.kind === 'cli'
-    rows.push(note(t, req.access === 'read' ? '已切回只读讨论' : direct ? '已允许改代码：Codex 在沙箱里直接改工作树，要联网或写到外面时会来问你' : '已允许改代码：每个补丁、每条命令仍要逐次批准'))
+    rows.push(setup(t, req.access === 'read' ? '已切回只读讨论' : direct ? '已允许改代码：Codex 在沙箱里直接改工作树，要联网或写到外面时会来问你' : '已允许改代码：每个补丁、每条命令仍要逐次批准'))
   } else if (t.repo.plain) guard(false, NO_GIT)
   else if (req.type === 'chat-plan') {
     // 只替换还没开始的步骤；做完的和正在做的保持不变。

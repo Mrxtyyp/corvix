@@ -82,6 +82,11 @@ for (const theme of store.THEMES)
       const c = contrast(read(fg), read(bg))
       if (!(c >= 4.5)) low.push(`${fg} / ${bg} = ${c.toFixed(2)}`)
     }
+    // 批准按钮的常态和悬停。水墨用朱印底图，按底图的颜色算。
+    for (const bg of theme === 'ink' ? ['#b0261c'] : [v['--cx-accent-500'], v['--cx-accent-600']]) {
+      const c = contrast(theme === 'ink' ? '#fbf7f2' : '#ffffff', bg)
+      if (!(c >= 4.5)) low.push(`批准按钮 / ${bg} = ${c.toFixed(2)}`)
+    }
     assert.deepEqual(low, [])
   })
 

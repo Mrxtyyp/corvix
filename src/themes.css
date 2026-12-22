@@ -22,10 +22,10 @@
   --cx-border-default: #1f252c;
   --cx-border-strong: #39424d;
   --cx-shadow-elevated: 0 18px 44px rgba(0, 0, 0, 0.6);
-  /* 400 和 subtle、border 用在选中、焦点、链接上，用银白；500 到 700 只给批准按钮。 */
+  /* 400 和 subtle、border 用在选中、焦点、链接上，用银白；500、600 只给批准按钮的常态和悬停。 */
   --cx-accent-400: #cdd5df;
-  --cx-accent-500: #7c5cfa;
-  --cx-accent-600: #7250f2;
+  --cx-accent-500: #7452f4;
+  --cx-accent-600: #6844e6;
   --cx-accent-700: #5d3dd6;
   --cx-accent-subtle: #1f262f;
   --cx-accent-border: #57606c;

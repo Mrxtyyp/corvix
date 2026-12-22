@@ -177,14 +177,18 @@ test('内容相同的两个版本：后来那次复核不算到前一个头上�
   assert.ok(now[2].includes('已有 1 次复核') && now[3].includes('问题标题') && !now[0].includes('其他版本'))
 })
 
-test('连着三条以上的普通提示合成一行，报错单独留着；内容一条不少', () => {
-  const note = (id, tone) => ({ id, kind: 'note', at: 1, text: '提示' + id, tone })
+test('只有连着三条以上的设置变更才合成一行；提醒、报错和旧记录单独显示，内容一条不少', () => {
+  const note = (id, tone) => ({ id, kind: 'note', at: 1, text: '提示' + id, tone, setup: true })
   const user = { id: 'u', kind: 'user', at: 1, text: '你好' }
   const ids = (list, keep) => ui.foldNotes(list, keep).map((g) => g.map((x) => x.id).join(''))
   assert.deepEqual(ids([note('a'), note('b'), note('c'), user, note('d'), note('e')]), ['abc', 'u', 'd', 'e'])
   assert.deepEqual(ids([note('a'), note('b'), note('x', 'error'), note('c'), note('d'), note('e')]), ['a', 'b', 'x', 'cde'])
   assert.deepEqual(ids([note('a'), note('b'), note('c'), note('d')], (x) => x.id === 'd'), ['abc', 'd'])
   assert.deepEqual(ids([]), [])
+  // 没有标记的（工作树范围、自动拒绝、旧记录）一律单独显示。
+  const plain = (id) => ({ id, kind: 'note', at: 1, text: '提醒' + id })
+  assert.deepEqual(ids([plain('p'), plain('q'), plain('r')]), ['p', 'q', 'r'])
+  assert.deepEqual(ids([plain('p'), note('a'), note('b'), note('c'), plain('q')]), ['p', 'abc', 'q'])
   const text = plainText(render(ui.ChatTab, { m: model(), data: data([note('a'), note('b'), note('c'), user]), error: '', mentioned: 0, configure() {} }))
   assert.match(text, /提示c，另有 2 条变更/)
   for (const x of ['提示a', '提示b', '你好']) assert.ok(text.includes(x), x)

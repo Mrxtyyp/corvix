@@ -126,6 +126,8 @@ export type ChatItem = {
   at: number
   text: string
   tone?: string
+  // note：用户改设置留下的记录，连着几条时可以合并
+  setup?: boolean
   call?: string
   calls?: { id: string; name: string; args: string }[]
   // assistant：回复里带的分步计划
