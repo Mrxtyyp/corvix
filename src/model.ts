@@ -136,12 +136,13 @@ export type Live = { task: string; id: string; text: string; thinking: boolean }
 export type FileMark = '新增' | '修改' | '删除'
 export type FileEntry = { name: string; type: 'dir' | 'file' | 'link' | 'hidden' | 'gone'; mark?: FileMark; touched?: boolean }
 export type FileReply = { id: string; kind: 'list' | 'read'; error?: string; entries?: FileEntry[]; more?: number; skipped?: number; content?: string; lines?: number; masked?: boolean }
-export type ChatTarget = { ok: true; kind: 'api' | 'codex'; name: string; host: string; model: string; bind: string } | { ok: false; reason: string }
+export type ChatTarget = { ok: true; kind: 'api' | 'codex'; name: string; host: string; model: string; bind: string; granted: boolean } | { ok: false; reason: string }
 export type Task = {
   id: string
   // 项目对话；没有这个字段的是先定目标的单个任务
   mode?: 'chat'
-  chat?: { access: 'read' | 'write'; grant: { bind: string; host: string; model: string; at: number } | null; unsent?: { id: string; text: string }; author?: string | null; planFrom?: string }
+  // executor：这个对话自己选的模型或工具；没有就跟着设置里的开发执行者
+  chat?: { access: 'read' | 'write'; executor?: Role; grant: { bind: string; host: string; model: string; at: number } | null; unsent?: { id: string; text: string }; author?: string | null; planFrom?: string }
   plan?: Step[]
   readOnly?: boolean
   title: string
@@ -170,7 +171,9 @@ export type Task = {
   passed: boolean
 }
 export type CliTool = 'codex' | 'claude'
-export type Role = { kind: 'cli'; tool: CliTool; path?: string; model?: string } | { kind: 'api'; profile: string }
+// model 不写就是这个服务的默认模型
+export type Role = { kind: 'cli'; tool: CliTool; path?: string; model?: string } | { kind: 'api'; profile: string; model?: string }
+export type ModelCheck = { ok: boolean; tools?: boolean; at: number; stage: string; message: string }
 export type Profile = {
   id: string
   name: string
@@ -178,8 +181,11 @@ export type Profile = {
   model: string
   host: string
   keySet: boolean
-  check?: { ok: boolean; tools?: boolean; at: number; stage: string; message: string }
+  check?: ModelCheck
+  // 同一个服务的其他模型
+  extra?: { model: string; check?: ModelCheck }[]
 }
+export const modelsOf = (p: Profile) => [{ model: p.model, check: p.check }, ...(p.extra ?? [])]
 export type CliStatus = Tools & { tool: CliTool; at?: number }
 export type Settings = {
   // invalid：原来选过，但引用的服务不在了或设置损坏，要重新选

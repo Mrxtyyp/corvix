@@ -122,6 +122,7 @@ async function start() {
     'settings',
     'agent-decide',
     'chat-send',
+    'chat-executor',
     'chat-grant',
     'chat-access',
     'chat-conditions',

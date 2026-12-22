@@ -279,7 +279,7 @@ function make(): Data {
         : undefined,
     } as any)
     const reply = '现在的导出写死了两列，在 `src/export.js` 里拼字符串。建议分三步：\n\n1. **抽出列定义**：新建 `src/columns.js`，默认仍是两列，旧模板输出不变\n2. **支持选列**：`exportOrders` 接收列的键名和顺序\n3. **接到界面**：导出弹窗里加列选择\n\n每步怎么验证：\n- 第 1 步：现有测试全部通过，再加一条逐字比对\n- 第 2 步：覆盖空列、重复列和未知列\n\n```js\nexportOrders(orders, { columns: [\'id\', \'note\'] })\n```\n\n有一点要先确认：未知的列名是报错，还是忽略？'
-    data.chatTarget = scene === 'chat-setup' ? { ok: false, reason: '项目对话目前只支持模型服务（baseUrl+API）。请在设置里把开发执行者改成模型服务；Codex 的多轮对话还在开发' } : codex ? { ok: true, kind: 'codex', name: 'Codex', host: 'OpenAI', model: 'Codex · 默认模型', bind } : { ok: true, kind: 'api', name: 'OpenRouter', host: 'openrouter.ai', model: 'deepseek/deepseek-v4.1-flash-1214', bind }
+    data.chatTarget = scene === 'chat-setup' ? { ok: false, reason: '项目对话目前只支持模型服务（baseUrl+API）。请在设置里把开发执行者改成模型服务；Codex 的多轮对话还在开发' } : codex ? { ok: true, kind: 'codex', name: 'Codex', host: 'OpenAI', model: 'Codex · 默认模型', bind, granted: !empty } : { ok: true, kind: 'api', name: 'OpenRouter', host: 'openrouter.ai', model: 'deepseek/deepseek-v4.1-flash-1214', bind, granted: !empty }
     data.chat = {
       task: t.id,
       earlier: 0,

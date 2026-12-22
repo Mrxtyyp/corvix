@@ -587,7 +587,8 @@ textarea {
 }
 
 /* ---------- A4 · 真实仓库任务 ---------- */
-input:not([type]) {
+input:not([type]),
+input[type='password'] {
   font: inherit;
   color: inherit;
   border: var(--line);
@@ -1199,4 +1200,30 @@ ol.steps li.todo strong {
   background: var(--cx-bg-canvas);
   text-align: right;
   user-select: none;
+}
+/* 换模型的菜单、设置页里一个服务的多个模型 */
+.switcher {
+  min-width: 0;
+  max-width: 260px;
+  text-overflow: ellipsis;
+}
+.composer > p.small {
+  margin: 0;
+}
+.models {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.models li {
+  padding-top: 8px;
+  border-top: var(--line);
+}
+.models code {
+  overflow-wrap: anywhere;
+}
+.models p {
+  margin: 4px 0 0;
 }
