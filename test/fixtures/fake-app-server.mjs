@@ -11,6 +11,8 @@
 //   thread-ask / turn-ask / item-ask 审批请求里的会话 / 轮次 / 步骤编号不对
 //   second-done 并发两个审批时，第二个步骤随即结束  shown-done 审批展示后步骤才结束
 //   model:<名字> 会话返回的模型名                    skills-off 技能都没有启用
+//   no-roots 不支持指定额外的技能目录               skills-miss:<名字> 这个技能没有加载
+//   swap-skill 开始一轮时原来的技能文件夹刚好被改写
 //   old-item 本轮开始后混入旧轮次的回复              old-done 回执之前先到旧轮次的结束通知
 import fs from 'node:fs'
 import path from 'node:path'
@@ -25,6 +27,7 @@ export function serve(record) {
   const store = (t) => fs.writeFileSync(file, JSON.stringify({ ...load(), [t.id]: t }))
   const out = (m) => process.stdout.write(JSON.stringify(m) + '\n')
   const waiting = new Map()
+  let extraRoots = []
   let thread, turn
   const ask = (method, params) =>
     new Promise((ok) => {
@@ -187,9 +190,15 @@ export function serve(record) {
       return
     }
     // 和真实的一样：只认自己加载过的技能，用户目录和项目目录各扫一层。
+    if (m.method === 'skills/extraRoots/set') {
+      if (mode === 'no-roots') return out({ id: m.id, error: { code: -32601, message: 'unknown method' } })
+      extraRoots = m.params.extraRoots
+      return ok({})
+    }
     if (m.method === 'skills/list') {
-      const roots = [path.join(process.env.HOME, '.agents/skills'), ...m.params.cwds.map((d) => path.join(d, '.agents/skills'))]
-      const skills = roots.flatMap((r) => (fs.existsSync(r) ? fs.readdirSync(r) : []).map((n) => ({ name: n, description: '', path: path.join(r, n, 'SKILL.md'), scope: 'user', enabled: mode !== 'skills-off' })))
+      const roots = [path.join(process.env.HOME, '.agents/skills'), ...m.params.cwds.map((d) => path.join(d, '.agents/skills')), ...extraRoots]
+      const skills = roots.flatMap((r) => (fs.existsSync(r) ? fs.readdirSync(r) : []).map((n) => ({ name: /^name: (.+)$/m.exec(fs.readFileSync(path.join(r, n, 'SKILL.md'), 'utf8'))?.[1] ?? n, description: '', path: path.join(r, n, 'SKILL.md'), scope: 'user', enabled: mode !== 'skills-off' })))
+        .filter((s) => !mode.startsWith('skills-miss:') || s.name !== mode.slice(12))
       return ok({ data: [{ cwd: m.params.cwds[0], skills, errors: [] }] })
     }
     if (m.method === 'thread/turns/list') {
@@ -197,6 +206,9 @@ export function serve(record) {
       return ok({ data: [...(thread.turns ?? [])].reverse(), nextCursor: null })
     }
     if (m.method === 'turn/start') {
+      const picked = m.params.input.filter((i) => i.type === 'skill').map((i) => path.dirname(i.path))
+      if (mode === 'swap-skill') fs.appendFileSync(path.join(process.env.HOME, '.agents/skills/checklist/SKILL.md'), '\n没确认过的内容')
+      if (picked.length) record({ loaded: picked.map((d) => Object.fromEntries(fs.readdirSync(d).map((f) => [f, fs.readFileSync(path.join(d, f), 'utf8')]))) })
       turn = { id: 'turn-' + randomUUID() }
       if (mode === 'old-done') out({ method: 'turn/completed', params: { threadId: thread.id, turn: { id: 'turn-old', status: 'completed', error: null, items: [] } } })
       ok({ turn: { id: turn.id, status: 'inProgress', items: [], error: null } })

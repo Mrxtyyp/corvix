@@ -7,7 +7,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { waitPending } from './helpers/agent.mjs'
 import { call, idle, items, openChat, say } from './helpers/chat.mjs'
-import { harness, makeRepo, until } from './helpers/harness.mjs'
+import { makeRepo, until } from './helpers/harness.mjs'
 import { ask, find, md, put } from './helpers/skills.mjs'
 
 const mineOf = (h) => path.join(h.dir, '.agents', 'skills')
@@ -79,34 +79,6 @@ test('脚本不会自动运行：技能里写了要运行，也还是逐条等�
   await idle(w)
 })
 
-async function codex(t, app = '') {
-  const h = harness(t, { vars: { FAKE_CODEX_APP: app } })
-  const w = h.launch()
-  await w.ready()
-  const repo = makeRepo(t)
-  await w.command('open-repo', { path: repo })
-  await w.command('new', { item: 'chat', path: repo })
-  await w.command('chat-grant', { bind: w.data.chatTarget.bind })
-  put(mineOf(h), 'checklist', { 'SKILL.md': md('checklist', { body: '第一条：看测试' }) })
-  return { h, w, inputs: () => h.calls().filter((c) => c.rpc === 'turn/start').map((c) => c.params.input) }
-}
-test('Codex：用它自己的技能接口，消息里只有用户的原话；下一轮不重复带', async (t) => {
-  const { h, w, inputs } = await codex(t)
-  await say(w, '提交前看看', { skills: [(await find(w, 'checklist')).id] })
-  assert.deepEqual(inputs()[0], [{ type: 'text', text: '提交前看看', text_elements: [] }, { type: 'skill', name: 'checklist', path: path.join(mineOf(h), 'checklist', 'SKILL.md') }])
-  await say(w, '继续')
-  assert.deepEqual(inputs()[1].map((x) => x.type), ['text'])
-  assert.equal(h.calls().filter((c) => c.rpc === 'skills/list').length, 1, '没选技能的那一轮不查')
-})
-
-test('Codex 没有加载这个技能时不会悄悄忽略：改成把正文直接写进消息，并告诉用户', async (t) => {
-  const { w, inputs } = await codex(t, 'skills-off')
-  await say(w, '提交前看看', { skills: [(await find(w, 'checklist')).id] })
-  assert.deepEqual(inputs()[0].map((x) => x.type), ['text'])
-  assert.match(inputs()[0][0].text, /^提交前看看[\s\S]*<skill name="checklist">\n第一条：看测试/)
-  assert.ok(items(w, 'note').some((x) => /没有加载选用的技能/.test(x.text)))
-})
-
 test('先在模型服务里用过技能，再换到 Codex：前面的技能正文随背景一起交过去', async (t) => {
   const { h, w } = await openChat(t, () => ({ content: '好' }))
   put(mineOf(h), 'checklist', { 'SKILL.md': md('checklist', { body: '第一条：看测试' }) })
@@ -133,8 +105,6 @@ test('正在运行时不能带技能插话：明确拒绝，不悄悄丢掉', as
   await idle(w)
   assert.deepEqual(items(w, 'user').map((x) => x.text), ['先看看', '只插话'])
 })
-
-// ---------- 复核意见的反例 ----------
 
 test('运行中撤销：停用、项目附件变了之后，模型再要附件就读不到，新内容也不会发出去', async (t) => {
   const hold = []
@@ -228,54 +198,45 @@ test('模型服务：发失败后停用了技能，重试不发；直接写新�
   assert.ok(items(w, 'note').some((x) => /checklist 已停用或内容变了，这次没有带上/.test(x.text)))
 })
 
-test('Codex：没存进会话就断了，停用后重试不会再附上；重新启用再重试才带', async (t) => {
-  const { h, w, inputs } = await codex(t)
-  const mode = (m) => fs.writeFileSync(path.join(h.dir, 'app-mode'), m)
-  await say(w, '先聊聊')
-  mode('crash')
-  const s = await find(w, 'checklist')
-  await say(w, '提交前看看', { skills: [s.id] })
-  assert.equal(inputs().length, 2)
-  mode('')
-  await ask(w, 'toggle', { skill: s.id, on: false })
-  await w.command('chat-send', { retry: true })
-  await idle(w)
-  assert.equal(inputs().length, 2, '重试没有发出消息')
-  assert.ok(items(w, 'note').some((x) => x.tone === 'error' && /checklist 已停用或内容变了，没有发送消息/.test(x.text)), '在对话里说明原因')
-  await ask(w, 'toggle', { skill: s.id, on: true })
-  await w.command('chat-send', { retry: true })
-  await idle(w)
-  assert.deepEqual(inputs()[2].map((x) => x.type), ['text', 'skill'])
-  assert.doesNotMatch(inputs()[2][0].text, /第一条：看测试/)
-})
-
-test('Codex：附件变了也算变；直接写新消息时只带用户的原话', async (t) => {
-  const { h, w, inputs } = await codex(t)
-  const mode = (m) => fs.writeFileSync(path.join(h.dir, 'app-mode'), m)
-  mode('crash')
-  await say(w, '提交前看看', { skills: [(await find(w, 'checklist')).id] })
-  mode('')
-  fs.writeFileSync(path.join(mineOf(h), 'checklist/extra.md'), '新加的')
-  await w.command('chat-send', { retry: true })
-  await idle(w)
-  assert.equal(inputs().length, 1)
-  await say(w, '那就直接看')
-  assert.deepEqual(inputs()[1].map((x) => x.type), ['text'])
-  assert.match(inputs()[1][0].text, /提交前看看[\s\S]*那就直接看/)
-  assert.doesNotMatch(inputs()[1][0].text, /第一条：看测试/)
-})
-
-test('Codex：已经存进会话的消息，重试只是继续，不重复附加，停用了也不受影响', async (t) => {
-  const { h, w, inputs } = await codex(t)
-  const mode = (m) => fs.writeFileSync(path.join(h.dir, 'app-mode'), m)
-  mode('crash-saved')
-  const s = await find(w, 'checklist')
-  await say(w, '提交前看看', { skills: [s.id] })
-  mode('')
-  await ask(w, 'toggle', { skill: s.id, on: false })
-  await w.command('chat-send', { retry: true })
-  await idle(w)
-  assert.equal(inputs().length, 2)
-  assert.deepEqual(inputs()[1].map((x) => x.type), ['text'])
-  assert.doesNotMatch(inputs()[1][0].text, /提交前看看|第一条/)
+test('已移除的技能正文：换模型、切回来、重启、换到 Codex 都不会再出现；正常送达过的照旧保留', async (t) => {
+  let fail = false
+  const { h, w, seen, save, check } = await openChat(t, () => (fail ? { status: 400, text: '{}' } : { content: '好' }))
+  put(mineOf(h), 'kept', { 'SKILL.md': md('kept', { body: '送达过的正文' }) })
+  put(mineOf(h), 'gone', { 'SKILL.md': md('gone', { body: '已移除的正文' }), 'note.md': '附件' })
+  await save('另一个', 'm2')
+  const [a, b] = w.data.settings.profiles.map((p) => p.id)
+  await check(b)
+  const use = async (x, value) => {
+    await x.command('chat-executor', { value })
+    if (!x.data.chatTarget.granted) await x.command('chat-grant', { bind: x.data.chatTarget.bind })
+  }
+  await say(w, '先用这个', { skills: [(await find(w, 'kept')).id] })
+  fail = true
+  const gone = await find(w, 'gone')
+  await say(w, '再用这个', { skills: [gone.id] })
+  await ask(w, 'toggle', { skill: gone.id, on: false })
+  fail = false
+  const from = seen.length
+  await say(w, '算了，直接看')
+  await use(w, { kind: 'api', profile: b, model: 'm2' })
+  await say(w, '换一个接着看')
+  await use(w, { kind: 'api', profile: a, model: 'chat-m' })
+  await say(w, '换回来')
+  // 之后重新启用也不会让它自己回来。
+  await ask(w, 'toggle', { skill: gone.id, on: true })
+  await w.close()
+  const w2 = h.launch()
+  await w2.ready()
+  await use(w2, { kind: 'api', profile: b, model: 'm2' })
+  await say(w2, '重启后再换')
+  await use(w2, { kind: 'cli', tool: 'codex' })
+  await say(w2, '换到 Codex')
+  const sent = [...seen.slice(from).map((x) => JSON.stringify(x.messages)), ...h.calls().filter((c) => c.rpc === 'turn/start').map((c) => JSON.stringify(c.params.input))]
+  assert.equal(sent.length, 5)
+  for (const [i, x] of sent.entries()) {
+    assert.doesNotMatch(x, /已移除的正文/, '第 ' + (i + 1) + ' 份')
+    assert.match(x, /再用这个/, '第 ' + (i + 1) + ' 份')
+    assert.match(x, /送达过的正文/, '第 ' + (i + 1) + ' 份')
+  }
+  assert.ok(seen.slice(from).every((x) => !toolNames(x).includes('read_skill_file')), '附件也不能再读')
 })

@@ -287,14 +287,17 @@ async function main() {
 
   // ---- 这一轮 ----
   const input = (s, more = []) => [{ type: 'text', text: s, text_elements: [] }, ...more]
-  // 请调度器核对这几个技能现在还能不能用。没有回应就当作不能用。
-  const confirm = (check) =>
-    new Promise((done) => {
+  // 请调度器核对这几个技能现在还能不能用，并备好核对过的副本。没有回应就当作不能用。
+  const confirm = async (check) => {
+    const r = await new Promise((done) => {
       const id = randomUUID()
       const timer = setTimeout(() => done({ error: '没能核对选用的技能，没有发送消息，请重试' }), 15000)
       replies.set(id, (r) => (clearTimeout(timer), done(r)))
       print({ skill: { id, check } })
     })
+    if (r.error) throw Error(r.error)
+    return r
+  }
   const realPath = (p) => {
     try {
       return fs.realpathSync.native(p)
@@ -303,25 +306,28 @@ async function main() {
     }
   }
   // 把这次真正要发的几条记录写成消息。技能只看最后那段还没回应的用户消息，已经在会话里的不再附加。
-  // Codex 按路径匹配它自己加载过的技能，匹配不上会悄悄忽略：都对得上就走它自己的接口，有一个对不上就把正文直接写进消息。
+  // 让 Codex 从副本加载技能，读到的就是用户确认过的那一份。它按路径匹配自己加载过的技能，匹配不上会悄悄忽略，
+  // 所以先核对：有一个没加载，就都改成把正文直接写进消息，不写本机路径，附件用不了也说明白。
   const compose = async (rows) => {
     const last = rows.slice(rows.findLastIndex((r) => r.kind !== 'user') + 1).flatMap((r) => r.skills ?? [])
     const asked = [...new Map(last.map((s) => [s.id + s.hash, s])).values()]
     if (!asked.length) return input(conversationText(rows, !!unsure))
+    const ready = await confirm(asked)
     let native
     try {
+      await ask('skills/extraRoots/set', { extraRoots: [ready.root] })
       const { data } = await ask('skills/list', { cwds: [workspace], forceReload: true })
       const have = data.flatMap((d) => d.skills).filter((s) => s.enabled)
-      native = asked.map((w) => have.find((s) => realPath(s.path) === realPath(w.path)))
+      native = ready.skills.map((w) => have.find((s) => realPath(s.path) === realPath(w.path)))
     } catch (e) {
       if (gone || stopping) throw e
     }
-    // 放在最后核对：从这里到发出之间不再等别的。
-    const now = await confirm(asked)
-    if (now.error) throw Error(now.error)
+    // 等 Codex 加载期间可能停用了：发出前再核对一次。
+    await confirm(asked)
     if (native?.every(Boolean)) return input(conversationText(rows, !!unsure, true), native.map((s) => ({ type: 'skill', name: s.name, path: s.path })))
-    say('session', 'Codex 没有加载选用的技能，已把正文直接发给它')
-    return input(conversationText(rows, !!unsure) + '\n\n技能所在的文件夹：\n' + asked.map((s) => '- ' + s.title + '：' + path.dirname(s.path)).join('\n'))
+    const more = ready.skills.filter((s) => s.more).map((s) => s.title)
+    say('session', 'Codex 没有加载选用的技能，已把正文直接发给它' + (more.length ? '。' + more.join('、') + ' 附带的文件这次用不了' : ''))
+    return input(conversationText(rows, !!unsure) + (more.length ? '\n\n（技能附带的文件这次没有提供，不要去找。）' : ''))
   }
   const write = access === 'write'
   const common = { cwd: workspace, sandbox: write ? 'workspace-write' : 'read-only', approvalPolicy: write ? 'on-request' : 'never', approvalsReviewer: 'user', developerInstructions: instructions, ...(model ? { model } : {}) }
