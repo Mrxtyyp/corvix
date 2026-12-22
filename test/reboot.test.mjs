@@ -159,3 +159,17 @@ test('迁移失败：整体不变，不留锁；排除原因后重试成功', (t
   s.db.close()
   db.close()
 })
+
+test('源仓库被移走：说明原因，任务只读', async (t) => {
+  const h = harness(t)
+  const repo = makeRepo(t)
+  const w = h.launch()
+  await newTask(w, repo)
+  await w.close()
+  fs.renameSync(repo, repo + '-moved')
+  const w2 = h.launch()
+  await w2.ready()
+  await w2.command('preview', { item: 'implement' }, /.+/)
+  assert.match(JSON.stringify(w2.task()) + JSON.stringify(w2.data), /源仓库不在原来的位置/)
+  assert.ok(!JSON.stringify(w2.task()).includes('(null)'))
+})

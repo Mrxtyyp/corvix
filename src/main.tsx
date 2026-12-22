@@ -24,6 +24,8 @@ function App() {
   const latest = useRef({ serial: 0, epoch: 0, request: '' })
   const tasks = data?.tasks.filter((r) => r.type === 'repo') ?? []
   const t = tasks.find((r) => r.id === data?.selected)
+  // 换了任务（包括刚建好的新任务）就回到“执行”页。
+  useEffect(() => go(0), [t?.id])
   useEffect(() => {
     const unbind = window.workbench.subscribe((msg) => {
       if (msg.lost) {

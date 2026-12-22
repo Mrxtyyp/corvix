@@ -211,7 +211,7 @@ function Profiles({ data, send }: { data: Data; send: Command }) {
       {checking && (
         <Modal title="远程检测" close={() => check(null)}>
           <p>
-            会向 <code>{checking.host}</code> 发送最多三条固定样例（一条文本回复、两条工具调用），不含任何项目内容，可能产生少量费用。
+            会向 <code>{checking.host}</code> 发送最多三条固定样例（一条文本回复、两条工具调用），不含任何项目内容，可能产生少量费用。每条最多等 60 秒，不会自动重试。
           </p>
           <div className="actions">
             <button onClick={() => check(null)}>取消</button>

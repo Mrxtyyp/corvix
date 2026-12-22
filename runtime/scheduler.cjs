@@ -262,8 +262,8 @@ function settingsAction(req) {
     p.check = { ok: false, at: Date.now(), stage: '检测中', message: '已向 ' + cfg.host + ' 发送样例请求' }
     commitSettings()
     review
-      .probe({ url: cfg.url, model: p.model, key })
-      .then(async (r) => (r.ok ? { ...r, ...(await review.probeTools({ url: cfg.url, model: p.model, key })), text: r.message } : r))
+      .probe({ url: cfg.url, model: p.model, key, known: knownSecrets() })
+      .then(async (r) => (r.ok ? { ...r, ...(await review.probeTools({ url: cfg.url, model: p.model, key, known: knownSecrets() })), text: r.message } : r))
       .then((r) => {
       if (closing) return
       wrap(() => {

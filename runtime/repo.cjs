@@ -116,6 +116,8 @@ function resolveWorkspace(repo) {
     throw new GuardError('工作树不存在')
   }
   guard(real === repo.workspace && identity(real) === repo.dir, '工作树身份已改变')
+  // 工作树的 Git 数据存在源仓库里：源仓库被移走或删除后，这里直接说明原因，不把 Git 的原始报错丢给用户。
+  guard(fs.existsSync(path.join(repo.source, '.git')), '源仓库不在原来的位置：' + repo.source)
   return real
 }
 

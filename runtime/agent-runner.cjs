@@ -264,10 +264,13 @@ async function main() {
       lastMessage = msg.content
       say('message', msg.content)
     }
+    // 输出被服务截断时，正文和工具参数都可能不完整：不执行工具，也不当成“已经做完”。
+    if (body.choices[0].finish_reason === 'length') {
+      failure = '模型的输出达到服务的长度上限，回复不完整，已停止'
+      break
+    }
     if (!msg.tool_calls?.length) {
-      // 输出被服务截断时，不能当成“已经做完”。
-      if (body.choices[0].finish_reason === 'length') failure = '模型的输出达到服务的长度上限，回复不完整，已停止'
-      else finished = true
+      finished = true
       break
     }
     for (const call of msg.tool_calls) {

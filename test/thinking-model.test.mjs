@@ -70,3 +70,72 @@ test('内置智能体：输出被截断时报错，不当成已经做完', async
   assert.equal(agentRequests(mock).length, 1)
   assert.match(JSON.stringify(w.task()), /长度上限，回复不完整/)
 })
+
+test('R 复核反例：检测时服务回显别的服务的密钥，不会被带进下一次请求', async (t) => {
+  const other = 'sk-other-"quoted"\\-87654321'
+  for (const field of ['reasoning', 'reasoning_content', 'reasoning_details'])
+    for (const value of ['看到 ' + other, '嵌套 ' + JSON.stringify({ k: other }), '转义 ' + other.replace('s', '\\u0073')]) {
+      const extra = field === 'reasoning_details' ? [{ type: 'reasoning.text', text: value }] : value
+      const mock = await mockReview(t, (raw) => {
+        const b = JSON.parse(raw)
+        const n = b.messages.filter((m) => m.role === 'assistant').length
+        return { text: reply({ ...probeAnswer(b, n).message, ...(b.tools && !n ? { [field]: extra } : {}) }) }
+      })
+      const at = { url: mock.base + '/chat/completions', model: 'm', key: KEY, known: [other] }
+      assert.equal((await review.probe(at)).ok, true)
+      const r = await review.probeTools(at)
+      assert.deepEqual([r.ok, r.tools, r.stage], [false, false, '安全检查'], field)
+      assert.equal(mock.requests.length, 2, '第三条请求没有发出')
+      assert.ok(!JSON.stringify(r).includes('87654321'))
+    }
+})
+
+test('远程检测：响应头先到、正文迟迟不来，报超时而不是格式错误', async (t) => {
+  const { createServer } = await import('node:http')
+  const server = createServer((req, res) => {
+    req.resume()
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.write(' ')
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const at = { url: `http://127.0.0.1:${server.address().port}/v1/chat/completions`, model: 'm', key: KEY, timeout: 200 }
+  const a = await review.probe(at)
+  assert.deepEqual([a.ok, a.stage], [false, '连接'])
+  assert.match(a.message, /可能已经送达并计费/)
+  const b = await review.probeTools(at)
+  assert.match(b.message, /可能已经送达并计费/)
+})
+
+test('内置智能体：带工具调用的回复被截断，不执行工具', async (t) => {
+  for (const cut of [call('finish', { summary: '半句' }), call('read_file', { path: 'orders.csv' })]) {
+    const { mock, w } = await start(t, [], { wrap: () => thinking((b, n) => (!b.tools || echo(b) ? probeAnswer(b, n) : { message: cut, finish: 'length' })) })
+    await until(() => !w.task().op)
+    assert.equal(agentRequests(mock).length, 1)
+    const titles = w.task().events.map((e) => e.title)
+    assert.ok(titles.some((x) => /长度上限，回复不完整/.test(x)))
+    assert.ok(!titles.some((x) => /^读取文件|半句/.test(x)), titles.join(' | '))
+  }
+})
+
+test('密钥带引号、反斜杠或斜杠：写进 JSON 后仍能认出并遮蔽，正常文本不受影响', () => {
+  const redact = createRequire(import.meta.url)('../runtime/redact.cjs')
+  for (const key of ['sk-plain-87654321', 'sk-"quoted"\\-87654321', 'ab/cd+ef==/87654321']) {
+    let text = '前 ' + key + ' 后'
+    for (let layer = 0; layer <= 4; layer++) {
+      assert.ok(redact.exposes(text, [key]), key + ' 第 ' + layer + ' 层')
+      assert.ok(!redact.scrubber([key])(text).includes('87654321'), key + ' 第 ' + layer + ' 层')
+      text = JSON.stringify({ v: text })
+    }
+    assert.ok(redact.exposes(JSON.stringify(key).replaceAll('/', '\\/'), [key]))
+    const normal = JSON.stringify({ path: 'C:\\\\tmp\\\\a', quote: '他说 "好"' })
+    assert.equal(redact.exposes(normal, [key]), false)
+    assert.equal(redact.scrubber([key])(normal), normal)
+  }
+  const started = Date.now()
+  redact.exposes('\\'.repeat(200000), ['sk-"quoted"\\-87654321'])
+  assert.ok(Date.now() - started < 2000, '长串反斜杠不会卡住')
+})

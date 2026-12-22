@@ -5,25 +5,35 @@
 // 把任意层数的 \uXXXX 转义解开（\\\\u0073 也算），最多解 4 轮。只用于检查和遮蔽，不改变正常文本。
 function unescapeAll(text) {
   let cur = String(text)
+  // 只从一串反斜杠的开头匹配，避免长串反斜杠让耗时按平方增长。
   for (let i = 0; i < 4; i++) {
-    const next = cur.replace(/\\+u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    const next = cur.replace(/(?<!\\)\\+u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
     if (next === cur) break
     cur = next
   }
   return cur
 }
 
-// 文本里是否能读出任一密钥：字面出现，或解开转义后出现。
+// 密钥里的引号、反斜杠和斜杠写进 JSON 时前面会加反斜杠，每多嵌套一层就再翻倍。这里允许最多 16 个（四层），有上限也避免长串反斜杠拖慢匹配。
+function pattern(key) {
+  const body = [...key].map((c) => (c === '\\' ? '\\\\{1,16}' : (c === '"' || c === '/' ? '\\\\{0,16}' : '') + c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+  return new RegExp(body.join(''), 'g')
+}
+
+// 文本里是否能读出任一密钥：字面出现、按 JSON 转义后出现，或解开 \uXXXX 之后出现。
 function exposes(text, keys) {
   const s = String(text ?? '')
+  const list = keys.filter(Boolean)
+  if (list.some((k) => s.includes(k))) return true
+  if (!s.includes('\\')) return false
   const plain = unescapeAll(s)
-  return keys.some((k) => k && (s.includes(k) || plain.includes(k)))
+  return list.some((k) => plain.includes(k) || s.search(pattern(k)) >= 0 || plain.search(pattern(k)) >= 0)
 }
 
 // 生成遮蔽函数。没有可能泄露的文本原样返回；能读出密钥的，解开转义后再替换成 ***。
 function scrubber(keys) {
   const list = keys.filter(Boolean)
-  const literal = (s) => list.reduce((acc, k) => acc.replaceAll(k, '***'), s)
+  const literal = (s) => list.reduce((acc, k) => acc.replaceAll(k, '***').replace(pattern(k), '***'), s)
   return (text) => {
     const s = literal(String(text ?? ''))
     return list.length && exposes(s, list) ? literal(unescapeAll(s)) : s
