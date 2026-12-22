@@ -94,6 +94,32 @@ function prompt(task) {
   ].join('\n')
 }
 
+// 项目对话的说明，作为开发者指令交给 Codex；权限由每一轮的沙箱保证，这里只是告诉它现状。
+function chatInstructions(access) {
+  return [
+    '你在和用户就一个本地 Git 项目对话，帮用户弄清需求、定下计划、一步步完成较大的改动。当前目录是 Corvix 为这个对话建立的独立 Git 工作树，不影响用户自己的工作区。',
+    '- 先看代码再下结论。需求不清楚就直接提问，不要猜。',
+    '- 任务较大时先给出分步计划，每步写清目标和怎么验证，等用户确认后再做。一次只做一步，做完说明改了什么、怎么验证的、建议下一步做什么。',
+    access === 'write'
+      ? '- 现在允许改代码：只修改当前目录里的文件。需要联网或写到目录以外时，会由用户逐次批准；被拒绝就说明情况，不要换别的办法绕过。'
+      : '- 现在是只读讨论，不能改文件。需要动手时，请用户在输入框旁边切换到“允许改代码”。',
+    '- 不要执行 git commit、git push，也不要切换或新建分支。改动保持未提交状态，留给用户复核。',
+    '- 不要读取或输出任何密钥。用中文回复。',
+  ].join('\n')
+}
+
+// 交给 Codex 会话的文字，由它还没看过的对话记录拼成：末尾连续的用户消息是这次要说的，再之前的（例如中间换成模型服务聊过）作为背景。
+// broken：上一轮中途断开过，提醒它先看现状，避免把做过的事再做一遍。
+const CONTEXT_MAX = 60000
+function conversationText(rows, broken = false) {
+  let i = rows.length
+  while (i > 0 && rows[i - 1].kind === 'user') i--
+  const say = (rows.slice(i).map((r) => r.text).join('\n\n') || '请继续刚才没有完成的部分。') + (broken ? '\n\n（上一轮中途断开了，可能已经做过一部分。请先核对工作树现状，不要重复做过的事。）' : '')
+  if (!i) return say
+  const before = rows.slice(0, i).map((r) => (r.kind === 'user' ? '【用户】' : '【助手】') + r.text).join('\n\n')
+  return '下面是这个对话里你还没看到的部分，供你了解背景：\n\n' + (before.length > CONTEXT_MAX ? '（更早的部分已省略）…' + before.slice(-CONTEXT_MAX) : before) + '\n\n以上是背景。用户现在说：\n\n' + say
+}
+
 // 复核问题的文字清单，返工提示词和项目对话共用。
 function listFindings(findings) {
   return findings
@@ -192,4 +218,4 @@ function normalize(line) {
   }
 }
 
-module.exports = { BUNDLED, FORBIDDEN, locate, env, detect, execArgs, prompt, reworkPrompt, findingsText, normalize }
+module.exports = { BUNDLED, FORBIDDEN, locate, env, detect, execArgs, prompt, reworkPrompt, chatInstructions, conversationText, findingsText, normalize }

@@ -107,9 +107,9 @@ function refreshSecrets() {
   secretCache = [...new Set([...(secretCache ?? []), ...fresh])]
   boundCache = bound
   chatCache = null
-  // 正在运行的内置智能体也要认得新保存的密钥。只发给内置智能体，不发给外部 CLI。
+  // 正在运行的内置智能体和对话执行进程也要认得新保存的密钥，用来遮蔽和检查。只发给我们自己的执行进程，它不会转给外部 CLI。
   for (const r of running.values())
-    if (r.agent && r.child?.stdin?.writable) r.child.stdin.write(JSON.stringify({ secrets: secretCache }) + '\n')
+    if (r.live && r.child?.stdin?.writable) r.child.stdin.write(JSON.stringify({ secrets: secretCache }) + '\n')
   if (fresh.length) addTodo(fresh, refs)
   // 启动时第一次读到的，放到后台处理；保存设置时的由 commitSettings 立即处理并报告结果。
   if (first) sweepSoon()
@@ -476,10 +476,10 @@ function closeIPC(stage, error) {
   if (closing) return
   closing = true
   clearInterval(poll)
-  // 内置智能体要等人批准、会继续调用外部服务：调度器断开时主动取消，不让它们自己跑下去。
+  // 内置智能体和 Codex 对话要等人批准、会继续调用外部服务：调度器断开时主动取消，不让它们自己跑下去。
   for (const [opId, r] of running) {
     const t = r.task && store.get(r.task)
-    if (t?.op?.id !== opId || t.op.tool?.name !== 'agent') continue
+    if (t?.op?.id !== opId || !r.live) continue
     try {
       r.child.stdin.end()
       process.kill(r.child.pid, 'SIGTERM')
@@ -601,6 +601,8 @@ function alive(pid) {
     return e.code === 'ESRCH' ? false : null
   }
 }
+// 真实仓库操作由哪个执行进程来跑。
+const runnerOf = (op) => (op.tool?.name === 'agent' ? 'agent-runner.cjs' : op.kind === 'chat' ? 'codex-chat-runner.cjs' : 'codex-runner.cjs')
 function matches(pid, op) {
   if (alive(pid) !== true) return false
   try {
@@ -609,7 +611,7 @@ function matches(pid, op) {
       timeout: 800,
       env: { LC_ALL: 'en_US.UTF-8' },
     }).trim()
-    const script = !CODEX_KINDS.includes(op.kind) ? 'executor.cjs' : op.tool?.name === 'agent' ? 'agent-runner.cjs' : 'codex-runner.cjs'
+    const script = CODEX_KINDS.includes(op.kind) ? runnerOf(op) : 'executor.cjs'
     return (
       Number(output.split(/\s/)[0]) === op.pid &&
       output.includes(path.join(__dirname, script) + ' ' + op.id + ' ')
@@ -748,6 +750,11 @@ function reconcile(t, receipt, cmd) {
   if (op.kind === 'chat') {
     // 没来得及用上的插话退回输入框，不丢，也不自动重发。
     if (op.queued?.length) t.chat.unsent = { id: op.id, text: op.queued.map((q) => q.text).join('\n\n') }
+    // Codex 报告这一轮结束，会话就看过到此为止的全部对话。只受理、没等到结束的，记成“不确定”。
+    if (t.chat.thread && t.chat.thread.id === op.session) {
+      if (op.settled) t.chat.thread = { id: op.session, upto: store.chat(t.id).at(-1)?.seq ?? 0 }
+      else if (op.delivered) t.chat.thread.unsure = { turn: op.turn, seq: op.sent, op: op.id }
+    }
     delete op.queued
     delete op.step
     delete op.pending
@@ -765,13 +772,18 @@ function handleRepoOutput(t, msg, receipt) {
     delete op.pending
   }
   // 内置智能体提出补丁或命令，等待用户逐次批准。
-  if (msg.pending && typeof msg.pending.id === 'string' && ['patch', 'command', 'conflict', 'limit'].includes(msg.pending.kind)) {
+  if (msg.pending && typeof msg.pending.id === 'string' && ['patch', 'command', 'conflict', 'limit', 'escalate'].includes(msg.pending.kind)) {
     op.pending = { ...msg.pending, at: Date.now() }
     // 提出和到达之间刚好保存了新密钥：遮住，并且只允许拒绝。
     const safe = shown(op.pending)
     if (JSON.stringify(safe) !== JSON.stringify(op.pending)) op.masked = op.pending.id
     op.pending = safe
     log(t, 'agent-pending', { kind: msg.pending.kind, pending: msg.pending.id })
+  }
+  // 对应的步骤已经结束：撤回还在等待的请求，迟到的决定会因为编号对不上被拒绝。
+  if (typeof msg.withdrawn === 'string' && op.pending?.id === msg.withdrawn) {
+    delete op.pending
+    log(t, 'agent-withdrawn', { pending: msg.withdrawn })
   }
   // 命令的进程组：记下来，核实退出时一并检查。
   if (Number.isSafeInteger(msg.group) && msg.group > 1) op.groups = [...new Set([...(op.groups ?? []), msg.group])].slice(-50)
@@ -812,6 +824,7 @@ function handleRepoOutput(t, msg, receipt) {
 // ---------- 项目对话 ----------
 // 对话全文存在任务库的 chat 表里，只追加。种类：user / assistant / tool（模型能看到）、summary（较早内容的摘要）、note（只给用户看）。
 const MODEL_ROWS = ['user', 'assistant', 'tool']
+// step：Codex 执行过的命令和文件改动，只给用户看。Codex 自己保存会话，不靠这里的历史。
 // partial：没说完的回复。重试时不带上；用户接着说新的话时，带上并注明不完整。
 const row = (t, kind, body, id = uuid()) => ({ id, kind, body: redaction.scrubFields(body, redactAll(), redaction.rowText), at: Date.now(), op: t.op?.id })
 const note = (t, text, tone) => row(t, 'note', { text: String(text).slice(0, 2000), tone })
@@ -819,7 +832,7 @@ const note = (t, text, tone) => row(t, 'note', { text: String(text).slice(0, 200
 function handleChatOutput(t, msg) {
   const op = t.op
   const rows = []
-  if (msg.turn && typeof msg.turn.id === 'string' && [...MODEL_ROWS, 'summary', 'partial'].includes(msg.turn.kind)) {
+  if (msg.turn && typeof msg.turn.id === 'string' && [...MODEL_ROWS, 'summary', 'partial', 'step'].includes(msg.turn.kind)) {
     rows.push(row(t, msg.turn.kind, msg.turn.body, msg.turn.id))
     if (op.queued) op.queued = op.queued.filter((q) => q.id !== msg.turn.id)
     if (msg.turn.kind === 'assistant') delete op.step
@@ -830,12 +843,21 @@ function handleChatOutput(t, msg) {
     } catch {}
   }
   const e = msg.event
-  if (e?.sessionId) op.session = e.sessionId
-  else if (e?.usage) op.usage = e.usage
+  if (e?.sessionId) {
+    op.session = e.sessionId
+    // 会话换了（第一次，或原来的接不上），它还没看过这里的任何对话。
+    if (op.tool?.name === 'codex' && t.chat.thread?.id !== e.sessionId) t.chat.thread = { id: e.sessionId, upto: 0 }
+  } else if (e?.usage) op.usage = e.usage
   // 查看、搜索、补丁、命令这些步骤，正文里已有对应的工具记录和结果；这里只留最近一步，用来显示进度。
   else if (['command', 'file-change', 'stop'].includes(e?.type)) op.step = redactAll()(e.text).slice(0, 200)
   else if (e && e.type !== 'message') rows.push(note(t, e.text, e.type === 'error' ? 'error' : undefined))
   if (msg.error) rows.push(note(t, msg.error, 'error'))
+  if (msg.seen && t.chat.thread?.unsure) {
+    const { seq, op: id } = t.chat.thread.unsure
+    t.chat.thread = { id: t.chat.thread.id, upto: seq, echo: id }
+  }
+  if (msg.delivered) Object.assign(op, { delivered: true, turn: msg.turnId })
+  if (msg.settled) op.settled = true
   store.save(t, undefined, undefined, rows)
 }
 
@@ -871,7 +893,11 @@ function chatHistory(t) {
       open = open.filter((id) => id !== r.body.tool_call_id)
     } else settle()
     if (r.kind === 'assistant') open = (r.body.tool_calls ?? []).map((c) => c.id)
-    list.push({ id: r.id, message: r.body })
+    // Codex 一轮里会连着说几段；合成一条，避免有的服务不接受连续的助手消息。
+    const prev = list.at(-1)
+    if (r.kind === 'assistant' && !open.length && prev?.message.role === 'assistant' && !prev.message.tool_calls)
+      prev.message = { ...prev.message, content: [prev.message.content, r.body.content].filter(Boolean).join('\n\n') }
+    else list.push({ id: r.id, message: r.body })
   }
   settle()
   return list.map((x) => ({ ...x, message: redaction.scrubFields(x.message, redactAll(), redaction.rowText) }))
@@ -880,6 +906,15 @@ function chatHistory(t) {
 function wellFormed(calls, list) {
   const seen = new Set(list.flatMap((x) => (x.message.tool_calls ?? []).map((c) => c.id)))
   return calls.every((c) => typeof c.id === 'string' && c.id.trim() && !seen.has(c.id) && seen.add(c.id))
+}
+
+// Codex 会话还没看过的对话记录。会话由 Codex 自己保存，这里只记它看到哪一条（thread.upto）：
+// unsure：上一轮已受理、但没等到结束就断了，不知道有没有存进会话，下次接续时先核实；echo：那一轮的回复已经在会话里，不用再带。
+function codexRows(t, after) {
+  const scrub = redactAll()
+  return store.chat(t.id, after)
+    .filter((r) => ['user', 'assistant'].includes(r.kind) && String(r.body.content ?? '').trim())
+    .map((r) => ({ seq: r.seq, kind: r.kind, op: r.op, text: scrub(r.body.content) }))
 }
 
 // 给界面的对话：只追加，所以按序号增量读取。工具结果只给开头一段，全文留在任务库里。
@@ -902,24 +937,34 @@ function chatView(t) {
         calls: (b.tool_calls ?? []).map((c) => ({ id: c.id, name: String(c.function?.name ?? ''), args: cut(String(c.function?.arguments ?? ''), 400) })),
       })
     else if (r.kind === 'user') chatCache.items.push({ ...base, text: cut(String(b.content ?? ''), 40000) })
+    else if (r.kind === 'step') chatCache.items.push({ ...base, name: b.name, title: b.title, status: b.status, exit: b.exit, files: b.files, text: cut(String(b.text ?? ''), 2000) })
     else if (r.kind === 'partial') chatCache.items.push({ ...base, kind: 'assistant', tone: 'partial', text: cut(String(b.content ?? ''), 40000) })
     else chatCache.items.push({ ...base, text: b.text, tone: b.tone })
   }
   chatCache.items = chatCache.items.slice(-CHAT_ITEMS)
   const { tail, items, total } = chatCache
   // 最后一条不是助手的完整回复，说明上一轮没有正常结束，可以不发新消息直接重试。
-  return { task: t.id, items, earlier: total - items.length, retry: !t.op && !!tail && (tail.kind !== 'assistant' || tail.calls) }
+  // Codex 可能说了几句才被中断，所以它按上一轮是否正常退出判断。
+  const last = t.operations.findLast((o) => o.kind === 'chat')
+  const broken = last?.tool?.name === 'codex' && last.phase !== '正常退出'
+  return { task: t.id, items, earlier: total - items.length, retry: !t.op && !!tail && (tail.kind !== 'assistant' || tail.calls || broken) }
 }
 // 对话的接收方：按当前设置里的开发执行者。bind 变了（换了服务、模型、Key 或执行者）就要重新同意。
 function chatTarget() {
   const e = settings.executor
-  if (e?.kind !== 'api') return { ok: false, reason: '项目对话目前只支持模型服务（baseUrl+API）。请在设置里把开发执行者改成模型服务；Codex 的多轮对话还在开发' }
+  if (e?.kind === 'cli' && e.tool === 'codex') {
+    // 用最近一次的检测结果；没检测过就先放行，发送前一定会重新检测。
+    if (tools?.status === 'missing') return { ok: false, reason: '未找到 Codex。请安装 Codex，或在设置里手选路径' }
+    if (tools?.status === 'login-unknown') return { ok: false, reason: 'Codex 尚未登录，请先在终端运行 codex login，再到设置里重新检测' }
+    return { ok: true, kind: 'codex', name: 'Codex', host: 'OpenAI', model: 'Codex · ' + (e.model || '默认模型'), bind: sha(executorBind()).slice(0, 24) }
+  }
+  if (e?.kind !== 'api') return { ok: false, reason: e?.kind === 'cli' ? '项目对话支持 Codex 和模型服务，暂不支持 Claude Code。请在设置里改选开发执行者' : '请先在设置里选择开发执行者' }
   const p = settings.profiles.find((x) => x.id === e.profile)
   if (!p) return { ok: false, reason: '设置里选的模型服务已不存在，请重新选择开发执行者' }
   if (!secretCache) refreshSecrets()
   if (!boundCache[p.id]) return { ok: false, reason: '“' + p.name + '”还没有绑定 API Key，请在设置里输入' }
   if (!p.check?.ok || !p.check?.tools) return { ok: false, reason: '先在设置里对“' + p.name + '”做远程检测，确认它支持工具调用' }
-  return { ok: true, name: p.name, host: p.host, model: p.model, bind: sha(executorBind()).slice(0, 24) }
+  return { ok: true, kind: 'api', name: p.name, host: p.host, model: p.model, bind: sha(executorBind()).slice(0, 24) }
 }
 function chatData(all) {
   const t = all.find((x) => x.id === selected && x.mode === 'chat')
@@ -993,7 +1038,8 @@ function chatConfigure(t, req, cmd) {
     guard(['read', 'write'].includes(req.access), '无效的权限')
     if (t.chat.access === req.access) return
     t.chat.access = req.access
-    rows.push(note(t, req.access === 'write' ? '已允许改代码：每个补丁、每条命令仍要逐次批准' : '已切回只读讨论'))
+    const direct = settings.executor?.kind === 'cli'
+    rows.push(note(t, req.access === 'read' ? '已切回只读讨论' : direct ? '已允许改代码：Codex 在沙箱里直接改工作树，要联网或写到外面时会来问你' : '已允许改代码：每个补丁、每条命令仍要逐次批准'))
   } else {
     const goal = text(req.goal, 2000, '目标')
     const conditions = readConditions(req.conditions)
@@ -1047,6 +1093,8 @@ function dispatch(id, token) {
     return
   }
   const v = t.versions[op.version - 1]
+  // 这一轮发出的内容到哪一条为止；之后的记录都是这一轮里产生的。
+  if (op.kind === 'chat') op.sent = store.chat(t.id).at(-1)?.seq ?? 0
   op.phase = '已登记派发'
   op.consumed = Date.now()
   event(t, '许可已消费，记录派发意图')
@@ -1059,7 +1107,7 @@ function dispatch(id, token) {
   if (isRepo) resolveWorkspace(t.repo)
   // 真实仓库任务启动 Codex 包装进程，订单样例任务启动原执行器。两者都自成进程组，命令行带操作编号。
   const argv = isRepo
-    ? [path.join(__dirname, op.tool?.name === 'agent' ? 'agent-runner.cjs' : 'codex-runner.cjs'), op.id, 'worker', t.id, String(op.generation)]
+    ? [path.join(__dirname, runnerOf(op)), op.id, 'worker', t.id, String(op.generation)]
     : [
         path.join(__dirname, 'executor.cjs'),
         op.id,
@@ -1076,7 +1124,7 @@ function dispatch(id, token) {
     env: { HOME: root, TMPDIR: root, PATH: '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' },
   })
   const receipt = {}
-  running.set(op.id, { child, fault: token.fault, task: t.id, agent: isRepo && op.tool?.name === 'agent' })
+  running.set(op.id, { child, fault: token.fault, task: t.id, live: isRepo && (op.tool?.name === 'agent' || op.kind === 'chat') })
   child.on('error', () => {
     receipt.failed = true
   })
@@ -1122,6 +1170,24 @@ function dispatch(id, token) {
           home: path.join(root, 'runs', op.id, 'home'),
           limits: launch.profile && process.env.CORVIX_AGENT_LIMITS ? JSON.parse(process.env.CORVIX_AGENT_LIMITS) : undefined,
           userPath: process.env.CORVIX_USER_PATH || '/usr/bin:/bin',
+          secrets: knownSecrets(),
+        }) + '\n',
+      )
+    } else if (op.kind === 'chat') {
+      child.stdin.write(
+        JSON.stringify({
+          workspace: t.repo.workspace,
+          bin: op.tool.path,
+          env: codex.env(process.env),
+          runDir: path.join(root, 'runs', op.id),
+          access: op.access,
+          model: op.tool.model ?? '',
+          thread: t.chat.thread?.id ?? null,
+          rows: codexRows(t, t.chat.thread?.upto ?? 0),
+          all: codexRows(t, 0),
+          unsure: t.chat.thread?.unsure ?? null,
+          echo: t.chat.thread?.echo ?? null,
+          instructions: codex.chatInstructions(op.access),
           secrets: knownSecrets(),
         }) + '\n',
       )
@@ -1578,7 +1644,7 @@ function action(req) {
     guard(op.pending && op.pending.id === req.pending, '这个请求已处理或已失效')
     guard(['approve', 'reject'].includes(req.decision), '无效的决定')
     const r = running.get(op.id)
-    guard(r?.child?.stdin?.writable, '内置智能体已不在运行')
+    guard(r?.child?.stdin?.writable, executorName(op.tool) + ' 已不在运行')
     const approved = req.decision === 'approve'
     // 用最新的已知密钥现场判断，不依赖清理有没有成功：用户看到的内容被遮过，就不能批准。
     guard(!approved || !maskedPending(op), '内容里出现了已保存的密钥，无法完整显示，只能拒绝')
@@ -1588,9 +1654,11 @@ function action(req) {
         ? { files: (op.pending.files ?? []).map((f) => ({ path: f.path, action: f.action, bytes: f.bytes })) }
         : op.pending.kind === 'command'
           ? { cmd: op.pending.cmd, args: op.pending.args }
+          : op.pending.kind === 'escalate'
+            ? { cmd: op.pending.cmd, files: op.pending.files?.map((f) => ({ path: f.path, action: f.action })), reason: op.pending.reason }
           : { reason: op.pending.reason }
     op.decisions = [...(op.decisions ?? []), { id: op.pending.id, kind: op.pending.kind, approved, at: Date.now(), ...what }].slice(-200)
-    const label = { patch: '补丁', command: '命令', conflict: '补丁冲突后继续', limit: '超限后继续' }[op.pending.kind]
+    const label = { patch: '补丁', command: '命令', conflict: '补丁冲突后继续', limit: '超限后继续', escalate: '沙箱外执行' }[op.pending.kind]
     event(t, (approved ? '已批准' : '已拒绝') + label, { op: op.id })
     log(t, 'agent-decide', { pending: op.pending.id, approved })
     delete op.pending

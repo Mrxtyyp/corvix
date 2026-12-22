@@ -133,6 +133,7 @@ function Item({ x, results, live }: { x: ChatItem; results: Map<string | undefin
         <Rich text={x.text} />
       </details>
     )
+  if (x.kind === 'step') return <CodexStep x={x} />
   if (x.kind === 'note') return <p className={'note ' + (x.tone ?? '')}>{x.text}</p>
   return (
     <div className="bubble">
@@ -182,6 +183,23 @@ function Step({ name, args, result, live }: { name: string; args: string; result
         {text && <span className={'small ' + tone}>{text}</span>}
       </summary>
       <pre className="console short">{result ?? '还没有结果'}</pre>
+    </details>
+  )
+}
+
+const CODEX_STATUS: Record<string, string> = { declined: '已拒绝', interrupted: '已中断', failed: '失败', inProgress: '进行中' }
+function CodexStep({ x }: { x: ChatItem }) {
+  const bad = x.status !== 'completed' || (x.exit != null && x.exit !== 0)
+  const label = x.name === 'command' && x.exit != null ? '退出码 ' + x.exit : CODEX_STATUS[x.status ?? ''] ?? ''
+  const files = x.files?.map((f) => ({ create: '新增 ', modify: '修改 ', delete: '删除 ' })[f.action] + f.path).join('、')
+  return (
+    <details className="step">
+      <summary>
+        <ChevronRight />
+        <span className="what">{x.name === 'command' ? '运行 ' + x.title : files || x.title}</span>
+        {label && <span className={'small ' + (bad ? 'warn' : '')}>{label}</span>}
+      </summary>
+      <pre className="console short">{x.text || '没有输出'}</pre>
     </details>
   )
 }
@@ -247,10 +265,18 @@ function Composer({ m, data, error, granted, blocked, configure }: { m: Model; d
         <p>
           <strong>{t.chat?.grant ? '接收方变了，请重新确认' : '开始前请确认'}</strong>
         </p>
-        <p>
-          你的消息，以及模型读到的项目文件，会发给 <code>{target.host}</code> 的 <code>{target.model}</code>，按服务计费。
-          同意后，这个对话里的消息直接发送；每个补丁、每条命令仍要你逐次批准。
-        </p>
+        {target.kind === 'codex' ? (
+          <p>
+            你的消息，以及 Codex 读到的项目文件，会由本机 Codex 用你自己的登录发给 OpenAI，用量计入你的订阅。同意后，这个对话里的消息直接发送。
+            允许改代码后，Codex 在沙箱里直接修改这个对话的工作树，不逐条询问；要联网或写到外面时才来问你。它会加载你自己的 Codex 配置（例如 MCP 和 hooks），那部分不受这里的只读和沙箱限制。
+            Codex 还会在本机 <code>~/.codex</code> 里另存一份会话，Corvix 清理自己的记录时不会改动那一份。
+          </p>
+        ) : (
+          <p>
+            你的消息，以及模型读到的项目文件，会发给 <code>{target.host}</code> 的 <code>{target.model}</code>，按服务计费。
+            同意后，这个对话里的消息直接发送；每个补丁、每条命令仍要你逐次批准。
+          </p>
+        )}
         <div className="actions inline">
           <button className="primary" disabled={blocked || !!op} onClick={() => send('chat-grant', { bind: target.bind })}>
             <ShieldCheck />
@@ -291,7 +317,7 @@ function Composer({ m, data, error, granted, blocked, configure }: { m: Model; d
           ))}
         </div>
         <span className="small grow">
-          {access === 'read' ? '只能看代码' : '补丁和命令仍逐次批准'} · 发给 {target.host} · {target.model}
+          {access === 'read' ? '只能看代码' : target.kind === 'codex' ? '在沙箱里直接改，越界时来问你' : '补丁和命令仍逐次批准'} · 发给 {target.host} · {target.model}
           {used.input > 0 && ` · 已用 ${used.input.toLocaleString()} / ${used.output.toLocaleString()} tokens`}
         </span>
         {op && !op.stopping && op.pid && (

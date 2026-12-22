@@ -19,7 +19,17 @@ function leaks(root, text) {
       const file = path.join(dir, e.name)
       if (e.isDirectory()) {
         if (!['worktrees', 'home', 'samples'].includes(e.name)) walk(file)
-      } else if (fs.readFileSync(file).includes(text)) hits.push(path.relative(root, file))
+        continue
+      }
+      // 清理时会先写临时文件再改名：枚举之后刚好被换掉的，跳过这个名字，正式文件仍会扫到。
+      let bytes
+      try {
+        bytes = fs.readFileSync(file)
+      } catch (err) {
+        if (err.code === 'ENOENT' && e.name.endsWith('.tmp')) continue
+        throw err
+      }
+      if (bytes.includes(text)) hits.push(path.relative(root, file))
     }
   }
   walk(root)

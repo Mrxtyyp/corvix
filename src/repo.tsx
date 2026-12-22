@@ -1040,6 +1040,7 @@ export function AgentPending({ m }: { m: Model }) {
     command: '内置智能体要运行命令，等待你批准',
     conflict: '补丁没能全部写入，已暂停，等你决定',
     limit: '内置智能体达到上限，已暂停，等你决定',
+    escalate: p.files ? 'Codex 想改沙箱外的文件，等你批准' : 'Codex 想在沙箱外执行命令，等你批准',
   }[p.kind]
   const pause = p.kind === 'conflict' || p.kind === 'limit'
   const masked = m.t.op?.masked === p.id
@@ -1051,7 +1052,23 @@ export function AgentPending({ m }: { m: Model }) {
         <span className="end" />
         <code>{time(p.at)}</code>
       </h3>
-      {p.kind === 'patch' && (
+      {p.kind === 'escalate' && (
+        <>
+          {p.reason && <p>{p.reason}</p>}
+          {p.cmd && <pre className="console">{p.cmd}</pre>}
+          {p.note && <p className="muted">涉及的网络访问：{p.note}</p>}
+          <p className="conflict">
+            批准后，这次操作不受沙箱限制：可以联网，也可以读写工作树以外的文件。看不懂就拒绝，它会说明情况。
+            {p.cwd && (
+              <>
+                <br />
+                目录 <code>{p.cwd}</code>
+              </>
+            )}
+          </p>
+        </>
+      )}
+      {(p.kind === 'patch' || (p.kind === 'escalate' && p.files)) && (
         <>
           {p.summary && <p>{p.summary}</p>}
           {p.files?.map((f) => (
@@ -1070,7 +1087,7 @@ export function AgentPending({ m }: { m: Model }) {
               </pre>
             </details>
           ))}
-          <p className="muted">这里是将要写入的完整差异（超过展示上限的补丁会被直接拒绝，不会截断）。批准后才写入；写入前会重读目标文件，已被改动就阻止覆盖。拒绝不会改动工作区。</p>
+          {p.kind === 'patch' && <p className="muted">这里是将要写入的完整差异（超过展示上限的补丁会被直接拒绝，不会截断）。批准后才写入；写入前会重读目标文件，已被改动就阻止覆盖。拒绝不会改动工作区。</p>}
         </>
       )}
       {p.kind === 'command' && (
