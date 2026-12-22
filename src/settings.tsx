@@ -122,7 +122,8 @@ function RoleCard({ data, send, role }: { data: Data; send: Command; role: 'exec
             ) : (
               <p className="muted">还没有模型服务，先在下方“模型服务”里新增一个。</p>
             ))}
-          {mode === 'api' && role === 'executor' && <p className="muted">内置智能体通过工具读写任务工作树，每个补丁、每条命令都要你逐次批准。</p>}
+          {mode === 'api' && role === 'executor' && <p className="muted">内置智能体通过工具读写任务工作树，每个补丁、每条命令都要你逐次批准。所选服务需要先做远程检测，确认支持工具调用。</p>}
+          {mode === 'api' && role === 'executor' && !s.profiles.find((p) => p.id === profile)?.check?.tools && profile && <Badge text="尚未确认支持工具调用" />}
           <div className="actions inline">
             <button className="primary" disabled={mode === 'api' && !profile} onClick={save}>
               保存{title}
@@ -186,6 +187,7 @@ function Profiles({ data, send }: { data: Data; send: Command }) {
           <p className="muted">
             {p.baseUrl}
             {p.check && ` · ${time(p.check.at)} 检测${p.check.ok ? '通过' : '未通过'}（${p.check.stage}）：${p.check.message}`}
+            {p.check?.ok && (p.check.tools ? ' · 支持工具调用，可用于内置开发' : ' · 不支持工具调用，只能用于复核')}
           </p>
           <div className="actions inline">
             <button onClick={() => edit(p)}>编辑</button>
@@ -205,7 +207,7 @@ function Profiles({ data, send }: { data: Data; send: Command }) {
       {checking && (
         <Modal title="远程检测" close={() => check(null)}>
           <p>
-            会向 <code>{checking.host}</code> 发送一条固定样例（“只回复两个字母：OK”），不含任何项目内容，可能产生少量费用。
+            会向 <code>{checking.host}</code> 发送最多三条固定样例（一条文本回复、两条工具调用），不含任何项目内容，可能产生少量费用。
           </p>
           <div className="actions">
             <button onClick={() => check(null)}>取消</button>

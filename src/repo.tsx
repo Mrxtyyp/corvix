@@ -871,6 +871,14 @@ export function RepoApproval({ m }: { m: Model }) {
         <dd>
           v1.{n} · {v.hash.slice(0, 12)}
         </dd>
+        {p.tool?.name === 'agent' && (
+          <>
+            <dt>接收方</dt>
+            <dd>
+              {p.tool.host} · {p.tool.model} · 会自动读取工作树内允许的文件并发给这个服务
+            </dd>
+          </>
+        )}
         <dt>权限</dt>
         <dd>{toolPermission(p.tool)}</dd>
         <dt>费用</dt>
@@ -908,6 +916,7 @@ export function RepoTask({ m, tab, go }: { m: Model; tab: number; go: (i: number
   return (
     <>
       <Brief t={m.t} />
+      <AgentPending m={m} />
       <RunActions m={m} />
       <RunSummary t={m.t} />
       <Events {...m} />
@@ -999,4 +1008,110 @@ function executorLabel(data: Data): string {
   if (e.kind === 'cli') return 'Claude Code' + (e.model ? ' · ' + e.model : '')
   const p = data.settings?.profiles.find((x) => x.id === e.profile)
   return '内置智能体' + (p ? ' · ' + p.name + ' · ' + p.model : '')
+}
+
+// 内置智能体提出的补丁或命令：逐次批准，批准只对这一个请求有效。
+const ACTION: Record<string, string> = { create: '新增', modify: '修改', delete: '删除' }
+function AgentPending({ m }: { m: Model }) {
+  const p = m.t.op?.pending
+  if (!p || m.history) return null
+  const decide = (decision: 'approve' | 'reject') => m.send('agent-decide', { pending: p.id, decision })
+  const title = {
+    patch: '内置智能体提出补丁，等待你批准',
+    command: '内置智能体要运行命令，等待你批准',
+    conflict: '补丁没能全部写入，已暂停，等你决定',
+    limit: '内置智能体达到上限，已暂停，等你决定',
+  }[p.kind]
+  const pause = p.kind === 'conflict' || p.kind === 'limit'
+  return (
+    <article className="pending">
+      <h3>
+        <ShieldCheck />
+        {title}
+        <span className="end" />
+        <code>{time(p.at)}</code>
+      </h3>
+      {p.kind === 'patch' && (
+        <>
+          {p.summary && <p>{p.summary}</p>}
+          {p.files?.map((f) => (
+            <details key={f.path} open={f.action !== 'modify' || (p.files?.length ?? 0) <= 3}>
+              <summary>
+                <Badge text={ACTION[f.action]} /> <code>{f.path}</code>
+                {f.action === 'delete' && <strong className="sev-text blocker"> 将删除这个文件</strong>}
+                <span className="small"> {f.bytes} 字节</span>
+              </summary>
+              <pre className="diff">
+                {f.diff.split('\n').map((l, i) => (
+                  <span key={i} className={l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : 'hunk'}>
+                    {l + '\n'}
+                  </span>
+                ))}
+              </pre>
+            </details>
+          ))}
+          <p className="muted">这里是将要写入的完整差异（超过展示上限的补丁会被直接拒绝，不会截断）。批准后才写入；写入前会重读目标文件，已被改动就阻止覆盖。拒绝不会改动工作区。</p>
+        </>
+      )}
+      {p.kind === 'command' && (
+        <dl>
+          <dt>程序</dt>
+          <dd>
+            <code>{p.cmd}</code>
+          </dd>
+          <dt>参数（{p.args?.length ?? 0} 个）</dt>
+          <dd>
+            {p.args?.length ? (
+              <ol className="plain">
+                {p.args.map((a, i) => (
+                  <li key={i}>
+                    <code>{JSON.stringify(a)}</code>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              '无'
+            )}
+          </dd>
+          <dt>目录</dt>
+          <dd>
+            <code>{p.cwd}</code>
+          </dd>
+          <dt>用途</dt>
+          <dd>{p.purpose}</dd>
+          <dt>限制</dt>
+          <dd className="muted">
+            不经过 shell；环境变量只有 PATH、HOME（临时目录）、LANG、CI；最长 {Math.round((p.timeoutMs ?? 120000) / 1000)} 秒，且不超过本次运行剩余的时长，到时结束整个进程组。
+            注意：这不是文件系统沙箱，sh、node、npm 脚本等解释器能做的事，这条命令都能做。
+          </dd>
+        </dl>
+      )}
+      {p.kind === 'conflict' && (
+        <>
+          <ul className="plain">
+            {p.results?.map((r, i) => (
+              <li key={i}>
+                <code>{r.path}</code> · {r.status === 'written' ? '已写入' : r.status === 'unknown' ? '状态未知' : '未写入'}
+                {r.reason && <span className="muted"> · {r.reason}</span>}
+              </li>
+            ))}
+          </ul>
+          <p className="muted">已写入的文件不会自动回滚。继续：把这些结果告诉模型，由它决定下一步；停止：结束本次运行。</p>
+        </>
+      )}
+      {p.kind === 'limit' && (
+        <>
+          <p>{p.reason}。继续会再给一份同样的额度（轮数、token、时长）；停止会结束本次运行。你决定之前，不会再向模型服务发请求。</p>
+          {p.note && <p className="conflict">{p.note}</p>}
+        </>
+      )}
+      <div className="actions inline">
+        <button onClick={() => decide('reject')}>{pause ? '停止' : '拒绝'}</button>
+        <button className="primary" onClick={() => decide('approve')}>
+          <Check />
+          {pause ? '继续' : '仅批准这一次'}
+        </button>
+      </div>
+    </article>
+  )
 }

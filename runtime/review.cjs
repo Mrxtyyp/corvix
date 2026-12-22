@@ -216,8 +216,57 @@ async function probe({ url, model, key, timeout = 30000 }) {
   return { ok: true, stage: '文本响应', message: '收到回复：' + clip(content, 60) }
 }
 
+// 工具调用检测（F06）：第一步看模型能否发起工具调用，第二步看能否接收工具结果并继续回答。
+// 样例只有一个虚构的 echo_number 工具，不含项目内容。
+async function probeTools({ url, model, key, timeout = 30000 }) {
+  const redact = scrubber([key])
+  const tool = {
+    type: 'function',
+    function: { name: 'echo_number', description: '原样返回一个整数', parameters: { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'] } },
+  }
+  const ask = async (messages, stage) => {
+    let res
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+        body: JSON.stringify({ model, stream: false, max_tokens: 64, tools: [tool], tool_choice: 'auto', messages }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeout),
+      })
+    } catch (e) {
+      return { fail: { ok: false, tools: false, stage, message: '连接失败 · ' + redact(String(e.cause?.code || e.code || e.message)).slice(0, 200) } }
+    }
+    const text = redact(await res.text().catch(() => ''))
+    if (res.status < 200 || res.status >= 300) return { fail: { ok: false, tools: false, stage, message: `HTTP ${res.status} · ${clip(text, 200)}` } }
+    try {
+      return { msg: JSON.parse(text)?.choices?.[0]?.message }
+    } catch {
+      return { fail: { ok: false, tools: false, stage, message: '返回的不是 JSON' } }
+    }
+  }
+  const first = [{ role: 'user', content: '请调用 echo_number 工具，参数 n 为 7。' }]
+  const a = await ask(first, '工具调用')
+  if (a.fail) return a.fail
+  const call = a.msg?.tool_calls?.[0]
+  if (call?.function?.name !== 'echo_number') return { ok: true, tools: false, stage: '工具调用', message: '模型没有发起工具调用：只能用于复核，不能做内置开发' }
+  // 严格核对：要有调用编号，参数要是合法 JSON 且就是样例里的 n = 7。
+  let callArgs = null
+  try {
+    callArgs = JSON.parse(call.function.arguments ?? '')
+  } catch {}
+  if (typeof call.id !== 'string' || !call.id || call.type !== 'function' || callArgs?.n !== 7)
+    return { ok: true, tools: false, stage: '工具调用', message: '工具调用格式不完整（缺调用编号、类型不对或参数不对）：只能用于复核' }
+  const b = await ask([...first, { role: 'assistant', content: a.msg.content ?? null, tool_calls: a.msg.tool_calls }, { role: 'tool', tool_call_id: call.id, content: '{"n":7}' }], '工具结果回传')
+  if (b.fail) return b.fail
+  if (typeof b.msg?.content !== 'string' || !b.msg.content.trim() || b.msg?.tool_calls?.length)
+    return { ok: true, tools: false, stage: '工具结果回传', message: '模型没有在收到工具结果后给出有效回答：只能用于复核' }
+  return { ok: true, tools: true, stage: '工具结果回传', message: '支持工具调用和结果回传，可以用于内置开发' }
+}
+
 module.exports = {
   probe,
+  probeTools,
   config,
   materials,
   build,

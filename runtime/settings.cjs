@@ -74,6 +74,7 @@ function role(v, profiles) {
 function pickCheck(c) {
   return {
     ok: !!c.ok,
+    tools: !!c.tools,
     at: Number(c.at) || 0,
     stage: text(c.stage, 40),
     message: text(c.message, 300),

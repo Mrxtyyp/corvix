@@ -142,12 +142,16 @@ test('远程检测：必须先确认；发出的样例不含项目内容；结�
   await settings(w, 'check-profile', { profile: id }, /请先确认/)
   assert.equal(mock.requests.length, 0)
   await settings(w, 'check-profile', { profile: id, confirm: true })
-  await until(() => w.data.settings.profiles[0].check?.stage === '文本响应')
-  assert.equal(w.data.settings.profiles[0].check.ok, true)
-  assert.equal(mock.requests.length, 1)
+  await until(() => w.data.settings.profiles[0].check && w.data.settings.profiles[0].check.stage !== '检测中')
+  const check = w.data.settings.profiles[0].check
+  // 模拟服务只会回文本，不会发起工具调用：可用于复核，不能做内置开发。
+  assert.equal(check.ok, true)
+  assert.equal(check.tools, false)
+  assert.equal(check.stage, '工具调用')
+  assert.equal(mock.requests.length, 2)
   const body = JSON.parse(mock.requests[0].body)
   assert.deepEqual(Object.keys(body).sort(), ['max_tokens', 'messages', 'model', 'stream'])
-  assert.ok(!mock.requests[0].body.includes('notes.txt') && !mock.requests[0].body.includes('orders'))
+  for (const r of mock.requests) assert.ok(!r.body.includes('notes.txt') && !r.body.includes('orders'))
 })
 
 test('检测本机 CLI：Codex 用替身；Claude Code 用替身区分已登录和未登录', async (t) => {

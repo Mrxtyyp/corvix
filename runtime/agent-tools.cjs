@@ -1,0 +1,379 @@
+// 内置智能体的本地工具（PRD F07–F09）。全部限定在任务工作树内：
+// - 读取：先解析真实路径再判断范围；默认排除版本库内部、凭据类文件、依赖和构建产物；越界、符号链接指向外部、
+//   不可读、过大、二进制都跳过并写明原因。
+// - 补丁：先生成待确认方案（含差异），批准后才写；写入前重读目标文件，内容变了或新文件重名就阻止。
+//   中途失败列出已写、未写、状态未知的文件，停止后续，不自动回滚。
+// - 命令：不经过 shell，只在工作树里运行，最小环境变量（不含代理、密钥），有超时和输出上限。
+const fs = require('node:fs')
+const path = require('node:path')
+const { createHash, randomUUID } = require('node:crypto')
+const { spawn } = require('node:child_process')
+
+// diff：单个文件的差异超过这个长度就拒绝（界面必须能完整展示将写入的内容，不截断）。args：命令参数个数上限，超出拒绝。
+const LIMITS = { file: 256 * 1024, list: 500, search: 200, output: 64 * 1024, timeout: 120000, patchFiles: 20, diff: 20000, args: 50 }
+// 名称比较一律不分大小写（macOS 默认卷不区分大小写，.GIT 就是 .git）。
+const EXCLUDE_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'out', '.next', '.cache', 'coverage', 'target', '.venv', 'venv', '__pycache__'])
+// .env 开头的一律排除（.env、.env.local、.envrc、.env-example……）。
+const EXCLUDE_FILE = /^(\.env.*|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|\.npmrc|\.netrc|\.pypirc|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$/i
+const excludedDir = (name) => EXCLUDE_DIRS.has(String(name).toLowerCase())
+const excludedFile = (name) => EXCLUDE_FILE.test(String(name))
+// 一串路径分段里：任何一级目录被排除，或最后一级文件名被排除，都算排除。
+function excludedPath(parts) {
+  if (parts.slice(0, -1).some(excludedDir)) return '默认排除的目录（版本库内部、依赖或构建产物）'
+  const last = parts.at(-1) ?? ''
+  if (excludedDir(last)) return '默认排除的目录（版本库内部、依赖或构建产物）'
+  if (excludedFile(last)) return '凭据类文件默认排除'
+  return ''
+}
+
+const sha = (data) => createHash('sha256').update(data).digest('hex')
+
+// 把模型给的相对路径解析成工作树里的真实路径。allowMissing：新建文件时目标可以不存在，但父目录必须存在且在范围内。
+function resolveIn(workspace, rel, { allowMissing = false } = {}) {
+  if (typeof rel !== 'string' || !rel.trim() || rel.length > 1024) return { ok: false, reason: '路径无效' }
+  if (path.isAbsolute(rel)) return { ok: false, reason: '只接受工作树内的相对路径' }
+  const root = fs.realpathSync.native(workspace)
+  const joined = path.resolve(root, rel)
+  const inside = (p) => p === root || p.startsWith(root + path.sep)
+  if (!inside(joined)) return { ok: false, reason: '路径越出工作树' }
+  // 先查模型给的路径本身。
+  const asked = excludedPath(path.relative(root, joined).split(path.sep))
+  if (asked) return { ok: false, reason: asked }
+  let real
+  try {
+    real = fs.realpathSync.native(joined)
+  } catch {
+    if (!allowMissing) return { ok: false, reason: '文件不存在' }
+    let parent
+    try {
+      parent = fs.realpathSync.native(path.dirname(joined))
+    } catch {
+      return { ok: false, reason: '父目录不存在' }
+    }
+    if (!inside(parent)) return { ok: false, reason: '父目录通过符号链接指向工作树外' }
+    // 新建文件：再按真实父目录查一次（父目录可能是指向排除目录的别名）。
+    const target = path.join(parent, path.basename(joined))
+    const viaParent = excludedPath(path.relative(root, target).split(path.sep))
+    if (viaParent) return { ok: false, reason: viaParent }
+    return { ok: true, abs: target, rel: path.relative(root, target), exists: false }
+  }
+  if (!inside(real)) return { ok: false, reason: '符号链接指向工作树外' }
+  // 再查解析后的真实路径：工作树内指向排除文件或目录的别名同样拒绝。
+  const resolved = excludedPath(path.relative(root, real).split(path.sep).filter(Boolean))
+  if (resolved) return { ok: false, reason: resolved + '（经链接解析后）' }
+  return { ok: true, abs: real, rel: path.relative(root, real) || '.', exists: true }
+}
+
+function listDir(workspace, rel = '.') {
+  const r = resolveIn(workspace, rel)
+  if (!r.ok) return { error: r.reason }
+  if (!fs.statSync(r.abs).isDirectory()) return { error: '不是目录' }
+  const entries = []
+  let skipped = 0
+  for (const d of fs.readdirSync(r.abs, { withFileTypes: true })) {
+    if (excludedDir(d.name) || excludedFile(d.name)) {
+      skipped++
+      continue
+    }
+    if (entries.length >= LIMITS.list) break
+    entries.push({ name: d.name, type: d.isDirectory() ? 'dir' : d.isSymbolicLink() ? 'link' : 'file' })
+  }
+  return { path: r.rel, entries, skipped }
+}
+
+function readText(abs) {
+  const st = fs.statSync(abs)
+  if (!st.isFile()) return { error: '不是普通文件' }
+  if (st.size > LIMITS.file) return { error: `文件过大（${st.size} 字节，上限 ${LIMITS.file}）` }
+  const buf = fs.readFileSync(abs)
+  if (buf.includes(0)) return { error: '二进制文件，跳过' }
+  return { text: buf.toString('utf8'), sha: sha(buf) }
+}
+
+function readFile(workspace, rel, start, end) {
+  const r = resolveIn(workspace, rel)
+  if (!r.ok) return { error: r.reason }
+  let x
+  try {
+    x = readText(r.abs)
+  } catch {
+    return { error: '文件不可读' }
+  }
+  if (x.error) return { error: x.error }
+  const lines = x.text.split('\n')
+  const from = Math.max(1, Number(start) || 1)
+  const to = Math.min(lines.length, Number(end) || lines.length)
+  return { path: r.rel, totalLines: lines.length, from, to, content: lines.slice(from - 1, to).join('\n') }
+}
+
+function walk(root, dir, out, budget) {
+  for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (budget.files <= 0) return
+    if (excludedDir(d.name) || excludedFile(d.name) || d.isSymbolicLink()) continue
+    const abs = path.join(dir, d.name)
+    if (d.isDirectory()) walk(root, abs, out, budget)
+    else if (d.isFile()) {
+      budget.files--
+      out.push(abs)
+    }
+  }
+}
+
+function search(workspace, query, rel = '.') {
+  if (typeof query !== 'string' || !query || query.length > 200) return { error: '搜索词无效' }
+  const r = resolveIn(workspace, rel)
+  if (!r.ok) return { error: r.reason }
+  const root = fs.realpathSync.native(workspace)
+  const files = []
+  walk(root, fs.statSync(r.abs).isDirectory() ? r.abs : path.dirname(r.abs), files, { files: 5000 })
+  const hits = []
+  for (const abs of files) {
+    let x
+    try {
+      x = readText(abs)
+    } catch {
+      continue
+    }
+    if (x.error) continue
+    const lines = x.text.split('\n')
+    for (let i = 0; i < lines.length && hits.length < LIMITS.search; i++)
+      if (lines[i].includes(query)) hits.push({ path: path.relative(root, abs), line: i + 1, text: lines[i].slice(0, 300) })
+    if (hits.length >= LIMITS.search) break
+  }
+  return { query, hits, truncated: hits.length >= LIMITS.search }
+}
+
+// 简单的行差异：去掉相同的开头和结尾，中间部分整段标为删除和新增。够人工核对用。
+function lineDiff(before, after) {
+  const a = before == null ? [] : before.split('\n')
+  const b = after == null ? [] : after.split('\n')
+  let i = 0
+  while (i < a.length && i < b.length && a[i] === b[i]) i++
+  let j = 0
+  while (j < a.length - i && j < b.length - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++
+  const out = [`@@ 第 ${i + 1} 行起 @@`]
+  for (const l of a.slice(i, a.length - j)) out.push('-' + l)
+  for (const l of b.slice(i, b.length - j)) out.push('+' + l)
+  return out.join('\n')
+}
+
+// 生成待确认的补丁方案。files: [{ path, action: create|modify|delete, content? }]
+function planPatch(workspace, files) {
+  if (!Array.isArray(files) || !files.length || files.length > LIMITS.patchFiles) return { error: `补丁要包含 1 到 ${LIMITS.patchFiles} 个文件` }
+  const seen = new Set()
+  const plan = []
+  for (const f of files) {
+    const action = f?.action
+    if (!['create', 'modify', 'delete'].includes(action)) return { error: '补丁动作只能是 create、modify、delete' }
+    const r = resolveIn(workspace, f.path, { allowMissing: action === 'create' })
+    if (!r.ok) return { error: `${f.path}：${r.reason}` }
+    if (seen.has(r.rel)) return { error: `${r.rel}：同一个文件在补丁里出现了两次` }
+    seen.add(r.rel)
+    if (action === 'create' && r.exists) return { error: `${r.rel}：文件已存在，不能新建` }
+    if (action !== 'delete' && (typeof f.content !== 'string' || Buffer.byteLength(f.content) > LIMITS.file))
+      return { error: `${r.rel}：内容缺失或超过 ${LIMITS.file} 字节` }
+    let before = null
+    let beforeSha = null
+    if (action !== 'create') {
+      const x = readText(r.abs)
+      if (x.error) return { error: `${r.rel}：${x.error}` }
+      before = x.text
+      beforeSha = x.sha
+    }
+    const after = action === 'delete' ? null : f.content
+    const diff = lineDiff(before, after)
+    if (diff.length > LIMITS.diff) return { error: `${r.rel}：差异有 ${diff.length} 字符，超过 ${LIMITS.diff}，界面无法完整展示，请拆成更小的补丁` }
+    plan.push({ path: r.rel, action, beforeSha, diff, after, bytes: after == null ? 0 : Buffer.byteLength(after) })
+  }
+  return { plan }
+}
+
+// 在目标所在目录独占新建临时文件。名字被占就换一个，绝不改动或删除已有的文件。
+// 返回 { path, dev, ino }：清理时用来确认还是本次创建的那个文件。
+function createTemp(dir, content, mode, nextName) {
+  for (let i = 0; i < 5; i++) {
+    const file = path.join(dir, nextName())
+    let fd
+    try {
+      fd = fs.openSync(file, 'wx', 0o666)
+    } catch (e) {
+      if (e.code === 'EEXIST') continue
+      throw e
+    }
+    const st = fs.fstatSync(fd)
+    const own = { path: file, dev: st.dev, ino: st.ino }
+    try {
+      fs.writeFileSync(fd, content)
+      if (mode != null) fs.fchmodSync(fd, mode)
+    } catch (e) {
+      removeOwn(own)
+      throw e
+    } finally {
+      fs.closeSync(fd)
+    }
+    return own
+  }
+  throw Object.assign(Error('临时文件名一直被占用'), { code: 'TEMP_BUSY' })
+}
+// 只删除本次创建、且仍是同一个 inode 的临时文件；别的一律不动。
+function removeOwn(own) {
+  try {
+    const st = fs.lstatSync(own.path)
+    if (st.dev === own.dev && st.ino === own.ino) fs.unlinkSync(own.path)
+  } catch {}
+}
+
+// 应用已批准的补丁。逐个文件写，写前重读核对；任何一步失败就停止。
+function applyPatch(workspace, plan, { nextName = () => '.corvix-tmp-' + randomUUID() } = {}) {
+  const results = []
+  let stopped = false
+  for (const f of plan) {
+    if (stopped) {
+      results.push({ path: f.path, status: 'not-written', reason: '前面的文件失败，已停止' })
+      continue
+    }
+    const r = resolveIn(workspace, f.path, { allowMissing: f.action === 'create' })
+    if (!r.ok) {
+      results.push({ path: f.path, status: 'not-written', reason: r.reason })
+      stopped = true
+      continue
+    }
+    let current = null
+    try {
+      current = f.action === 'create' || !r.exists ? null : readText(r.abs)
+    } catch {
+      current = { error: '读取失败' }
+    }
+    const changed = f.action === 'create' ? r.exists : !r.exists || current?.error || current?.sha !== f.beforeSha
+    if (changed) {
+      results.push({ path: f.path, status: 'not-written', reason: f.action === 'create' ? '同名文件已出现' : '文件在批准后被改动过或无法读取，已阻止覆盖' })
+      stopped = true
+      continue
+    }
+    let own = null
+    // 目标还没动过之前出的错，都能确定“未写入”；动手之后出的错才是“状态未知”。
+    let touching = false
+    try {
+      if (f.action === 'delete') {
+        touching = true
+        fs.unlinkSync(r.abs)
+      } else if (f.action === 'create') {
+        // 排他新建：用硬链接放到目标位置，目标已存在时 link 失败，不会覆盖。
+        own = createTemp(path.dirname(r.abs), f.after, null, nextName)
+        touching = true
+        fs.linkSync(own.path, r.abs)
+      } else {
+        // 保留原文件的权限（例如脚本的可执行位）。
+        own = createTemp(path.dirname(r.abs), f.after, fs.statSync(r.abs).mode & 0o7777, nextName)
+        // 改名前最后再核一次前像。
+        if (readText(r.abs).sha !== f.beforeSha) {
+          results.push({ path: f.path, status: 'not-written', reason: '文件在写入前一刻被改动，已阻止覆盖' })
+          stopped = true
+          continue
+        }
+        touching = true
+        fs.renameSync(own.path, r.abs)
+      }
+      results.push({ path: f.path, status: 'written' })
+    } catch (e) {
+      const exists = touching && e.code === 'EEXIST'
+      const reason = exists
+        ? '同名文件已出现'
+        : e.code === 'TEMP_BUSY'
+          ? '临时文件名一直被占用，没有写入'
+          : (touching ? '写入出错，状态未知 · ' : '准备写入时出错，没有写入 · ') + (e.code || e.message)
+      results.push({ path: f.path, status: exists || !touching ? 'not-written' : 'unknown', reason })
+      stopped = true
+    } finally {
+      if (own) removeOwn(own)
+    }
+  }
+  return { results, stopped }
+}
+
+// 进程组是否还有进程。
+function groupAlive(pgid) {
+  try {
+    process.kill(-pgid, 0)
+    return true
+  } catch (e) {
+    return e.code === 'EPERM'
+  }
+}
+// 结束整个进程组：先 SIGTERM，等最多 3 秒；还在就 SIGKILL，再等 2 秒。返回是否已确认全部退出。
+async function killGroup(pgid) {
+  const wait = async (ms) => {
+    const until = Date.now() + ms
+    while (Date.now() < until) {
+      if (!groupAlive(pgid)) return true
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    return !groupAlive(pgid)
+  }
+  try {
+    process.kill(-pgid, 'SIGTERM')
+  } catch {}
+  if (await wait(3000)) return true
+  try {
+    process.kill(-pgid, 'SIGKILL')
+  } catch {}
+  return wait(2000)
+}
+
+// 运行已批准的命令：argv 形式，不经 shell；只在工作树里；最小环境；自成进程组，超时或取消时结束整个组并核实。
+function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout = LIMITS.timeout, deadline = Infinity, redact = (s) => s, onStart } = {}) {
+  return new Promise((resolve) => {
+    const startedAt = Date.now()
+    // 最长只能跑到 deadline（本次运行的总时长截止点），不向上补足；已经到点就不启动。
+    const left = Math.min(timeout, deadline - startedAt)
+    if (left <= 0) return resolve({ code: null, notStarted: true, error: '本次运行的总时长已到，命令没有启动', startedAt, endedAt: startedAt, durationMs: 0, groupGone: true })
+    const byDeadline = left < timeout
+    let out = ''
+    let err = ''
+    let timedOut = false
+    let child
+    try {
+      child = spawn(cmd, args, {
+        cwd: fs.realpathSync.native(workspace),
+        env: { PATH: PATH || '/usr/bin:/bin', HOME: home, LANG: 'en_US.UTF-8', CI: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: true,
+      })
+    } catch (e) {
+      return resolve({ code: null, error: '无法启动 · ' + (e.code || e.message), startedAt, endedAt: Date.now(), durationMs: 0, groupGone: true })
+    }
+    if (child.pid) onStart?.(child.pid)
+    const cap = (acc, c) => (acc.length < LIMITS.output ? acc + c : acc)
+    child.stdout.on('data', (c) => (out = cap(out, c)))
+    child.stderr.on('data', (c) => (err = cap(err, c)))
+    let killing = null
+    const timer = setTimeout(() => {
+      timedOut = true
+      killing = killGroup(child.pid)
+    }, left)
+    child.on('error', (e) => {
+      clearTimeout(timer)
+      resolve({ code: null, error: '无法启动 · ' + (e.code || e.message), startedAt, endedAt: Date.now(), durationMs: Date.now() - startedAt, groupGone: true })
+    })
+    child.on('close', async (code, signal) => {
+      clearTimeout(timer)
+      // 主进程退出后，同组的后代可能还在：超时时等结束流程，否则再确认一次组已清空。
+      const groupGone = killing ? await killing : !groupAlive(child.pid) || (await killGroup(child.pid))
+      const endedAt = Date.now()
+      resolve({
+        code,
+        signal,
+        timedOut,
+        ...(timedOut && byDeadline ? { note: '本次运行的总时长已到，命令被终止，可能只完成了一部分' } : {}),
+        groupGone,
+        startedAt,
+        endedAt,
+        durationMs: endedAt - startedAt,
+        stdout: redact(out).slice(0, LIMITS.output),
+        stderr: redact(err).slice(0, LIMITS.output),
+      })
+    })
+  })
+}
+
+module.exports = { LIMITS, resolveIn, listDir, readFile, search, planPatch, applyPatch, runCommand, killGroup, groupAlive, lineDiff, sha }

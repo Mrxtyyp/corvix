@@ -250,7 +250,10 @@ function settingsAction(req) {
     guard(cfg.ok, cfg.reason)
     p.check = { ok: false, at: Date.now(), stage: '检测中', message: '已向 ' + cfg.host + ' 发送样例请求' }
     commitSettings()
-    review.probe({ url: cfg.url, model: p.model, key }).then((r) => {
+    review
+      .probe({ url: cfg.url, model: p.model, key })
+      .then(async (r) => (r.ok ? { ...r, ...(await review.probeTools({ url: cfg.url, model: p.model, key })), text: r.message } : r))
+      .then((r) => {
       if (closing) return
       wrap(() => {
         const cur = settings.profiles.find((x) => x.id === p.id)
@@ -318,6 +321,15 @@ function closeIPC(stage, error) {
   if (closing) return
   closing = true
   clearInterval(poll)
+  // 内置智能体要等人批准、会继续调用外部服务：调度器断开时主动取消，不让它们自己跑下去。
+  for (const [opId, r] of running) {
+    const t = r.task && store.get(r.task)
+    if (t?.op?.id !== opId || t.op.tool?.name !== 'agent') continue
+    try {
+      r.child.stdin.end()
+      process.kill(r.child.pid, 'SIGTERM')
+    } catch {}
+  }
   if (process.connected) process.disconnect()
 }
 function send(id, error) {
@@ -424,7 +436,7 @@ function matches(pid, op) {
       timeout: 800,
       env: { LC_ALL: 'en_US.UTF-8' },
     }).trim()
-    const script = CODEX_KINDS.includes(op.kind) ? 'codex-runner.cjs' : 'executor.cjs'
+    const script = !CODEX_KINDS.includes(op.kind) ? 'executor.cjs' : op.tool?.name === 'agent' ? 'agent-runner.cjs' : 'codex-runner.cjs'
     return (
       Number(output.split(/\s/)[0]) === op.pid &&
       output.includes(path.join(__dirname, script) + ' ' + op.id + ' ')
@@ -434,8 +446,8 @@ function matches(pid, op) {
   }
 }
 function observe(t) {
-  const { pid, child } = t.op
-  const obs = { leader: alive(pid), group: alive(-pid), child: child ? alive(child) : false }
+  const { pid, child, groups = [] } = t.op
+  const obs = { leader: alive(pid), group: alive(-pid) || groups.some((g) => alive(-g)), child: child ? alive(child) : false }
   log(t, 'observe', obs)
   return obs
 }
@@ -565,7 +577,28 @@ function reconcile(t, receipt, cmd) {
 function handleRepoOutput(t, msg, receipt) {
   const op = t.op
   if (Number.isSafeInteger(msg.started)) op.child = msg.started
-  if (msg.done) receipt.done = msg.done
+  if (msg.done) {
+    receipt.done = msg.done
+    delete op.pending
+  }
+  // 内置智能体提出补丁或命令，等待用户逐次批准。
+  if (msg.pending && typeof msg.pending.id === 'string' && ['patch', 'command', 'conflict', 'limit'].includes(msg.pending.kind)) {
+    op.pending = { ...msg.pending, at: Date.now() }
+    log(t, 'agent-pending', { kind: msg.pending.kind, pending: msg.pending.id })
+  }
+  // 命令的进程组：记下来，核实退出时一并检查。
+  if (Number.isSafeInteger(msg.group) && msg.group > 1) op.groups = [...new Set([...(op.groups ?? []), msg.group])].slice(-50)
+  // 补丁或命令的执行结果：挂到对应的决定记录上。
+  if (msg.outcome && typeof msg.outcome.id === 'string') {
+    const d = (op.decisions ?? []).find((x) => x.id === msg.outcome.id)
+    if (d) d.results = redaction.deepScrub(msg.outcome.results ?? [], redactAll()).slice(0, 20)
+  }
+  // 工作树可能变了：先刷新版本，再继续下一步。
+  if (msg.checkpoint) {
+    try {
+      scan(t)
+    } catch {}
+  }
   const e = msg.event
   if (e?.sessionId) {
     op.session = e.sessionId
@@ -630,7 +663,7 @@ function dispatch(id, token) {
   if (isRepo) resolveWorkspace(t.repo)
   // 真实仓库任务启动 Codex 包装进程，订单样例任务启动原执行器。两者都自成进程组，命令行带操作编号。
   const argv = isRepo
-    ? [path.join(__dirname, 'codex-runner.cjs'), op.id, 'worker', t.id, String(op.generation)]
+    ? [path.join(__dirname, op.tool?.name === 'agent' ? 'agent-runner.cjs' : 'codex-runner.cjs'), op.id, 'worker', t.id, String(op.generation)]
     : [
         path.join(__dirname, 'executor.cjs'),
         op.id,
@@ -675,6 +708,25 @@ function dispatch(id, token) {
   try {
     store.save(t)
     log(t, 'spawn')
+    if (isRepo && op.tool?.name === 'agent') {
+      // 派发时再核一次接收目标；对不上就让智能体直接报错结束，不发任何请求。
+      const a = agentTarget(op.tool)
+      child.stdin.write(
+        JSON.stringify({
+          workspace: t.repo.workspace,
+          prompt: op.prompt,
+          refuse: a.ok ? undefined : a.reason,
+          url: a.ok ? a.url : '',
+          model: op.tool.model,
+          key: a.ok ? a.key : '',
+          runDir: path.join(root, 'runs', op.id),
+          home: path.join(root, 'runs', op.id, 'home'),
+          limits: launch.profile && process.env.CORVIX_AGENT_LIMITS ? JSON.parse(process.env.CORVIX_AGENT_LIMITS) : undefined,
+          userPath: process.env.CORVIX_USER_PATH || '/usr/bin:/bin',
+          secrets: knownSecrets(),
+        }) + '\n',
+      )
+    } else
     child.stdin.end(
       JSON.stringify(
         isRepo
@@ -740,12 +792,42 @@ function recover() {
     }
   }
 }
+// 内置智能体的接收目标：必须与预览时冻结的完全一致（地址、模型、密钥条目、检测时间），否则不发任何请求。
+function agentTarget(tool) {
+  const p = settings.profiles.find((x) => x.id === tool?.profile)
+  if (!p) return { ok: false, reason: '模型服务已被删除，请重新预览' }
+  if (p.baseUrl !== tool.baseUrl || p.model !== tool.model || p.keyRef !== tool.keyRef || p.check?.at !== tool.checkedAt || !p.check?.tools)
+    return { ok: false, reason: '模型服务的地址、模型、密钥或检测结果在预览后变了，请重新检测并预览' }
+  const key = profileKey(p)
+  if (!key) return { ok: false, reason: '模型服务的密钥不可用（未绑定或绑定主机不符）' }
+  const cfg = review.config({ CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: p.model, CORVIX_REVIEW_API_KEY: key })
+  if (!cfg.ok) return { ok: false, reason: cfg.reason }
+  return { ok: true, url: cfg.url, model: tool.model, key }
+}
 // 按设置确认开发执行者可用。预览前重新检测，避免沿用过期的登录状态。
 function ensureExecutor() {
   const e = settings.executor
   // 执行者配置会进任务记录和子进程参数：出现已保存的密钥就拒绝（防止旧配置或手改文件绕过设置页的检查）。
   for (const v of [e?.model, e?.path]) guard(!v || !redaction.exposes(v, knownSecrets()), '执行者配置里出现了已保存的密钥，请在设置里改掉')
-  guard(e?.kind === 'cli', '内置智能体（模型服务执行者）尚未开放，请在设置里先选择本机 CLI')
+  if (e?.kind === 'api') {
+    const p = settings.profiles.find((x) => x.id === e.profile)
+    guard(p, '设置里选的模型服务已不存在，请重新选择开发执行者')
+    guard(profileKey(p), '这个模型服务还没有绑定 API Key，或绑定时的主机与现在的地址不一致，请在设置里重新输入')
+    guard(p.check?.ok && p.check?.tools, '先在设置里对“' + p.name + '”做远程检测，确认它支持工具调用后才能用内置智能体')
+    // 冻结本次的接收目标：地址、模型、密钥绑定条目、检测时间。批准和派发时都要与当前设置一致。
+    return {
+      name: 'agent',
+      path: '内置智能体',
+      version: p.name + ' · ' + p.model,
+      model: p.model,
+      profile: p.id,
+      baseUrl: p.baseUrl,
+      host: p.host,
+      keyRef: p.keyRef,
+      checkedAt: p.check.at,
+    }
+  }
+  guard(e?.kind === 'cli', '请在设置里选择开发执行者')
   if (e.tool === 'claude') {
     const d = clis_.detect('claude', process.env, e.path)
     guard(d.status !== 'missing', '未找到 Claude Code。请在设置里重新检测或手选路径')
@@ -762,6 +844,7 @@ function ensureExecutor() {
 function previewCodex(t, req, basis, item) {
   if (item === 'implement') {
     const tool = ensureExecutor()
+    guard(!redaction.exposes(codex.prompt(t), knownSecrets()), '任务内容里出现了已保存的密钥，不能交给执行者')
     t.preview = { ...basis, id: uuid(), kind: 'implement', prompt: codex.prompt(t), tool }
     event(t, '申请由 ' + clis_.NAMES[tool.name] + ' 实施 · ' + tool.version)
     return
@@ -956,6 +1039,8 @@ function createRepoTask(req, cmd) {
   const goal = text(req.goal, 2000, '任务目标')
   guard(Array.isArray(req.conditions) && req.conditions.length >= 1 && req.conditions.length <= 10, '验收条件需要 1 到 10 条')
   const conditions = req.conditions.map((c, i) => ({ id: 'C' + (i + 1), text: text(c, 300, '验收条件') }))
+  // 任务内容会原样发给执行者（包括外部模型服务）：出现任何已保存的密钥就拒绝建任务。
+  guard(!redaction.exposes([title, goal, ...conditions.map((c) => c.text)].join('\n'), knownSecrets()), '任务标题、目标或验收条件里出现了已保存的密钥，请删掉后再建任务')
   guard(identity(root) === rootId, '数据目录身份已改变')
   const id = uuid()
   const repo = createWorkspace(source, root, id, req.baseRef ?? 'HEAD')
@@ -1052,7 +1137,30 @@ function action(req) {
   }
   guard(req.task === selected, '任务已切换')
   const t = store.get(selected)
-  guard(req.version === t.versions.length || type === 'stop' || type === 'verify', '版本已变化')
+  guard(req.version === t.versions.length || type === 'stop' || type === 'verify' || type === 'agent-decide', '版本已变化')
+  if (type === 'agent-decide') {
+    const op = t.op
+    guard(op && op.id === req.op && op.generation === req.generation, '占用已改变')
+    guard(op.pending && op.pending.id === req.pending, '这个请求已处理或已失效')
+    guard(['approve', 'reject'].includes(req.decision), '无效的决定')
+    const r = running.get(op.id)
+    guard(r?.child?.stdin?.writable, '内置智能体已不在运行')
+    const approved = req.decision === 'approve'
+    r.child.stdin.write(JSON.stringify({ decision: { id: op.pending.id, approved } }) + '\n')
+    const what =
+      op.pending.kind === 'patch'
+        ? { files: (op.pending.files ?? []).map((f) => ({ path: f.path, action: f.action, bytes: f.bytes })) }
+        : op.pending.kind === 'command'
+          ? { cmd: op.pending.cmd, args: op.pending.args }
+          : { reason: op.pending.reason }
+    op.decisions = [...(op.decisions ?? []), { id: op.pending.id, kind: op.pending.kind, approved, at: Date.now(), ...what }].slice(-200)
+    const label = { patch: '补丁', command: '命令', conflict: '补丁冲突后继续', limit: '超限后继续' }[op.pending.kind]
+    event(t, (approved ? '已批准' : '已拒绝') + label, { op: op.id })
+    log(t, 'agent-decide', { pending: op.pending.id, approved })
+    delete op.pending
+    store.save(t, cmd)
+    return
+  }
   if (type === 'stop' || type === 'verify') {
     guard(t.op && t.op.id === req.op && t.op.generation === req.generation, '占用已改变')
     if (type === 'stop') return stop(t, cmd)
@@ -1095,6 +1203,10 @@ function action(req) {
     )
     guard(!req.alias || path.basename(root).startsWith('test-'))
     checkWorkspace(t, req.alias)
+    if (type === 'approve' && p.tool?.name === 'agent') {
+      const a = agentTarget(p.tool)
+      guard(a.ok, a.reason)
+    }
     delete t.preview
     if (type === 'reject') {
       // 请求正文和提示词不进历史，只留摘要。取消复核时不会发出任何请求。
