@@ -798,6 +798,7 @@ function reconcile(t, receipt, cmd) {
 }
 function handleRepoOutput(t, msg, receipt) {
   const op = t.op
+  if (msg.skill) return answerSkill(t, msg.skill)
   if (Number.isSafeInteger(msg.started)) op.child = msg.started
   if (msg.done) {
     receipt.done = msg.done
@@ -972,6 +973,7 @@ function byMaker(t, rows, mine) {
 }
 function chatHistory(t, tool) {
   const all = store.chat(t.id)
+  const dropped = droppedRows(all)
   const summary = all.findLast((r) => r.kind === 'summary')
   const from = summary ? all.findIndex((r) => r.id === summary.body.before) : 0
   const list = summary ? [{ id: summary.id, message: { role: 'user', content: '之前对话的摘要（原文已省略）：\n' + summary.body.text } }] : []
@@ -1017,7 +1019,7 @@ function chatHistory(t, tool) {
       const prev = list.at(-1)
       if (r.kind === 'assistant' && !open.length && prev?.message.role === 'assistant' && !prev.message.tool_calls)
         prev.message = { ...prev.message, content: [prev.message.content, r.body.content].filter(Boolean).join('\n\n') }
-      else list.push({ id: r.id, message: r.kind === 'user' ? { role: 'user', content: r.body.content } : r.body })
+      else list.push({ id: r.id, message: r.kind === 'user' ? { role: 'user', content: sentText(r, dropped) } : r.body })
     }
   }
   settle()
@@ -1035,15 +1037,62 @@ function wellFormed(calls, list) {
   return calls.every((c) => typeof c.id === 'string' && c.id.trim() && !seen.has(c.id) && seen.add(c.id))
 }
 
+// ---------- 对话里用过的技能 ----------
+// 发出时记下 { id, hash, label, title, at }：label 是它在这个对话里的叫法，同名或内容变过的会加编号，读附件时凭它对应到选用的那一份。
+const usedSkills = (t) => store.chat(t.id).flatMap((r) => r.body.skills ?? [])
+function labelled(t, picked) {
+  const used = usedSkills(t)
+  return picked.map((s) => {
+    let label = used.find((u) => u.id === s.id && u.hash === s.hash)?.label
+    for (let n = 1; !label; n++) {
+      const want = n === 1 ? s.name : s.name + '-' + n
+      if (!used.some((u) => u.label === want)) label = want
+    }
+    const mark = { id: s.id, hash: s.hash, label, title: s.name, at: s.at }
+    used.push(mark)
+    return { ...s, label, mark }
+  })
+}
+// 没发成功的消息里选用的技能，后来停用或变了的，不再带正文，只留用户的原话。是哪几条由之后那条消息记下来。
+const droppedRows = (rows) => new Set(rows.flatMap((r) => r.body.drop ?? []))
+const sentText = (r, dropped) => (dropped.has(r.id) ? r.body.said : r.body.content)
+// 最后一段还没有得到回复的用户消息里，带着技能的那几条。
+function waitingSkills(t) {
+  const rows = codexRows(t, 0)
+  return rows.slice(rows.findLastIndex((r) => r.kind !== 'user') + 1).filter((r) => r.skills)
+}
+const staleText = (list) => '选用的技能 ' + [...new Set(list.map((s) => s.title))].join('、') + ' 已停用或内容变了，没有发送消息。重新启用后再重试，或直接写一条新消息，就不会再带它'
+// 执行进程要读附件，或在发出前最后核对一次技能。授权只在这里判断，执行进程自己不碰技能文件夹。
+function answerSkill(t, ask) {
+  const child = running.get(t.op.id)?.child
+  if (typeof ask.id !== 'string' || t.op.kind !== 'chat' || !child?.stdin?.writable) return
+  let reply
+  try {
+    guard(!t.op.stopping, '正在停止')
+    if (Array.isArray(ask.check)) {
+      const bad = skills.stale(projectOf(t), ask.check)
+      reply = bad.length ? { error: staleText(bad) } : { ok: true }
+    } else {
+      const used = usedSkills(t).findLast((u) => u.label === ask.label)
+      guard(used, '这个对话里没有选用过这个技能')
+      reply = skills.readFor(projectOf(t), used, ask.path, ask.start, ask.end)
+    }
+  } catch (e) {
+    reply = { error: redactAll()(e.message) }
+  }
+  child.stdin.write(JSON.stringify({ skill: { id: ask.id, reply } }) + '\n')
+}
+
 // Codex 会话还没看过的对话记录。会话由 Codex 自己保存，这里只记它看到哪一条（thread.upto）：
 // unsure：上一轮已受理、但没等到结束就断了，不知道有没有存进会话，下次接续时先核实；echo：那一轮的回复已经在会话里，不用再带。
 function codexRows(t, after) {
   const scrub = redactAll()
   const rows = store.chat(t.id, after)
+  const dropped = droppedRows(rows)
   const results = toolResults(rows)
   return rows
     .filter((r) => ['user', 'assistant'].includes(r.kind))
-    .map((r) => ({ seq: r.seq, kind: r.kind, op: r.op, text: scrub(r.kind === 'user' ? String(r.body.content ?? '') : spoken(r, results)), ...(r.body.skills ? { said: scrub(String(r.body.said ?? '')), skills: r.body.skills.map((s) => ({ name: s.name, path: path.join(s.at, 'SKILL.md') })) } : {}) }))
+    .map((r) => ({ id: r.id, seq: r.seq, kind: r.kind, op: r.op, text: scrub(r.kind === 'user' ? String(sentText(r, dropped) ?? '') : spoken(r, results)), ...(r.body.skills && !dropped.has(r.id) ? { said: scrub(String(r.body.said ?? '')), skills: r.body.skills.map((s) => ({ id: s.id, hash: s.hash, title: s.title, path: path.join(s.at, 'SKILL.md') })) } : {}) }))
     .filter((r) => r.text.trim())
 }
 
@@ -1067,7 +1116,7 @@ function chatView(t) {
         ...planItem(String(b.content ?? ''), cut),
         calls: (b.tool_calls ?? []).map((c) => ({ id: c.id, name: String(c.function?.name ?? ''), args: cut(String(c.function?.arguments ?? ''), 400) })),
       })
-    else if (r.kind === 'user') chatCache.items.push({ ...base, text: cut(String(b.said ?? b.content ?? ''), 40000), ...(b.skills ? { skills: b.skills.map((s) => s.name) } : {}) })
+    else if (r.kind === 'user') chatCache.items.push({ ...base, text: cut(String(b.said ?? b.content ?? ''), 40000), ...(b.skills ? { skills: b.skills.map((s) => cut(String(s.title ?? ''), 100)) } : {}) })
     else if (r.kind === 'step') chatCache.items.push({ ...base, name: b.name, title: b.title, status: b.status, exit: b.exit, files: b.files, text: cut(String(b.text ?? ''), 2000) })
     else if (r.kind === 'partial') chatCache.items.push({ ...base, kind: 'assistant', tone: 'partial', text: cut(String(b.content ?? ''), 40000) })
     else chatCache.items.push({ ...base, text: b.text, tone: b.tone, setup: b.setup === true || undefined })
@@ -1140,7 +1189,7 @@ function chatSend(t, req, cmd) {
   guard(target.granted, '还没有同意把这个对话发给 ' + target.host + '，请先确认')
   // 技能只跟着用户自己写的话走；返工、开始一步和重试不带。要在动任务之前判断。
   guard(!req.skills?.length || (!req.retry && !req.review && !req.step), '技能要和你写的消息一起发')
-  const picked = skills.choose(projectOf(t), req.skills)
+  const picked = labelled(t, skills.choose(projectOf(t), req.skills))
   const rows = []
   let value
   if (req.retry === true) guard(chatView(t).retry, '上一轮已经正常结束，没有可以重试的内容')
@@ -1154,7 +1203,11 @@ function chatSend(t, req, cmd) {
   const tool = ensureExecutor(chatRole(t))
   if (value) {
     // content 是发给模型的全文；said 是用户写的原话，用来显示。
-    rows.push(row(t, 'user', { role: 'user', content: skillKit.attach(value, picked), ...(picked.length ? { said: value, skills: picked.map((s) => ({ id: s.id, name: s.name, at: s.at, hash: s.hash })) } : {}) }, req.id))
+    const content = skillKit.attach(value, picked)
+    guard(!redaction.exposes(content, knownSecrets()), '选用的技能里出现了已保存的密钥，不能发出')
+    const drop = waitingSkills(t).filter((r) => skills.stale(projectOf(t), r.skills).length)
+    if (drop.length) rows.push(note(t, '前面没发成功的消息里，选用的技能 ' + [...new Set(drop.flatMap((r) => r.skills.map((s) => s.title)))].join('、') + ' 已停用或内容变了，这次没有带上'))
+    rows.push(row(t, 'user', { role: 'user', content, ...(picked.length ? { said: value, skills: picked.map((s) => s.mark) } : {}), ...(drop.length ? { drop: drop.map((r) => r.id) } : {}) }, req.id))
     if (!t.chat.titled) {
       t.title = value.split('\n')[0].slice(0, 40)
       t.chat.titled = true
@@ -1446,14 +1499,16 @@ function dispatch(id, token) {
     if (isRepo && op.tool?.name === 'agent') {
       // 派发时再核一次接收目标；对不上就让智能体直接报错结束，不发任何请求。
       const a = agentTarget(op.tool)
+      // 上一条没发成功、这次重试：里面的技能停用或变了就不发。
+      const bad = op.kind === 'chat' ? skills.stale(projectOf(t), waitingSkills(t).flatMap((r) => r.skills)) : []
       child.stdin.write(
         JSON.stringify({
           workspace: t.repo.workspace,
           prompt: op.prompt,
-          // 这个对话里用过的技能，附带的文件可以继续读
-          skills: op.kind === 'chat' ? skills.readable(projectOf(t), store.chat(t.id).flatMap((r) => r.body.skills ?? [])) : [],
+          // 这个对话里用过、带附件的技能。只给名称，每次读都要来问。
+          skills: op.kind === 'chat' ? skills.attached(projectOf(t), usedSkills(t)) : [],
           chat: op.kind === 'chat' ? { access: op.access, history: chatHistory(t, op.tool), plain: !!t.repo.plain, stream: !plainFor(t).includes(makerOf(op.tool)) } : undefined,
-          refuse: a.ok ? undefined : a.reason,
+          refuse: !a.ok ? a.reason : bad.length ? staleText(bad) : undefined,
           url: a.ok ? a.url : '',
           model: op.tool.model,
           key: a.ok ? a.key : '',
@@ -2163,7 +2218,8 @@ async function viewSkills(req) {
     guard(req.protocol === 1, '无效请求')
     guard((req.task ?? null) === (selected ?? null), '任务已切换')
     // 请求编号以我们自己的为准，不能被结果里的同名字段盖掉。
-    out = { ...(await skills.handle(req, selected ? projectOf(store.get(selected)) : null)), ...out }
+    // 名称、许可、警告、路径……全部文字在这里统一遮一遍已保存的密钥，免得漏掉哪个字段。
+    out = { ...redaction.deepScrub(await skills.handle(req, selected ? projectOf(store.get(selected)) : null), redactAll()), ...out }
   } catch (e) {
     out.error = e.code && !/[\u4e00-\u9fff]/.test(e.message) ? '操作失败 · ' + e.code : redaction.cleaner(knownSecrets())(e.message)
   }

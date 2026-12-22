@@ -142,6 +142,7 @@ async function main() {
   process.on('SIGTERM', () => cancel('已收到停止请求'))
 
   // ---- 用户的决定和插话 ----
+  const replies = new Map()
   let answer = null
   let asking = null
   let queue = Promise.resolve()
@@ -162,6 +163,7 @@ async function main() {
       } catch {
         continue
       }
+      if (m?.skill?.id) replies.get(m.skill.id)?.(m.skill.reply)
       if (Array.isArray(m?.secrets)) for (const k of m.secrets) if (typeof k === 'string' && k && !known.includes(k)) known.push(k)
       if (typeof m?.user?.text === 'string') steer(m.user)
       if (m?.decision?.id && m.decision.id === asking) answer?.({ approved: !!m.decision.approved })
@@ -285,9 +287,14 @@ async function main() {
 
   // ---- 这一轮 ----
   const input = (s, more = []) => [{ type: 'text', text: s, text_elements: [] }, ...more]
-  // 用户给这一轮选的技能。Codex 按路径匹配它自己加载过的技能，匹配不上会悄悄忽略，所以先核对：
-  // 都对得上就走它自己的接口，有一个对不上就把正文直接写进消息。
-  const asked = all.slice(all.findLastIndex((r) => r.kind !== 'user') + 1).flatMap((r) => r.skills ?? [])
+  // 请调度器核对这几个技能现在还能不能用。没有回应就当作不能用。
+  const confirm = (check) =>
+    new Promise((done) => {
+      const id = randomUUID()
+      const timer = setTimeout(() => done({ error: '没能核对选用的技能，没有发送消息，请重试' }), 15000)
+      replies.set(id, (r) => (clearTimeout(timer), done(r)))
+      print({ skill: { id, check } })
+    })
   const realPath = (p) => {
     try {
       return fs.realpathSync.native(p)
@@ -295,16 +302,26 @@ async function main() {
       return p
     }
   }
-  const attached = async () => {
-    if (!asked.length) return null
+  // 把这次真正要发的几条记录写成消息。技能只看最后那段还没回应的用户消息，已经在会话里的不再附加。
+  // Codex 按路径匹配它自己加载过的技能，匹配不上会悄悄忽略：都对得上就走它自己的接口，有一个对不上就把正文直接写进消息。
+  const compose = async (rows) => {
+    const last = rows.slice(rows.findLastIndex((r) => r.kind !== 'user') + 1).flatMap((r) => r.skills ?? [])
+    const asked = [...new Map(last.map((s) => [s.id + s.hash, s])).values()]
+    if (!asked.length) return input(conversationText(rows, !!unsure))
+    let native
     try {
       const { data } = await ask('skills/list', { cwds: [workspace], forceReload: true })
       const have = data.flatMap((d) => d.skills).filter((s) => s.enabled)
-      const list = asked.map((w) => have.find((s) => realPath(s.path) === realPath(w.path)))
-      if (list.every(Boolean)) return list.map((s) => ({ type: 'skill', name: s.name, path: s.path }))
-    } catch {}
+      native = asked.map((w) => have.find((s) => realPath(s.path) === realPath(w.path)))
+    } catch (e) {
+      if (gone || stopping) throw e
+    }
+    // 放在最后核对：从这里到发出之间不再等别的。
+    const now = await confirm(asked)
+    if (now.error) throw Error(now.error)
+    if (native?.every(Boolean)) return input(conversationText(rows, !!unsure, true), native.map((s) => ({ type: 'skill', name: s.name, path: s.path })))
     say('session', 'Codex 没有加载选用的技能，已把正文直接发给它')
-    return null
+    return input(conversationText(rows, !!unsure) + '\n\n技能所在的文件夹：\n' + asked.map((s) => '- ' + s.title + '：' + path.dirname(s.path)).join('\n'))
   }
   const write = access === 'write'
   const common = { cwd: workspace, sandbox: write ? 'workspace-write' : 'read-only', approvalPolicy: write ? 'on-request' : 'never', approvalsReviewer: 'user', developerInstructions: instructions, ...(model ? { model } : {}) }
@@ -345,7 +362,6 @@ async function main() {
   try {
     await ask('initialize', { clientInfo: { name: 'corvix', title: 'Corvix', version: '0.1' }, capabilities: { experimentalApi: false, requestAttestation: false, optOutNotificationMethods: QUIET } })
     send({ method: 'initialized' })
-    const extra = await attached()
     let opened = null
     let message = null
     let reason = ''
@@ -371,7 +387,7 @@ async function main() {
             print({ seen: true })
             left = rows.filter((r) => r.seq > unsure.seq && !(r.kind === 'assistant' && r.op === unsure.op))
           } else if (unsure) say('session', '上一条消息没有存进 Codex 会话，这次一起补上。中途断开时插过的话也可能会再带一次')
-          message = conversationText(left.filter((r) => !(r.kind === 'assistant' && r.op === echo)), !!unsure, !!extra)
+          message = await compose(left.filter((r) => !(r.kind === 'assistant' && r.op === echo)))
         }
       }
     }
@@ -382,7 +398,7 @@ async function main() {
       opened = await ask('thread/start', common, (r) => (threadId = r.thread?.id ?? ''))
       if (!threadId) throw Error('Codex 没有返回会话编号，没有发送消息')
       check(opened)
-      message = conversationText(all, !!unsure, !!extra)
+      message = await compose(all)
     }
     say('session', 'Codex 会话 ' + threadId, { sessionId: threadId })
     if (stopping) throw Error('已停止，没有发送消息')
@@ -391,7 +407,7 @@ async function main() {
       'turn/start',
       {
         threadId,
-        input: input(message, extra ?? []),
+        input: message,
         cwd: workspace,
         approvalPolicy: common.approvalPolicy,
         approvalsReviewer: 'user',

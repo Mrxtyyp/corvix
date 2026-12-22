@@ -182,6 +182,10 @@ async function main() {
       }
       if (Array.isArray(m?.secrets)) learn(m.secrets)
       if (chat && typeof m?.user?.text === 'string') queued.push(m.user)
+      if (m?.skill?.id) {
+        replies.set(m.skill.id, m.skill.reply)
+        waiter?.()
+      }
       if (m?.decision?.id) {
         decisions.set(m.decision.id, !!m.decision.approved)
         waiter?.()
@@ -189,6 +193,17 @@ async function main() {
     }
     cancel('调度器已断开')
   })()
+  // ---- 读技能附件：由调度器核对授权后给出内容，这里不直接碰技能文件夹 ----
+  const replies = new Map()
+  const skillFile = async (a) => {
+    const id = randomUUID()
+    let expired = false
+    const timer = setTimeout(() => ((expired = true), waiter?.()), 15000)
+    print({ skill: { id, label: a.skill, path: a.path, start: a.start_line, end: a.end_line } })
+    while (!replies.has(id) && !stopping && !expired) await new Promise((r) => (waiter = r))
+    clearTimeout(timer)
+    return replies.get(id) ?? { error: '没有读到技能文件' }
+  }
   // 等待某个请求的决定；waitMs 到期返回 expired（没有决定，既不是批准也不是拒绝）。
   const decide = async (id, waitMs) => {
     let expired = false
@@ -565,11 +580,9 @@ async function main() {
       return tools.search(workspace, a.query, a.path || '.')
     }
     if (name === 'read_skill_file') {
-      const s = skills.find((x) => x.name === a.skill)
-      if (!s) return { error: '没有这个技能，或它已经停用' }
-      say('command', '读取技能文件 · ' + s.name + '/' + a.path)
-      const r = tools.readFile(s.dir, a.path, a.start_line, a.end_line)
-      return r.error ? { error: r.error.replaceAll('工作树', '技能文件夹') } : { skill: s.name, ...r }
+      say('command', '读取技能文件 · ' + a.skill + '/' + a.path)
+      const r = await skillFile(a)
+      return r.error ? r : { skill: a.skill, ...r }
     }
     if (name === 'finish') return { ok: true }
     if (name === 'propose_patch') {

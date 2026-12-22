@@ -33,16 +33,16 @@ export function askSkills(kind: string, task: string | null, extra: object = {})
 }
 
 export type Library = { list: Skill[]; project: string; error: string; ready: boolean; reload: () => Promise<void> }
+type Loaded = { task: string | null; list: Skill[]; project: string; error: string }
 // 技能列表跟着当前任务走（项目里的技能属于那个项目）。窗口重新获得焦点时再读一次，在别处改过就能看到。
 export function useLibrary(task: string | null, ready: boolean): Library {
-  const [got, set] = useState({ list: [] as Skill[], project: '', error: '', ready: false })
+  const [got, set] = useState<Loaded | null>(null)
   const last = useRef(0)
   const reload = useCallback(async () => {
     const mine = ++last.current
     const r = await askSkills('list', task)
-    // 只认最近一次：切换任务时，上一个任务的结果不能盖回来。
-    if (mine !== last.current) return
-    set((was) => (r.error ? { ...was, error: r.error, ready: true } : { list: r.list ?? [], project: r.project ?? '', error: '', ready: true }))
+    // 只认最近一次：切换任务时，上一个任务的结果不能盖回来。读失败时不沿用旧列表，只能重新读。
+    if (mine === last.current) set({ task, list: r.error ? [] : (r.list ?? []), project: r.project ?? '', error: r.error ?? '' })
   }, [task])
   useEffect(() => {
     if (!ready) return
@@ -51,7 +51,9 @@ export function useLibrary(task: string | null, ready: boolean): Library {
     window.addEventListener('focus', again)
     return () => window.removeEventListener('focus', again)
   }, [reload, ready])
-  return { ...got, reload }
+  // 刚换任务、新列表还没到：只留“我的”，上一个项目的技能不能再选。
+  if (!got || got.task !== task) return { list: got?.list.filter((s) => s.origin === 'mine') ?? [], project: '', error: '', ready: false, reload }
+  return { list: got.list, project: got.project, error: got.error, ready: true, reload }
 }
 
 // ---------- 页面 ----------
@@ -125,11 +127,9 @@ export function SkillsPage({ library, task, blocked, chosen, choose, use, menu, 
           <div role="alert">
             <AlertTriangle />
             {error || library.error}
-            {error && (
-              <button className="end" onClick={() => warn('')}>
-                关闭
-              </button>
-            )}
+            <button className="end" onClick={() => (error ? warn('') : void library.reload())}>
+              {error ? '关闭' : '重新读取'}
+            </button>
           </div>
         )}
         <div className="center skills">
@@ -167,7 +167,7 @@ export function SkillsPage({ library, task, blocked, chosen, choose, use, menu, 
               ))}
             </ul>
           )}
-          {library.ready && !shown.length && (
+          {library.ready && !library.error && !shown.length && (
             <div className="empty">
               {list.length ? (
                 <p>没有找到。换个词，或看看“全部”。</p>
@@ -214,6 +214,7 @@ function useText(s: Skill, file: string, task: string | null) {
   useEffect(() => {
     let live = true
     set(null)
+    if (s.closed) return
     void askSkills('read', task, { skill: s.id, path: file }).then((r) => live && set(r))
     return () => {
       live = false
@@ -275,17 +276,17 @@ function Detail({ s, task, blocked, open, use, flip, close }: { s: Skill; task: 
                     </button>
                   )
                 )}
-                {mine && (
+                {mine && !s.closed && (
                   <button disabled={blocked} onClick={() => open({ kind: 'edit', skill: s })}>
                     <Pencil />
                     编辑
                   </button>
                 )}
-                <button disabled={blocked || !s.files.length} onClick={() => open({ kind: 'export', skill: s })}>
+                <button disabled={blocked || !!s.closed} onClick={() => open({ kind: 'export', skill: s })}>
                   <FolderOutput />
                   分享
                 </button>
-                {mine && s.from && (
+                {mine && s.from && !s.closed && (
                   <button disabled={blocked} onClick={() => open({ kind: 'update', skill: s })}>
                     <RefreshCw />
                     检查更新
@@ -293,6 +294,7 @@ function Detail({ s, task, blocked, open, use, flip, close }: { s: Skill; task: 
                 )}
               </div>
             </section>
+            {!s.closed && (
             <section className="block">
               <div className="title">
                 <h3>内容</h3>
@@ -300,6 +302,7 @@ function Detail({ s, task, blocked, open, use, flip, close }: { s: Skill; task: 
               </div>
               {!got ? <p className="muted">正在读取…</p> : got.error ? <p className="conflict">{got.error}</p> : <pre className="skill-text">{got.body || got.text}</pre>}
             </section>
+            )}
             <section className="block fixed">
               <div className="title">
                 <h3>来源</h3>
@@ -307,7 +310,7 @@ function Detail({ s, task, blocked, open, use, flip, close }: { s: Skill; task: 
               <Row name="位置" value={s.place} mono />
               {s.from && <Row name="GitHub" value={s.from.repo + (s.from.path ? '/' + s.from.path : '')} mono />}
               {s.from && <Row name="版本" value={s.from.sha.slice(0, 7) + (s.from.touched ? '，你改过' : '')} />}
-              <Row name="文件" value={s.files.length + ' 个，' + (run ? run + ' 个脚本' : '没有脚本')} />
+              {!s.closed && <Row name="文件" value={s.files.length + ' 个，' + (run ? run + ' 个脚本' : '没有脚本')} />}
               {s.license && <Row name="许可" value={s.license} />}
               {s.compatibility && <Row name="适用" value={s.compatibility} />}
               {s.tools && <Row name="它想要的工具" value={s.tools} />}
@@ -337,12 +340,12 @@ function Row({ name, value, mono }: { name: string; value: string; mono?: boolea
     </div>
   )
 }
-function Files({ files, open }: { files: SkillFile[]; open?: (path: string) => void }) {
+function Files({ files, open, at }: { files: SkillFile[]; open: (path: string) => void; at?: string }) {
   return (
     <ul className="tree">
       {files.map((f) => (
         <li key={f.path}>
-          <button className="node" disabled={!open} title={f.path} onClick={() => open?.(f.path)}>
+          <button className="node" title={f.path} aria-current={f.path === at || undefined} onClick={() => open(f.path)}>
             {f.path === 'SKILL.md' ? <FileText /> : <File />}
             <span>{f.path}</span>
             <b className={'mark ' + (f.script ? 'mod' : '')}>{f.script ? '脚本' : size(f.bytes)}</b>
@@ -378,9 +381,9 @@ function Enable({ s, task, close, enable }: { s: Skill; task: string | null; clo
   return (
     <Modal title={'启用 ' + s.name} close={close}>
       <p>它是这个项目的仓库带来的，不是你写的。选用时，模型会照着下面的内容做，请先看一遍。</p>
-      {!got ? <p className="muted">正在读取…</p> : got.error ? <p className="conflict">{got.error}</p> : <Numbered text={got.text ?? ''} />}
+      {got?.error ? <p className="conflict">{got.error}</p> : <Reader files={s.files} look={(path) => askSkills('read', task, { skill: s.id, path })} />}
       <p className="small">
-        共 {s.files.length} 个文件{run ? `，其中 ${run} 个脚本：${s.files.filter((f) => f.script).map((f) => f.path).join('、')}` : '，没有脚本'}。内容之后有任何变化，会自动停用。
+        共 {s.files.length} 个文件，{run ? run + ' 个脚本' : '没有脚本'}。内容之后有任何变化，会自动停用。
       </p>
       <div className="actions">
         <button onClick={close}>取消</button>
@@ -403,7 +406,7 @@ function Write({ task, close, done }: Part) {
   const save = async () => {
     work(true)
     const r = await askSkills('create', task, { name, description, body })
-    if (!r.error) return done(name + ' 已保存。在对话里输入 / 就能选用。', r.made)
+    if (!r.error) return done(name + ' 已保存。在对话里输入 / 就能选用。' + (r.note ?? ''), r.made)
     warn(r.error)
     work(false)
   }
@@ -518,7 +521,7 @@ function Install({ task, from, close, done }: Part & { from: 'local' | 'github' 
     work('')
     if (r.error) return warn(r.error)
     const [ok, bad] = [(r.done ?? []).filter((d) => !d.error), (r.done ?? []).filter((d) => d.error)]
-    const text = [ok.length && '已装好 ' + ok.map((d) => d.name).join('、') + '。', ...bad.map((d) => d.name + ' 没装上：' + d.error)].filter(Boolean).join(' ')
+    const text = [ok.length && '已装好 ' + ok.map((d) => d.name).join('、') + '。', r.note, ...bad.map((d) => d.name + ' 没装上：' + d.error)].filter(Boolean).join(' ')
     await done(text, ok[0]?.id)
   }
   const items = got?.items ?? []
@@ -559,6 +562,7 @@ function Install({ task, from, close, done }: Part & { from: 'local' | 'github' 
               <Candidate
                 key={x.path + i}
                 x={x}
+                look={(path) => askSkills('peek', task, { token: got.token, item: i, path })}
                 on={picks.has(i)}
                 flip={() => {
                   const next = new Set(picks)
@@ -594,7 +598,31 @@ function Install({ task, from, close, done }: Part & { from: 'local' | 'github' 
     </Modal>
   )
 }
-function Candidate({ x, on, flip }: { x: SkillItem; on: boolean; flip: () => void }) {
+// 一个文件一个文件地看全文：先显示 SKILL.md，点别的文件就换成它。
+function Reader({ files, look, first = 'SKILL.md' }: { files: SkillFile[]; look: (path: string) => Promise<SkillReply>; first?: string }) {
+  const [path, show] = useState(first)
+  const [got, set] = useState<SkillReply | null>(null)
+  useEffect(() => {
+    let live = true
+    set(null)
+    void look(path).then((r) => live && set(r))
+    return () => {
+      live = false
+    }
+  }, [path])
+  return (
+    <>
+      {files.length > 1 && <Files files={files} open={show} at={path} />}
+      <p className="small">
+        <code>{path}</code>
+        {got?.masked && ' 里面有已保存的密钥，已遮住'}
+      </p>
+      {!got ? <p className="muted">正在读取…</p> : got.error ? <p className="conflict">{got.error}</p> : <Numbered text={got.text ?? ''} />}
+    </>
+  )
+}
+function Candidate({ x, on, flip, look }: { x: SkillItem; on: boolean; flip: () => void; look: (path: string) => Promise<SkillReply> }) {
+  const [open, show] = useState(false)
   return (
     <article className={x.problem ? 'off' : ''}>
       <label className="radio">
@@ -609,11 +637,10 @@ function Candidate({ x, on, flip }: { x: SkillItem; on: boolean; flip: () => voi
           {w}
         </p>
       ))}
-      {x.text && (
-        <details>
+      {!!x.files.length && (
+        <details onToggle={(e) => show(e.currentTarget.open)}>
           <summary>看内容和文件</summary>
-          <Numbered text={x.text} />
-          <Files files={x.files} />
+          {open && <Reader files={x.files} look={look} />}
         </details>
       )}
     </article>
@@ -639,7 +666,7 @@ function Update({ s, task, close, done }: Part & { s: Skill }) {
   const apply = async () => {
     work(true)
     const r = await askSkills('update', task, { token: got!.token })
-    if (!r.error) return done(s.name + ' 已更新。原来的一份在 ' + r.kept + '。')
+    if (!r.error) return done(s.name + ' 已更新。原来的一份在 ' + r.kept + '。' + (r.note ?? ''))
     warn(r.error)
     work(false)
   }
@@ -669,7 +696,12 @@ function Update({ s, task, close, done }: Part & { s: Skill }) {
                     </div>
                   ))}
                 </pre>
-                {c.cut && <p className="small">内容太长，只显示前面一部分</p>}
+                {c.cut && (
+                  <details>
+                    <summary>改动太长，上面只有前一部分。看新版本全文</summary>
+                    <Reader files={[]} first={c.path} look={(path) => askSkills('peek', task, { token: got.token, path })} />
+                  </details>
+                )}
               </article>
             ))}
           </div>
@@ -691,14 +723,18 @@ function Export({ s, task, close, done }: Part & { s: Skill }) {
   const [got, set] = useState<SkillReply | null>(null)
   const [error, warn] = useState('')
   const [busy, work] = useState(false)
-  useEffect(() => {
-    void askSkills('export-check', task, { skill: s.id }).then(set)
-  }, [])
+  const check = () => askSkills('export-check', task, { skill: s.id }).then(set)
+  useEffect(() => void check(), [])
   const save = async () => {
     work(true)
-    const r = await askSkills('export', task, { skill: s.id, name: s.name })
+    warn('')
+    // 只导出检查过的那一份。检查之后又变了，就重新检查给你看。
+    const r = await askSkills('export', task, { skill: s.id, name: s.name, hash: got!.hash })
     if (r.to) return done('已导出到 ' + r.to + '。')
-    if (r.error) warn(r.error)
+    if (r.error) {
+      warn(r.error)
+      await check()
+    }
     work(false)
   }
   const stop = !!got?.blocked?.length
@@ -743,7 +779,7 @@ function Remove({ s, task, close, done }: Part & { s: Skill }) {
   const go = async () => {
     const r = await askSkills('remove', task, { skill: s.id })
     if (r.error) return warn(r.error)
-    await done(s.name + ' 已移走，放在 ' + r.kept + '，需要时可以搬回来。')
+    await done(s.name + ' 已移走，放在 ' + r.kept + '，需要时可以搬回来。' + (r.note ?? ''))
   }
   return (
     <Modal title={'移走 ' + s.name} close={close}>

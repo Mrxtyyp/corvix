@@ -157,7 +157,9 @@ export type Skill = {
   enabled: boolean
   changed?: boolean
   linked?: boolean
+  // error：不能用；closed：连内容都不能看，只有原因
   error?: string
+  closed?: boolean
   warnings: string[]
   license?: string
   compatibility?: string
@@ -168,7 +170,7 @@ export type Skill = {
   from?: { repo: string; path: string; sha: string; at: number; touched: boolean }
 }
 // 看过、还没装的一个技能
-export type SkillItem = { path: string; name: string; description: string; files: SkillFile[]; text: string; tools?: string; license?: string; warnings: string[]; problem?: string }
+export type SkillItem = { path: string; name: string; description: string; files: SkillFile[]; tools?: string; license?: string; compatibility?: string; warnings: string[]; problem?: string }
 // 技能请求的回复，按 kind 带不同的字段
 export type SkillReply = {
   id: string
@@ -192,6 +194,8 @@ export type SkillReply = {
   touched?: boolean
   changes?: { path: string; action: 'create' | 'modify' | 'delete'; diff: string; cut?: boolean; script?: boolean }[]
   kept?: string
+  // 事情做完了，但有一点没记下来
+  note?: string
   to?: string
   blocked?: string[]
   personal?: string[]

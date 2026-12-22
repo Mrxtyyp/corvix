@@ -248,7 +248,7 @@ test('导出：别处能直接用；有已保存的密钥或凭据文件就拦�
   const s = await find(w, 'share')
   assert.deepEqual(await ask(w, 'export-check', { skill: s.id }).then((r) => [r.blocked, r.personal]), [[], ['references/x.md']])
   const to = path.join(h.dir, 'out.zip')
-  assert.equal((await ask(w, 'export', { skill: s.id, to })).error, undefined)
+  assert.equal((await ask(w, 'export', { skill: s.id, to, hash: s.hash })).error, undefined)
   assert.deepEqual(readZip(fs.readFileSync(to)).map((e) => e.path), ['share/SKILL.md', 'share/references/x.md', 'share/scripts/a.sh'])
   fs.rmSync(to)
   for (const [file, text] of [['notes.md', '用 ' + key], ['.env', 'A=1'], ['cert.pem', 'x']]) {
@@ -256,7 +256,7 @@ test('导出：别处能直接用；有已保存的密钥或凭据文件就拦�
     const r = await ask(w, 'export-check', { skill: s.id })
     assert.equal(r.blocked.length, 1, file)
     assert.ok(!JSON.stringify(r).includes(key))
-    assert.match((await ask(w, 'export', { skill: s.id, to })).error, /不能导出/)
+    assert.match((await ask(w, 'export', { skill: s.id, to, hash: r.hash })).error, /不能导出/)
     fs.rmSync(path.join(mine, 'share', file))
   }
   assert.ok(!fs.existsSync(to))
@@ -269,4 +269,115 @@ test('状态文件坏了：项目里的技能回到停用，原文件留一份',
   const store = require('../runtime/skill-store.cjs').create({ root: dir, home: dir, exposes: () => false, clean: (s) => s, env: {} })
   assert.deepEqual(store.all(null), [])
   assert.equal(fs.readFileSync(path.join(dir, 'skills.json.broken'), 'utf8'), '{坏了')
+})
+
+// ---------- 复核意见的反例 ----------
+
+test('越界、带链接的技能：只给原因，看、读附件、启用、导出都拿不到内容', async (t) => {
+  const { h, w, mine } = await open(t)
+  const outside = put(path.join(h.dir, 'private'), 'secret', { 'SKILL.md': md('secret', { body: '外面的内容' }), 'note.txt': '外面的附件' })
+  const repo = makeRepo(t)
+  fs.mkdirSync(path.join(repo, '.agents/skills/inner'), { recursive: true })
+  fs.symlinkSync(outside, path.join(repo, '.agents/skills/whole'))
+  fs.symlinkSync(path.join(outside, 'SKILL.md'), path.join(repo, '.agents/skills/inner/SKILL.md'))
+  const { execFileSync } = await import('node:child_process')
+  execFileSync('git', ['-C', repo, 'add', '.'])
+  execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'x'])
+  put(mine, 'part')
+  fs.symlinkSync(path.join(outside, 'note.txt'), path.join(mine, 'part/note.txt'))
+  await w.command('open-repo', { path: repo })
+  await w.command('new', { item: 'chat', path: repo })
+  for (const name of ['whole', 'inner', 'part']) {
+    const s = await find(w, name)
+    assert.deepEqual([s.closed, s.enabled, s.files, s.description], [true, false, [], ''], name)
+    for (const [kind, extra] of [['read', {}], ['read', { path: 'note.txt' }], ['toggle', { on: true, hash: s.hash }], ['export-check', {}], ['export', { to: path.join(h.dir, 'x.zip') }]]) {
+      const r = await ask(w, kind, { skill: s.id, ...extra })
+      assert.match(r.error, /链接|变了/, name + ' ' + kind)
+      assert.ok(!JSON.stringify(r).includes('外面的'), name + ' ' + kind)
+    }
+  }
+  assert.ok(!fs.existsSync(path.join(h.dir, 'x.zip')))
+  // 只是格式写错的仍能打开来改。
+  put(mine, 'typo', { 'SKILL.md': '忘了写说明' })
+  const s = await find(w, 'typo')
+  assert.equal(s.closed, undefined)
+  const got = await ask(w, 'read', { skill: s.id })
+  assert.equal(got.text, '忘了写说明')
+  assert.equal((await ask(w, 'save', { skill: s.id, text: md('typo'), hash: got.hash })).error, undefined)
+  assert.equal((await find(w, 'typo')).error, undefined)
+})
+
+test('从文件夹导入：看过之后源文件变了，装上的仍是看过的那份；长正文能看全', async (t) => {
+  const { h, w, mine } = await open(t)
+  const long = '第一行\n' + '长'.repeat(30000) + '\n最后一行'
+  const src = put(path.join(h.dir, 'src'), 'folder', { 'SKILL.md': md('folder', { body: long }), 'a.txt': 'A 版附件' })
+  const look = await ask(w, 'open', { path: path.join(h.dir, 'src') })
+  fs.writeFileSync(path.join(src, 'SKILL.md'), md('folder', { body: 'B 版' }))
+  fs.writeFileSync(path.join(src, 'a.txt'), 'B 版附件')
+  fs.writeFileSync(path.join(src, 'b.sh'), 'B 版新增')
+  const peek = (p) => ask(w, 'peek', { token: look.token, item: 0, path: p })
+  assert.ok((await peek('SKILL.md')).text.endsWith('最后一行\n'))
+  assert.equal((await peek('a.txt')).text, 'A 版附件')
+  for (const p of ['b.sh', '../src/folder/a.txt', '/etc/hosts', '']) assert.match((await peek(p)).error, /没有这个文件/)
+  assert.match((await ask(w, 'peek', { token: 'x', item: 0, path: 'SKILL.md' })).error, /过期/)
+  assert.deepEqual((await ask(w, 'install', { token: look.token, picks: [0] })).done.map((d) => d.error), [undefined])
+  assert.deepEqual(fs.readdirSync(path.join(mine, 'folder')).sort(), ['SKILL.md', 'a.txt'])
+  assert.equal(fs.readFileSync(path.join(mine, 'folder/SKILL.md'), 'utf8'), md('folder', { body: long }))
+  assert.equal(fs.readFileSync(path.join(mine, 'folder/a.txt'), 'utf8'), 'A 版附件')
+})
+
+test('已保存的密钥在哪个字段都看不到：列表、预览、说明、路径、错误', async (t) => {
+  const { h, w, mine } = await open(t)
+  const key = 'sk-field-' + randomUUID()
+  await w.command('settings', { action: 'save-profile', profile: { name: '服务', baseUrl: 'https://x.example.invalid/v1', model: 'm' }, key })
+  const more = `license: ${key}\ncompatibility: 要用 ${key}\nallowed-tools: Bash(${key})\n`
+  const files = { 'SKILL.md': md('leaky', { description: '用途 ' + key, body: '正文 ' + key, more }), [key + '.md']: key }
+  put(mine, 'leaky', files)
+  put(mine, 'dir-' + key.slice(3), { 'SKILL.md': md(key) })
+  const src = put(path.join(h.dir, 'src'), 'incoming', { ...files, 'SKILL.md': files['SKILL.md'].replace('name: leaky', 'name: incoming') })
+  const replies = [await ask(w, 'list')]
+  for (const s of replies[0].list) for (const [kind, extra] of [['read', {}], ['read', { path: key + '.md' }], ['export-check', {}]]) replies.push(await ask(w, kind, { skill: s.id, ...extra }))
+  const look = await ask(w, 'open', { path: src })
+  replies.push(look, await ask(w, 'peek', { token: look.token, item: 0, path: 'SKILL.md' }), await ask(w, 'peek', { token: look.token, item: 0, path: key + '.md' }), await ask(w, 'install', { token: look.token, picks: [0] }))
+  for (const r of replies) assert.ok(!JSON.stringify(r).includes(key), r.kind)
+  assert.equal(replies.find((r) => r.kind === 'read').masked, true)
+})
+
+test('分享：检查之后内容又变了，原来的确认作废，要重新检查', async (t) => {
+  const { h, w, mine } = await open(t)
+  put(mine, 'share')
+  const s = await find(w, 'share')
+  const first = await ask(w, 'export-check', { skill: s.id })
+  assert.deepEqual([first.blocked, first.personal], [[], []])
+  fs.writeFileSync(path.join(mine, 'share/notes.md'), '在 /Users/someone/code 里')
+  const to = path.join(h.dir, 'out.zip')
+  assert.match((await ask(w, 'export', { skill: s.id, to, hash: first.hash })).error, /重新检查/)
+  assert.match((await ask(w, 'export', { skill: s.id, to })).error, /重新检查/)
+  assert.ok(!fs.existsSync(to))
+  const again = await ask(w, 'export-check', { skill: s.id })
+  assert.deepEqual(again.personal, ['notes.md'])
+  assert.equal((await ask(w, 'export', { skill: s.id, to, hash: again.hash })).error, undefined)
+  assert.deepEqual(readZip(fs.readFileSync(to)).map((e) => e.path).sort(), ['share/SKILL.md', 'share/notes.md'])
+})
+
+test('指纹和文件列出的先后无关：装好后不会被误认成改过', async (t) => {
+  const repos = { 'acme/skills': { sha: SHA('a'), files: { 'one/SKILL.md': md('one'), 'one/a/b.txt': '1', 'one/a-b.txt': '2', 'one/a.txt': '3' } } }
+  const gh = await github(t, repos)
+  const { w } = await open(t, { env: gh.env })
+  const look = await ask(w, 'github', { source: 'acme/skills' })
+  await ask(w, 'install', { token: look.token, picks: [0] })
+  const s = await find(w, 'one')
+  assert.equal(s.from.touched, false)
+  assert.equal((await ask(w, 'check-update', { skill: s.id })).same, true)
+})
+
+test('状态写不进去：如实说技能已经装好，只是来源没记下来', async (t) => {
+  const { h, w, mine } = await open(t)
+  fs.mkdirSync(path.join(h.root, 'skills.json'))
+  put(path.join(h.dir, 'src'), 'one')
+  const look = await ask(w, 'open', { path: path.join(h.dir, 'src') })
+  const r = await ask(w, 'install', { token: look.token, picks: [0] })
+  assert.deepEqual([r.error, r.done.map((d) => d.error)], [undefined, [undefined]])
+  assert.match(r.note, /已经装好，但来源没有记下来/)
+  only(mine, 'one')
 })

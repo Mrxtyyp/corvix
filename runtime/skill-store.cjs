@@ -31,7 +31,9 @@ function create({ root, home, exposes, clean, env = process.env }) {
       raw = plainObject(JSON.parse(fs.readFileSync(file, 'utf8')))
     } catch (e) {
       // 坏了就从默认开始：项目里的技能会回到“停用”，不会多启用什么。原文件留一份。
-      if (e.code !== 'ENOENT') fs.copyFileSync(file, file + '.broken')
+      try {
+        if (e.code !== 'ENOENT') fs.copyFileSync(file, file + '.broken')
+      } catch {}
     }
     return { version: 1, off: Array.isArray(raw.off) ? raw.off.filter((x) => typeof x === 'string') : [], on: plainObject(raw.on), from: plainObject(raw.from) }
   }
@@ -40,6 +42,15 @@ function create({ root, home, exposes, clean, env = process.env }) {
     fs.writeFileSync(temp, JSON.stringify(next, null, 2), { mode: 0o600, flag: 'wx' })
     fs.renameSync(temp, file)
     state = next
+  }
+  // 文件已经装好或移走之后再记状态。记不下来时如实说明，不能说成整件事失败了。
+  function remember(next, lost) {
+    try {
+      save(next)
+    } catch (e) {
+      return { note: lost + '（' + (e.code || e.message) + '）' }
+    }
+    return {}
   }
   const idOf = (origin, at) => createHash('sha256').update(origin + '\n' + at).digest('hex').slice(0, 24)
   const tilde = (p) => (p === home || p.startsWith(home + path.sep) ? '~' + p.slice(home.length) : p)
@@ -62,6 +73,14 @@ function create({ root, home, exposes, clean, env = process.env }) {
     return [...theirs, ...mine]
   }
   const get = (project, id) => all(project).find((s) => s.id === id) ?? fail('没有找到这个技能，可能已经移走，请刷新')
+  // 重新取一遍内容，并确认还是列表里的那一份。
+  const grab = (s) => {
+    guard(!s.closed, s.error)
+    const files = kit.snapshot(s.dir)
+    guard(kit.digest(files) === s.hash, s.name + ' 的内容刚刚变了，请重试')
+    return files
+  }
+  const main = (files) => files.find((f) => f.path === 'SKILL.md').data.toString('utf8')
   const own = (s) => {
     guard(s.origin === 'mine', '这是项目里的技能，请在项目里修改')
     guard(!s.linked, '这个技能是一个链接，请到它原来的位置管理')
@@ -69,19 +88,20 @@ function create({ root, home, exposes, clean, env = process.env }) {
   }
   const brief = (s) => ({
     id: s.id,
-    name: clean(s.name),
-    description: clean(s.description),
+    name: s.name,
+    description: s.description,
     origin: s.origin,
     enabled: s.enabled,
     changed: s.changed,
     linked: s.linked,
     error: s.error,
+    closed: s.closed,
     warnings: s.warnings,
     license: s.license,
     compatibility: s.compatibility,
     tools: s.tools,
-    place: clean(tilde(s.at)),
-    files: s.files.map((f) => ({ ...f, path: clean(f.path) })),
+    place: tilde(s.at),
+    files: s.files,
     hash: s.hash,
     from: s.from && { repo: s.from.repo, path: s.from.path, sha: s.from.sha, at: s.from.at, touched: s.from.hash !== s.hash },
   })
@@ -95,18 +115,41 @@ function create({ root, home, exposes, clean, env = process.env }) {
       const s = list.find((x) => x.id === id) ?? fail('选用的技能已经不在了，请重新选择')
       guard(!s.error, s.name + '：' + s.error)
       guard(s.enabled, s.changed ? s.name + ' 的内容变了，请重新看过再启用' : s.name + ' 已停用，请先启用')
-      guard(!exposes(s.body), s.name + ' 的正文里出现了已保存的密钥，不能发出')
+      const text = main(grab(s))
+      guard(!exposes(text), s.name + ' 里出现了已保存的密钥，不能发出')
       return s
     })
   }
-  // 已经在这个对话里用过、现在仍然可用的技能，内置智能体可以继续读它附带的文件。
-  const readable = (project, used) => {
-    const list = all(project)
-    return [...new Map(used.map((u) => [u.name, u.id]))].flatMap(([name, id]) => {
-      const s = list.find((x) => x.id === id && x.enabled)
-      return s && s.files.length > 1 ? [{ name, dir: s.dir }] : []
-    })
+  // 对话里用过的技能，授权以现在为准：停用了、内容变了、不在了，都不能再用。used 是当时记下的 { id, hash, label }。
+  function still(project, used) {
+    const s = all(project).find((x) => x.id === used.id)
+    guard(s?.enabled && s.hash === used.hash, '技能 ' + used.title + ' 已停用或内容变了')
+    const files = grab(s)
+    guard(!exposes(main(files)), '技能 ' + used.title + ' 里出现了已保存的密钥')
+    return files
   }
+  // 其中哪几个现在不能用了。
+  const stale = (project, list) =>
+    list.filter((used) => {
+      try {
+        still(project, used)
+        return false
+      } catch {
+        return true
+      }
+    })
+  // 内置智能体读附件：每次都重新核对，再从核对过的那一份里取。
+  function readFor(project, used, rel, start, end) {
+    const r = kit.textOf(still(project, used), rel)
+    if (r.error) return r
+    if (exposes(r.text) || exposes(r.path)) return { error: '这个文件里出现了已保存的密钥，不读取' }
+    const lines = r.text.split('\n')
+    const from = Math.max(1, Number(start) || 1)
+    const to = Math.min(lines.length, Number(end) || lines.length)
+    return { path: r.path, totalLines: lines.length, from, to, content: lines.slice(from - 1, to).join('\n') }
+  }
+  // 用过、现在仍然可用、而且带附件的技能，按对话里的叫法给出。
+  const attached = (project, list) => [...new Set(list.filter((u) => !stale(project, [u]).length && all(project).find((x) => x.id === u.id).files.length > 1).map((u) => u.label))]
 
   // ---------- 安装 ----------
   const hold = (items, source) => {
@@ -116,13 +159,13 @@ function create({ root, home, exposes, clean, env = process.env }) {
       token: pending.token,
       source: source && { repo: source.repo, sha: source.sha },
       items: items.map(({ look }) => ({
-        path: clean(look.path),
-        name: clean(look.name),
-        description: clean(look.description),
-        files: look.files.map((f) => ({ ...f, path: clean(f.path) })),
-        text: clean(look.text ?? '').slice(0, 20000),
+        path: look.path,
+        name: look.name,
+        description: look.description,
+        files: look.files,
         tools: look.tools,
         license: look.license,
+        compatibility: look.compatibility,
         warnings: look.warnings,
         problem: look.problem ?? (taken.has(look.name.toLowerCase()) ? '已经有同名的技能' : undefined),
       })),
@@ -131,6 +174,17 @@ function create({ root, home, exposes, clean, env = process.env }) {
   const held = (token) => {
     guard(pending && pending.token === token && Date.now() - pending.at < KEEP, '看过的内容已经过期，请重新打开')
     return pending
+  }
+  // 看过的那一份里的任意一个文件，全文。安装和更新前都能逐个看。
+  function peek({ token, item, path: rel }) {
+    const p = held(token)
+    const files = p.update ? p.update.files : p.items[item]?.files
+    guard(files && !files.some((f) => f.link), '没有这个文件')
+    const one = files.find((f) => f.path === rel)
+    guard(one, '没有这个文件')
+    const r = kit.textOf(kit.load([one]), rel)
+    guard(!r.error, r.error)
+    return { path: r.path, text: r.text, masked: clean(r.text) !== r.text }
   }
   const looks = (entries, fallback) => {
     const found = kit.find(entries)
@@ -173,7 +227,9 @@ function create({ root, home, exposes, clean, env = process.env }) {
         continue
       }
       try {
-        const target = kit.place(mineRoot, look.name, kit.load(files))
+        const data = kit.load(files)
+        guard(kit.digest(data) === look.hash, '内容和看过的不一致，请重新打开')
+        const target = kit.place(mineRoot, look.name, data)
         if (p.source) from[target] = { ...p.source, path: at ?? '', hash: look.hash, at: Date.now() }
         else delete from[target]
         done.push({ name: look.name, id: idOf('mine', target) })
@@ -181,9 +237,9 @@ function create({ root, home, exposes, clean, env = process.env }) {
         done.push({ name: look.name, error: e.message })
       }
     }
-    save({ ...state, from, off: state.off.filter((x) => !done.some((d) => d.id && x === path.join(mineRoot, d.name))) })
+    const kept = remember({ ...state, from, off: state.off.filter((x) => !done.some((d) => d.id && x === path.join(mineRoot, d.name))) }, '技能已经装好，但来源没有记下来，之后不能检查更新')
     if (done.every((d) => d.id)) pending = null
-    return { done: done.map((d) => ({ ...d, name: clean(d.name), error: d.error && clean(d.error) })) }
+    return { done, ...kept }
   }
 
   // ---------- 更新 ----------
@@ -201,14 +257,14 @@ function create({ root, home, exposes, clean, env = process.env }) {
       return { same: true, sha }
     }
     const read = (buf) => (buf && !buf.includes(0) ? buf.toString('utf8') : null)
-    const old = new Map(kit.fromFolder(s.dir).map((f) => [f.path, f]))
+    const old = new Map(grab(s).map((f) => [f.path, { ...f, read: () => f.data }]))
     const now = new Map(item.files.map((f) => [f.path, f]))
     const changes = [...new Set([...old.keys(), ...now.keys()])].sort().flatMap((p) => {
       const [a, b] = [old.get(p)?.read(), now.get(p)?.read()]
       if (a && b && a.equals(b) && !!old.get(p).exec === !!now.get(p).exec) return []
       const [x, y] = [read(a), read(b)]
       const diff = (a && x === null) || (b && y === null) ? '二进制文件' : lineDiff(a ? x : null, b ? y : null)
-      return [{ path: clean(p), action: !a ? 'create' : !b ? 'delete' : 'modify', diff: clean(diff).slice(0, 20000), ...(diff.length > 20000 ? { cut: true } : {}), ...(b && kit.isScript(now.get(p)) ? { script: true } : {}) }]
+      return [{ path: p, action: !a ? 'create' : !b ? 'delete' : 'modify', diff: clean(diff).slice(0, 20000), ...(diff.length > 20000 ? { cut: true } : {}), ...(b && kit.isScript(now.get(p)) ? { script: true } : {}) }]
     })
     pending = { token: randomUUID(), at: Date.now(), update: { id: s.id, hash: s.hash, files: item.files, look, source: { ...src, sha } } }
     return { token: pending.token, sha, changes, touched: src.hash !== s.hash }
@@ -220,6 +276,7 @@ function create({ root, home, exposes, clean, env = process.env }) {
     guard(s.hash === u.hash, '这个技能刚刚又改过，请重新检查更新')
     guard(u.look.name === path.basename(s.at), '新版本改了名称（' + u.look.name + '），请重新安装')
     const files = kit.load(u.files)
+    guard(kit.digest(files) === u.look.hash, '内容和看过的不一致，请重新检查更新')
     const kept = kit.retire(s.at, bin)
     try {
       kit.place(mineRoot, u.look.name, files)
@@ -227,9 +284,8 @@ function create({ root, home, exposes, clean, env = process.env }) {
       fs.renameSync(kept, s.at)
       throw e
     }
-    save({ ...state, from: { ...state.from, [s.at]: { ...u.source, hash: u.look.hash, at: Date.now() } } })
     pending = null
-    return { kept: clean(tilde(kept)) }
+    return { kept: tilde(kept), ...remember({ ...state, from: { ...state.from, [s.at]: { ...u.source, hash: u.look.hash, at: Date.now() } } }, '技能已经更新，但版本号没有记下来') }
   }
 
   // ---------- 自己写 ----------
@@ -245,11 +301,11 @@ function create({ root, home, exposes, clean, env = process.env }) {
     const target = kit.place(mineRoot, name, [{ path: 'SKILL.md', data: Buffer.from(text), exec: false }])
     const from = { ...state.from }
     delete from[target]
-    save({ ...state, from, off: state.off.filter((x) => x !== target) })
-    return { made: idOf('mine', target) }
+    return { made: idOf('mine', target), ...remember({ ...state, from, off: state.off.filter((x) => x !== target) }, '技能已经保存，但启用状态没有记下来') }
   }
   function edit(s, text, hash) {
     own(s)
+    guard(!s.closed, s.error)
     guard(s.hash === hash, '这个技能刚刚在别处改过，请重新打开再编辑')
     guard(typeof text === 'string' && Buffer.byteLength(text) <= kit.LIMITS.text, '内容太长')
     guard(!exposes(text), '里面出现了已保存的密钥，请删掉再保存')
@@ -264,41 +320,43 @@ function create({ root, home, exposes, clean, env = process.env }) {
   }
 
   // ---------- 导出 ----------
-  const packed = (s) => kit.fromFolder(s.dir).map((f) => ({ path: f.path, exec: f.exec, data: f.read() }))
-  function exportCheck(s) {
-    guard(!s.error || /不能在对话里用/.test(s.error), s.error)
-    const r = kit.check(packed(s), exposes)
-    return { blocked: r.blocked.map(clean), personal: r.personal.map(clean), files: s.files.length }
-  }
-  function exportTo(s, to) {
-    guard(typeof to === 'string' && path.isAbsolute(to), '没有选保存位置')
-    const files = packed(s)
+  // 检查和打包用的是同一份内容。检查结果带上指纹，导出时对不上就要重新检查，免得把没看过的内容发出去。
+  function exportCheck(s, files = grab(s)) {
     const r = kit.check(files, exposes)
-    guard(!r.blocked.length, '不能导出：' + r.blocked.map(clean).join('；'))
+    if (exposes(path.basename(s.at))) r.blocked.push('文件夹名里出现了已保存的密钥')
+    return { ...r, files: files.length, hash: s.hash }
+  }
+  function exportTo(s, to, hash) {
+    guard(typeof to === 'string' && path.isAbsolute(to), '没有选保存位置')
+    guard(s.hash === hash, '内容在检查之后又变了，请重新检查')
+    const files = grab(s)
+    const { blocked } = exportCheck(s, files)
+    guard(!blocked.length, '不能导出：' + blocked.join('；'))
     const temp = to + '.' + randomUUID()
     fs.writeFileSync(temp, kit.pack(path.basename(s.at), files), { flag: 'wx', mode: 0o644 })
     fs.renameSync(temp, to)
-    return { to: clean(tilde(to)) }
+    return { to: tilde(to) }
   }
 
-  // 界面的每个请求。project 由调度器按当前对话给出。
+  // 界面的每个请求。project 由调度器按当前对话给出。返回的全部文字由调度器统一遮住已保存的密钥，这里不逐个处理。
   async function handle(req, project) {
     const s = () => get(project, req.skill)
     switch (req.kind) {
       case 'list':
-        return { list: all(project).map(brief), project: project ? clean(path.basename(project.source)) : '' }
+        return { list: all(project).map(brief), project: project ? path.basename(project.source) : '' }
       case 'read': {
         const x = s()
+        const files = grab(x)
         if (!req.path || req.path === 'SKILL.md') {
-          const st = fs.statSync(path.join(x.dir, 'SKILL.md'), { throwIfNoEntry: false })
-          guard(st?.isFile() && st.size <= kit.LIMITS.text, x.error || 'SKILL.md 读不了')
-          const text = fs.readFileSync(path.join(x.dir, 'SKILL.md'), 'utf8')
-          return { path: 'SKILL.md', text: clean(text), body: clean(x.body ?? ''), masked: clean(text) !== text, hash: x.hash }
+          const text = main(files)
+          return { path: 'SKILL.md', text, body: x.body ?? '', masked: clean(text) !== text, hash: x.hash }
         }
-        const r = kit.readOne(x.dir, req.path)
+        const r = kit.textOf(files, req.path)
         guard(!r.error, r.error)
-        return { path: clean(r.path), text: clean(r.text) }
+        return { ...r, masked: clean(r.text) !== r.text }
       }
+      case 'peek':
+        return peek(req)
       case 'toggle': {
         const x = s()
         if (req.on === true) guard(!x.error, x.error)
@@ -321,8 +379,7 @@ function create({ root, home, exposes, clean, env = process.env }) {
         const kept = kit.retire(x.at, bin)
         const from = { ...state.from }
         delete from[x.at]
-        save({ ...state, from, off: state.off.filter((p) => p !== x.at) })
-        return { kept: clean(tilde(kept)) }
+        return { kept: tilde(kept), ...remember({ ...state, from, off: state.off.filter((p) => p !== x.at) }, '技能已经移走，但状态没有记下来') }
       }
       case 'open':
         return openLocal(req.path)
@@ -337,12 +394,12 @@ function create({ root, home, exposes, clean, env = process.env }) {
       case 'export-check':
         return exportCheck(s())
       case 'export':
-        return exportTo(s(), req.to)
+        return exportTo(s(), req.to, req.hash)
       default:
         return fail('无效请求')
     }
   }
-  return { handle, choose, readable, all, mineRoot }
+  return { handle, choose, stale, attached, readFor, all, mineRoot }
 }
 
 module.exports = { create, FILE, MAX_PICK }
