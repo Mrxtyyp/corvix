@@ -151,6 +151,7 @@ function make(): Data {
     settings: {
       executor: { kind: 'cli', tool: 'codex' },
       reviewer: { kind: 'api', profile: 'p-0a1b2c3d', origin: 'settings' },
+      envReviewer: { baseUrl: 'https://openrouter.ai/api/v1', model: 'env-model' },
       profiles: [
         {
           id: 'p-0a1b2c3d',

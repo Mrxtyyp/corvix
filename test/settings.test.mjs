@@ -118,16 +118,43 @@ test('删除与解除绑定：使用中的服务不能删；解除绑定后密�
   assert.equal(w.data.settings.profiles.length, 0)
 })
 
-test('环境变量齐全时复核者由环境变量提供，设置页只读', async (t) => {
+test('设置优先：启动命令带了复核配置，设置里选的模型仍然生效；没选时才用启动命令里的', async (t) => {
+  const envKey = newKey()
   const key = newKey()
-  const h = harness(t, {
-    env: { CORVIX_REVIEW_BASE_URL: 'https://env.example.invalid/v1', CORVIX_REVIEW_MODEL: 'env-m', CORVIX_REVIEW_API_KEY: key },
-  })
+  const reply = () => ({ text: chatReply(JSON.stringify(FINDINGS)) })
+  const envMock = await mockReview(t, reply)
+  const mock = await mockReview(t, reply)
+  const h = harness(t, { env: { CORVIX_REVIEW_BASE_URL: envMock.base, CORVIX_REVIEW_MODEL: 'env-m', CORVIX_REVIEW_API_KEY: envKey } })
   const w = h.launch()
-  await w.ready()
-  assert.deepEqual(w.data.settings.reviewer, { kind: 'api', origin: 'env', baseUrl: 'https://env.example.invalid/v1', model: 'env-m' })
-  await settings(w, 'set-role', { role: 'reviewer', value: { kind: 'cli', tool: 'claude' } }, /环境变量/)
-  assert.ok(!JSON.stringify(w.data).includes(key))
+  await newTask(w, makeRepo(t))
+  await implement(w)
+  const preview = (expected) => w.command('preview', { item: 'review', files: ['notes.txt'] }, expected)
+  // 设置里没选：用启动命令里的。
+  assert.deepEqual(w.data.settings.reviewer, { kind: 'api', origin: 'env', baseUrl: envMock.base, model: 'env-m' })
+  await preview()
+  assert.equal(w.task().preview.model, 'env-m')
+  // 设置里选了，但还没填 Key：直接报错，不会悄悄换成启动命令里的模型。
+  const model = 'Vendor/Some-Model_v4.1:free'
+  await settings(w, 'save-profile', { profile: { name: '我的服务', baseUrl: mock.base, model } })
+  const id = w.data.settings.profiles[0].id
+  await settings(w, 'set-role', { role: 'reviewer', value: { kind: 'api', profile: id } })
+  assert.equal(w.data.settings.reviewer.origin, 'settings')
+  assert.deepEqual(w.data.settings.envReviewer, { baseUrl: envMock.base, model: 'env-m' })
+  await w.command('approve', {}, /.+/)
+  await preview(/“我的服务”还没有可用的 API Key/)
+  // 填好 Key：发给设置里的服务，模型 ID 一字不差。
+  await settings(w, 'save-profile', { profile: { id, name: '我的服务', baseUrl: mock.base, model }, key })
+  await preview()
+  await w.command('approve')
+  await until(() => w.task().reviews?.[0]?.status === 'done')
+  assert.equal(mock.requests.length, 1)
+  assert.equal(JSON.parse(mock.requests[0].body).model, model)
+  assert.equal(mock.requests[0].headers.authorization, 'Bearer ' + key)
+  assert.equal(envMock.requests.length, 0)
+  // 清空设置里的选择，回到启动命令里的。
+  await settings(w, 'set-role', { role: 'reviewer', value: null })
+  assert.equal(w.data.settings.reviewer.origin, 'env')
+  for (const k of [envKey, key]) assert.ok(!JSON.stringify(w.data).includes(k))
 })
 
 test('远程检测：必须先确认；发出的样例不含项目内容；结果记在设置里', async (t) => {

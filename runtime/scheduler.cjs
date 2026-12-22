@@ -108,9 +108,13 @@ function knownSecrets() {
   return secretCache
 }
 const redactAll = () => redaction.scrubber(knownSecrets())
-const reviewFromEnv = () =>
-  !!(process.env.CORVIX_REVIEW_BASE_URL && process.env.CORVIX_REVIEW_MODEL && process.env.CORVIX_REVIEW_API_KEY)
-// 复核用的“环境变量形状”配置：环境变量齐全时用环境变量，否则用设置里选中的模型服务和钥匙串里的密钥。
+const envReviewer = () =>
+  process.env.CORVIX_REVIEW_BASE_URL && process.env.CORVIX_REVIEW_MODEL && process.env.CORVIX_REVIEW_API_KEY
+    ? { baseUrl: process.env.CORVIX_REVIEW_BASE_URL, model: process.env.CORVIX_REVIEW_MODEL }
+    : null
+// 设置优先：设置里选了复核者就只用它，配置不全也只报错，不会悄悄换成别的模型。没选时才用环境变量。
+const reviewFromEnv = () => !settings.reviewer && !!envReviewer()
+// 复核用的“环境变量形状”配置：来自设置里选中的模型服务和钥匙串里的密钥；设置里没选复核者时来自环境变量。
 function reviewEnv() {
   if (reviewFromEnv()) return process.env
   const r = settings.reviewer
@@ -130,11 +134,13 @@ function settingsShape(bound) {
   return {
     executor: settings.executor,
     reviewer: reviewFromEnv()
-      ? { kind: 'api', origin: 'env', baseUrl: process.env.CORVIX_REVIEW_BASE_URL, model: process.env.CORVIX_REVIEW_MODEL }
+      ? { kind: 'api', origin: 'env', ...envReviewer() }
       : settings.reviewer && { ...settings.reviewer, origin: 'settings' },
     profiles: settings.profiles.map(({ keyRef, keyHost, ...p }) => ({ ...p, keySet: !!bound[p.id] })),
     // 解除绑定后没能从钥匙串删除、等待重试的旧密钥个数。
     pendingDelete: (settings.trash ?? []).length,
+    // 启动命令里带的复核配置（不含密钥）；只在设置里没选复核者时使用。
+    envReviewer: envReviewer(),
     clis: clis,
   }
 }
@@ -234,7 +240,6 @@ function settingsAction(req) {
     const value = req.value == null ? null : settingsStore.role(req.value, settings.profiles)
     guard(req.value == null || value, '无效的接入方式')
     guard(req.role === 'reviewer' || value, '开发执行者必须选一种接入方式')
-    guard(!(req.role === 'reviewer' && reviewFromEnv()), '复核者由环境变量提供，要在设置里改，请先去掉 CORVIX_REVIEW_* 环境变量')
     if (value?.kind === 'cli')
       for (const [field, v] of [['模型', value.model], ['路径', value.path]])
         guard(!v || !redaction.exposes(v, knownSecrets()), field + '里不能包含密钥')
@@ -890,6 +895,11 @@ function reviewerTarget() {
         reason: r.tool === 'claude' ? 'Claude Code 尚未登录：在终端运行 claude auth login 后再申请复核' : 'Codex 登录状态未知：在终端运行 codex login 后再申请复核',
       }
     return { ok: true, kind: 'cli', tool: r.tool, bin: d.path, model: r.model || '', url: 'cli:' + r.tool + ':' + d.path, host: name + '（本机 CLI）' }
+  }
+  if (r?.kind === 'api') {
+    const p = settings.profiles.find((x) => x.id === r.profile)
+    if (!p) return { ok: false, reason: '未配置复核服务：设置里选的模型服务已不存在，请重新选择' }
+    if (!profileKey(p)) return { ok: false, reason: '未配置复核服务：“' + p.name + '”还没有可用的 API Key，请在设置里填写' }
   }
   const cfg = review.config(reviewEnv())
   if (!cfg.ok && !reviewFromEnv() && !r) return { ok: false, reason: '未配置复核服务：在设置里选择独立复核者，或设置 CORVIX_REVIEW_* 环境变量' }

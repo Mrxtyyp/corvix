@@ -1,7 +1,7 @@
 // 设置：开发执行者和独立复核者各自的接入方式，以及模型服务配置。
 // 只保存非敏感字段（settings.json，0600）。API Key 只在钥匙串里，这里只记“绑定在哪个条目、绑定时的主机”。
 // 每次输入新密钥都用一个新条目（keyRef），配置写盘成功后才切换并删除旧条目；读取时主机对不上就不给密钥。
-// 环境变量 CORVIX_REVIEW_* 齐全时优先，设置页把复核者显示为“由环境变量提供”。
+// 设置里选的复核者优先；没选时才用启动命令里的环境变量 CORVIX_REVIEW_*。
 const fs = require('node:fs')
 const path = require('node:path')
 const { randomBytes } = require('node:crypto')

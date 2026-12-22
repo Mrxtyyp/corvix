@@ -146,6 +146,8 @@ export type Settings = {
     | (Role & { origin: 'settings' })
     | { kind: 'api'; origin: 'env'; baseUrl: string; model: string }
     | null
+  // 启动命令里带的复核配置；设置里没选复核者时才用
+  envReviewer: { baseUrl: string; model: string } | null
   profiles: Profile[]
   pendingDelete?: number
   clis: Partial<Record<CliTool, CliStatus>> | null
