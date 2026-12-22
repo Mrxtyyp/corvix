@@ -608,6 +608,7 @@ dialog:has(.console) {
 }
 .form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   border-top: var(--line);
   margin-top: 14px;
@@ -1238,8 +1239,13 @@ select {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  /* 名称再长也不撑开所在的行；放不下的部分截掉，展开后能看到全名。 */
+  min-width: 0;
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
+  --face: var(--raise);
+  background: var(--face);
   transition:
     background var(--cx-dur-fast),
     border-color var(--cx-dur-fast);
@@ -1248,32 +1254,39 @@ input[type='radio'],
 input[type='checkbox'] {
   accent-color: var(--cx-accent-500);
 }
+select:hover:not(:disabled),
+select:open {
+  --face: var(--cx-bg-hover);
+}
 select:open {
   border-color: var(--cx-accent-border);
-  background: var(--cx-bg-hover);
 }
 select:disabled {
   opacity: 0.48;
   cursor: default;
 }
+/* 箭头固定在右边，底色和控件相同，盖住放不下的文字。 */
 select::picker-icon {
   content: '';
+  position: sticky;
+  right: 0;
   flex: none;
-  width: 6px;
-  height: 6px;
-  margin: -4px 2px 0 0;
-  border: solid var(--muted);
-  border-width: 0 1.5px 1.5px 0;
-  rotate: 45deg;
-  transition: rotate var(--cx-dur-fast);
+  align-self: stretch;
+  width: 14px;
+  min-height: 14px;
+  background: var(--face) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='%238994A9' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 5.2 4 4 4-4'/%3E%3C/svg%3E") center / 14px no-repeat;
+  box-shadow:
+    -8px 0 8px var(--face),
+    12px 0 0 var(--face);
 }
 select:open::picker-icon {
-  rotate: 225deg;
-  margin-top: 4px;
+  scale: 1 -1;
 }
 ::picker(select) {
   margin-block: 6px;
   padding: 6px;
+  /* 默认至少和控件一样宽，会压过最大宽度，所以两个都要限制。 */
+  min-width: min(anchor-size(self-inline), 420px, 90vw);
   max-width: min(420px, 90vw);
   max-height: min(360px, 60vh);
   overflow: auto;
@@ -1352,7 +1365,6 @@ option::checkmark {
   rotate: 45deg;
 }
 @media (prefers-reduced-motion: reduce) {
-  select::picker-icon,
   ::picker(select) {
     transition: none;
   }
