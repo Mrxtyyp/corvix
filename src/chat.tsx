@@ -85,7 +85,16 @@ export function ChatTab({ m, data, live, error, mentioned, configure }: { m: Mod
   }, [tail])
   // 只有最近一份计划可以采用，旧的只供查看。
   const lastPlan = items.filter((x) => x.plan).at(-1)?.id
-  const results = useMemo(() => new Map(items.filter((x) => x.kind === 'tool').map((x) => [x.call, x.text])), [items])
+  // 工具结果按位置配给前面那条回复：不同模型可能用同一个编号。
+  const results = useMemo(() => {
+    const out = new Map<string, string | undefined>()
+    let owner = ''
+    for (const x of items) {
+      if (x.kind === 'assistant') owner = x.id
+      else if (x.kind === 'tool' && owner && !out.has(owner + ' ' + x.call)) out.set(owner + ' ' + x.call, x.text)
+    }
+    return out
+  }, [items])
   return (
     <>
       <div
@@ -160,7 +169,7 @@ function Welcome({ t }: { t: Task }) {
   )
 }
 
-function Item({ x, results, live, m, latest }: { x: ChatItem; results: Map<string | undefined, string>; live: boolean; m: Model; latest: boolean }) {
+function Item({ x, results, live, m, latest }: { x: ChatItem; results: Map<string, string | undefined>; live: boolean; m: Model; latest: boolean }) {
   if (x.kind === 'tool') return null
   if (x.kind === 'user')
     return (
@@ -184,7 +193,7 @@ function Item({ x, results, live, m, latest }: { x: ChatItem; results: Map<strin
       {x.plan && <PlanCard plan={x.plan} from={x.id} m={m} latest={latest} />}
       {x.tone === 'partial' && <span className="small warn">这条回复没有说完</span>}
       {x.calls?.map((c) => (
-        <Step key={c.id} name={c.name} args={c.args} result={results.get(c.id)} live={live} />
+        <Step key={c.id} name={c.name} args={c.args} result={results.get(x.id + ' ' + c.id)} live={live} />
       ))}
     </div>
   )
@@ -557,7 +566,7 @@ export function PlanPanel({ m, data, go }: { m: Model; data: Data; go: (i: numbe
   const plan = t.plan ?? []
   const next = plan.find((s) => s.status === 'todo')
   const doing = plan.some((s) => s.status === 'doing')
-  const granted = data.chatTarget?.ok && t.chat?.grant?.bind === data.chatTarget.bind
+  const granted = data.chatTarget?.ok && data.chatTarget.granted
   const off = !!t.op || !!m.failure || t.readOnly === true
   const commits = plan.filter((s) => s.commit).length
   return (

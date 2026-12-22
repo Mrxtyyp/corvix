@@ -191,3 +191,56 @@ test('以前只有一个模型的设置文件照常能用', async (t) => {
   assert.equal(w2.data.chatTarget.granted, true)
   await say(w2, '你好')
 })
+
+// 编号固定的工具调用：不同模型、不同轮次都用 call_1。
+const fixed = (name, args) => ({ content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name, arguments: JSON.stringify(args) } }] })
+
+test('R 复核反例：两个模型用同一个工具编号，结果各归各的', async (t) => {
+  const { w, seen, api } = await setup(t, (b, n) => (n === 1 ? fixed('read_file', { path: 'orders.csv' }) : n === 3 ? fixed('read_file', { path: 'no-such.txt' }) : { content: '好了' }))
+  await say(w, '第一问')
+  await pick(w, api('other-m'))
+  await say(w, '第二问')
+  await w.command('new', { item: 'chat', path: w.task().repo.source })
+  const second = w.task().id
+  await w.command('select', { task: w.data.tasks.find((x) => x.id !== second).id, history: 0 })
+  await pick(w, CODEX)
+  await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  await pick(w, api('chat-m'))
+  await say(w, '第三问')
+  // chat-m 自己的调用原样带回，other-m 的写成文字。
+  const m = seen.at(-1).messages
+  assert.match(m.find((x) => x.role === 'tool').content, /A001/)
+  assert.match(m.find((x) => /由 other-m 回答/.test(String(x.content))).content, /读取 no-such\.txt，没有成功/)
+  await pick(w, api('other-m'))
+  await say(w, '第四问')
+  assert.match(seen.at(-1).messages.find((x) => /由 chat-m 回答/.test(String(x.content))).content, /（操作）读取 orders\.csv\n/)
+})
+
+test('R 复核反例：两份配置的地址和模型相同、账号不同，思考记录不互带', async (t) => {
+  const { w, mock, seen, api, profile } = await setup(t, () => ({ content: '答', reasoning_content: '甲账号的思考' }))
+  await say(w, '第一问')
+  await settings(w, 'save-profile', { profile: { name: '乙账号', baseUrl: mock.base, models: ['chat-m'] }, key: 'sk-b-' + randomUUID() })
+  const other = w.data.settings.profiles.find((p) => p.id !== profile).id
+  await settings(w, 'check-profile', { profile: other, confirm: true })
+  await until(() => w.data.settings.profiles.find((p) => p.id === other).check?.tools)
+  await pick(w, api('chat-m', other))
+  assert.equal(w.data.chatTarget.granted, false, '换了账号要同意')
+  await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  await say(w, '第二问')
+  assert.ok(!JSON.stringify(seen.at(-1)).includes('甲账号的思考'))
+  assert.match(seen.at(-1).messages[1].content, /【用户】第一问\n\n【助手】答$/)
+})
+
+test('没说完的回复：换走再换回来，已有的部分还在', async (t) => {
+  const { w, seen, api } = await setup(t, (b, n) => (n === 1 ? { text: JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: '说到一半' }, finish_reason: 'length' }], usage: { prompt_tokens: 1, completion_tokens: 1 } }) } : { content: '好了' }))
+  await say(w, '第一问')
+  assert.equal(items(w, 'assistant').at(-1).tone, 'partial')
+  await pick(w, api('other-m'))
+  await say(w, '第二问')
+  assert.match(seen.at(-1).messages[1].content, /【助手】说到一半（没有说完就中断了）/)
+  await pick(w, api('chat-m'))
+  await say(w, '第三问')
+  const m = seen.at(-1).messages.slice(1)
+  assert.deepEqual(m.slice(0, 2).map((x) => [x.role, x.content]), [['user', '第一问'], ['assistant', '说到一半\n\n（这条回复没有说完就中断了）']])
+  assert.match(m[2].content, /由 other-m 回答/)
+})

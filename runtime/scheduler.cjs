@@ -890,7 +890,8 @@ function handleChatOutput(t, msg) {
 //
 // 对话中途可以换模型。别的模型产生的部分整理成一段文字交给当前模型，不原样转发：思考记录只对产生它的模型有效，
 // 带错或缺少都会被一些服务直接拒绝（依据 2026-12-22 查到的 DeepSeek 和 OpenRouter 官方文档），工具调用的格式各家也不同。
-const makerOf = (tool) => (!tool ? '' : tool.name === 'agent' ? tool.baseUrl + ' ' + tool.model : tool.name)
+// 账号也算：两份配置的地址和模型相同、Key 不同时，思考记录同样不能互带。
+const makerOf = (tool) => (!tool ? '' : tool.name === 'agent' ? [tool.baseUrl, tool.model, tool.profile, tool.keyRef].join(' ') : tool.name)
 const plainFor = (t) => (Array.isArray(t.chat.plain) ? t.chat.plain : [])
 // 一次工具调用用一两句话说清做了什么、结果如何。文件内容不带，需要时重新读。
 function brief(call, result) {
@@ -914,9 +915,18 @@ function brief(call, result) {
   else s = name + failed
   return s.trim().slice(0, 1000)
 }
-const toolResults = (rows) => new Map(rows.filter((r) => r.kind === 'tool').map((r) => [r.body.tool_call_id, r.body.content]))
+// 每条助手回复各自的工具结果。按位置配对：编号只在一条回复里唯一，不同模型、不同轮次可能用同一个编号。
+function toolResults(rows) {
+  const out = new Map()
+  let mine
+  for (const r of rows) {
+    if (r.kind === 'assistant') out.set(r, (mine = new Map()))
+    else if (r.kind === 'tool' && mine && !mine.has(r.body.tool_call_id)) mine.set(r.body.tool_call_id, r.body.content)
+  }
+  return out
+}
 // 助手的一条回复，连同它做过的操作，写成文字。
-const spoken = (r, results) => [r.body.content, ...(r.body.tool_calls ?? []).map((c) => '（操作）' + brief(c, results.get(c.id)))].filter((x) => String(x ?? '').trim()).join('\n')
+const spoken = (r, results) => [r.body.content, ...(r.body.tool_calls ?? []).map((c) => '（操作）' + brief(c, results.get(r)?.get(c.id)))].filter((x) => String(x ?? '').trim()).join('\n')
 function transcript(rows, who, last) {
   const results = toolResults(rows)
   const parts = rows.map((r) => {
@@ -958,11 +968,18 @@ function chatHistory(t, tool) {
     for (const id of open) list.push({ id: uuid(), message: { role: 'tool', tool_call_id: id, content: '{"interrupted":true,"note":"运行中断，这一步的结果未知，请先核对现状"}' } })
     open = []
   }
+  // 没说完的回复：后面还有内容时，把已有的部分放回去。
+  const keepUnfinished = () => {
+    if (!unfinished) return
+    settle()
+    list.push({ id: unfinished.id, message: { role: 'assistant', content: unfinished.body.content + '\n\n（这条回复没有说完就中断了）' } })
+    unfinished = null
+  }
   const groups = byMaker(t, all.slice(Math.max(0, from)).filter((r) => [...MODEL_ROWS, 'partial', 'step'].includes(r.kind)), tool)
   for (const g of groups) {
     if (makerOf(g.tool) !== makerOf(tool)) {
+      keepUnfinished()
       settle()
-      unfinished = null
       const who = g.tool.name === 'agent' ? g.tool.model : executorName(g.tool)
       list.push({ id: g.rows[0].id, message: { role: 'user', content: transcript(g.rows, who, g === groups.at(-1)) } })
       continue
@@ -970,10 +987,7 @@ function chatHistory(t, tool) {
     for (const r of g.rows) {
       if (r.kind === 'partial') unfinished = r
       if (!MODEL_ROWS.includes(r.kind)) continue
-      if (r.kind === 'user' && unfinished) {
-        settle()
-        list.push({ id: unfinished.id, message: { role: 'assistant', content: unfinished.body.content + '\n\n（这条回复没有说完就中断了）' } })
-      }
+      if (r.kind === 'user') keepUnfinished()
       unfinished = null
       // 早先版本可能存下缺编号的工具调用：去掉调用只留正文，没有正文就整条略过。
       if (r.kind === 'assistant' && r.body.tool_calls?.length && !wellFormed(r.body.tool_calls, list)) {
