@@ -11,6 +11,7 @@ import { paneList, type Pane } from './panes'
 import { SettingsPage } from './settings'
 import { mark, Sidebar } from './sidebar'
 import { pickSkill, SkillsPage, useLibrary, type Pick } from './skills'
+import { CanvasPage, useBoards } from './canvas'
 import { type Data, type Live, type Model, type Command } from './model'
 import logo from './logo.svg'
 import logoInk from './logo-ink.svg'
@@ -18,6 +19,7 @@ import './tokens.css'
 import './themes.css'
 import './style.css'
 import './workbench.css'
+import './canvas.css'
 
 // 窄窗口里右栏默认收起，需要时盖在对话上面。
 const NARROW = 940
@@ -39,10 +41,13 @@ function App() {
   const [live, setLive] = useState<Live>()
   const [mentioned, bump] = useState(0)
   // Skills 页面：开没开，选中了哪个；carry 是要带进下一个新对话的技能
-  const [skilling, showSkills] = useState(false)
+  const [page, turn] = useState<'' | 'skills' | 'canvas'>('')
+  const skilling = page === 'skills'
+  const showSkills = (on: boolean) => turn(on ? 'skills' : '')
   const [skill, chooseSkill] = useState('')
   const [carry, setCarry] = useState<Pick>()
   const library = useLibrary(data?.selected ?? null, !!data)
+  const boards = useBoards(!!data)
   const latest = useRef({ serial: 0, epoch: 0, request: '' })
   // 点“在对话里用”时正开着的任务，换到别的才算新对话
   const carried = useRef<string | undefined>(undefined)
@@ -155,6 +160,11 @@ function App() {
     showSkills(true)
     void library.reload()
   }
+  const toCanvas = () => {
+    toggle(false)
+    turn('canvas')
+    void boards.reload()
+  }
   // 正开着对话就放进它的输入框，否则先开一个新对话。
   const useSkill = (s: Pick) => {
     if (t && chat && !history) {
@@ -172,10 +182,14 @@ function App() {
     </button>
   )
   return (
-    <div className={'shell ' + (skilling ? (library.list.some((s) => s.id === skill) ? 'aside' : '') : t && side ? (['changes', 'reviews', 'accept'].includes(at) ? 'wide' : 'aside') : '')}>
+    <div className={'shell ' + (page === 'canvas' ? '' : skilling ? (library.list.some((s) => s.id === skill) ? 'aside' : '') : t && side ? (['changes', 'reviews', 'accept'].includes(at) ? 'wide' : 'aside') : '')}>
       {drawer && <button className="shade" aria-label="关闭任务导航" onClick={() => toggle(false)} />}
-      <Sidebar tasks={tasks} chosen={t} state={state} lost={lost} failure={failure} theme={theme} opened={drawer} skills={{ count: library.list.length, on: skilling, show: toSkills }} select={(id) => select(id)} open={open} configure={() => configure(true)} send={send} />
-      {skilling ? (
+      <Sidebar tasks={tasks} chosen={t} state={state} lost={lost} failure={failure} theme={theme} opened={drawer} skills={{ count: library.list.length, on: skilling, show: toSkills }} boards={{ count: boards.count, active: boards.active, on: page === 'canvas', show: toCanvas }} select={(id) => select(id)} open={open} configure={() => configure(true)} send={send} />
+      {page === 'canvas' ? (
+        <Boundary>
+          <CanvasPage profiles={data.settings?.profiles ?? []} blocked={!!failure} notice={failure || undefined} menu={drawerButton} configure={() => configure(true)} changed={() => void boards.reload()} />
+        </Boundary>
+      ) : skilling ? (
         <SkillsPage library={library} task={data.selected ?? null} blocked={!!failure} notice={failure || undefined} chosen={skill} choose={chooseSkill} use={useSkill} menu={drawerButton} />
       ) : (
       <main>
@@ -269,7 +283,7 @@ function App() {
         )}
       </main>
       )}
-      {!skilling && m && side && (
+      {!page && m && side && (
         <aside className="panel" aria-label="右栏">
           <nav>
             {panes.map(([k, name, count]) => (
@@ -313,13 +327,22 @@ function App() {
           </div>
         </aside>
       )}
-      {creating === 'task' && <NewTask data={data} send={send} close={() => create('')} />}
+      {creating === 'task' && (
+        <NewTask
+          data={data}
+          send={(type, extra) => {
+            if (type === 'new') turn('')
+            send(type, extra)
+          }}
+          close={() => create('')}
+        />
+      )}
       {creating === 'chat' && <NewChat
           data={data}
           from={from}
           send={(type, extra) => {
             // 真的开始了新对话才离开 Skills 页面
-            if (type === 'new') showSkills(false)
+            if (type === 'new') turn('')
             send(type, extra)
           }}
           close={(started) => {

@@ -200,6 +200,65 @@ export type SkillReply = {
   blocked?: string[]
   personal?: string[]
 }
+// ---------- 图像视频画布 ----------
+export type CardKind = 'text' | 'image' | 'gen-image' | 'gen-video'
+export type CanvasParams = { resolution?: string; aspect?: string; quality?: string; n?: number; duration?: number; audio?: boolean }
+// media、pick 是画布目录里的文件名；pick 是选用的那一版，没选就用最近一次的
+export type CanvasCard = { id: string; kind: CardKind; x: number; y: number; w: number; text?: string; media?: string; name?: string; profile?: string; model?: string; params?: CanvasParams; pick?: string }
+export type LinkRole = 'first' | 'last' | 'ref'
+export type CanvasEdge = { from: string; to: string; role?: LinkRole }
+export type CanvasView = { x: number; y: number; z: number }
+export type CanvasDoc = { title: string; cards: CanvasCard[]; edges: CanvasEdge[]; view: CanvasView }
+export type CanvasFile = { media: string; type: string; bytes: number; w?: number; h?: number }
+export type Estimate = { min: number; max: number } | null
+// 一次生成。sent：服务可能已收到，可能已扣费；resumable、kept：还能接着取，不再扣费
+export type CanvasRun = {
+  id: string
+  card: string
+  kind: 'image' | 'video'
+  at: number
+  began?: number
+  status: 'queued' | 'working' | 'done' | 'failed' | 'stopped'
+  now?: string
+  host: string
+  service: string
+  name: string
+  params: CanvasParams
+  prompt: string
+  images: { media: string; role: LinkRole }[]
+  estimate: Estimate
+  files?: CanvasFile[]
+  cost?: number | null
+  seconds?: number
+  error?: string
+  note?: string
+  sent?: boolean
+  resumable?: boolean
+  kept?: boolean
+}
+export type CanvasModel = { id: string; kind: 'image' | 'video'; name: string; resolution: string[]; aspect: string[]; quality?: string[]; count?: number; refs: { min: number; max: number }; duration?: number[]; frames?: string[]; audio?: boolean; picture?: boolean }
+// 生成前核对的结果。problem：现在还不能生成的原因；hash：看到的内容，生成时要对得上
+export type CanvasQuote = { card: string; prompt: string; images: { media: string; role: LinkRole }[]; host?: string; service?: string; granted?: boolean; bind?: string; model?: { id: string; name: string }; params?: CanvasParams; estimate?: Estimate; hash?: string; problem?: string }
+export type CanvasBrief = { id: string; title: string; at: number; cards: number; spent: number; unknown: number; cover?: string; error?: string }
+export type CanvasReply = {
+  id: string
+  kind: string
+  event?: 'run'
+  error?: string
+  canceled?: boolean
+  canvas?: string
+  list?: CanvasBrief[]
+  doc?: CanvasDoc & { rev: number }
+  runs?: CanvasRun[]
+  run?: CanvasRun
+  rev?: number
+  pictures?: (CanvasFile & { name?: string })[]
+  bad?: string[]
+  models?: CanvasModel[]
+  quote?: CanvasQuote
+  kept?: string
+  saved?: string
+}
 export type ChatTarget = { ok: true; kind: 'api' | 'codex'; name: string; host: string; model: string; bind: string; granted: boolean } | { ok: false; reason: string }
 export type Task = {
   id: string
@@ -311,7 +370,7 @@ declare global {
       theme?: string
       command: (msg: object) => void
       subscribe: (
-        cb: (msg: { id?: string; data?: Data; error?: string; lost?: boolean; live?: Live; files?: FileReply; skills?: SkillReply }) => void,
+        cb: (msg: { id?: string; data?: Data; error?: string; lost?: boolean; live?: Live; files?: FileReply; skills?: SkillReply; canvas?: CanvasReply }) => void,
       ) => () => void
     }
   }

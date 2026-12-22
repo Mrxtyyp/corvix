@@ -1,0 +1,706 @@
+// 图像视频画布：移动、缩放、摆卡片、连线。生成的参数、价格和版本在右栏（canvas-panel.tsx）。
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as Pointer, type ReactNode } from 'react'
+import { AlertTriangle, ChevronLeft, Film, Frame, ImagePlus, ImageUp, Minus, PanelRight, Play, Plus, Redo2, Type, Undo2 } from 'lucide-react'
+import { askCanvas, watchRuns } from './canvas-api'
+import { Card } from './canvas-cards'
+import { Batch, knownModel, Panel } from './canvas-panel'
+import { boxOf, busy, change, duplicate, fit, freeSpot, fresh, HEIGHT, isGen, link, notMade, overlap, remember, roomOf, spentText, srcOf, step, toBoard, WIDTH, whyNot, wire, without, zoomAt, type Past } from './canvas-view'
+import { Boundary } from './boundary'
+import { when } from './sidebar'
+import { dollars } from './usage'
+import type { CanvasBrief, CanvasCard, CanvasDoc, CanvasRun, CanvasView, CardKind, Profile } from './model'
+
+type Shared = { profiles: Profile[]; blocked: boolean; notice?: string; menu: ReactNode; configure: () => void }
+// 上次开着哪张画布，切走再回来接着看。
+let opened = ''
+const lastUsed = new Map<CardKind, Pick<CanvasCard, 'profile' | 'model' | 'params'>>()
+
+// 左栏要显示的：有几张画布，有没有正在生成的。
+export function useBoards(ready: boolean) {
+  const [count, set] = useState(0)
+  const [active, act] = useState<Set<string>>(new Set())
+  const reload = useCallback(async () => {
+    const r = await askCanvas('list')
+    if (r.list) set(r.list.length)
+  }, [])
+  useEffect(() => {
+    if (!ready) return
+    void reload()
+    return watchRuns((_, run) =>
+      act((was) => {
+        const next = new Set(was)
+        if (busy(run)) next.add(run.id)
+        else next.delete(run.id)
+        return next
+      }),
+    )
+  }, [ready, reload])
+  return { count, active: active.size, reload }
+}
+
+export function CanvasPage({ changed, ...shared }: Shared & { changed: () => void }) {
+  const [id, show] = useState(opened)
+  const open = (next: string) => {
+    opened = next
+    show(next)
+    changed()
+  }
+  return id ? <Board key={id} id={id} back={() => open('')} {...shared} /> : <Gallery open={open} {...shared} />
+}
+
+// ---------- 全部画布 ----------
+function Gallery({ open, blocked, notice, menu }: Shared & { open: (id: string) => void }) {
+  const [list, set] = useState<CanvasBrief[] | null>(null)
+  const [error, warn] = useState('')
+  useEffect(() => {
+    void askCanvas('list').then((r) => (r.error ? warn(r.error) : set(r.list ?? [])))
+  }, [])
+  const make = async () => {
+    const r = await askCanvas('create', { title: '未命名画布' })
+    if (r.canvas) open(r.canvas)
+    else warn(r.error ?? '没有建成')
+  }
+  return (
+    <main>
+      <header>
+        {menu}
+        <h1>画布</h1>
+        <span className="end" />
+        <button className="primary" disabled={blocked} onClick={make}>
+          <Plus />
+          新建画布
+        </button>
+      </header>
+      {(notice || error) && (
+        <div role="alert">
+          <AlertTriangle />
+          {notice || error}
+        </div>
+      )}
+      <div className="center boards">
+        {list?.length ? (
+          <ul>
+            {list.map((c) => (
+              <li key={c.id}>
+                <button disabled={blocked || !!c.error} onClick={() => open(c.id)}>
+                  <span className="cover">{c.cover && <img src={srcOf(c.id, c.cover)} alt="" decoding="async" />}</span>
+                  <b>{c.title}</b>
+                  <span className={c.error ? 'conflict' : 'small'}>{c.error ?? [c.cards + ' 张卡片', c.spent > 0 && '已花 ' + dollars(c.spent), when(c.at)].filter(Boolean).join(' · ')}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          list && (
+            <div className="empty">
+              <h2>用卡片和连线生成图片、视频</h2>
+              <p>写一张文字卡片，连到“生成图片”，满意的图再连到“生成视频”。用的是设置里已有的模型服务，每次生成前都能看到大概要花多少钱。</p>
+              <button className="primary" disabled={blocked} onClick={make}>
+                <Plus />
+                新建画布
+              </button>
+            </div>
+          )
+        )}
+      </div>
+    </main>
+  )
+}
+
+// ---------- 一张画布 ----------
+type Act =
+  | { type: 'pan'; px: number; py: number; view: CanvasView; moved: boolean }
+  | { type: 'move'; px: number; py: number; ids: Set<string>; moved: boolean; only: string }
+  | { type: 'size'; px: number; id: string; w: number }
+  | { type: 'link'; from: string }
+  | { type: 'pick'; x: number; y: number; had: Set<string> }
+const NONE: Set<string> = new Set()
+const NO_RUNS: CanvasRun[] = []
+const typing = (t: EventTarget | null) => t instanceof HTMLElement && !!t.closest('input, textarea, select, dialog')
+const GRID = 8
+
+function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared & { id: string; back: () => void }) {
+  const [doc, setDoc] = useState<CanvasDoc | null>(null)
+  const [runs, setRuns] = useState<CanvasRun[]>([])
+  const [error, warn] = useState('')
+  const [view, setView] = useState<CanvasView>({ x: 0, y: 0, z: 1 })
+  const [sel, select] = useState<Set<string>>(NONE)
+  const [edge, pickEdge] = useState('')
+  const [sizes, setSizes] = useState(new Map<string, number>())
+  const [shift, setShift] = useState<{ ids: Set<string>; dx: number; dy: number } | null>(null)
+  const [sizing, setSizing] = useState<{ id: string; w: number } | null>(null)
+  const [line, setLine] = useState<{ from: string; x: number; y: number; over: string } | null>(null)
+  const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  const [batch, setBatch] = useState(false)
+  const [past, setPast] = useState<Past>(fresh)
+  const [saved, setSaved] = useState<'yes' | 'no' | 'bad'>('yes')
+  const [side, setSide] = useState(window.innerWidth > 940)
+  const board = useRef<HTMLDivElement>(null)
+  const inner = useRef<HTMLDivElement>(null)
+  const act = useRef<Act | null>(null)
+  // 拖动画布时直接改样式，停下来才写进状态，卡片多也不卡。
+  const live = useRef(view)
+
+  // ---------- 打开和保存 ----------
+  // 改了就存，合并半秒内的改动。一次只发一份，修订号对得上才算存好。
+  const box2 = useRef({ rev: 0, want: null as CanvasDoc | null, done: null as CanvasDoc | null, busy: null as Promise<boolean> | null, timer: 0 })
+  const flush = useCallback(async (): Promise<boolean> => {
+    const s = box2.current
+    clearTimeout(s.timer)
+    if (s.busy) await s.busy
+    if (!s.want || s.want === s.done) return true
+    const doc = s.want
+    s.busy = askCanvas('save', { canvas: id, rev: s.rev, doc }).then((r) => {
+      s.busy = null
+      if (r.error) {
+        setSaved('bad')
+        warn('没有保存 · ' + r.error)
+        return false
+      }
+      s.rev = r.rev!
+      s.done = doc
+      if (s.want === doc) setSaved('yes')
+      return true
+    })
+    const ok = await s.busy
+    return ok && s.want !== s.done ? flush() : ok
+  }, [id])
+  useEffect(() => {
+    let on = true
+    void askCanvas('open', { canvas: id }).then((r) => {
+      if (!on) return
+      if (!r.doc) return warn(r.error ?? '打不开这张画布')
+      const { rev, title, cards, edges, view } = r.doc
+      const doc = { title, cards, edges, view }
+      Object.assign(box2.current, { rev, want: doc, done: doc })
+      setDoc(doc)
+      setRuns(r.runs ?? [])
+      live.current = view
+      setView(view)
+    })
+    const off = watchRuns((canvas, run) => {
+      if (canvas === id) setRuns((was) => (was.some((r) => r.id === run.id) ? was.map((r) => (r.id === run.id ? run : r)) : [...was, run]))
+    })
+    const leave = () => void flush()
+    window.addEventListener('blur', leave)
+    window.addEventListener('pagehide', leave)
+    return () => {
+      on = false
+      off()
+      window.removeEventListener('blur', leave)
+      window.removeEventListener('pagehide', leave)
+      void flush()
+    }
+  }, [id, flush])
+  useEffect(() => {
+    if (!doc) return
+    const s = box2.current
+    if (s.want === doc) return
+    s.want = doc
+    setSaved('no')
+    clearTimeout(s.timer)
+    s.timer = window.setTimeout(() => void flush(), 500)
+  }, [doc, flush])
+
+  // ---------- 改动 ----------
+  const now = useRef(doc)
+  now.current = doc
+  const edit = useCallback((next: (d: CanvasDoc) => CanvasDoc, merge = '') => {
+    const was = now.current
+    if (!was) return
+    const to = next(was)
+    if (to === was) return
+    now.current = to
+    setPast((p) => remember(p, was, merge))
+    setDoc(to)
+  }, [])
+  const travel = (back: boolean) => {
+    const r = doc && step(past, doc, back)
+    if (!r) return
+    setPast(r.past)
+    setDoc(r.doc)
+    select((s) => new Set([...s].filter((x) => r.doc.cards.some((c) => c.id === x))))
+  }
+  const write = useCallback((card: string, text: string) => edit((d) => change(d, card, { text }), 'text ' + card), [edit])
+  const remove = (ids: Set<string>) => {
+    if (!ids.size) return
+    edit((d) => without(d, ids))
+    select(NONE)
+  }
+
+  // ---------- 视图 ----------
+  const paint = useCallback((v: CanvasView) => {
+    live.current = v
+    if (inner.current) inner.current.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.z})`
+    if (board.current) {
+      const g = 24 * v.z * (v.z < 0.4 ? 4 : 1)
+      board.current.style.backgroundSize = `${g}px ${g}px`
+      board.current.style.backgroundPosition = `${v.x}px ${v.y}px`
+    }
+  }, [])
+  useLayoutEffect(() => paint(view), [view, paint, !doc])
+  const settle = useRef(0)
+  // 视图不进撤销记录，但会随画布保存。
+  const look = useCallback(
+    (v: CanvasView, wait = 160) => {
+      paint(v)
+      clearTimeout(settle.current)
+      settle.current = window.setTimeout(() => {
+        setView(v)
+        setDoc((d) => d && { ...d, view: v })
+      }, wait)
+    },
+    [paint],
+  )
+  const rect = () => board.current!.getBoundingClientRect()
+  const at = (e: { clientX: number; clientY: number }) => {
+    const r = rect()
+    return toBoard(live.current, e.clientX - r.left, e.clientY - r.top)
+  }
+  const zoom = (f: number) => {
+    const r = rect()
+    look(zoomAt(live.current, r.width / 2, r.height / 2, live.current.z * f), 0)
+  }
+  const all = () => {
+    const r = rect()
+    look(fit(boxOf(sel.size > 1 ? doc!.cards.filter((c) => sel.has(c.id)) : doc!.cards, sizes), r.width, r.height), 0)
+  }
+  // 触控板双指移动、捏合缩放；鼠标滚轮移动，按住 Command 缩放。
+  useEffect(() => {
+    const el = board.current
+    if (!el) return
+    const on = (e: WheelEvent) => {
+      e.preventDefault()
+      const v = live.current
+      const r = el.getBoundingClientRect()
+      if (e.ctrlKey || e.metaKey) look(zoomAt(v, e.clientX - r.left, e.clientY - r.top, v.z * Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * 0.01)))
+      else look({ ...v, x: v.x - (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX), y: v.y - (e.shiftKey && !e.deltaX ? 0 : e.deltaY) })
+    }
+    el.addEventListener('wheel', on, { passive: false })
+    return () => el.removeEventListener('wheel', on)
+  }, [look, !doc])
+  // 卡片的实际高度，连线要用。
+  const measure = useMemo(
+    () =>
+      new ResizeObserver((list) =>
+        setSizes((was) => {
+          const next = new Map(was)
+          for (const e of list) next.set((e.target as HTMLElement).dataset.card!, Math.round(e.borderBoxSize[0].blockSize))
+          return next
+        }),
+      ),
+    [],
+  )
+  const ids = doc?.cards.map((c) => c.id).join()
+  useEffect(() => {
+    for (const el of inner.current?.querySelectorAll('[data-card]') ?? []) measure.observe(el)
+    return () => measure.disconnect()
+  }, [ids, measure])
+
+  // ---------- 鼠标 ----------
+  const down = (e: Pointer) => {
+    if (e.button || !doc) return
+    const t = e.target as HTMLElement
+    if (t.closest('.cv-float')) return
+    const card = t.closest<HTMLElement>('[data-card]')?.dataset.card
+    const start = (a: Act) => {
+      act.current = a
+      board.current!.setPointerCapture(e.pointerId)
+      e.preventDefault()
+      ;(document.activeElement as HTMLElement | null)?.blur?.()
+      board.current!.focus({ preventScroll: true })
+    }
+    pickEdge('')
+    if (!card) {
+      const hit = t.closest<SVGElement>('[data-edge]')?.dataset.edge
+      if (hit) return pickEdge(hit)
+      if (e.shiftKey) return start({ type: 'pick', ...at(e), had: sel })
+      return start({ type: 'pan', px: e.clientX, py: e.clientY, view: live.current, moved: false })
+    }
+    if (t.closest('[data-out]')) {
+      start({ type: 'link', from: card })
+      return setLine({ from: card, ...at(e), over: '' })
+    }
+    if (t.closest('[data-size]')) return start({ type: 'size', px: e.clientX, id: card, w: doc.cards.find((c) => c.id === card)!.w })
+    const add = e.shiftKey || e.metaKey
+    const next = add ? new Set(sel.has(card) ? [...sel].filter((x) => x !== card) : [...sel, card]) : sel.has(card) ? sel : new Set([card])
+    select(next)
+    if (!add && !side && window.innerWidth > 940) setSide(true)
+    if (t.closest('textarea, video, button')) return
+    start({ type: 'move', px: e.clientX, py: e.clientY, ids: next, moved: false, only: add ? '' : card })
+  }
+  const move = (e: Pointer) => {
+    const a = act.current
+    if (!a) return
+    const z = live.current.z
+    if (a.type === 'pan') {
+      a.moved ||= Math.hypot(e.clientX - a.px, e.clientY - a.py) > 3
+      if (a.moved) paint({ ...a.view, x: a.view.x + e.clientX - a.px, y: a.view.y + e.clientY - a.py })
+    } else if (a.type === 'move') {
+      a.moved ||= Math.hypot(e.clientX - a.px, e.clientY - a.py) > 3
+      const snap = (n: number) => (e.altKey ? n : Math.round(n / GRID) * GRID)
+      if (a.moved) setShift({ ids: a.ids, dx: snap((e.clientX - a.px) / z), dy: snap((e.clientY - a.py) / z) })
+    } else if (a.type === 'size') setSizing({ id: a.id, w: Math.round(Math.min(1200, Math.max(160, a.w + (e.clientX - a.px) / z))) })
+    else if (a.type === 'link') {
+      const over = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-card]')?.dataset.card ?? ''
+      setLine({ from: a.from, ...at(e), over: over === a.from ? '' : over })
+    } else {
+      const p = at(e)
+      const b = { x: Math.min(p.x, a.x), y: Math.min(p.y, a.y), w: Math.abs(p.x - a.x), h: Math.abs(p.y - a.y) }
+      setBox(b)
+      select(new Set([...a.had, ...doc!.cards.filter((c) => overlap(b, { x: c.x, y: c.y, w: c.w, h: sizes.get(c.id) ?? HEIGHT[c.kind] })).map((c) => c.id)]))
+    }
+  }
+  const up = (e: Pointer, dropped = true) => {
+    const a = act.current
+    act.current = null
+    if (!a) return
+    if (a.type === 'pan') {
+      if (a.moved) look(live.current, 0)
+      else select(NONE)
+    } else if (a.type === 'move') {
+      if (shift && dropped) edit((d) => ({ ...d, cards: d.cards.map((c) => (shift.ids.has(c.id) ? { ...c, x: c.x + shift.dx, y: c.y + shift.dy } : c)) }))
+      else if (!a.moved && a.only) select(new Set([a.only]))
+      setShift(null)
+    } else if (a.type === 'size') {
+      if (sizing && dropped) edit((d) => change(d, sizing.id, { w: sizing.w }))
+      setSizing(null)
+    } else if (a.type === 'link') {
+      if (line?.over && dropped) {
+        const no = whyNot(doc!, a.from, line.over)
+        if (no) warn(no)
+        else {
+          warn('')
+          edit((d) => link(d, a.from, line.over, knownModel(d.cards.find((c) => c.id === line.over))))
+          select(new Set([line.over]))
+        }
+      }
+      setLine(null)
+    } else setBox(null)
+  }
+
+  // ---------- 放卡片 ----------
+  // 新放的文字卡片直接能打字。
+  const writing = useRef('')
+  useEffect(() => {
+    if (!writing.current) return
+    inner.current?.querySelector<HTMLTextAreaElement>(`[data-card="${writing.current}"] textarea`)?.focus({ preventScroll: true })
+    writing.current = ''
+  }, [ids])
+  const place = useCallback(
+    (kind: CardKind, more: Partial<CanvasCard> = {}, spot?: { x: number; y: number }) => {
+      const d = now.current
+      if (!d) return ''
+      const id = crypto.randomUUID()
+      const from = isGen({ kind }) ? d.cards.filter((c) => sel.has(c.id) && c.kind !== 'gen-video') : []
+      const r = rect()
+      const mid = toBoard(live.current, r.width / 2, r.height / 2)
+      // 选着一张生成卡片时加文字或图片，多半是给它用的：放在左边并连上。
+      const only = sel.size === 1 ? d.cards.find((c) => sel.has(c.id)) : undefined
+      const into = !isGen({ kind }) && !spot && only && isGen(only) ? only : undefined
+      const size = { w: WIDTH[kind], h: HEIGHT[kind] }
+      const want = spot ?? (into ? { x: into.x - size.w - 80, y: into.y } : from.length ? { x: Math.max(...from.map((c) => c.x + c.w)) + 80, y: Math.min(...from.map((c) => c.y)) } : { x: mid.x - size.w / 2, y: mid.y - size.h / 2 })
+      const like = [...d.cards].reverse().find((c) => c.kind === kind && c.model) ?? lastUsed.get(kind)
+      const base = isGen({ kind }) ? { profile: like?.profile ?? profiles.find((p) => p.keySet)?.id, model: like?.model, params: like?.params } : {}
+      const card: CanvasCard = { id, kind, x: 0, y: 0, w: size.w, ...JSON.parse(JSON.stringify(base)), ...more }
+      Object.assign(card, freeSpot(d.cards, sizes, want, { w: card.w, h: roomOf(card, sizes) }))
+      edit((d) => {
+        const next = { ...d, cards: [...d.cards, card] }
+        return into ? link(next, id, into.id, knownModel(into)) : from.reduce((x, c) => link(x, c.id, id, knownModel(card)), next)
+      })
+      select(new Set([id]))
+      if (kind === 'text' && !more.text) writing.current = id
+      return id
+    },
+    [edit, profiles, sel, sizes],
+  )
+  const addPictures = useCallback(
+    (r: Awaited<ReturnType<typeof askCanvas>>, spot?: { x: number; y: number }) => {
+      if (r.canceled) return
+      warn(r.error ?? r.bad?.join('；') ?? '')
+      r.pictures?.forEach((p, i) => place('image', { media: p.media, ...(p.name ? { name: p.name } : {}) }, spot && { x: spot.x + i * 30, y: spot.y + i * 30 }))
+    },
+    [place],
+  )
+  // 粘贴和拖进来的图片：直接交内容，页面拿不到也不需要文件路径。
+  const takeFiles = useCallback(
+    async (files: File[], spot?: { x: number; y: number }) => {
+      for (const f of files) {
+        if (f.size > 25 * 1024 * 1024) {
+          warn('图片超过 25 MB')
+          continue
+        }
+        const data = await new Promise<string>((ok) => {
+          const r = new FileReader()
+          r.onload = () => ok(String(r.result).split(',')[1] ?? '')
+          r.readAsDataURL(f)
+        })
+        const r = await askCanvas('paste', { canvas: id, data })
+        addPictures({ ...r, pictures: r.pictures?.map((p) => ({ ...p, name: f.name })) }, spot)
+      }
+    },
+    [id, addPictures],
+  )
+
+  // ---------- 键盘 ----------
+  const keys = useRef<(e: KeyboardEvent) => void>(() => {})
+  keys.current = (e) => {
+    if (!doc || e.isComposing || document.querySelector('dialog[open]')) return
+    const cmd = e.metaKey || e.ctrlKey
+    if (typing(e.target)) {
+      if (e.key === 'Escape') (e.target as HTMLElement).blur()
+      return
+    }
+    const run = (f: () => void) => (e.preventDefault(), f())
+    if (cmd && e.key.toLowerCase() === 'z') return run(() => travel(!e.shiftKey))
+    if (cmd && e.key === 'a') return run(() => select(new Set(doc.cards.map((c) => c.id))))
+    if (cmd && e.key === 'd' && sel.size)
+      return run(() => {
+        const r = duplicate(doc, sel, () => crypto.randomUUID())
+        edit(() => r.doc)
+        select(r.ids)
+      })
+    if (cmd && (e.key === '=' || e.key === '+')) return run(() => zoom(1.25))
+    if (cmd && e.key === '-') return run(() => zoom(0.8))
+    if (cmd && e.key === '0') return run(all)
+    if (cmd) return
+    if (e.key === 'Escape') return run(() => (act.current ? up(e as never, false) : (select(NONE), pickEdge(''))))
+    if (e.key === 'Delete' || e.key === 'Backspace')
+      return run(() => {
+        if (!edge) return remove(sel)
+        edit((d) => ({ ...d, edges: d.edges.filter((x) => x.from + ' ' + x.to !== edge) }))
+        pickEdge('')
+      })
+    const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]
+    if (way && sel.size)
+      return run(() => {
+        const n = e.shiftKey ? 40 : GRID
+        edit((d) => ({ ...d, cards: d.cards.map((c) => (sel.has(c.id) ? { ...c, x: c.x + way[0] * n, y: c.y + way[1] * n } : c)) }), 'nudge ' + [...sel].join())
+      })
+  }
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => keys.current(e)
+    const paste = (e: ClipboardEvent) => {
+      const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'))
+      if (files.length) return e.preventDefault(), void takeFiles(files)
+      const text = e.clipboardData?.getData('text/plain').trim()
+      if (text && !typing(e.target)) return e.preventDefault(), void place('text', { text: text.slice(0, 20000) })
+    }
+    window.addEventListener('keydown', key)
+    window.addEventListener('paste', paste)
+    return () => {
+      window.removeEventListener('keydown', key)
+      window.removeEventListener('paste', paste)
+    }
+  }, [takeFiles, place])
+
+  const grouped = useMemo(() => {
+    const m = new Map<string, CanvasRun[]>()
+    for (const r of runs) m.set(r.card, [...(m.get(r.card) ?? []), r])
+    return m
+  }, [runs])
+
+  if (!doc)
+    return (
+      <main>
+        <header>
+          {menu}
+          <button className="quiet" onClick={back}>
+            <ChevronLeft />
+            全部画布
+          </button>
+        </header>
+        {(notice || error) && (
+          <div role="alert">
+            <AlertTriangle />
+            {notice || error}
+          </div>
+        )}
+      </main>
+    )
+
+  // ---------- 画出来 ----------
+  const pos = (c: CanvasCard) => {
+    const s = shift?.ids.has(c.id) ? shift : null
+    return { x: c.x + (s?.dx ?? 0), y: c.y + (s?.dy ?? 0), w: sizing?.id === c.id ? sizing.w : c.w, h: sizes.get(c.id) ?? HEIGHT[c.kind] }
+  }
+  const r = board.current?.getBoundingClientRect()
+  const seen = r ? { ...toBoard(view, -400, -400), w: (r.width + 800) / view.z, h: (r.height + 800) / view.z } : null
+  const by = new Map(doc.cards.map((c) => [c.id, c]))
+  const left = notMade(doc, runs)
+  const chosen = doc.cards.filter((c) => sel.has(c.id))
+  const wires = doc.edges.map((e) => {
+    const [a, b] = [pos(by.get(e.from)!), pos(by.get(e.to)!)]
+    return { key: e.from + ' ' + e.to, d: wire({ x: a.x + a.w, y: a.y + a.h / 2 }, { x: b.x, y: b.y + b.h / 2 }), on: sel.has(e.from) || sel.has(e.to) }
+  })
+  const start = line && pos(by.get(line.from)!)
+  const spent = spentText(runs)
+  return (
+    <>
+      <main>
+        <header>
+          {menu}
+          <button className="quiet" aria-label="全部画布" title="全部画布" onClick={back}>
+            <ChevronLeft />
+          </button>
+          <input type="text" className="cv-title" aria-label="画布名称" value={doc.title} maxLength={80} onChange={(e) => edit((d) => ({ ...d, title: e.target.value }), 'title')} />
+          <span className={'small ' + (saved === 'bad' ? 'conflict' : '')} role="status">
+            {doc.cards.length} 张卡片 · {saved === 'yes' ? '已保存' : saved === 'no' ? '正在保存' : '没有保存'}
+          </span>
+          <span className="end" />
+          {spent && <span className="small cv-spent">这张画布{spent}</span>}
+          <button className="quiet" aria-label="撤销" title="撤销（⌘Z）" disabled={!past.undo.length} onClick={() => travel(true)}>
+            <Undo2 />
+          </button>
+          <button className="quiet" aria-label="重做" title="重做（⇧⌘Z）" disabled={!past.redo.length} onClick={() => travel(false)}>
+            <Redo2 />
+          </button>
+          {left.length > 0 && (
+            <button disabled={blocked} onClick={() => setBatch(true)}>
+              <Play />
+              运行没生成的 {left.length} 张
+            </button>
+          )}
+          <button className={'quiet cv-open' + (side ? ' shown' : '')} aria-label="展开右栏" title="展开右栏" onClick={() => setSide(true)}>
+            <PanelRight />
+          </button>
+        </header>
+        {(notice || error) && (
+          <div role="alert">
+            <AlertTriangle />
+            {notice || error}
+            {!notice && (
+              <button className="end" onClick={() => (warn(''), saved === 'bad' && void flush())}>
+                {saved === 'bad' ? '再存一次' : '关闭'}
+              </button>
+            )}
+          </div>
+        )}
+        <div
+          ref={board}
+          className={'board' + (line ? ' linking' : '')}
+          tabIndex={0}
+          role="application"
+          aria-label="画布。方向键移动选中的卡片，删除键删除，Command 加 0 看全部"
+          onPointerDown={down}
+          onPointerMove={move}
+          onPointerUp={up}
+          onPointerCancel={(e) => up(e, false)}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault()
+            const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/'))
+            if (files.length) void takeFiles(files, at(e))
+            else if (e.dataTransfer.files.length) warn('只能放 PNG、JPEG 和 WebP 图片')
+          }}
+        >
+          <div className="board-in" ref={inner}>
+            <svg className="cv-wires" aria-hidden="true">
+              {wires.map((w) => (
+                <g key={w.key} data-edge={w.key} className={edge === w.key ? 'on' : w.on ? 'near' : ''}>
+                  <path className="hit" d={w.d} />
+                  <path d={w.d} />
+                </g>
+              ))}
+              {line && start && <path className="draft" d={wire({ x: start.x + start.w, y: start.y + start.h / 2 }, line)} />}
+            </svg>
+            {doc.cards.map((c) => {
+              const p = pos(c)
+              return (
+                <Card
+                  key={c.id}
+                  canvas={id}
+                  card={c}
+                  runs={grouped.get(c.id) ?? NO_RUNS}
+                  x={p.x}
+                  y={p.y}
+                  w={p.w}
+                  on={sel.has(c.id)}
+                  show={!seen || overlap(seen, p)}
+                  aim={line && line.from !== c.id && isGen(c) ? (whyNot(doc, line.from, c.id) ? 'no' : line.over === c.id ? 'ok' : '') : ''}
+                  modelName={knownModel(c)?.name ?? c.model?.split('/').at(-1) ?? ''}
+                  write={write}
+                />
+              )
+            })}
+            {box && <div className="cv-box" style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: box.w, height: box.h }} />}
+          </div>
+          {!doc.cards.length && (
+            <div className="cv-hint">
+              <h2>从下面放一张卡片</h2>
+              <p>写一张文字，连到“生成图片”。也可以把图片直接拖进来，或者粘贴。</p>
+              <button
+                className="cv-float"
+                disabled={blocked}
+                onClick={() => {
+                  const r = rect()
+                  const mid = toBoard(live.current, r.width / 2, r.height / 2)
+                  const [a, b] = [crypto.randomUUID(), crypto.randomUUID()]
+                  const base = lastUsed.get('gen-image') ?? { profile: profiles.find((p) => p.keySet)?.id }
+                  edit((d) => link({ ...d, cards: [{ id: a, kind: 'text', x: mid.x - 290, y: mid.y - 140, w: WIDTH.text, text: '一只折纸质感的乌鸦，水墨晕染，留白多，宣纸纹理，一点朱红' }, { id: b, kind: 'gen-image', x: mid.x + 20, y: mid.y - 160, w: WIDTH['gen-image'], ...base }] }, a, b))
+                  select(new Set([b]))
+                }}
+              >
+                放一组示例
+              </button>
+            </div>
+          )}
+          <div className="cv-float cv-zoom" role="group" aria-label="缩放">
+            <button aria-label="缩小" title="缩小（⌘-）" onClick={() => zoom(0.8)}>
+              <Minus />
+            </button>
+            <button title="回到原大小" onClick={() => zoom(1 / live.current.z)}>
+              {Math.round(view.z * 100)}%
+            </button>
+            <button aria-label="放大" title="放大（⌘+）" onClick={() => zoom(1.25)}>
+              <Plus />
+            </button>
+            <button title="看全部（⌘0）" onClick={all}>
+              <Frame />
+              看全部
+            </button>
+          </div>
+          <div className="cv-float cv-dock" role="toolbar" aria-label="放卡片">
+            <button disabled={blocked} onClick={() => place('text')}>
+              <Type />
+              文字
+            </button>
+            <button disabled={blocked} onClick={() => void askCanvas('pick', { canvas: id }).then(addPictures)}>
+              <ImageUp />
+              导入图片
+            </button>
+            <button disabled={blocked} onClick={() => place('gen-image')}>
+              <ImagePlus />
+              生成图片
+            </button>
+            <button disabled={blocked} onClick={() => place('gen-video')}>
+              <Film />
+              生成视频
+            </button>
+          </div>
+        </div>
+      </main>
+      {side && (
+        <Boundary>
+          <Panel
+            key={chosen.length === 1 ? chosen[0].id : 'all'}
+            id={id}
+            doc={doc}
+            runs={runs}
+            chosen={chosen}
+            profiles={profiles}
+            blocked={blocked}
+            edit={edit}
+            flush={flush}
+            remove={() => remove(sel)}
+            leave={back}
+            configure={configure}
+            close={() => setSide(false)}
+            used={(c) => lastUsed.set(c.kind, { profile: c.profile, model: c.model, params: c.params })}
+          />
+        </Boundary>
+      )}
+      {batch && <Batch id={id} doc={doc} runs={runs} cards={left} flush={flush} close={() => setBatch(false)} />}
+    </>
+  )
+}

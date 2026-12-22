@@ -1,0 +1,600 @@
+// 画布右栏：选模型和参数、看清要发什么和大概多少钱、生成、挑版本。
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { AlertTriangle, Check, Download, PanelRight, Play, RefreshCw, Settings as Gear, Square, Trash2, X } from 'lucide-react'
+import { Modal } from './views'
+import { askCanvas } from './canvas-api'
+import { Elapsed, Media } from './canvas-cards'
+import { busy, bytes, change, costText, filesOf, isGen, isPicture, link, long, NAMES, nowText, paramText, quoteKey, runsOf, shownFile, sourcesOf, spentText, totalText, whyNot } from './canvas-view'
+import { dollars } from './usage'
+import type { CanvasCard, CanvasDoc, CanvasEdge, CanvasModel, CanvasParams, CanvasQuote, CanvasRun, LinkRole, Profile } from './model'
+
+// ---------- 模型列表 ----------
+// 选中生成卡片时才去读服务公开的列表，不带 Key。同一个服务只读一次。
+const lists = new Map<string, CanvasModel[]>()
+const keyOf = (p?: Profile) => (p ? p.id + ' ' + p.baseUrl : '')
+export const knownModel = (c?: CanvasCard) => (c?.profile && c.model ? [...lists].find(([k]) => k.startsWith(c.profile + ' '))?.[1].find((m) => m.id === c.model && m.kind === (c.kind === 'gen-image' ? 'image' : 'video')) : undefined)
+function useModels(p?: Profile) {
+  const key = keyOf(p)
+  const [got, set] = useState<{ key: string; error: string }>({ key: '', error: '' })
+  const load = useCallback(
+    async (again = false) => {
+      if (!p?.keySet) return
+      if (!again && lists.has(key)) return set({ key, error: '' })
+      set({ key: '', error: '' })
+      const r = await askCanvas('models', { profile: p.id, fresh: again })
+      if (r.models) lists.set(key, r.models)
+      set({ key, error: r.error ?? '' })
+    },
+    [key, p?.keySet],
+  )
+  useEffect(() => void load(), [load])
+  return { list: lists.get(key) ?? [], error: got.key === key ? got.error : '', loading: !!p?.keySet && got.key !== key, reload: () => void load(true) }
+}
+// 换模型时，新模型也支持的参数留着，其余给一个稳妥的默认：清晰度不留空，免得服务按更贵的一档算。
+export function suited(m: CanvasModel, had: CanvasParams = {}): CanvasParams {
+  const keep = <T,>(list: T[] | undefined, now: T | undefined, like: T[]): T | undefined => (!list?.length ? undefined : now !== undefined && list.includes(now) ? now : (like.find((x) => list.includes(x)) ?? list[0]))
+  const out: CanvasParams = {
+    resolution: keep(m.resolution, had.resolution, m.kind === 'image' ? ['1K', '2K'] : ['720p', '768p']),
+    aspect: keep(m.aspect, had.aspect, ['16:9']),
+    ...(m.kind === 'image' ? { quality: m.quality?.includes(had.quality ?? '') ? had.quality : undefined, n: Math.min(had.n ?? 1, m.count ?? 1) } : { duration: keep(m.duration, had.duration, [5, 6, 4]), audio: m.audio ? had.audio === true : undefined }),
+  }
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined))
+}
+
+type Edit = (next: (d: CanvasDoc) => CanvasDoc, merge?: string) => void
+type Props = { id: string; doc: CanvasDoc; runs: CanvasRun[]; chosen: CanvasCard[]; profiles: Profile[]; blocked: boolean; edit: Edit; flush: () => Promise<boolean>; remove: () => void; leave: () => void; configure: () => void; close: () => void; used: (c: CanvasCard) => void }
+
+export function Panel(p: Props) {
+  const { chosen, close } = p
+  const c = chosen.length === 1 ? chosen[0] : undefined
+  const [tab, show] = useState<'make' | 'past'>('make')
+  const mine = c ? runsOf(p.runs, c.id) : []
+  return (
+    <aside className={'panel cv-panel' + (chosen.length ? '' : ' idle')} aria-label="右栏">
+      <nav>
+        {c && isGen(c) ? (
+          <>
+            <button className={tab === 'make' ? 'active' : ''} aria-current={tab === 'make' || undefined} onClick={() => show('make')}>
+              生成
+            </button>
+            <button className={tab === 'past' ? 'active' : ''} aria-current={tab === 'past' || undefined} onClick={() => show('past')}>
+              版本
+              <span className="small">{mine.length || ''}</span>
+            </button>
+          </>
+        ) : (
+          <button className="active">{c ? NAMES[c.kind] : chosen.length ? '选中 ' + chosen.length + ' 张' : '这张画布'}</button>
+        )}
+        <button className="quiet end" aria-label="收起右栏" title="收起右栏，点卡片会再打开" onClick={close}>
+          <PanelRight />
+        </button>
+      </nav>
+      <div className="pane">{!c ? chosen.length ? <Several {...p} /> : <Whole {...p} /> : !isGen(c) ? <Plain {...p} c={c} /> : tab === 'make' ? <Make {...p} c={c} mine={mine} past={() => show('past')} /> : <Past {...p} c={c} mine={mine} />}</div>
+    </aside>
+  )
+}
+const Row = ({ name, value }: { name: string; value: string }) => (
+  <div className="kv">
+    <span>{name}</span>
+    <span className="mark" title={value}>
+      {value}
+    </span>
+  </div>
+)
+
+// 什么都没选：整张画布的情况。
+function Whole({ id, doc, runs, leave, blocked }: Props) {
+  const [asking, ask] = useState(false)
+  const [error, warn] = useState('')
+  const made = runs.filter((r) => r.status === 'done')
+  return (
+    <>
+      <section className="block fixed">
+        <div className="title">
+          <h3>概况</h3>
+        </div>
+        <Row name="卡片" value={doc.cards.length + ' 张，' + doc.edges.length + ' 条线'} />
+        <Row name="生成" value={made.length ? '成功 ' + made.length + ' 次' : '还没有'} />
+        <Row name="花费" value={spentText(runs) || '还没有'} />
+      </section>
+      <section className="block">
+        <div className="title">
+          <h3>怎么用</h3>
+        </div>
+        <ul className="plain cv-tips">
+          <li>从卡片右边的圆点拉一条线，放到要生成的卡片上</li>
+          <li>拖空白处移动，双指捏合或 ⌘ 加滚轮缩放</li>
+          <li>按住 Shift 拖出一个框，一次选中多张</li>
+          <li>图片可以直接拖进来或粘贴</li>
+          <li>⌘Z 撤销，⌘D 复制，删除键删除</li>
+        </ul>
+        <button className="quiet" disabled={blocked} onClick={() => ask(true)}>
+          <Trash2 />
+          移走这张画布
+        </button>
+      </section>
+      {asking && (
+        <Modal title={'移走“' + doc.title + '”'} close={() => ask(false)}>
+          <p>画布和里面的图片、视频会移到 Corvix 的数据目录，不会删除，需要时可以搬回来。</p>
+          {error && <p className="conflict">{error}</p>}
+          <div className="actions">
+            <button onClick={() => ask(false)}>取消</button>
+            <button
+              className="red"
+              onClick={async () => {
+                const r = await askCanvas('remove', { canvas: id })
+                if (r.error) warn(r.error)
+                else leave()
+              }}
+            >
+              <Trash2 />
+              移走
+            </button>
+          </div>
+        </Modal>
+      )}
+    </>
+  )
+}
+function Several({ chosen, remove }: Props) {
+  return (
+    <section className="block">
+      <p>可以一起拖动，⌘D 一起复制，⌘0 放大到正好看全。</p>
+      <button onClick={remove}>
+        <Trash2 />
+        删除这 {chosen.length} 张
+      </button>
+    </section>
+  )
+}
+// 文字和图片卡片。
+function Plain({ id, doc, c, remove }: Props & { c: CanvasCard }) {
+  const to = doc.edges.filter((e) => e.from === c.id).length
+  return (
+    <>
+      {c.media && (
+        <section className="block">
+          <Media canvas={id} file={{ media: c.media }} show alt={c.name ?? '图片'} />
+          <Save id={id} media={c.media} title={c.name?.replace(/\.\w+$/, '') ?? doc.title} />
+        </section>
+      )}
+      <section className="block fixed">
+        <div className="title">
+          <h3>{c.kind === 'text' ? '提示词' : '素材'}</h3>
+        </div>
+        {c.kind === 'text' && <Row name="字数" value={(c.text ?? '').length.toLocaleString()} />}
+        <Row name="用在" value={to ? to + ' 张卡片' : '还没有连到别的卡片'} />
+        {!to && <p className="small">从卡片右边的圆点拉一条线，放到要生成的卡片上。</p>}
+        <button className="quiet" onClick={remove}>
+          <Trash2 />
+          删除卡片
+        </button>
+      </section>
+    </>
+  )
+}
+function Save({ id, media, title }: { id: string; media: string; title: string }) {
+  const [said, say] = useState('')
+  return (
+    <div className="tools">
+      <button
+        onClick={async () => {
+          const r = await askCanvas('export', { canvas: id, media, title })
+          if (!r.canceled) say(r.error ?? '已存为 ' + r.saved)
+        }}
+      >
+        <Download />
+        存到电脑
+      </button>
+      {said && (
+        <span className="small" role="status">
+          {said}
+        </span>
+      )}
+    </div>
+  )
+}
+
+// ---------- 生成 ----------
+const ROLE: Record<LinkRole, string> = { first: '首帧', last: '尾帧', ref: '参考图' }
+function Make({ id, doc, runs, c, mine, profiles, blocked, edit, flush, remove, configure, used, past }: Props & { c: CanvasCard; mine: CanvasRun[]; past: () => void }) {
+  const profile = profiles.find((p) => p.id === c.profile)
+  const { list, error: listError, loading, reload } = useModels(profile)
+  const kind = c.kind === 'gen-image' ? 'image' : 'video'
+  const options = list.filter((m) => m.kind === kind)
+  const model = options.find((m) => m.id === c.model)
+  const [quote, setQuote] = useState<CanvasQuote | null>(null)
+  const [error, warn] = useState('')
+  const [sending, send] = useState(false)
+  const set = (more: Partial<CanvasCard>) => {
+    edit((d) => change(d, c.id, more))
+    used({ ...c, ...more })
+  }
+  const param = (more: CanvasParams) => set({ params: { ...c.params, ...more } })
+  // 内容、参数或素材一变，先存好，再重新核对要发什么、多少钱。核对完之前不能点生成。
+  const key = quoteKey(doc, runs, c.id)
+  const turn = useRef(0)
+  const check = useCallback(async () => {
+    const mine = ++turn.current
+    setQuote(null)
+    if (!(await flush())) return
+    const r = await askCanvas('quote', { canvas: id, card: c.id })
+    if (mine === turn.current) setQuote(r.quote ?? { card: c.id, prompt: '', images: [], problem: r.error })
+  }, [id, c.id, flush])
+  useEffect(() => {
+    const wait = setTimeout(() => void check(), 250)
+    setQuote(null)
+    return () => clearTimeout(wait)
+  }, [key, check, profile?.keySet, profile?.baseUrl])
+  const doing = mine.find(busy)
+  const last = mine.at(-1)
+  const go = async () => {
+    if (!quote?.hash) return
+    send(true)
+    warn('')
+    let r = quote.granted ? null : await askCanvas('grant', { canvas: id, card: c.id, bind: quote.bind })
+    if (!r?.error) r = await askCanvas('run', { canvas: id, card: c.id, hash: quote.hash })
+    send(false)
+    if (r.error) warn(r.error)
+    void check()
+  }
+  const from = sourcesOf(doc, c.id)
+  const texts = from.filter((x) => x.card.kind === 'text')
+  const pictures = from.filter((x) => isPicture(x.card))
+  const more = doc.cards.filter((x) => !whyNot(doc, x.id, c.id))
+  const role = (edge: CanvasEdge, to: LinkRole) => edit((d) => ({ ...d, edges: d.edges.map((e) => (e.from === edge.from && e.to === edge.to ? { ...e, role: to } : e)) }))
+  const cut = (edge: CanvasEdge) => edit((d) => ({ ...d, edges: d.edges.filter((e) => !(e.from === edge.from && e.to === edge.to)) }))
+  const roles: LinkRole[] = [...(model?.frames?.includes('first_frame') ? (['first'] as const) : []), ...(model?.frames?.includes('last_frame') ? (['last'] as const) : []), ...(model?.refs.max ? (['ref'] as const) : [])]
+  const usable = profiles.filter((p) => p.keySet)
+  if (!profiles.length || !usable.length)
+    return (
+      <section className="block">
+        <p>还没有能用的模型服务。先在设置里加一个，比如 OpenRouter，再回来生成。</p>
+        <button className="primary" onClick={configure}>
+          <Gear />
+          打开设置
+        </button>
+      </section>
+    )
+  return (
+    <>
+      <section className="block cv-form">
+        <div className="title">
+          <h3>{NAMES[c.kind]}</h3>
+          {last && <span className={'mark ' + (busy(last) ? 'run' : last.status === 'done' ? 'green' : 'red')}>{nowText(last)}</span>}
+        </div>
+        <label>
+          模型服务
+          <select value={profile?.id ?? ''} onChange={(e) => set({ profile: e.target.value, model: undefined, params: undefined })}>
+            {!profile && <option value="">请选择</option>}
+            {profiles.map((p) => (
+              <option key={p.id} value={p.id} disabled={!p.keySet}>
+                {p.name}
+                {!p.keySet && '（没有 Key）'}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          模型
+          <select
+            value={model ? c.model : ''}
+            disabled={!options.length}
+            onChange={(e) => {
+              const m = options.find((x) => x.id === e.target.value)
+              if (m) set({ model: m.id, params: suited(m, c.params) })
+            }}
+          >
+            {!model && <option value="">{loading ? '正在读取模型列表…' : c.model ? '原来的模型不在了，请重新选' : `请选择，共 ${options.length} 个`}</option>}
+            {options.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {listError && (
+          <p className="conflict">
+            {listError}{' '}
+            <button className="link" onClick={reload}>
+              再试一次
+            </button>
+          </p>
+        )}
+        {model && (
+          <div className="cv-two">
+            {!!model.duration?.length && <Choice name="时长" list={model.duration} value={c.params?.duration} text={(n) => n + ' 秒'} set={(duration) => param({ duration })} />}
+            {!!model.resolution.length && <Choice name="清晰度" list={model.resolution} value={c.params?.resolution} set={(resolution) => param({ resolution })} />}
+            {!!model.aspect.length && <Choice name="画幅" list={model.aspect} value={c.params?.aspect} text={(x) => (x === 'auto' ? '自动' : x)} set={(aspect) => param({ aspect })} />}
+            {!!model.quality?.length && <Choice name="画质" list={['', ...model.quality]} value={c.params?.quality ?? ''} text={(x) => x || '服务默认'} set={(quality) => param({ quality: quality || undefined })} />}
+            {(model.count ?? 1) > 1 && <Choice name="张数" list={Array.from({ length: model.count! }, (_, i) => i + 1)} value={c.params?.n ?? 1} text={(n) => n + ' 张'} set={(n) => param({ n })} />}
+            {model.audio && <Choice name="声音" list={['no', 'yes']} value={c.params?.audio ? 'yes' : 'no'} text={(x) => (x === 'yes' ? '要' : '不要')} set={(x) => param({ audio: x === 'yes' })} />}
+          </div>
+        )}
+      </section>
+      <section className="block">
+        <div className="title">
+          <h3>用到的图片</h3>
+          <span className="mark">{model && kind === 'image' ? (model.refs.max ? '最多 ' + model.refs.max + ' 张' : '这个模型不支持') : pictures.length ? '来自连线' : ''}</span>
+        </div>
+        {!!pictures.length && (
+          <ul className="cv-refs">
+            {pictures.map(({ card, edge }) => {
+              const file = card.media ? { media: card.media } : shownFile(card, runs).file
+              return (
+                <li key={card.id}>
+                  {file ? <Media canvas={id} file={file} show alt={card.name ?? NAMES[card.kind]} /> : <span className="cv-media none">还没生成</span>}
+                  {kind === 'video' ? (
+                    <select aria-label="这张图怎么用" value={edge.role} onChange={(e) => role(edge, e.target.value as LinkRole)}>
+                      {[...new Set([edge.role ?? 'first', ...roles])].map((r) => (
+                        <option key={r} value={r} disabled={!!model && !roles.includes(r)}>
+                          {ROLE[r]}
+                          {model && !roles.includes(r) ? '（不支持）' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="small">参考图</span>
+                  )}
+                  <button className="quiet" aria-label={'不用这张' + (card.name ?? NAMES[card.kind])} title="断开连线" onClick={() => cut(edge)}>
+                    <X />
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+        {more.length > 0 && (
+          <select className="cv-add" aria-label="连一张卡片进来" value="" onChange={(e) => e.target.value && edit((d) => link(d, e.target.value, c.id, model))}>
+            <option value="">连一张卡片进来…</option>
+            {more.map((x) => (
+              <option key={x.id} value={x.id}>
+                {NAMES[x.kind]} · {(x.name || x.text || '空').slice(0, 24)}
+              </option>
+            ))}
+          </select>
+        )}
+      </section>
+      <section className="block">
+        <div className="title">
+          <h3>提示词</h3>
+          {!!texts.length && <span className="mark">先用连进来的 {texts.length} 张文字卡</span>}
+        </div>
+        {texts.map(({ card, edge }) => (
+          <p className="cv-quote" key={card.id}>
+            {card.text || '（空的）'}
+            <button className="quiet" aria-label="不用这张文字卡" title="断开连线" onClick={() => cut(edge)}>
+              <X />
+            </button>
+          </p>
+        ))}
+        <textarea aria-label="这张卡片自己的提示词" value={c.text ?? ''} maxLength={20000} placeholder={texts.length ? '还想补充的，写在这里' : '写要生成什么'} onChange={(e) => edit((d) => change(d, c.id, { text: e.target.value }), 'text ' + c.id)} />
+        {quote?.host && !quote.granted && !quote.problem && (
+          <p className="cv-consent">
+            第一次发给 <code>{quote.host}</code>，请确认：这张画布的提示词和连进来的图片会发给它，按服务计费。同意后，这张画布不再另问，但每次生成仍要你点。
+          </p>
+        )}
+        {doing ? (
+          <button className="cv-go" onClick={() => void askCanvas('stop', { canvas: id, run: doing.id }).then((r) => r.error && warn(r.error))}>
+            <Square />
+            停止 · {nowText(doing)} <Elapsed since={doing.began} />
+          </button>
+        ) : (
+          <button className="primary cv-go" disabled={blocked || sending || !quote?.hash} onClick={go}>
+            <Play />
+            {!quote ? '正在核对…' : (quote.granted === false && !quote.problem ? '同意并生成' : filesOf(runs, c.id).length ? '再生成一次' : '生成') + (quote.hash ? ' · ' + costText(quote.estimate) : '')}
+          </button>
+        )}
+        {(error || quote?.problem) && !doing && (
+          <p className="conflict" role="status">
+            {error || quote?.problem}
+          </p>
+        )}
+        {quote?.hash && !doing && (
+          <p className="small">
+            提示词{quote.images.length ? '和 ' + quote.images.length + ' 张图' : ''}会发给 {quote.host}，按服务计费。{quote.estimate ? '金额按公开价格估算，以实际扣费为准。' : '这个模型按用量计费，事先算不准。'}
+          </p>
+        )}
+        {doing && <p className="small">{doing.kind === 'video' ? '视频一般要几分钟。关掉 Corvix 也没关系，重开后会接着取。现在停止不会退款。' : '停止只是不再等结果，服务可能已经扣费。'}</p>}
+        {last && !doing && last.status !== 'done' && <Trouble id={id} run={last} />}
+      </section>
+      <section className="block">
+        <button className="quiet" onClick={remove}>
+          <Trash2 />
+          删除卡片
+        </button>
+        {mine.length > 0 && (
+          <button className="quiet" onClick={past}>
+            看 {mine.length} 次生成记录
+          </button>
+        )}
+      </section>
+    </>
+  )
+}
+function Choice<T extends string | number>({ name, list, value, set, text = String }: { name: string; list: T[]; value?: T; set: (v: T) => void; text?: (v: T) => string }) {
+  return (
+    <label>
+      {name}
+      <select value={value === undefined ? '' : String(value)} onChange={(e) => set(list.find((x) => String(x) === e.target.value)!)}>
+        {(value === undefined || !list.includes(value)) && <option value={value === undefined ? '' : String(value)}>{value === undefined ? '请选择' : text(value) + '（不支持）'}</option>}
+        {list.map((x) => (
+          <option key={x} value={x}>
+            {text(x)}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+// 没成功时：原因、有没有可能已经扣费、还能不能接着取。
+function Trouble({ id, run }: { id: string; run: CanvasRun }) {
+  const [error, warn] = useState('')
+  return (
+    <div className="cv-trouble">
+      <p className="conflict">
+        <AlertTriangle />
+        {run.error ?? (run.sent ? '已停止等待' : '已停止，没有发送')}
+      </p>
+      <p className="small">{run.cost ? '服务报告扣费 ' + dollars(run.cost) + '。' : run.sent ? (run.resumable || run.kept ? '任务还在，接着取不会再扣一次。' : '服务可能已经扣费，重新生成会再算一次钱。') : '没有扣费。'}</p>
+      {(run.resumable || run.kept) && (
+        <button onClick={() => void askCanvas('resume', { canvas: id, run: run.id }).then((r) => r.error && warn(r.error))}>
+          <RefreshCw />
+          接着取
+        </button>
+      )}
+      {error && <p className="conflict">{error}</p>}
+    </div>
+  )
+}
+
+// ---------- 版本 ----------
+function Past({ id, doc, c, mine, runs, edit }: Props & { c: CanvasCard; mine: CanvasRun[] }) {
+  const now = shownFile(c, runs).file?.media
+  if (!mine.length)
+    return (
+      <section className="block">
+        <p className="muted">还没有生成过。</p>
+      </section>
+    )
+  return (
+    <>
+      {[...mine].reverse().map((r) => (
+        <section className="block cv-run" key={r.id}>
+          <div className="title">
+            <h3>{new Date(r.at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</h3>
+            <span className={'mark ' + (busy(r) ? 'run' : r.status === 'done' ? '' : 'red')}>{r.status === 'done' ? (r.cost == null ? '金额未知' : '扣费 ' + dollars(r.cost)) : nowText(r)}</span>
+          </div>
+          {!!r.files?.length && (
+            <ul className="cv-files">
+              {r.files.map((f) => (
+                <li key={f.media} className={f.media === now ? 'on' : ''}>
+                  <Media canvas={id} file={f} show alt={'这一版的' + (r.kind === 'image' ? '图片' : '视频')} />
+                  <div className="row">
+                    <button disabled={f.media === now} onClick={() => edit((d) => change(d, c.id, { pick: f.media }))}>
+                      {f.media === now ? <Check /> : null}
+                      {f.media === now ? '正在用' : '用这个'}
+                    </button>
+                    <Save id={id} media={f.media} title={doc.title} />
+                  </div>
+                  <span className="small">{[f.w && f.w + ' × ' + f.h, f.type.toUpperCase(), bytes(f.bytes)].filter(Boolean).join('，')}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {r.note && <p className="small">{r.note}</p>}
+          {!busy(r) && r.status !== 'done' && <Trouble id={id} run={r} />}
+          <details>
+            <summary>
+              {r.name}
+              {r.seconds ? ' · 用时 ' + long(r.seconds) : ''}
+            </summary>
+            <p className="small">{[paramText(r.params), r.images.length && '用了 ' + r.images.length + ' 张图', '发给 ' + r.host].filter(Boolean).join(' · ')}</p>
+            <p className="cv-quote">{r.prompt || '没有提示词'}</p>
+            {r.prompt && r.prompt !== c.text && (
+              <button className="quiet" onClick={() => edit((d) => change(d, c.id, { text: r.prompt }))}>
+                把这段提示词放回卡片
+              </button>
+            )}
+          </details>
+        </section>
+      ))}
+    </>
+  )
+}
+
+// ---------- 一次运行多张 ----------
+export function Batch({ id, doc, runs, cards, flush, close }: { id: string; doc: CanvasDoc; runs: CanvasRun[]; cards: CanvasCard[]; flush: () => Promise<boolean>; close: () => void }) {
+  // 打开时的那几张；之后边生成边变少，不影响这份清单。
+  const [list] = useState(cards)
+  const [quotes, set] = useState(new Map<string, CanvasQuote>())
+  const [off, skip] = useState<Set<string>>(new Set())
+  const [failed, fail] = useState<string[]>([])
+  const [busyNow, work] = useState(false)
+  useEffect(() => {
+    let on = true
+    void (async () => {
+      if (!(await flush())) return
+      for (const c of list) {
+        const r = await askCanvas('quote', { canvas: id, card: c.id })
+        if (!on) return
+        set((was) => new Map(was).set(c.id, r.quote ?? { card: c.id, prompt: '', images: [], problem: r.error }))
+      }
+    })()
+    return () => {
+      on = false
+    }
+  }, [])
+  const ready = list.flatMap((c) => {
+    const q = quotes.get(c.id)
+    return q?.hash && !off.has(c.id) ? [q] : []
+  })
+  const hosts = [...new Set(ready.filter((q) => !q.granted).map((q) => q.host!))]
+  const go = async () => {
+    work(true)
+    const lost: string[] = []
+    const asked = new Set<string>()
+    for (const q of ready) {
+      let r = q.granted || asked.has(q.bind!) ? null : await askCanvas('grant', { canvas: id, card: q.card, bind: q.bind })
+      if (!r?.error) asked.add(q.bind!)
+      if (!r?.error) r = await askCanvas('run', { canvas: id, card: q.card, hash: q.hash })
+      if (r.error) lost.push(r.error)
+    }
+    work(false)
+    if (lost.length) fail(lost)
+    else close()
+  }
+  return (
+    <Modal title="一次生成多张" close={close}>
+      <p>同时最多生成 3 张，其余自动排队。要等上游图片的，这次先跳过，上游生成完再点一次。</p>
+      <ul className="cv-batch">
+        {list.map((c) => {
+          const q = quotes.get(c.id)
+          const done = runsOf(runs, c.id).some((r) => busy(r) || r.status === 'done')
+          return (
+            <li key={c.id}>
+              <label className="radio">
+                <input
+                  type="checkbox"
+                  disabled={!q?.hash || busyNow}
+                  checked={!!q?.hash && !off.has(c.id)}
+                  onChange={() =>
+                    skip((was) => {
+                      const next = new Set(was)
+                      if (!next.delete(c.id)) next.add(c.id)
+                      return next
+                    })
+                  }
+                />
+                <span className="grow">
+                  <b>{NAMES[c.kind]}</b> {(q?.prompt || c.text || '').replace(/\s+/g, ' ').slice(0, 60)}
+                </span>
+                <span className="mark">{!q ? '正在核对' : done && failed.length ? '已开始' : q.problem ? '' : costText(q.estimate)}</span>
+              </label>
+              {q?.problem && <p className="small">{q.problem}</p>}
+              {q?.model && !q.problem && <p className="small">{[q.model.name, paramText(q.params)].filter(Boolean).join(' · ')}</p>}
+            </li>
+          )
+        })}
+      </ul>
+      {!!hosts.length && (
+        <p className="cv-consent">
+          第一次发给 <code>{hosts.join('、')}</code>：“{doc.title}”的提示词和连进来的图片会发给它，按服务计费。
+        </p>
+      )}
+      {failed.map((x, i) => (
+        <p className="conflict" key={i}>
+          {x}
+        </p>
+      ))}
+      <div className="actions">
+        <span className="small grow">合计 {totalText(ready.map((q) => q.estimate))}，以实际扣费为准</span>
+        <button onClick={close}>取消</button>
+        <button className="primary" disabled={!ready.length || quotes.size < list.length || busyNow || !!failed.length} onClick={go}>
+          <Play />
+          {hosts.length ? '同意并生成' : '生成'} {ready.length} 张
+        </button>
+      </div>
+    </Modal>
+  )
+}
