@@ -896,7 +896,8 @@ pre.diff .hunk {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.step .warn {
+.step .warn,
+.bubble > .warn {
   color: var(--cx-warning-text);
 }
 .step pre {

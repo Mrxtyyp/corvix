@@ -1126,7 +1126,8 @@ export function AgentPending({ m }: { m: Model }) {
       )}
       <div className="actions inline">
         <button onClick={() => decide('reject')}>{pause ? '停止' : '拒绝'}</button>
-        <button className="primary" onClick={() => decide('approve')}>
+        {p.masked && <span className="small conflict">内容里出现了已保存的密钥，无法完整显示，只能拒绝</span>}
+        <button className="primary" disabled={p.masked} onClick={() => decide('approve')}>
           <Check />
           {pause ? '继续' : '仅批准这一次'}
         </button>

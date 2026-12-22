@@ -75,6 +75,16 @@ const TOOL_DEFS = [
   fn('finish', '结束任务并给出总结', { summary: { type: 'string' } }, ['summary']),
 ]
 
+// 每个调用都要有唯一的编号、类型和工具名，历史里也不能有同样的编号。
+function validCalls(calls, messages) {
+  if (!Array.isArray(calls)) return false
+  const seen = new Set(messages.flatMap((m) => (m.tool_calls ?? []).map((c) => c.id)))
+  return calls.every((c) => {
+    const ok = typeof c?.id === 'string' && c.id.trim() && !seen.has(c.id) && (c.type == null || c.type === 'function') && typeof c.function?.name === 'string' && c.function.name
+    seen.add(c?.id)
+    return ok
+  })
+}
 function isJson(text) {
   if (text == null || text === '') return true
   try {
@@ -237,6 +247,9 @@ async function main() {
     ids.set(message, id)
     print({ turn: { id, kind, body: message } })
   }
+  const partial = (content) => {
+    if (chat) print({ turn: { id: randomUUID(), kind: 'partial', body: { role: 'assistant', content } } })
+  }
   const takeQueued = () => {
     for (const q of queued.splice(0)) push('user', { role: 'user', content: hide(q.text) }, q.id)
   }
@@ -319,6 +332,14 @@ async function main() {
       failure = '模型服务返回里没有消息'
       break
     }
+    // 工具调用缺编号、编号重复或格式不对：结果没法和调用配对，带回去会让后面的每一次请求都失败。整组不执行，也不进历史。
+    const cut = body.choices[0].finish_reason === 'length'
+    if (!cut && msg.tool_calls?.length && !validCalls(msg.tool_calls, messages)) {
+      record({ turn: turns, assistant: msg, rejected: true })
+      if (msg.content) partial(msg.content)
+      failure = '模型返回的工具调用不完整（缺编号、编号重复或格式不对），没有执行'
+      break
+    }
     // 参数不是合法 JSON 的工具调用不能原样带回，有的服务会因此拒绝后面的每一次请求。改成空参数，并在结果里说明。
     const broken = new Set()
     for (const call of msg.tool_calls ?? [])
@@ -326,11 +347,10 @@ async function main() {
         broken.add(call.id)
         call.function = { ...call.function, arguments: '{}' }
       }
-    const cut = body.choices[0].finish_reason === 'length'
     record({ turn: turns, assistant: msg })
-    // 被截断的回复：工具调用不完整，不进对话历史，只留正文。
+    // 被截断的回复：工具调用不完整，不进对话历史；正文单独记为“不完整”，不当成完整答复。
     if (!cut) push('assistant', assistantTurn(msg))
-    else if (msg.content) push('assistant', assistantTurn({ ...msg, tool_calls: undefined }))
+    else if (msg.content) partial(msg.content)
     if (msg.content) {
       lastMessage = msg.content
       say('message', msg.content)

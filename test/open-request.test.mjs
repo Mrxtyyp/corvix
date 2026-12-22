@@ -84,3 +84,23 @@ test('打开失败、工作区不干净、上次会话留下的结果：都不�
   assert.equal(pick.current(fresh, leftover), null)
   assert.equal(pick.canCreate(fresh, leftover), false)
 })
+
+test('R 复核反例：项目对话的未提交改动确认只对这一次打开的仓库有效', () => {
+  let s = pick.ask(pick.edit(pick.initial(), '/repo/A'), 'req-A')
+  const a = repo('/repo/A', 'req-A', true)
+  assert.equal(pick.canChat(s, a, null), false, '没确认')
+  assert.equal(pick.canChat(s, a, 'req-A'), true)
+  // 换一个仓库：A 的确认不能带过去。
+  s = pick.edit(s, '/repo/B')
+  assert.equal(pick.canChat(s, a, 'req-A'), false, '改了路径还没打开')
+  s = pick.ask(s, 'req-B')
+  const b = repo('/repo/B', 'req-B', true)
+  assert.equal(pick.canChat(s, b, 'req-A'), false)
+  assert.equal(pick.canChat(s, b, 'req-B'), true)
+  // 同一个仓库重新打开，改动可能变了，也要重新确认。
+  s = pick.ask(s, 'req-B2')
+  assert.equal(pick.canChat(s, repo('/repo/B', 'req-B2', true), 'req-B'), false)
+  // 干净的仓库不需要确认。
+  s = pick.ask(s, 'req-B3')
+  assert.equal(pick.canChat(s, repo('/repo/B', 'req-B3'), null), true)
+})

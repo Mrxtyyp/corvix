@@ -1,0 +1,36 @@
+// 用户把某段文字保存成密钥之后，清理它以前留在本机的痕迹：执行日志。任务库里的由 state.cjs 的 purge 处理。
+const fs = require('node:fs')
+const path = require('node:path')
+const { exposes, traces, cleaner, scrubLine } = require('./redact.cjs')
+
+const LOG = /\.(jsonl?|ndjson|log)$/
+// 逐行处理，JSON 行仍是合法 JSON。先写临时文件再替换，中途失败时原文件不动。返回是否改过。
+function purgeFile(file, keys) {
+  const text = fs.readFileSync(file, 'utf8')
+  const lines = text.split('\n')
+  if (!lines.some((l) => traces(l, keys))) return false
+  const clean = cleaner(keys)
+  const out = lines.map((l) => (traces(l, keys) ? scrubLine(l, clean) : l)).join('\n')
+  if (out === text) return false
+  if (exposes(out, keys)) throw Error('遮蔽后仍能读出密钥')
+  const temp = file + '.' + process.pid + '.tmp'
+  fs.writeFileSync(temp, out, { mode: 0o600, flag: 'wx' })
+  fs.renameSync(temp, file)
+  return true
+}
+// 清理一次操作的日志目录。home 是命令运行时的临时目录，不是我们的日志，不碰。返回没能清理的文件数。
+function purgeRun(dir, keys) {
+  let failed = 0
+  if (!fs.existsSync(dir)) return failed
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!e.isFile() || !LOG.test(e.name)) continue
+    try {
+      purgeFile(path.join(dir, e.name), keys)
+    } catch {
+      failed++
+    }
+  }
+  return failed
+}
+
+module.exports = { purgeFile, purgeRun }

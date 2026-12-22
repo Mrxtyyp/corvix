@@ -93,6 +93,8 @@ export type Op = {
     results?: { path?: string; status?: string; reason?: string }[]
     reason?: string
     note?: string
+    // 内容里出现了刚保存的密钥，已被遮住，不能批准
+    masked?: boolean
     turns?: number
     tokens?: number
     timeoutMs?: number
@@ -121,7 +123,7 @@ export type Task = {
   id: string
   // 项目对话；没有这个字段的是先定目标的单个任务
   mode?: 'chat'
-  chat?: { access: 'read' | 'write'; grant: { bind: string; host: string; model: string; at: number } | null; unsent?: string }
+  chat?: { access: 'read' | 'write'; grant: { bind: string; host: string; model: string; at: number } | null; unsent?: { id: string; text: string } }
   readOnly?: boolean
   title: string
   type: string

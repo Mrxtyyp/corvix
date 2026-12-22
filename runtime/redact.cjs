@@ -73,6 +73,28 @@ function scrubber(keys) {
   }
 }
 
+// 事后清理专用。已有的文字可能被截断过（标题只取前 40 字、日志只留开头一段），密钥只剩一大截，按整串比对认不出来。
+// 所以除了整串，还处理正好落在开头或结尾、不短于 EDGE 个字符的半截密钥。
+const EDGE = 12
+function traces(text, keys) {
+  const s = String(text ?? '')
+  return exposes(s, keys) || keys.some((k) => k && k.length > EDGE && (s.includes(k.slice(0, EDGE)) || s.includes(k.slice(-EDGE))))
+}
+function cleaner(keys) {
+  const scrub = scrubber(keys)
+  const list = keys.filter((k) => k && k.length > EDGE)
+  return (text) => {
+    let s = scrub(text)
+    for (const k of list)
+      for (let n = k.length - 1; n >= EDGE; n--) {
+        const [head, tail] = [k.slice(0, n), k.slice(-n)]
+        for (const end of ['', '…']) if (s.endsWith(head + end)) s = s.slice(0, s.length - n - end.length) + '***'
+        for (const start of ['', '…']) if (s.startsWith(start + tail)) s = '***' + s.slice(n + start.length)
+      }
+    return s
+  }
+}
+
 // 对解析出来的 JSON 结构逐个字符串遮蔽（含对象的键）。字符串本身若是一段 JSON，也解析进去处理后再编码回去。
 function deepScrub(value, scrub, depth = 0) {
   if (typeof value === 'string') {
@@ -98,4 +120,4 @@ function scrubLine(line, scrub) {
   }
 }
 
-module.exports = { unescapeAll, exposes, scrubber, deepScrub, scrubLine }
+module.exports = { unescapeAll, exposes, scrubber, traces, cleaner, deepScrub, scrubLine }

@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { decideOn, waitPending } from './helpers/agent.mjs'
 import { call, idle, items, openChat, roles, say } from './helpers/chat.mjs'
@@ -172,7 +173,7 @@ test('运行中插话：下一次请求前加进对话；没用上的退回给�
   await w.command('chat-send', { text: '这句来不及了' })
   await w.command('stop')
   await idle(w)
-  assert.equal(w.task().chat.unsent, '这句来不及了')
+  assert.equal(w.task().chat.unsent.text, '这句来不及了')
   assert.equal(items(w, 'user').length, 3)
   assert.match(items(w, 'note').at(-1).text, /已停止/)
 })
@@ -191,6 +192,7 @@ test('服务报错：原因显示在对话里，可以重试；半截和不合�
   await say(w, '继续')
   const b = seen.at(-1)
   assert.equal(roles(b), 'suauat')
+  assert.match(b.messages[2].content, /^写到一半[\s\S]*没有说完/)
   for (const m of b.messages) for (const c of m.tool_calls ?? []) JSON.parse(c.function.arguments)
   assert.match(b.messages.at(-1).content, /不是合法的 JSON/)
 })
@@ -262,4 +264,185 @@ test('普通任务不接受对话命令；对话不接受单次实施', async (t
   assert.equal(w.data.chat, null)
   const c = await openChat(t, () => ({ content: '好' }))
   await c.w.command('preview', { item: 'implement' }, /直接发消息/)
+})
+
+// 数据目录里所有我们自己写的文件（任务库、预写日志、执行日志、审计）里，是否还能读出这段文字。
+function leaks(root, text) {
+  const hits = []
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const file = path.join(dir, e.name)
+      if (e.isDirectory()) {
+        if (!['worktrees', 'home', 'samples'].includes(e.name)) walk(file)
+      } else if (fs.readFileSync(file).includes(text)) hits.push(path.relative(root, file))
+    }
+  }
+  walk(root)
+  return hits
+}
+
+test('R 复核反例：对话运行中，不能改它正在用的执行者、服务和 Key；结束后可以改', async (t) => {
+  let release
+  const gate = new Promise((r) => (release = r))
+  const { w, seen, save, check, profile } = await openChat(t, async (b, n) => {
+    if (n === 1) {
+      await gate
+      return call('list_dir', { path: '.' })
+    }
+    return { content: '好了' }
+  })
+  await save('另一个', 'other-m')
+  const other = w.data.settings.profiles.find((p) => p.name === '另一个').id
+  await check(other)
+  await w.command('chat-send', { text: '看看' })
+  await until(() => seen.length === 1)
+  const bind = w.data.chatTarget.bind
+  const base = w.data.settings.profiles[0].baseUrl
+  const busy = /有对话正在使用这个配置/
+  await w.command('settings', { action: 'set-role', role: 'executor', value: { kind: 'api', profile: other } }, busy)
+  await w.command('settings', { action: 'set-role', role: 'executor', value: { kind: 'cli', tool: 'codex' } }, busy)
+  await w.command('settings', { action: 'save-profile', profile: { id: profile, name: '模拟服务', baseUrl: base, model: 'changed' } }, busy)
+  await w.command('settings', { action: 'save-profile', profile: { id: profile, name: '模拟服务', baseUrl: base, model: 'chat-m' }, key: 'sk-new-' + randomUUID() }, busy)
+  await w.command('settings', { action: 'unbind-key', profile }, busy)
+  assert.equal(w.data.chatTarget.bind, bind)
+  // 不影响这个对话的配置照常能改。
+  await save('第三个', 'third-m')
+  await w.command('settings', { action: 'set-role', role: 'reviewer', value: { kind: 'api', profile: other } })
+  release()
+  await idle(w)
+  assert.equal(seen.length, 2)
+  await w.command('settings', { action: 'set-role', role: 'executor', value: { kind: 'api', profile: other } })
+  await w.command('chat-send', { text: '继续' }, /还没有同意/)
+  assert.equal(seen.length, 2)
+})
+
+test('R 复核反例：事后保存的密钥，从历史、任务字段、摘要和日志里一起清掉', async (t) => {
+  const plain = 'sk-later-' + randomUUID()
+  const { w, h, seen, save } = await openChat(t, (b, n) => (n === 1 ? call('search', { query: plain }) : { content: '看到 ' + plain, reasoning_content: '想到 ' + plain }))
+  await say(w, plain + ' 是我的配置')
+  await w.command('chat-conditions', { goal: '用 ' + plain, conditions: ['包含 ' + plain] })
+  const before = items(w).map((x) => [x.id, x.kind])
+  assert.ok(leaks(h.root, plain).length >= 2, '保存之前确实在库和日志里')
+  await save('后加的', 'm2', plain)
+  assert.deepEqual(leaks(h.root, plain.slice(0, 16)), [])
+  assert.ok(!JSON.stringify(w.data).includes(plain.slice(0, 16)))
+  assert.deepEqual(items(w).map((x) => [x.id, x.kind]), before, '顺序和编号不变')
+  assert.equal(w.task().title, '***', '标题把密钥截成了半截，也要清掉')
+  assert.equal(w.task().conditions[0].text, '包含 ***')
+  // 日志仍是合法的逐行 JSON。
+  const runs = path.join(h.root, 'runs')
+  for (const d of fs.readdirSync(runs)) for (const l of fs.readFileSync(path.join(runs, d, 'agent.jsonl'), 'utf8').split('\n').filter(Boolean)) JSON.parse(l)
+  // 清理之后照常能聊，重启后也没有。
+  await say(w, '继续')
+  assert.equal(roles(seen.at(-1)), 'suatau')
+  assert.ok(!JSON.stringify(seen.at(-1)).includes(plain))
+  await w.close()
+  const w2 = h.launch()
+  await w2.ready()
+  assert.ok(!JSON.stringify(w2.data).includes(plain))
+  await w2.close()
+  assert.deepEqual(leaks(h.root, plain), [])
+})
+
+test('R 复核反例：运行中保存的密钥，排队的插话、退回的草稿和正在写的日志里都不留', async (t) => {
+  const plain = 'sk-later-' + randomUUID()
+  let release
+  const gate = new Promise((r) => (release = r))
+  const { w, h, seen, save } = await openChat(t, async (b, n) => {
+    if (n === 1) return { ...call('list_dir', { path: '.' }), reasoning_content: '想到 ' + plain }
+    if (n === 2) await gate
+    return { content: '看到 ' + plain }
+  })
+  await w.command('chat-send', { text: '看看 ' + plain })
+  await until(() => seen.length === 2)
+  await w.command('chat-send', { text: '补充 ' + plain })
+  assert.ok(JSON.stringify(w.task().op.queued).includes(plain))
+  await save('后加的', 'm2', plain)
+  assert.ok(!JSON.stringify(w.data).includes(plain), '排队的插话已遮住')
+  await w.command('stop')
+  release()
+  await idle(w)
+  assert.match(w.task().chat.unsent.text, /^补充 \*\*\*$/)
+  assert.ok(!JSON.stringify(w.data).includes(plain))
+  assert.deepEqual(leaks(h.root, plain), [])
+})
+
+test('R 复核反例：等待批准时保存的密钥出现在补丁里，只能拒绝', async (t) => {
+  const plain = 'sk-later-' + randomUUID()
+  const { w, save } = await openChat(t, (b, n) => (n === 1 ? call('propose_patch', { summary: 'x', files: [{ path: 'x.txt', action: 'create', content: plain + '\n' }] }) : { content: '好' }))
+  await w.command('chat-access', { access: 'write' })
+  await w.command('chat-send', { text: '改吧' })
+  await waitPending(w, 'patch')
+  await save('后加的', 'm2', plain)
+  assert.equal(w.task().op.pending.masked, true)
+  await w.command('agent-decide', { pending: w.task().op.pending.id, decision: 'approve' }, /只能拒绝/)
+  await decideOn(w, 'reject')
+  await idle(w)
+  assert.ok(!fs.existsSync(path.join(w.task().repo.workspace, 'x.txt')))
+})
+
+test('R 复核反例：缺编号、空编号、重复编号的工具调用整组不执行，后面照常能聊；旧库里的坏记录也能恢复', async (t) => {
+  const one = (id, name = 'list_dir') => ({ id, type: 'function', function: { name, arguments: '{"path":"."}' } })
+  const bad = [[one(undefined)], [one('  ')], [one('same'), one('same')], [one('used')], [{ ...one('x'), type: 'other' }]]
+  const strict = (b) => {
+    // 按配对规则严格检查：每个调用都有编号，紧跟着就是它们的结果。
+    let open = []
+    for (const m of b.messages) {
+      if (m.role === 'tool') {
+        assert.ok(open.includes(m.tool_call_id), '没有对应调用的结果')
+        open = open.filter((x) => x !== m.tool_call_id)
+      } else assert.deepEqual(open, [], '有调用没有结果')
+      if (m.tool_calls) open = m.tool_calls.map((c) => (assert.ok(c.id?.trim()), c.id))
+    }
+    assert.deepEqual(open, [])
+  }
+  let next = null
+  const { w, h, seen } = await openChat(t, (b) => {
+    strict(b)
+    const r = next
+    next = null
+    return r ?? { content: '正常' }
+  })
+  next = { content: null, tool_calls: [one('used')] }
+  await say(w, '先正常调用一次')
+  for (const calls of bad) {
+    next = { content: '说到一半', tool_calls: calls }
+    const n = seen.length
+    await say(w, '第 ' + n + ' 次')
+    assert.equal(seen.length, n + 1, '没有执行，也没有继续请求')
+    assert.match(items(w, 'note').at(-2).text + items(w, 'note').at(-1).text, /工具调用不完整/)
+    assert.equal(w.data.chat.retry, true)
+  }
+  await say(w, undefined, { retry: true })
+  assert.equal(items(w, 'assistant').at(-1).text, '正常')
+  // 早先版本存下的坏记录。
+  const id = w.task().id
+  await w.close()
+  const db = new DatabaseSync(path.join(h.root, 'state.db'))
+  const put = (kind, body) => db.prepare('INSERT INTO chat SELECT ?, MAX(seq)+1, ?, NULL, 0, ?, ? FROM chat WHERE task=?').run(id, randomUUID(), kind, JSON.stringify(body), id)
+  put('assistant', { role: 'assistant', content: '坏记录', tool_calls: [one(undefined)] })
+  put('tool', { role: 'tool', content: '{}' })
+  put('assistant', { role: 'assistant', content: null, tool_calls: [one('d'), one('d')] })
+  put('tool', { role: 'tool', tool_call_id: 'd', content: '{}' })
+  db.close()
+  const w2 = h.launch()
+  await w2.ready()
+  await say(w2, '还能聊吗')
+  assert.equal(items(w2, 'assistant').at(-1).text, '正常')
+  assert.ok(seen.at(-1).messages.some((m) => m.content === '坏记录'))
+})
+
+test('R 复核反例：被截断的回复标为不完整，可以重试，重试时不带上半截回复', async (t) => {
+  const { w, seen } = await openChat(t, (b, n) => (n === 1 ? { text: JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: '先说一半' }, finish_reason: 'length' }] }) } : { content: '完整的回复' }))
+  await say(w, '讲讲')
+  const half = items(w, 'assistant').at(-1)
+  assert.deepEqual([half.text, half.tone], ['先说一半', 'partial'])
+  assert.equal(w.data.chat.retry, true)
+  await say(w, undefined, { retry: true })
+  assert.equal(roles(seen[1]), 'su')
+  assert.equal(items(w, 'assistant').at(-1).text, '完整的回复')
+  assert.equal(w.data.chat.retry, false)
+  await say(w, '继续')
+  assert.equal(roles(seen[2]), 'suau')
+  assert.ok(!JSON.stringify(seen[2]).includes('先说一半'))
 })

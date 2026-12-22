@@ -11,16 +11,16 @@ import * as pick from './open-request'
 
 export function NewChat({ data, send, close }: { data: Data; send: Command; close: () => void }) {
   const [sel, setSel] = useState(() => pick.initial(data.opened?.path ?? ''))
-  const [without, setWithout] = useState(false)
+  const [ack, setAck] = useState<string | null>(null)
   const opened = pick.current(sel, data.opened)
-  const ready = !!opened && sel.path.trim() === opened.path && (!opened.dirty || without)
+  const ready = pick.canChat(sel, data.opened, ack)
   return (
     <Modal title="打开项目，开始对话" close={close}>
       <p className="muted">适合较大或还没想清楚的任务：先一起看代码、理清需求、定下步骤，再动手。目标和验收条件可以在对话中补写。</p>
       <PickRepo data={data} send={send} sel={sel} setSel={setSel} title="选择本地 Git 仓库">
         {opened?.dirty && (
           <label className="radio">
-            <input type="checkbox" checked={without} onChange={(e) => setWithout(e.target.checked)} />
+            <input type="checkbox" checked={ack === opened.req} onChange={(e) => setAck(e.target.checked ? (opened.req ?? null) : null)} />
             有 {opened.dirtyCount} 处未提交改动。我知道对话只基于已提交的代码，不包含这些改动
           </label>
         )}
@@ -31,7 +31,7 @@ export function NewChat({ data, send, close }: { data: Data; send: Command; clos
           className="primary"
           disabled={!ready}
           onClick={() => {
-            send('new', { item: 'chat', path: opened!.path, openReq: opened!.req, withoutChanges: without })
+            send('new', { item: 'chat', path: opened!.path, openReq: opened!.req, withoutChanges: opened!.dirty })
             close()
           }}
         >
@@ -137,6 +137,7 @@ function Item({ x, results, live }: { x: ChatItem; results: Map<string | undefin
   return (
     <div className="bubble">
       {x.text && <Rich text={x.text} />}
+      {x.tone === 'partial' && <span className="small warn">这条回复没有说完</span>}
       {x.calls?.map((c) => (
         <Step key={c.id} name={c.name} args={c.args} result={results.get(c.id)} live={live} />
       ))}
@@ -221,11 +222,12 @@ function Composer({ m, data, error, granted, blocked, configure }: { m: Model; d
     if (error) setSent('')
   }, [error])
   // 上一轮结束时没来得及用上的插话，放回输入框。
-  const unsent = t.chat?.unsent ?? ''
+  const unsent = t.chat?.unsent
   useEffect(() => {
-    if (unsent && returned.get(t.id) !== unsent) setDraft(draft ? unsent + '\n\n' + draft : unsent)
-    returned.set(t.id, unsent)
-  }, [unsent])
+    if (!unsent || returned.get(t.id) === unsent.id) return
+    returned.set(t.id, unsent.id)
+    setDraft(draft ? unsent.text + '\n\n' + draft : unsent.text)
+  }, [unsent?.id])
   const used = [...t.operations, ...(op ? [op] : [])].reduce((n, o) => ({ input: n.input + (o.usage?.input ?? 0), output: n.output + (o.usage?.output ?? 0) }), { input: 0, output: 0 })
   if (!target?.ok)
     return (

@@ -15,7 +15,8 @@ function open(root) {
   )
   const db = new DatabaseSync(file)
   try {
-    db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+    // secure_delete：改写或删除的内容在文件里清零，事后清理密钥时不留旧页。
+    db.exec(`PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,workspace TEXT UNIQUE,body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,digest TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS chat(task TEXT NOT NULL REFERENCES tasks(id),seq INTEGER NOT NULL,id TEXT NOT NULL,op TEXT,at INTEGER NOT NULL,kind TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(task,seq),UNIQUE(task,id));
@@ -93,11 +94,37 @@ function open(root) {
       .all(task, after)
       .map((r) => ({ ...r, body: JSON.parse(r.body) }))
   }
+  // 清理已有记录：只改命中的行，不动顺序、编号、版本号和占用。取得写锁后再读，避免盖掉刚写入的内容。
+  // 返回 false 表示预写日志还没能清空（有别的连接在读），要稍后再试。
+  function purge(hit, clean) {
+    const found = () => [
+      db.prepare('SELECT id, body FROM tasks').all().filter((r) => hit(r.body)),
+      db.prepare('SELECT task, seq, body FROM chat').all().filter((r) => hit(r.body)),
+    ]
+    if (found().some((x) => x.length)) {
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        const [tasks, rows] = found()
+        for (const r of tasks) db.prepare('UPDATE tasks SET body=? WHERE id=?').run(JSON.stringify(clean(JSON.parse(r.body), true)), r.id)
+        for (const r of rows) db.prepare('UPDATE chat SET body=? WHERE task=? AND seq=?').run(JSON.stringify(clean(JSON.parse(r.body))), r.task, r.seq)
+        db.exec('COMMIT')
+      } catch (error) {
+        rollback(db)
+        throw error
+      }
+    }
+    return flush()
+  }
+  function flush() {
+    return db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy === 0
+  }
   return {
     all,
     get,
     save,
     chat,
+    purge,
+    flush,
     own,
     db,
     seen: (id) => db.prepare('SELECT digest FROM commands WHERE id=?').get(id)?.digest,

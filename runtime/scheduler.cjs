@@ -25,6 +25,7 @@ const settingsStore = require('./settings.cjs')
 const clis_ = require('./clis.cjs')
 const cliReview = require('./cli-review.cjs')
 const secretsStore = require('./secrets.cjs')
+const { purgeRun } = require('./purge.cjs')
 const redaction = require('./redact.cjs')
 // 由 Codex 包装进程执行的操作类型。
 const CODEX_KINDS = ['implement', 'rework', 'chat']
@@ -97,12 +98,42 @@ function refreshSecrets() {
     } catch {}
   }
   // 只增不减：本次启动后见过的密钥，换掉或删除后仍继续检查和遮蔽，迟到的回显也带不出去。
-  secretCache = [...new Set([...(secretCache ?? []), ...list.filter(Boolean)])]
+  const first = !secretCache
+  const fresh = list.filter((k) => k && !secretCache?.includes(k))
+  secretCache = [...new Set([...(secretCache ?? []), ...fresh])]
   boundCache = bound
   chatCache = null
   // 正在运行的内置智能体也要认得新保存的密钥。只发给内置智能体，不发给外部 CLI。
   for (const r of running.values())
     if (r.agent && r.child?.stdin?.writable) r.child.stdin.write(JSON.stringify({ secrets: secretCache }) + '\n')
+  if (fresh.length) purgeSecrets(fresh, first)
+}
+// 刚认识的密钥可能早就作为普通文字出现在历史、任务和日志里：把已有的记录也清理一遍。
+// 启动时第一次读到的密钥只清理任务库；日志在保存密钥的当时已经清理过。
+let purgeFailed = 0
+let walDirty = false
+function purgeSecrets(fresh, first) {
+  const hit = (body) => redaction.traces(body, fresh)
+  const scrub = redaction.cleaner(knownSecrets())
+  try {
+    walDirty = !store.purge(hit, (body, task) => {
+      const pending = task && body.op?.pending
+      const out = redaction.deepScrub(body, scrub)
+      // 等待批准的内容被遮住后，界面就不能完整显示将要执行什么：只允许拒绝。
+      if (pending && JSON.stringify(out.op.pending) !== JSON.stringify(pending)) out.op.pending.masked = true
+      return out
+    })
+  } catch (e) {
+    if (!first) purgeFailed++
+    audit(root, { event: 'purge-error', stage: 'db', code: e.code ?? 'ERROR' })
+  }
+  if (first) return
+  const runs = path.join(root, 'runs')
+  for (const name of fs.existsSync(runs) ? fs.readdirSync(runs) : []) {
+    // 正在写的日志等它结束再清理，见 child 的 close。
+    if (running.has(name)) running.get(name).purge = true
+    else purgeFailed += purgeRun(path.join(runs, name), secretCache)
+  }
 }
 // 取某个模型服务的密钥：必须有绑定条目，且绑定时的主机就是当前地址的主机；否则不给，调用方停止。
 function profileKey(p) {
@@ -166,6 +197,13 @@ function profileText(v, max, name) {
 // 设置请求：不进请求摘要、不写审计。密钥只在内存里经过一次，直接交给钥匙串。
 function settingsAction(req) {
   const a = req.action
+  // 对话运行时，它正在用的执行者和服务不能改：否则这一轮剩下的请求仍会发给原来的接收方。
+  if (chatBusy()) {
+    const e = settings.executor
+    const target = a === 'save-profile' ? req.profile?.id : req.profile
+    const inUse = (a === 'set-role' && req.role === 'executor') || (['save-profile', 'unbind-key', 'remove-profile'].includes(a) && e?.kind === 'api' && target === e.profile)
+    guard(!inUse, '有对话正在使用这个配置，请先停止它，或等这一轮结束再改')
+  }
   if (a === 'detect') {
     clis = {}
     for (const tool of settingsStore.TOOLS) {
@@ -301,7 +339,9 @@ function commitSettings(fresh) {
     refreshSecrets()
     throw Error('设置没能保存，请重试。原来的配置保持不变')
   }
+  purgeFailed = 0
   refreshSecrets()
+  guard(!purgeFailed, '设置已保存，但有 ' + purgeFailed + ' 处旧记录没能清理掉这个密钥，请检查数据目录后重新保存一次')
 }
 // 删除不再引用的密钥条目。失败时记进待删除清单（只记条目名），返回 false，由调用方如实告诉用户。
 function dropKey(ref) {
@@ -524,6 +564,8 @@ function blockDB(t, point) {
 function reconcile(t, receipt, cmd) {
   store.own(t)
   const op = t.op
+  // 上次退出时还没跑完的操作：运行期间保存过的密钥可能还留在它的日志里。
+  if (!receipt && t.type === 'repo') purgeRun(path.join(root, 'runs', op.id), knownSecrets())
   const live = observe(t)
   scan(t)
   const v = t.versions.at(-1)
@@ -601,7 +643,7 @@ function reconcile(t, receipt, cmd) {
   const rows = []
   if (op.kind === 'chat') {
     // 没来得及用上的插话退回输入框，不丢，也不自动重发。
-    if (op.queued?.length) t.chat.unsent = op.queued.map((q) => q.text).join('\n\n')
+    if (op.queued?.length) t.chat.unsent = { id: op.id, text: op.queued.map((q) => q.text).join('\n\n') }
     delete op.queued
     delete op.step
     delete op.pending
@@ -621,6 +663,9 @@ function handleRepoOutput(t, msg, receipt) {
   // 内置智能体提出补丁或命令，等待用户逐次批准。
   if (msg.pending && typeof msg.pending.id === 'string' && ['patch', 'command', 'conflict', 'limit'].includes(msg.pending.kind)) {
     op.pending = { ...msg.pending, at: Date.now() }
+    // 提出和到达之间刚好保存了新密钥：遮住，并且只允许拒绝。
+    const safe = redaction.deepScrub(op.pending, redactAll())
+    if (JSON.stringify(safe) !== JSON.stringify(op.pending)) op.pending = { ...safe, masked: true }
     log(t, 'agent-pending', { kind: msg.pending.kind, pending: msg.pending.id })
   }
   // 命令的进程组：记下来，核实退出时一并检查。
@@ -662,13 +707,14 @@ function handleRepoOutput(t, msg, receipt) {
 // ---------- 项目对话 ----------
 // 对话全文存在任务库的 chat 表里，只追加。种类：user / assistant / tool（模型能看到）、summary（较早内容的摘要）、note（只给用户看）。
 const MODEL_ROWS = ['user', 'assistant', 'tool']
+// partial：没说完的回复。重试时不带上；用户接着说新的话时，带上并注明不完整。
 const row = (t, kind, body, id = uuid()) => ({ id, kind, body: redaction.deepScrub(body, redactAll()), at: Date.now(), op: t.op?.id })
 const note = (t, text, tone) => row(t, 'note', { text: String(text).slice(0, 2000), tone })
 
 function handleChatOutput(t, msg) {
   const op = t.op
   const rows = []
-  if (msg.turn && typeof msg.turn.id === 'string' && [...MODEL_ROWS, 'summary'].includes(msg.turn.kind)) {
+  if (msg.turn && typeof msg.turn.id === 'string' && [...MODEL_ROWS, 'summary', 'partial'].includes(msg.turn.kind)) {
     rows.push(row(t, msg.turn.kind, msg.turn.body, msg.turn.id))
     if (op.queued) op.queued = op.queued.filter((q) => q.id !== msg.turn.id)
     if (msg.turn.kind === 'assistant') delete op.step
@@ -696,12 +742,25 @@ function chatHistory(t) {
   const from = summary ? all.findIndex((r) => r.id === summary.body.before) : 0
   const list = summary ? [{ id: summary.id, message: { role: 'user', content: '之前对话的摘要（原文已省略）：\n' + summary.body.text } }] : []
   let open = []
+  let unfinished = null
   const settle = () => {
     for (const id of open) list.push({ id: uuid(), message: { role: 'tool', tool_call_id: id, content: '{"interrupted":true,"note":"运行中断，这一步的结果未知，请先核对现状"}' } })
     open = []
   }
   for (const r of all.slice(Math.max(0, from))) {
+    if (r.kind === 'partial') unfinished = r
     if (!MODEL_ROWS.includes(r.kind)) continue
+    if (r.kind === 'user' && unfinished) {
+      settle()
+      list.push({ id: unfinished.id, message: { role: 'assistant', content: unfinished.body.content + '\n\n（这条回复没有说完就中断了）' } })
+    }
+    unfinished = null
+    // 早先版本可能存下缺编号的工具调用：去掉调用只留正文，没有正文就整条略过。
+    if (r.kind === 'assistant' && r.body.tool_calls?.length && !wellFormed(r.body.tool_calls, list)) {
+      settle()
+      if (r.body.content) list.push({ id: r.id, message: { role: 'assistant', content: r.body.content } })
+      continue
+    }
     if (r.kind === 'tool') {
       if (!open.includes(r.body.tool_call_id)) continue
       open = open.filter((id) => id !== r.body.tool_call_id)
@@ -711,6 +770,11 @@ function chatHistory(t) {
   }
   settle()
   return redaction.deepScrub(list, redactAll())
+}
+
+function wellFormed(calls, list) {
+  const seen = new Set(list.flatMap((x) => (x.message.tool_calls ?? []).map((c) => c.id)))
+  return calls.every((c) => typeof c.id === 'string' && c.id.trim() && !seen.has(c.id) && seen.add(c.id))
 }
 
 // 给界面的对话：只追加，所以按序号增量读取。工具结果只给开头一段，全文留在任务库里。
@@ -724,7 +788,7 @@ function chatView(t) {
     chatCache.total++
     const base = { id: r.id, kind: r.kind, at: r.at }
     const b = redaction.deepScrub(r.body, scrub)
-    if (MODEL_ROWS.includes(r.kind)) chatCache.tail = { kind: r.kind, calls: !!b.tool_calls?.length }
+    if (MODEL_ROWS.includes(r.kind) || r.kind === 'partial') chatCache.tail = { kind: r.kind, calls: !!b.tool_calls?.length }
     if (r.kind === 'tool') chatCache.items.push({ ...base, call: b.tool_call_id, text: cut(String(b.content ?? ''), 2000) })
     else if (r.kind === 'assistant')
       chatCache.items.push({
@@ -733,6 +797,7 @@ function chatView(t) {
         calls: (b.tool_calls ?? []).map((c) => ({ id: c.id, name: String(c.function?.name ?? ''), args: cut(String(c.function?.arguments ?? ''), 400) })),
       })
     else if (r.kind === 'user') chatCache.items.push({ ...base, text: cut(String(b.content ?? ''), 40000) })
+    else if (r.kind === 'partial') chatCache.items.push({ ...base, kind: 'assistant', tone: 'partial', text: cut(String(b.content ?? ''), 40000) })
     else chatCache.items.push({ ...base, text: b.text, tone: b.tone })
   }
   chatCache.items = chatCache.items.slice(-CHAT_ITEMS)
@@ -755,6 +820,8 @@ function chatData(all) {
   const t = all.find((x) => x.id === selected && x.mode === 'chat')
   return { chatTarget: redaction.deepScrub(chatTarget(), redactAll()), chat: t ? chatView(t) : null }
 }
+// 有对话正在运行，或已经受理、马上要派发。
+const chatBusy = () => store.all().some((t) => t.mode === 'chat' && t.op && (running.has(t.op.id) || !t.op.consumed))
 function chatText(value) {
   const s = text(value, 20000, '消息')
   guard(!redaction.exposes(s, knownSecrets()), '消息里出现了已保存的密钥，请删掉后再发')
@@ -915,6 +982,7 @@ function dispatch(id, token) {
     .createInterface({ input: child.stdout })
     .on('line', (line) => wrap(() => handleOutput(id, op, line, receipt)))
   child.on('close', (code, signal) => {
+    if (running.get(op.id)?.purge) purgeRun(path.join(root, 'runs', op.id), knownSecrets())
     running.delete(op.id)
     // 断连后只留真实退出旁证，不再提交结果、释放占用或回发投影。
     if (closing) return log(t, 'exit', { code, signal })
@@ -1406,6 +1474,7 @@ function action(req) {
     const r = running.get(op.id)
     guard(r?.child?.stdin?.writable, '内置智能体已不在运行')
     const approved = req.decision === 'approve'
+    guard(!approved || !op.pending.masked, '内容里出现了已保存的密钥，无法完整显示，只能拒绝')
     r.child.stdin.write(JSON.stringify({ decision: { id: op.pending.id, approved } }) + '\n')
     const what =
       op.pending.kind === 'patch'
@@ -1571,6 +1640,7 @@ const poll = setInterval(() => {
   } catch (e) {
     return fail(e)
   }
+  if (walDirty) walDirty = !store.flush()
   if (changed) send()
 }, 1200).unref()
 send()
