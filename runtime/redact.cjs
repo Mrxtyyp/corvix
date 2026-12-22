@@ -1,6 +1,6 @@
 // 密钥遮蔽的公用规则，复核请求、调度器和 Codex 包装进程共用。
 // 只做字面替换不够：外部程序可以用 \uXXXX 写出同一个值（可能转义多层），解析后就还原成明文。
-// 所以每段文本都按“字面”和“把所有 \uXXXX 解开之后”两种形式检查，发现能还原出密钥就整段按解开后的形式遮蔽。
+// 引号、反斜杠和斜杠也会被转义，每多嵌套一层就再翻倍。所以按 JSON 的规则一层一层解开，每一层都检查。
 
 // 把任意层数的 \uXXXX 转义解开（\\\\u0073 也算），最多解 4 轮。只用于检查和遮蔽，不改变正常文本。
 function unescapeAll(text) {
@@ -14,29 +14,54 @@ function unescapeAll(text) {
   return cur
 }
 
-// 密钥里的引号、反斜杠和斜杠写进 JSON 时前面会加反斜杠，每多嵌套一层就再翻倍。这里允许最多 16 个（四层），有上限也避免长串反斜杠拖慢匹配。
-function pattern(key) {
-  const body = [...key].map((c) => (c === '\\' ? '\\\\{1,16}' : (c === '"' || c === '/' ? '\\\\{0,16}' : '') + c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
-  return new RegExp(body.join(''), 'g')
+// 按 JSON 字符串的规则解开一层转义。从左到右逐个读，`\\` 先还原成一个反斜杠，不会和后面的字符错配。
+// 只还原可能出现在密钥里的字符；\n、\t 这类控制字符不会出现在密钥里，原样留着。
+const decodeLayer = (s) => s.replace(/\\(?:u([0-9a-fA-F]{4})|(["\\/]))/g, (_, hex, ch) => (hex ? String.fromCharCode(parseInt(hex, 16)) : ch))
+const MAX_LAYERS = 24
+// 逐层解开，返回每一层的文本。24 层还解不完的，视为无法核实。
+function layers(text) {
+  const forms = [text]
+  for (let i = 0; i < MAX_LAYERS; i++) {
+    const next = decodeLayer(forms.at(-1))
+    if (next === forms.at(-1)) return { forms, settled: true }
+    forms.push(next)
+  }
+  return { forms, settled: false }
 }
+// 全部解开后再去掉反斜杠，只比较剩下的字符。用来兜住不规范的混合转义；太短的不比，免得误伤。
+const core = (forms) => forms.at(-1).replaceAll('\\', '')
 
-// 文本里是否能读出任一密钥：字面出现、按 JSON 转义后出现，或解开 \uXXXX 之后出现。
+// 文本里是否能读出任一密钥：任何一层里字面出现，或去掉反斜杠后仍然一致。无法核实时也算，宁可停下。
 function exposes(text, keys) {
   const s = String(text ?? '')
   const list = keys.filter(Boolean)
+  if (!list.length) return false
   if (list.some((k) => s.includes(k))) return true
   if (!s.includes('\\')) return false
-  const plain = unescapeAll(s)
-  return list.some((k) => plain.includes(k) || s.search(pattern(k)) >= 0 || plain.search(pattern(k)) >= 0)
+  const { forms, settled } = layers(s)
+  if (!settled) return true
+  const rest = core(forms)
+  return list.some((k) => {
+    if (forms.some((f) => f.includes(k))) return true
+    const own = core(layers(k).forms)
+    return own.length >= 8 && rest.includes(own)
+  })
 }
 
-// 生成遮蔽函数。没有可能泄露的文本原样返回；能读出密钥的，解开转义后再替换成 ***。
+// 生成遮蔽函数。没有可能泄露的文本原样返回；能读出密钥的，解到能认出的那一层再替换成 ***；始终对不上位置的，整段换成 ***。
 function scrubber(keys) {
   const list = keys.filter(Boolean)
-  const literal = (s) => list.reduce((acc, k) => acc.replaceAll(k, '***').replace(pattern(k), '***'), s)
+  const literal = (s) => list.reduce((acc, k) => acc.replaceAll(k, '***'), s)
   return (text) => {
-    const s = literal(String(text ?? ''))
-    return list.length && exposes(s, list) ? literal(unescapeAll(s)) : s
+    let cur = literal(String(text ?? ''))
+    if (!exposes(cur, list)) return cur
+    const light = literal(unescapeAll(cur))
+    if (!exposes(light, list)) return light
+    for (let i = 0; i < MAX_LAYERS; i++) {
+      cur = literal(decodeLayer(cur))
+      if (!exposes(cur, list)) return cur
+    }
+    return '***'
   }
 }
 

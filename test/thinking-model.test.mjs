@@ -1,10 +1,11 @@
 // 会先思考再作答的模型（例如 DeepSeek）：思考也占输出额度；多轮工具调用时要把思考内容原样带回。
 // 模拟服务按这两条规矩行事：输出上限太小就只给思考、不给正文；没带回思考内容就报 400。
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import test from 'node:test'
 import { agentRequests, call, start } from './helpers/agent.mjs'
-import { mockReview, until } from './helpers/harness.mjs'
+import { harness, mockReview, until } from './helpers/harness.mjs'
 
 const review = createRequire(import.meta.url)('../runtime/review.cjs')
 const KEY = 'sk-think-12345678'
@@ -71,17 +72,20 @@ test('内置智能体：输出被截断时报错，不当成已经做完', async
   assert.match(JSON.stringify(w.task()), /长度上限，回复不完整/)
 })
 
+// 嵌套 JSON 里，反斜杠后面的普通字符改用 \uXXXX 写，解析出来的值不变。
+const mixed = (key) => JSON.stringify({ k: key }).replace(/\\\\(.)/, (_, c) => '\\\\\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
+
 test('R 复核反例：检测时服务回显别的服务的密钥，不会被带进下一次请求', async (t) => {
   const other = 'sk-other-"quoted"\\-87654321'
   for (const field of ['reasoning', 'reasoning_content', 'reasoning_details'])
-    for (const value of ['看到 ' + other, '嵌套 ' + JSON.stringify({ k: other }), '转义 ' + other.replace('s', '\\u0073')]) {
+    for (const value of ['看到 ' + other, '嵌套 ' + JSON.stringify({ k: other }), '转义 ' + other.replace('s', '\\u0073'), '混合 ' + mixed(other)]) {
       const extra = field === 'reasoning_details' ? [{ type: 'reasoning.text', text: value }] : value
       const mock = await mockReview(t, (raw) => {
         const b = JSON.parse(raw)
         const n = b.messages.filter((m) => m.role === 'assistant').length
         return { text: reply({ ...probeAnswer(b, n).message, ...(b.tools && !n ? { [field]: extra } : {}) }) }
       })
-      const at = { url: mock.base + '/chat/completions', model: 'm', key: KEY, known: [other] }
+      const at = { url: mock.base + '/chat/completions', model: 'm', key: KEY, known: () => [other] }
       assert.equal((await review.probe(at)).ok, true)
       const r = await review.probeTools(at)
       assert.deepEqual([r.ok, r.tools, r.stage], [false, false, '安全检查'], field)
@@ -138,4 +142,70 @@ test('密钥带引号、反斜杠或斜杠：写进 JSON 后仍能认出并遮�
   const started = Date.now()
   redact.exposes('\\'.repeat(200000), ['sk-"quoted"\\-87654321'])
   assert.ok(Date.now() - started < 2000, '长串反斜杠不会卡住')
+})
+
+test('R 复核反例：混合转义也能认出，正常文本不误伤', () => {
+  const redact = createRequire(import.meta.url)('../runtime/redact.cjs')
+  const key = 'sk-env\\-x"y/87654321'
+  let text = mixed(key)
+  assert.equal(JSON.parse(text).k, key, '样例解析后就是原值')
+  for (let layer = 1; layer <= 5; layer++) {
+    assert.ok(redact.exposes(text, [key]), '第 ' + layer + ' 层')
+    assert.ok(!redact.scrubber([key])(text).includes('87654321'), '第 ' + layer + ' 层')
+    text = JSON.stringify({ v: text })
+  }
+  const normal = JSON.stringify({ path: 'C:\\\\sk-env\\\\x', regex: '^\\\\d+\\\\/$', note: '第一行\\n第二行' })
+  assert.equal(redact.exposes(normal, [key]), false)
+  assert.equal(redact.scrubber([key])(normal), normal)
+  // 解不到底的文本视为无法核实：不发送，整段遮蔽。
+  const endless = '\\u005c'.replace('u005c', 'u005cu005c'.repeat(40))
+  assert.ok(redact.exposes(endless, [key]))
+  assert.equal(redact.scrubber([key])(endless), '***')
+  assert.equal(redact.exposes(endless, []), false)
+})
+
+test('R 复核反例：检测等待期间新保存的密钥，也不会被带进最后一次请求', async (t) => {
+  const later = 'sk-later-' + randomUUID()
+  let release
+  const gate = new Promise((r) => (release = r))
+  const mock = await mockReview(t, async (raw) => {
+    const b = JSON.parse(raw)
+    const n = b.messages.filter((m) => m.role === 'assistant').length
+    if (b.tools && !n) await gate
+    return { text: reply({ ...probeAnswer(b, n).message, ...(b.tools && !n ? { reasoning_content: '看到 ' + later } : {}) }) }
+  })
+  const w = harness(t).launch()
+  await w.ready()
+  const save = (name, key) => w.command('settings', { action: 'save-profile', profile: { name, baseUrl: mock.base, model: 'm' }, key })
+  await save('甲', 'sk-first-' + randomUUID())
+  const id = w.data.settings.profiles[0].id
+  await w.command('settings', { action: 'check-profile', profile: id, confirm: true })
+  await until(() => mock.requests.length === 2)
+  await save('乙', later)
+  release()
+  await until(() => w.data.settings.profiles[0].check.stage !== '检测中')
+  assert.equal(w.data.settings.profiles[0].check.stage, '安全检查')
+  assert.equal(mock.requests.length, 2, '第三条请求没有发出')
+  assert.ok(!JSON.stringify(w.data).includes(later))
+})
+
+test('内置智能体运行期间新保存的密钥：回显时会被遮蔽，不再发出', async (t) => {
+  const later = 'sk-later-' + randomUUID()
+  let release
+  const gate = new Promise((r) => (release = r))
+  const { mock, w } = await start(t, [], {
+    wrap: () => async (raw) => {
+      const b = JSON.parse(raw)
+      const n = b.messages.filter((m) => m.role === 'assistant').length
+      if (!b.tools || echo(b)) return { text: reply(probeAnswer(b, n).message) }
+      if (!n) await gate
+      return { text: reply(n ? call('finish', { summary: '好了' }) : { ...call('list_dir', { path: '.' }), reasoning: '看到 ' + later }) }
+    },
+  })
+  await until(() => agentRequests(mock).length === 1)
+  await w.command('settings', { action: 'save-profile', profile: { name: '后加的', baseUrl: mock.base, model: 'm2' }, key: later })
+  release()
+  await until(() => !w.task().op)
+  assert.equal(agentRequests(mock).length, 2)
+  assert.ok(!mock.requests.some((r) => r.body.includes(later)))
 })

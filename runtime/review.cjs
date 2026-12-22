@@ -188,9 +188,9 @@ async function send({ url, body, env = process.env, timeout = 120000 }) {
 
 // 检测用的单次请求。发送前对最终正文检查全部已保存的密钥：服务可能在上一条回复里回显了别的服务的密钥，不能再带出去。
 // 响应头和正文放在同一段里等，正文迟迟不来也算超时，不会误报成格式错误。返回 { error, message } 或 { status, text }，text 是原文，展示前必须遮蔽。
-async function probeRequest({ url, key, known, payload, timeout }) {
+async function probeRequest({ url, key, keys, payload, timeout }) {
   const body = JSON.stringify(payload)
-  if (exposes(body, known)) return { error: 'exposed', message: '服务的回复里出现了已保存的密钥，已停止检测，没有继续发送' }
+  if (exposes(body, keys())) return { error: 'exposed', message: '服务的回复里出现了已保存的密钥，已停止检测，没有继续发送' }
   try {
     const res = await fetch(url, {
       method: 'POST',
@@ -210,11 +210,19 @@ async function probeRequest({ url, key, known, payload, timeout }) {
 // 只在用户确认目标和可能费用后调用。返回 { ok, stage, message }，message 已遮蔽且有长度上限。
 // 请求里不设输出上限，和真实请求保持一致：会先思考再作答的模型，上限太小时只剩思考、没有正文，会被误判成不可用；
 // 有的服务还不接受 max_tokens 这个字段。
-// known 是全部已保存的密钥，用于出站检查和遮蔽。
-async function probe({ url, model, key, known = [], timeout = 60000 }) {
-  const all = [key, ...known]
-  const redact = scrubber(all)
-  const r = await probeRequest({ url, key, known: all, timeout, payload: { model, stream: false, messages: [{ role: 'user', content: '只回复两个字母：OK' }] } })
+// known 是取得全部已保存密钥的函数。检测期间用户可能新增或更换密钥，所以每次发送和展示前都现取；
+// 检测中见过的旧密钥也继续检查，不因为换掉就放行。
+function liveKeys(key, known) {
+  const seen = new Set()
+  return () => {
+    for (const k of [key, ...(known?.() ?? [])]) if (k) seen.add(k)
+    return [...seen]
+  }
+}
+async function probe({ url, model, key, known, timeout = 60000 }) {
+  const keys = liveKeys(key, known)
+  const redact = (x) => scrubber(keys())(x)
+  const r = await probeRequest({ url, key, keys, timeout, payload: { model, stream: false, messages: [{ role: 'user', content: '只回复两个字母：OK' }] } })
   if (r.error) return { ok: false, stage: r.error === 'exposed' ? '安全检查' : '连接', message: clip(redact(r.message), 300) }
   const text = redact(r.text)
   if (r.status === 401 || r.status === 403) return { ok: false, stage: '鉴权', message: `HTTP ${r.status} · ${clip(text, 240)}` }
@@ -243,16 +251,17 @@ function assistantTurn(msg) {
 
 // 工具调用检测（F06）：第一步看模型能否发起工具调用，第二步看能否接收工具结果并继续回答。
 // 样例只有一个虚构的 echo_number 工具，不含项目内容。
-async function probeTools({ url, model, key, known = [], timeout = 60000 }) {
-  const all = [key, ...known]
-  const redact = scrubber(all)
+async function probeTools({ url, model, key, known, timeout = 60000 }) {
+  const keys = liveKeys(key, known)
+  const redact = (x) => scrubber(keys())(x)
+  keys()
   const tool = {
     type: 'function',
     function: { name: 'echo_number', description: '原样返回一个整数', parameters: { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'] } },
   }
   const ask = async (messages, stage) => {
     const fail = (message, at = stage) => ({ fail: { ok: false, tools: false, stage: at, message } })
-    const r = await probeRequest({ url, key, known: all, timeout, payload: { model, stream: false, tools: [tool], tool_choice: 'auto', messages } })
+    const r = await probeRequest({ url, key, keys, timeout, payload: { model, stream: false, tools: [tool], tool_choice: 'auto', messages } })
     if (r.error === 'exposed') return fail(r.message, '安全检查')
     if (r.error) return fail('连接失败 · ' + clip(redact(r.message), 200))
     if (r.status < 200 || r.status >= 300) return fail(`HTTP ${r.status} · ${clip(redact(r.text), 200)}`)

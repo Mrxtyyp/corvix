@@ -96,6 +96,9 @@ function refreshSecrets() {
   }
   secretCache = list.filter(Boolean)
   boundCache = bound
+  // 正在运行的内置智能体也要认得新保存的密钥。别的执行进程启动后就关闭了输入，不会收到。
+  for (const r of running.values())
+    if (r.child?.stdin?.writable) r.child.stdin.write(JSON.stringify({ secrets: secretCache }) + '\n')
 }
 // 取某个模型服务的密钥：必须有绑定条目，且绑定时的主机就是当前地址的主机；否则不给，调用方停止。
 function profileKey(p) {
@@ -262,8 +265,8 @@ function settingsAction(req) {
     p.check = { ok: false, at: Date.now(), stage: '检测中', message: '已向 ' + cfg.host + ' 发送样例请求' }
     commitSettings()
     review
-      .probe({ url: cfg.url, model: p.model, key, known: knownSecrets() })
-      .then(async (r) => (r.ok ? { ...r, ...(await review.probeTools({ url: cfg.url, model: p.model, key, known: knownSecrets() })), text: r.message } : r))
+      .probe({ url: cfg.url, model: p.model, key, known: knownSecrets })
+      .then(async (r) => (r.ok ? { ...r, ...(await review.probeTools({ url: cfg.url, model: p.model, key, known: knownSecrets })), text: r.message } : r))
       .then((r) => {
       if (closing) return
       wrap(() => {
