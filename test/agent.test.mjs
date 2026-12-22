@@ -29,7 +29,7 @@ async function setup(t, script, opts = {}) {
   const key = 'sk-agent-' + randomUUID()
   const mock = await mockReview(t, service(script, opts))
   const repo = makeRepo(t)
-  const h = harness(t)
+  const h = harness(t, { env: opts.env ?? {} })
   const w = h.launch()
   await newTask(w, repo)
   await w.command('settings', { action: 'save-profile', profile: { name: '模拟服务', baseUrl: mock.base, model: 'agent-m' }, key })
@@ -146,3 +146,114 @@ test('R 复核反例：任务目标里出现已保存的密钥：拒绝建任务
   await w.command('open-repo', { path: repo })
   await w.command('new', { item: 'repo', path: repo, title: 't', goal: '请用这个 key：' + key, conditions: ['c'] }, /出现了已保存的密钥/)
 })
+
+async function start(t, script, opts) {
+  const ctx = await setup(t, script, opts)
+  await ctx.w.command('preview', { item: 'implement' })
+  await ctx.w.command('approve')
+  return ctx
+}
+const waitPending = (w, kind) => until(() => w.task().op?.pending?.kind === kind)
+const decideOn = (w, decision) => w.command('agent-decide', { pending: w.task().op.pending.id, decision })
+const toolResults = (mock) => agentRequests(mock).flatMap((b) => JSON.parse(b).messages.filter((m) => m.role === 'tool').map((m) => m.content))
+
+test('R 复核反例：补丁差异超过展示上限直接拒绝，不进入待批准', async (t) => {
+  const { mock, w } = await start(t, [
+    call('propose_patch', { summary: '大文件', files: [{ path: 'big.txt', action: 'create', content: 'x'.repeat(21000) }] }),
+    call('finish', { summary: '补丁太大被拒' }),
+  ])
+  await until(() => !w.task().op)
+  assert.ok(toolResults(mock).some((c) => c.includes('无法完整展示')))
+  assert.equal(fs.existsSync(path.join(w.task().repo.workspace, 'big.txt')), false)
+  assert.ok(!w.task().events.some((e) => e.title.includes('提出补丁，等待批准')))
+})
+
+test('R 复核反例：补丁部分写入失败后暂停；选择停止就不再发请求，用户的文件保留', async (t) => {
+  const { mock, w } = await start(t, [
+    call('propose_patch', { summary: '两个文件', files: [{ path: 'a.txt', action: 'create', content: 'A\n' }, { path: 'b.txt', action: 'create', content: 'B\n' }] }),
+    call('finish', { summary: '不应到这里' }),
+  ])
+  await waitPending(w, 'patch')
+  fs.writeFileSync(path.join(w.task().repo.workspace, 'b.txt'), '用户自己的内容\n')
+  await decideOn(w, 'approve')
+  await waitPending(w, 'conflict')
+  const before = agentRequests(mock).length
+  assert.deepEqual(w.task().op.pending.results.map((r) => r.status), ['written', 'not-written'])
+  await decideOn(w, 'reject')
+  await until(() => !w.task().op)
+  assert.equal(agentRequests(mock).length, before, '停止后没有下一轮请求')
+  assert.equal(fs.readFileSync(path.join(w.task().repo.workspace, 'b.txt'), 'utf8'), '用户自己的内容\n')
+  const d = w.task().operations.at(-1).decisions.find((x) => x.kind === 'patch')
+  assert.deepEqual(d.files.map((f) => f.path), ['a.txt', 'b.txt'])
+  assert.deepEqual(d.results.map((r) => r.status), ['written', 'not-written'])
+})
+
+test('R 复核反例：等待批准时调度器断开：智能体立刻结束，不再发请求', async (t) => {
+  const { mock, w } = await start(t, [call('propose_patch', { summary: 'x', files: [{ path: 'n.txt', action: 'create', content: 'x\n' }] })])
+  await waitPending(w, 'patch')
+  const pid = w.task().op.pid
+  const before = agentRequests(mock).length
+  await w.close()
+  await until(() => {
+    try {
+      process.kill(pid, 0)
+      return false
+    } catch {
+      return true
+    }
+  }, 8000)
+  await new Promise((r) => setTimeout(r, 300))
+  assert.equal(agentRequests(mock).length, before)
+})
+
+test('R 复核反例：命令超时结束整个进程组（含后台子进程）；随后到达时长上限暂停，选择停止', async (t) => {
+  const marker = path.join(tempMarker(t), 'late.txt')
+  const { w } = await start(
+    t,
+    [call('run_command', { cmd: '/bin/sh', args: ['-c', `(sleep 3; echo late > '${marker}') & sleep 30`], purpose: '模拟卡住的命令' })],
+    { env: { CORVIX_AGENT_LIMITS: JSON.stringify({ wallMs: 2500 }) } },
+  )
+  await waitPending(w, 'command')
+  assert.equal(w.task().op.pending.args.length, 2)
+  await decideOn(w, 'approve')
+  await waitPending(w, 'limit')
+  assert.match(w.task().op.pending.reason, /时长上限/)
+  assert.ok(w.task().events.some((e) => e.title.includes('（超时）')))
+  await decideOn(w, 'reject')
+  await until(() => !w.task().op)
+  await new Promise((r) => setTimeout(r, 3500))
+  assert.equal(fs.existsSync(marker), false, '同组的后台子进程也已结束')
+})
+
+test('token 上限：暂停后选择继续，再给一份额度，任务照常完成', async (t) => {
+  const { w } = await start(t, [call('read_file', { path: 'orders.csv' }), call('read_file', { path: 'orders.csv' }), call('finish', { summary: '完成' })], {
+    env: { CORVIX_AGENT_LIMITS: JSON.stringify({ tokens: 150 }) },
+  })
+  await waitPending(w, 'limit')
+  assert.match(w.task().op.pending.reason, /token 上限/)
+  await decideOn(w, 'approve')
+  await until(() => !w.task().op)
+  assert.equal(w.task().operations.at(-1).lastMessage, '完成')
+})
+
+test('命令改了文件：先刷新版本，再进入下一步；参数超过上限直接拒绝', async (t) => {
+  const { mock, w } = await start(t, [
+    call('run_command', { cmd: '/bin/echo', args: Array.from({ length: 51 }, (_, i) => 'a' + i), purpose: '参数太多' }),
+    call('run_command', { cmd: '/bin/sh', args: ['-c', 'echo made > made.txt'], purpose: '生成文件' }),
+    call('propose_patch', { summary: 'x', files: [{ path: 'n.txt', action: 'create', content: 'x\n' }] }),
+  ])
+  await waitPending(w, 'command')
+  assert.ok(toolResults(mock).some((c) => c.includes('超过 50 个')))
+  const before = w.task().versions.length
+  await decideOn(w, 'approve')
+  await waitPending(w, 'patch')
+  assert.ok(w.task().versions.length > before, '下一步之前版本已刷新')
+  await w.command('stop')
+  await until(() => !w.task().op)
+})
+
+function tempMarker(t) {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(process.env.TMPDIR || '/tmp'), 'cx-mark-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  return dir
+}

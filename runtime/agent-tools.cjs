@@ -9,7 +9,8 @@ const path = require('node:path')
 const { createHash } = require('node:crypto')
 const { spawn } = require('node:child_process')
 
-const LIMITS = { file: 256 * 1024, list: 500, search: 200, output: 64 * 1024, timeout: 120000, patchFiles: 20 }
+// diff：单个文件的差异超过这个长度就拒绝（界面必须能完整展示将写入的内容，不截断）。args：命令参数个数上限，超出拒绝。
+const LIMITS = { file: 256 * 1024, list: 500, search: 200, output: 64 * 1024, timeout: 120000, patchFiles: 20, diff: 20000, args: 50 }
 // 名称比较一律不分大小写（macOS 默认卷不区分大小写，.GIT 就是 .git）。
 const EXCLUDE_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'out', '.next', '.cache', 'coverage', 'target', '.venv', 'venv', '__pycache__'])
 // .env 开头的一律排除（.env、.env.local、.envrc、.env-example……）。
@@ -180,7 +181,9 @@ function planPatch(workspace, files) {
       beforeSha = x.sha
     }
     const after = action === 'delete' ? null : f.content
-    plan.push({ path: r.rel, action, beforeSha, diff: lineDiff(before, after), after, bytes: after == null ? 0 : Buffer.byteLength(after) })
+    const diff = lineDiff(before, after)
+    if (diff.length > LIMITS.diff) return { error: `${r.rel}：差异有 ${diff.length} 字符，超过 ${LIMITS.diff}，界面无法完整展示，请拆成更小的补丁` }
+    plan.push({ path: r.rel, action, beforeSha, diff, after, bytes: after == null ? 0 : Buffer.byteLength(after) })
   }
   return { plan }
 }
@@ -200,31 +203,84 @@ function applyPatch(workspace, plan) {
       stopped = true
       continue
     }
-    if (f.action === 'create' ? r.exists : !r.exists || readText(r.abs).sha !== f.beforeSha) {
-      results.push({ path: f.path, status: 'not-written', reason: f.action === 'create' ? '同名文件已出现' : '文件在批准后被改动过，已阻止覆盖' })
+    let current = null
+    try {
+      current = f.action === 'create' || !r.exists ? null : readText(r.abs)
+    } catch {
+      current = { error: '读取失败' }
+    }
+    const changed = f.action === 'create' ? r.exists : !r.exists || current?.error || current?.sha !== f.beforeSha
+    if (changed) {
+      results.push({ path: f.path, status: 'not-written', reason: f.action === 'create' ? '同名文件已出现' : '文件在批准后被改动过或无法读取，已阻止覆盖' })
       stopped = true
       continue
     }
+    const tmp = r.abs + '.corvix-tmp-' + process.pid
     try {
       if (f.action === 'delete') fs.unlinkSync(r.abs)
-      else {
-        const tmp = r.abs + '.corvix-tmp-' + process.pid
+      else if (f.action === 'create') {
+        // 排他新建：先写临时文件，再用硬链接放到目标位置；目标已存在时 link 失败，不会覆盖。
         fs.writeFileSync(tmp, f.after, { flag: 'wx' })
+        try {
+          fs.linkSync(tmp, r.abs)
+        } finally {
+          fs.rmSync(tmp, { force: true })
+        }
+      } else {
+        fs.writeFileSync(tmp, f.after, { flag: 'wx' })
+        // 改名前最后再核一次前像。
+        if (readText(r.abs).sha !== f.beforeSha) {
+          fs.rmSync(tmp, { force: true })
+          results.push({ path: f.path, status: 'not-written', reason: '文件在写入前一刻被改动，已阻止覆盖' })
+          stopped = true
+          continue
+        }
         fs.renameSync(tmp, r.abs)
       }
       results.push({ path: f.path, status: 'written' })
     } catch (e) {
-      results.push({ path: f.path, status: 'unknown', reason: '写入出错，状态未知 · ' + (e.code || e.message) })
+      fs.rmSync(tmp, { force: true })
+      const exists = e.code === 'EEXIST'
+      results.push({ path: f.path, status: exists ? 'not-written' : 'unknown', reason: exists ? '同名文件已出现' : '写入出错，状态未知 · ' + (e.code || e.message) })
       stopped = true
     }
   }
   return { results, stopped }
 }
 
-// 运行已批准的命令：argv 形式，不经 shell；只在工作树里；最小环境。
+// 进程组是否还有进程。
+function groupAlive(pgid) {
+  try {
+    process.kill(-pgid, 0)
+    return true
+  } catch (e) {
+    return e.code === 'EPERM'
+  }
+}
+// 结束整个进程组：先 SIGTERM，等最多 3 秒；还在就 SIGKILL，再等 2 秒。返回是否已确认全部退出。
+async function killGroup(pgid) {
+  const wait = async (ms) => {
+    const until = Date.now() + ms
+    while (Date.now() < until) {
+      if (!groupAlive(pgid)) return true
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    return !groupAlive(pgid)
+  }
+  try {
+    process.kill(-pgid, 'SIGTERM')
+  } catch {}
+  if (await wait(3000)) return true
+  try {
+    process.kill(-pgid, 'SIGKILL')
+  } catch {}
+  return wait(2000)
+}
+
+// 运行已批准的命令：argv 形式，不经 shell；只在工作树里；最小环境；自成进程组，超时或取消时结束整个组并核实。
 function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout = LIMITS.timeout, redact = (s) => s, onStart } = {}) {
   return new Promise((resolve) => {
-    const started = Date.now()
+    const startedAt = Date.now()
     let out = ''
     let err = ''
     let timedOut = false
@@ -237,29 +293,34 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
         detached: true,
       })
     } catch (e) {
-      return resolve({ code: null, error: '无法启动 · ' + (e.code || e.message), durationMs: 0 })
+      return resolve({ code: null, error: '无法启动 · ' + (e.code || e.message), startedAt, endedAt: Date.now(), durationMs: 0, groupGone: true })
     }
     if (child.pid) onStart?.(child.pid)
     const cap = (acc, c) => (acc.length < LIMITS.output ? acc + c : acc)
     child.stdout.on('data', (c) => (out = cap(out, c)))
     child.stderr.on('data', (c) => (err = cap(err, c)))
+    let killing = null
     const timer = setTimeout(() => {
       timedOut = true
-      try {
-        process.kill(-child.pid, 'SIGTERM')
-      } catch {}
+      killing = killGroup(child.pid)
     }, timeout)
     child.on('error', (e) => {
       clearTimeout(timer)
-      resolve({ code: null, error: '无法启动 · ' + (e.code || e.message), durationMs: Date.now() - started })
+      resolve({ code: null, error: '无法启动 · ' + (e.code || e.message), startedAt, endedAt: Date.now(), durationMs: Date.now() - startedAt, groupGone: true })
     })
-    child.on('close', (code, signal) => {
+    child.on('close', async (code, signal) => {
       clearTimeout(timer)
+      // 主进程退出后，同组的后代可能还在：超时时等结束流程，否则再确认一次组已清空。
+      const groupGone = killing ? await killing : !groupAlive(child.pid) || (await killGroup(child.pid))
+      const endedAt = Date.now()
       resolve({
         code,
         signal,
         timedOut,
-        durationMs: Date.now() - started,
+        groupGone,
+        startedAt,
+        endedAt,
+        durationMs: endedAt - startedAt,
         stdout: redact(out).slice(0, LIMITS.output),
         stderr: redact(err).slice(0, LIMITS.output),
       })
@@ -267,4 +328,4 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
   })
 }
 
-module.exports = { LIMITS, resolveIn, listDir, readFile, search, planPatch, applyPatch, runCommand, lineDiff, sha }
+module.exports = { LIMITS, resolveIn, listDir, readFile, search, planPatch, applyPatch, runCommand, killGroup, groupAlive, lineDiff, sha }

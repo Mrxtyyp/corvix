@@ -63,7 +63,7 @@ export type Op = {
   patch?: string
   // 真实仓库任务
   prompt?: string
-  tool?: { path: string; version: string; name?: string; model?: string }
+  tool?: { path: string; version: string; name?: string; model?: string; host?: string }
   session?: string
   exit?: number | null
   toolExit?: number | null
@@ -84,8 +84,13 @@ export type Op = {
   // 内置智能体等待批准的补丁或命令
   pending?: {
     id: string
-    kind: 'patch' | 'command'
+    kind: 'patch' | 'command' | 'conflict' | 'limit'
     at: number
+    results?: { path?: string; status?: string; reason?: string }[]
+    reason?: string
+    turns?: number
+    tokens?: number
+    timeoutMs?: number
     summary?: string
     files?: { path: string; action: 'create' | 'modify' | 'delete'; bytes: number; diff: string }[]
     cmd?: string

@@ -321,6 +321,15 @@ function closeIPC(stage, error) {
   if (closing) return
   closing = true
   clearInterval(poll)
+  // 内置智能体要等人批准、会继续调用外部服务：调度器断开时主动取消，不让它们自己跑下去。
+  for (const [opId, r] of running) {
+    const t = r.task && store.get(r.task)
+    if (t?.op?.id !== opId || t.op.tool?.name !== 'agent') continue
+    try {
+      r.child.stdin.end()
+      process.kill(r.child.pid, 'SIGTERM')
+    } catch {}
+  }
   if (process.connected) process.disconnect()
 }
 function send(id, error) {
@@ -437,8 +446,8 @@ function matches(pid, op) {
   }
 }
 function observe(t) {
-  const { pid, child } = t.op
-  const obs = { leader: alive(pid), group: alive(-pid), child: child ? alive(child) : false }
+  const { pid, child, groups = [] } = t.op
+  const obs = { leader: alive(pid), group: alive(-pid) || groups.some((g) => alive(-g)), child: child ? alive(child) : false }
   log(t, 'observe', obs)
   return obs
 }
@@ -573,9 +582,22 @@ function handleRepoOutput(t, msg, receipt) {
     delete op.pending
   }
   // 内置智能体提出补丁或命令，等待用户逐次批准。
-  if (msg.pending && typeof msg.pending.id === 'string' && ['patch', 'command'].includes(msg.pending.kind)) {
+  if (msg.pending && typeof msg.pending.id === 'string' && ['patch', 'command', 'conflict', 'limit'].includes(msg.pending.kind)) {
     op.pending = { ...msg.pending, at: Date.now() }
     log(t, 'agent-pending', { kind: msg.pending.kind, pending: msg.pending.id })
+  }
+  // 命令的进程组：记下来，核实退出时一并检查。
+  if (Number.isSafeInteger(msg.group) && msg.group > 1) op.groups = [...new Set([...(op.groups ?? []), msg.group])].slice(-50)
+  // 补丁或命令的执行结果：挂到对应的决定记录上。
+  if (msg.outcome && typeof msg.outcome.id === 'string') {
+    const d = (op.decisions ?? []).find((x) => x.id === msg.outcome.id)
+    if (d) d.results = redaction.deepScrub(msg.outcome.results ?? [], redactAll()).slice(0, 20)
+  }
+  // 工作树可能变了：先刷新版本，再继续下一步。
+  if (msg.checkpoint) {
+    try {
+      scan(t)
+    } catch {}
   }
   const e = msg.event
   if (e?.sessionId) {
@@ -699,6 +721,7 @@ function dispatch(id, token) {
           key: a.ok ? a.key : '',
           runDir: path.join(root, 'runs', op.id),
           home: path.join(root, 'runs', op.id, 'home'),
+          limits: launch.profile && process.env.CORVIX_AGENT_LIMITS ? JSON.parse(process.env.CORVIX_AGENT_LIMITS) : undefined,
           userPath: process.env.CORVIX_USER_PATH || '/usr/bin:/bin',
           secrets: knownSecrets(),
         }) + '\n',
@@ -1124,8 +1147,15 @@ function action(req) {
     guard(r?.child?.stdin?.writable, '内置智能体已不在运行')
     const approved = req.decision === 'approve'
     r.child.stdin.write(JSON.stringify({ decision: { id: op.pending.id, approved } }) + '\n')
-    op.decisions = [...(op.decisions ?? []), { id: op.pending.id, kind: op.pending.kind, approved, at: Date.now() }].slice(-200)
-    event(t, (approved ? '已批准' : '已拒绝') + (op.pending.kind === 'patch' ? '补丁' : '命令'), { op: op.id })
+    const what =
+      op.pending.kind === 'patch'
+        ? { files: (op.pending.files ?? []).map((f) => ({ path: f.path, action: f.action, bytes: f.bytes })) }
+        : op.pending.kind === 'command'
+          ? { cmd: op.pending.cmd, args: op.pending.args }
+          : { reason: op.pending.reason }
+    op.decisions = [...(op.decisions ?? []), { id: op.pending.id, kind: op.pending.kind, approved, at: Date.now(), ...what }].slice(-200)
+    const label = { patch: '补丁', command: '命令', conflict: '补丁冲突后继续', limit: '超限后继续' }[op.pending.kind]
+    event(t, (approved ? '已批准' : '已拒绝') + label, { op: op.id })
     log(t, 'agent-decide', { pending: op.pending.id, approved })
     delete op.pending
     store.save(t, cmd)
