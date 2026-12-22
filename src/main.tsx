@@ -224,7 +224,7 @@ function App() {
             <img src={logo} />
             <h2>打开一个本地 Git 仓库，开始第一个任务</h2>
             <p>
-              Corvix 会在仓库里建一个独立的工作树给 Codex 实施，你的工作区保持原样。改完先交给另一个模型复核，再由你逐条验收。
+              Corvix 会在仓库里建一个独立的工作树给执行者实施，你的工作区保持原样。改完先交给另一个模型复核，再由你逐条验收。
             </p>
             <button className="primary" disabled={!!failure} onClick={open}>
               <Plus />

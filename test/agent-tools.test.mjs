@@ -136,7 +136,9 @@ test('R 复审反例：临时文件重名时换名写入，已有的同名文件
 test('清理前临时文件被换成别人的：不删；改写保留原文件的可执行权限', (t) => {
   const { ws } = workspace(t)
   const script = path.join(ws, 'src', 'run.sh')
-  fs.writeFileSync(script, 'echo 1\n', { mode: 0o755 })
+  fs.writeFileSync(script, 'echo 1\n')
+  // 显式设置权限，不受运行测试时的 umask 影响。
+  fs.chmodSync(script, 0o755)
   const ok = tools.applyPatch(ws, tools.planPatch(ws, [{ path: 'src/run.sh', action: 'modify', content: 'echo 2\n' }]).plan)
   assert.equal(ok.results[0].status, 'written')
   assert.equal(fs.statSync(script).mode & 0o777, 0o755)

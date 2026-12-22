@@ -624,9 +624,9 @@ function handleRepoOutput(t, msg, receipt) {
     e?.text ??
     msg.error ??
     (msg.started
-      ? 'Codex 进程 ' + msg.started + ' 已启动'
+      ? executorName(op.tool) + ' 进程 ' + msg.started + ' 已启动'
       : msg.done
-        ? 'Codex 已结束 · 退出码 ' + (msg.done.code ?? '未知')
+        ? executorName(op.tool) + ' 已结束 · 退出码 ' + (msg.done.code ?? '未知')
         : '')
   if (title)
     event(t, redactAll()(title), {
@@ -859,13 +859,17 @@ function ensureExecutor() {
   guard(tools.status === 'runnable', 'Codex 登录状态未知，请先在终端运行 codex login')
   return { name: 'codex', path: tools.path, version: tools.version, model: e.model || '' }
 }
-// 实施和返工都由 Codex 在任务工作树里执行。返工一律开新会话，提示词带上选中的问题。
+// 任务记录里的执行者名称，按本次操作保存的工具快照来写。早期任务没有快照，当时只有 Codex。
+function executorName(tool) {
+  return tool?.name === 'agent' ? '内置智能体' : (clis_.NAMES[tool?.name] ?? 'Codex')
+}
+// 实施和返工都由选定的执行者在任务工作树里执行。返工一律开新会话，提示词带上选中的问题。
 function previewCodex(t, req, basis, item) {
   if (item === 'implement') {
     const tool = ensureExecutor()
     guard(!redaction.exposes(codex.prompt(t), knownSecrets()), '任务内容里出现了已保存的密钥，不能交给执行者')
     t.preview = { ...basis, id: uuid(), kind: 'implement', prompt: codex.prompt(t), tool, bind: executorBind() }
-    event(t, '申请由 ' + clis_.NAMES[tool.name] + ' 实施 · ' + tool.version)
+    event(t, '申请由 ' + executorName(tool) + ' 实施 · ' + tool.version)
     return
   }
   const r = (t.reviews ?? []).find((x) => x.id === req.review)

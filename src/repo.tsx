@@ -149,7 +149,7 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
           <textarea
             value={goal}
             maxLength={2000}
-            placeholder="写清需求和约束，Codex 会原样收到"
+            placeholder="写清需求和约束，执行者会原样收到"
             onChange={(e) => setGoal(e.target.value)}
           />
         </label>
@@ -229,7 +229,7 @@ function Brief({ t }: { t: Task }) {
 }
 
 const OUTPUT_PREFIX: Record<string, string> = {
-  message: 'Codex',
+  message: '执行者',
   command: '命令',
   usage: '用量',
   error: '错误',
