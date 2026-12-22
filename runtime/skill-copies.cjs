@@ -21,6 +21,8 @@ const gone = (at) => {
 function create({ root, share, known, log }) {
   const base = path.join(root, DIR)
   const stuck = new Set()
+  // 启动时没能看清有哪些残留，之后要重新扫描
+  let unswept = false
   // 目录确认清空过的对话，才能往里放副本
   const clean = new Set()
   const of = (id) => path.join(base, id)
@@ -73,6 +75,20 @@ function create({ root, share, known, log }) {
     }
     return { ...out, path: path.join(at, 'SKILL.md') }
   }
+  // 正在运行的对话开始时已经清过自己的目录，跳过。看不清有哪些残留不等于没有残留，记下来再扫。
+  function sweep(active = new Set()) {
+    let names = []
+    try {
+      names = fs.readdirSync(base)
+      unswept = false
+    } catch (e) {
+      const first = !unswept
+      unswept = e.code !== 'ENOENT'
+      if (unswept && first) report(e)
+    }
+    for (const name of names) if (!active.has(name)) drop(path.join(base, name))
+  }
+  const left = () => stuck.size + (unswept ? 1 : 0)
   // 扫描不了就当作一个都不能用。
   const quiet = (project) => {
     try {
@@ -117,21 +133,14 @@ function create({ root, share, known, log }) {
       return left
     },
     // 启动时清理上次的残留。
-    sweep() {
-      let names = []
-      try {
-        names = fs.readdirSync(base)
-      } catch (e) {
-        if (e.code !== 'ENOENT') report(e)
-      }
-      for (const name of names) drop(path.join(base, name))
-    },
+    sweep,
     // 再试一次没删掉的。正在运行的对话只补删它里面已经停用的那几份，不动整个目录。
     retry(active) {
+      if (unswept) sweep(active)
       for (const at of [...stuck]) if (![...active].some((id) => at === of(id))) drop(at)
-      return stuck.size
+      return left()
     },
-    left: () => stuck.size,
+    left,
   }
 }
 

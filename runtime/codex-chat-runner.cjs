@@ -310,7 +310,7 @@ async function main() {
   // 所以先核对：有一个没加载，就都改成把正文直接写进消息，不写本机路径，附件用不了也说明白。
   const compose = async (rows) => {
     const last = rows.slice(rows.findLastIndex((r) => r.kind !== 'user') + 1).flatMap((r) => r.skills ?? [])
-    const asked = [...new Map(last.map((s) => [s.id + s.hash, s])).values()]
+    const asked = [...new Map(last.map((s) => [s.id + s.hash + !!s.plain, s])).values()]
     if (!asked.length) return input(conversationText(rows, !!unsure))
     const ready = await confirm(asked)
     let native

@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { randomUUID } from 'node:crypto'
-import { idle, items, openChat, say } from './helpers/chat.mjs'
+import { call, idle, items, openChat, say } from './helpers/chat.mjs'
 import { harness, makeRepo, until } from './helpers/harness.mjs'
 import { ask, find, md, put } from './helpers/skills.mjs'
 
@@ -264,10 +264,10 @@ test('副本删不掉：照常收尾并说明，别的对话不受影响；确�
 })
 
 // 技能正文里自己写着本机路径。said 是用户的原话，里面的路径是他自己输入的。
-async function withPaths(t) {
-  const x = await openChat(t, () => ({ content: '好' }))
+async function withPaths(t, answer = () => ({ content: '好' })) {
+  const x = await openChat(t, answer)
   const at = path.join(x.h.dir, '资料/样例.md')
-  put(mineOf(x.h), 'local', { 'SKILL.md': md('local', { body: `先看 ${at}\n怪写法 ${encodeURI(at).toUpperCase()}\n再动手` }) })
+  put(mineOf(x.h), 'local', { 'SKILL.md': md('local', { body: `先看 ${at}\n怪写法 ${encodeURI(at).toUpperCase()}\n再动手` }), 'refs.md': '附件里也写着 ' + at })
   const said = '按 ' + path.join(x.h.dir, '我自己写的.md') + ' 来'
   const skills = [(await find(x.w, 'local')).id]
   const to = async (w, value) => {
@@ -323,4 +323,60 @@ test('发给一个模型没成功，换一个再重试：算交给了另一个�
   assert.equal(seen.length, 1)
   handed(texts(seen[0]))
   assert.equal(inputs().length, 1)
+})
+
+test('发给模型服务没成功，换到 Codex 重试：只发清理过的正文，不给原文副本；重启后重试、不能加载时也一样', async (t) => {
+  for (const how of ['直接重试', '重启后重试', '不能加载']) {
+    await t.test(how, async (t) => {
+      const x = await withPaths(t, () => ({ status: 400, text: '{}' }))
+      const { h, said, skills, to, cli, handed } = x
+      let { w } = x
+      await say(w, said, { skills })
+      await to(w, cli)
+      if (how === '重启后重试') {
+        await w.close()
+        w = h.launch()
+        await w.ready()
+      }
+      if (how === '不能加载') fs.writeFileSync(path.join(h.dir, 'app-mode'), 'skills-off')
+      await w.command('chat-send', { retry: true })
+      await idle(w)
+      const [input] = h.calls().filter((c) => c.rpc === 'turn/start').map((c) => c.params.input)
+      assert.deepEqual(input.map((i) => i.type), ['text'])
+      handed(input[0].text)
+      assert.ok(!h.calls().some((c) => c.loaded), 'Codex 没有读到任何副本')
+      assert.ok(items(w, 'note').some((n) => /local 原来是发给别的模型的，没有把文件夹交给 Codex，只发了正文。local 附带的文件这次用不了/.test(n.text)))
+      // 之后在 Codex 里重新选一次，就是发给它的了，照常给副本。
+      fs.writeFileSync(path.join(h.dir, 'app-mode'), '')
+      await say(w, '再用一次', { skills })
+      assert.equal(h.calls().filter((c) => c.loaded).length, 1)
+    })
+  }
+})
+
+test('发给模型服务没成功又停用了：换到 Codex 重试同样不发', async (t) => {
+  const { h, w, said, skills, to, cli } = await withPaths(t, () => ({ status: 400, text: '{}' }))
+  await say(w, said, { skills })
+  await ask(w, 'toggle', { skill: skills[0], on: false })
+  await to(w, cli)
+  await w.command('chat-send', { retry: true })
+  await idle(w)
+  assert.ok(!h.calls().some((c) => c.rpc === 'turn/start'))
+  assert.ok(items(w, 'note').some((x) => /local 已停用或内容变了，没有发送消息/.test(x.text)))
+})
+
+test('换了模型以后读技能附件：里面的本机路径同样换掉；选用时就是发给它的，读到原文', async (t) => {
+  let want = 0
+  const { w, seen, at, h, said, skills, to, api, cli } = await withPaths(t, () => (want-- > 0 ? call('read_skill_file', { skill: 'local', path: 'refs.md' }) : { content: '好' }))
+  const read = () => seen.at(-1).messages.findLast((m) => m.role === 'tool').content
+  await to(w, cli)
+  await say(w, said, { skills })
+  await to(w, api)
+  want = 1
+  await say(w, '看看附件')
+  assert.match(read(), /附件里也写着 ~\/资料\/样例\.md/)
+  assert.ok(!read().includes(h.dir))
+  want = 1
+  await say(w, '这次我自己选', { skills })
+  assert.ok(read().includes('附件里也写着 ' + at))
 })

@@ -1083,8 +1083,11 @@ const outgoing = (rows, maker, local) =>
     const { said, content } = r.body
     return { ...r, body: { ...r.body, content: said + (content.startsWith(said) ? local.text(content.slice(said.length)) : '\n\n（当时选用的技能内容已省略）') } }
   })
-// 现在仍算在这个对话里的技能，去掉已经移除的。
-const liveSkills = (t) => sendable(store.chat(t.id)).flatMap((r) => r.body.skills ?? [])
+// 现在仍算在这个对话里的技能，去掉已经移除的。to 是当初选用时的接收方。
+const liveSkills = (t) => sendable(store.chat(t.id)).flatMap((r) => (r.body.skills ?? []).map((s) => ({ ...s, to: r.body.to })))
+const CODEX = makerOf({ name: 'codex' })
+// 可以给 Codex 副本的，只有选用时就是发给它的。原来发给别的模型的，换过来时只给清理过的正文，副本是没清理的原文，不能给。
+const codexSkills = (t) => liveSkills(t).filter((s) => s.to === CODEX)
 // 最后一段还没有得到回复的用户消息里，带着技能的那几条。
 function waitingSkills(t) {
   const rows = codexRows(t, 0)
@@ -1100,6 +1103,12 @@ function pruneCopies() {
     if (t) left += copies.prune(t.id, projectOf(t), liveSkills(t))
   }
   return left
+}
+// 发出前最后一次核对时给 Codex 的：能给副本的给副本，原来发给别的模型的只说明原因。
+function giveCodex(t, list) {
+  const { root, skills: given } = copies.give(t.id, projectOf(t), list.filter((s) => !s.plain))
+  const plain = list.filter((s) => s.plain).map((s) => ({ title: s.title, more: skills.share(projectOf(t), s).files.length > 1, why: s.title + ' 原来是发给别的模型的' }))
+  return { root, skills: [...given, ...plain] }
 }
 // 交给另一个模型的对话里不带本机路径。换成技能名、相对路径这些对方也看得懂的说法。
 function withoutPaths(t) {
@@ -1131,11 +1140,13 @@ function answerSkill(t, ask) {
     guard(!t.op.stopping, '正在停止')
     if (Array.isArray(ask.check)) {
       const bad = skills.stale(projectOf(t), ask.check)
-      reply = bad.length ? { error: staleText(bad) } : copies.give(t.id, projectOf(t), ask.check)
+      reply = bad.length ? { error: staleText(bad) } : giveCodex(t, ask.check)
     } else {
       const used = liveSkills(t).findLast((u) => u.label === ask.label)
       guard(used, '这个对话里没有选用过这个技能')
       reply = skills.readFor(projectOf(t), used, ask.path, ask.start, ask.end)
+      // 选用时不是发给现在这个模型的，附件和正文一样去掉本机路径。
+      if (reply.content && !liveSkills(t).some((u) => u.label === ask.label && u.to === makerOf(t.op.tool))) reply.content = withoutPaths(t).text(reply.content)
     }
   } catch (e) {
     reply = { error: redactAll()(e.message) }
@@ -1148,11 +1159,11 @@ function answerSkill(t, ask) {
 function codexRows(t, after) {
   const scrub = redactAll()
   const local = withoutPaths(t)
-  const rows = outgoing(store.chat(t.id, after), makerOf({ name: 'codex' }), local)
+  const rows = outgoing(store.chat(t.id, after), CODEX, local)
   const results = toolResults(rows)
   return rows
     .filter((r) => ['user', 'assistant'].includes(r.kind))
-    .map((r) => ({ id: r.id, seq: r.seq, kind: r.kind, op: r.op, text: scrub(r.kind === 'user' ? String(r.body.content ?? '') : local.text(spoken(r, results))), ...(r.body.skills ? { said: scrub(String(r.body.said ?? '')), skills: r.body.skills.map((s) => ({ id: s.id, hash: s.hash, title: s.title })) } : {}) }))
+    .map((r) => ({ id: r.id, seq: r.seq, kind: r.kind, op: r.op, text: scrub(r.kind === 'user' ? String(r.body.content ?? '') : local.text(spoken(r, results))), ...(r.body.skills ? { said: scrub(String(r.body.said ?? '')), skills: r.body.skills.map((s) => ({ id: s.id, hash: s.hash, title: s.title, ...(r.body.to === CODEX ? {} : { plain: true }) })) } : {}) }))
     .filter((r) => r.text.trim())
 }
 
@@ -1584,7 +1595,7 @@ function dispatch(id, token) {
       )
     } else if (op.kind === 'chat') {
       running.get(op.id).copies = true
-      copies.prepare(t.id, projectOf(t), liveSkills(t))
+      copies.prepare(t.id, projectOf(t), codexSkills(t))
       child.stdin.write(
         JSON.stringify({
           workspace: t.repo.workspace,

@@ -99,3 +99,27 @@ test('同一批只扫描一次，选过多次的同一份只备一份', (t) => {
   copies.prune('a', null, used)
   assert.equal(scans(), 3)
 })
+
+test('启动时看不清有哪些残留：记着没清完，恢复后定时补扫就能清掉，不碰正在用的', (t) => {
+  let logged = 0
+  const { copies, used } = setup(t, () => {
+    logged++
+    throw Error('日志也写不进去')
+  })
+  copies.prepare('old', null, used)
+  copies.prepare('running', null, used)
+  fs.chmodSync(copies.base, 0)
+  t.after(() => fs.existsSync(copies.base) && fs.chmodSync(copies.base, 0o755))
+  copies.sweep()
+  assert.equal(copies.left(), 1)
+  const active = new Set(['running'])
+  assert.equal(copies.retry(active), 1)
+  assert.equal(logged, 1, '同一个问题只记一次')
+  fs.chmodSync(copies.base, 0o755)
+  assert.equal(copies.retry(active), 0)
+  assert.deepEqual([names(copies.of('old')), names(copies.of('running'))], [0, 2])
+  // 从来没有过这个目录，不算没清完。
+  const none = setup(t).copies
+  none.sweep()
+  assert.equal(none.left(), 0)
+})
