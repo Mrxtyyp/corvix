@@ -17,7 +17,7 @@ export async function openChat(t, answer, { env, repo = makeRepo(t), grant = tru
     if (isProbe(b)) return { text: probe(b) }
     seen.push(b)
     const r = await answer(b, seen.length)
-    return r?.status || r?.text ? r : { text: chat(r) }
+    return r?.status || r?.text || r?.sse ? r : { text: chat(r) }
   })
   const h = harness(t, { env })
   const w = h.launch()

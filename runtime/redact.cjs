@@ -123,7 +123,7 @@ function deepScrub(value, scrub, depth = 0, content = false) {
 // 否则占用、版本和工具调用的配对会对不上。
 // 任务正文结构复杂，只列出放文字的字段；对话记录来自用户和模型，反过来只列出属于结构的字段，其余都算正文。
 const TASK_TEXT = new Set(
-  ('title goal text issue detail raw error note reference actual expected prompt lastMessage body step summary reason purpose cmd args diff patch').split(' '),
+  ('title goal text issue detail raw error note reference actual expected prompt lastMessage body step summary reason purpose cmd args diff patch skipped').split(' '),
 )
 const ROW_STRUCT = new Set('role tool_call_id id type name before tone status exit action index'.split(' '))
 const taskText = (k) => TASK_TEXT.has(k)

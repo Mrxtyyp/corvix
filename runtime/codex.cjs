@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
+const { PROMPT: PLAN_PROMPT } = require('./plan.cjs')
 
 // ChatGPT 桌面应用自带的官方 CLI。它通常不在 PATH 里。
 const BUNDLED = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'
@@ -95,11 +96,18 @@ function prompt(task) {
 }
 
 // 项目对话的说明，作为开发者指令交给 Codex；权限由每一轮的沙箱保证，这里只是告诉它现状。
-function chatInstructions(access) {
+function chatInstructions(access, plain) {
+  if (plain)
+    return [
+      '你在和用户就一个本地文件夹对话，帮用户看懂内容、理清思路。它不是 Git 仓库，这个对话只能看，不能修改任何文件。',
+      '- 先看内容再下结论。需求不清楚就直接提问，不要猜。',
+      '- 需要改文件时，告诉用户先在这个文件夹里建 Git 仓库并提交一次，再重新打开。',
+      '- 不要读取或输出任何密钥。用中文回复。',
+    ].join('\n')
   return [
     '你在和用户就一个本地 Git 项目对话，帮用户弄清需求、定下计划、一步步完成较大的改动。当前目录是 Corvix 为这个对话建立的独立 Git 工作树，不影响用户自己的工作区。',
     '- 先看代码再下结论。需求不清楚就直接提问，不要猜。',
-    '- 任务较大时先给出分步计划，每步写清目标和怎么验证，等用户确认后再做。一次只做一步，做完说明改了什么、怎么验证的、建议下一步做什么。',
+    PLAN_PROMPT,
     access === 'write'
       ? '- 现在允许改代码：只修改当前目录里的文件。需要联网或写到目录以外时，会由用户逐次批准；被拒绝就说明情况，不要换别的办法绕过。'
       : '- 现在是只读讨论，不能改文件。需要动手时，请用户在输入框旁边切换到“允许改代码”。',

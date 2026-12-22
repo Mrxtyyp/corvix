@@ -39,7 +39,7 @@ const conditionText = (t: Task, id: string) => t.conditions?.find((c) => c.id ==
 // ---------- 选仓库 ----------
 
 // 选择并打开一个本地仓库，新建任务和项目对话共用。
-export function PickRepo({ data, send, sel, setSel, title, children }: { data: Data; send: Command; sel: pick.Selection; setSel: Dispatch<SetStateAction<pick.Selection>>; title: string; children?: ReactNode }) {
+export function PickRepo({ data, send, sel, setSel, title, plain, children }: { data: Data; send: Command; sel: pick.Selection; setSel: Dispatch<SetStateAction<pick.Selection>>; title: string; plain?: boolean; children?: ReactNode }) {
   const path = sel.path
   const opened = pick.current(sel, data.opened)
   // 这次请求的结果回来时，把输入框规范成仓库的真实路径。
@@ -49,7 +49,8 @@ export function PickRepo({ data, send, sel, setSel, title, children }: { data: D
   const ask = (type: string, extra: Record<string, unknown> = {}) => {
     const id = crypto.randomUUID()
     setSel((s) => pick.ask(s, id))
-    send(type, { id, ...extra })
+    // plain：允许打开不是 Git 仓库的文件夹（只用于项目对话）。
+    send(type, { id, ...extra, ...(plain ? { plain: true } : {}) })
   }
   return (
     <section className="form">
@@ -60,12 +61,12 @@ export function PickRepo({ data, send, sel, setSel, title, children }: { data: D
       <div className="row">
         <button onClick={() => ask('pick-repo')}>
           <FolderOpen />
-          选择仓库…
+          {plain ? '选择文件夹…' : '选择仓库…'}
         </button>
         <input
           className="grow"
-          aria-label="仓库路径"
-          placeholder="或者粘贴仓库根目录的绝对路径"
+          aria-label={plain ? '文件夹路径' : '仓库路径'}
+          placeholder={plain ? '或者粘贴文件夹的绝对路径' : '或者粘贴仓库根目录的绝对路径'}
           value={path}
           onChange={(e) => setSel((s) => pick.edit(s, e.target.value))}
         />
@@ -77,16 +78,27 @@ export function PickRepo({ data, send, sel, setSel, title, children }: { data: D
       {!sel.asked && !!path.trim() && <p className="conflict">请点“打开”核对这个仓库后再继续。</p>}
       {opened && (
         <dl>
-          <dt>仓库</dt>
+          <dt>{opened.plain ? '文件夹' : '仓库'}</dt>
           <dd>
             <code>{opened.path}</code>
           </dd>
-          <dt>分支</dt>
-          <dd>
-            {opened.branch ?? '分离 HEAD'} @ <code>{opened.head.slice(0, 7)}</code>
-          </dd>
-          <dt>工作区</dt>
-          <dd>{opened.dirty ? <Badge text={'有 ' + opened.dirtyCount + ' 处未提交改动'} /> : <Badge text="干净" />}</dd>
+          {opened.plain ? (
+            <>
+              <dt>类型</dt>
+              <dd>
+                <Badge text="普通文件夹 · 只能对话" />
+              </dd>
+            </>
+          ) : (
+            <>
+              <dt>分支</dt>
+              <dd>
+                {opened.branch ?? '分离 HEAD'} @ <code>{opened.head.slice(0, 7)}</code>
+              </dd>
+            </>
+          )}
+          {!opened.plain && <dt>工作区</dt>}
+          {!opened.plain && <dd>{opened.dirty ? <Badge text={'有 ' + opened.dirtyCount + ' 处未提交改动'} /> : <Badge text="干净" />}</dd>}
         </dl>
       )}
       {children}
@@ -634,6 +646,8 @@ function ReviewTab({ m, go }: { m: Model; go: (i: number) => void }) {
 
 function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void }) {
   const { t, n, results, send, locked, history } = m
+  // 分步对话里正在做的这一步：验收后自动提交到任务分支。
+  const step = t.plan?.find((s) => s.status === 'doing')
   const [modal, set] = useState('')
   const [note, write] = useState('')
   const [reference, setReference] = useState('')
@@ -723,23 +737,47 @@ function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void }) {
             <RotateCcw />
             退回：去复核或返工
           </button>
-          <button disabled={t.passed} onClick={() => set('risk')}>
-            带风险结束
-          </button>
+          {!step && (
+            <button disabled={t.passed} onClick={() => set('risk')}>
+              带风险结束
+            </button>
+          )}
           <button className="primary" disabled={!t.passed} onClick={() => set('accept')}>
             <Check />
             确认验收
           </button>
         </div>
       )}
-      {!history && <p className="muted">验收只保存你的决定，不会提交、合并或推送代码。任务分支 {t.repo.branch} 由你自己处理。</p>}
+      {!history && (
+        <p className="muted">
+          {step
+            ? '验收后，这一步的改动会自动提交到任务分支 ' + t.repo.branch + '，不合并，不推送。'
+            : '验收只保存你的决定，不会提交、合并或推送代码。任务分支 ' + t.repo.branch + ' 由你自己处理。'}
+        </p>
+      )}
       {modal && !locked && (
         <Modal
           title={modal === 'accept' ? '确认本版验收' : modal === 'risk' ? '带风险结束' : '核实 ' + modal}
           close={() => set('')}
         >
           {modal === 'accept' ? (
-            <p>保存 v1.{n} 的逐条核实记录和你的决定。</p>
+            <>
+              <p>保存 v1.{n} 的逐条核实记录和你的决定。</p>
+              {step && (
+                <dl>
+                  <dt>提交到</dt>
+                  <dd>
+                    <code>{t.repo.branch}</code>，只在本机，不合并，不推送
+                  </dd>
+                  <dt>提交说明</dt>
+                  <dd>{step.title}</dd>
+                  <dt>提交身份</dt>
+                  <dd>{t.chat?.author ?? <span className="conflict">没有读到。请在源仓库设置 user.name 和 user.email</span>}</dd>
+                  <dt>内容</dt>
+                  <dd>这一版的全部改动，含新文件（{m.v.diff.length + (m.v.untracked?.length ?? 0)} 项）</dd>
+                </dl>
+              )}
+            </>
           ) : modal === 'risk' ? (
             <p>仍有条件没有通过。保存缺口并结束，不会标记为通过。</p>
           ) : (
@@ -781,14 +819,15 @@ function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void }) {
             <button onClick={() => set('')}>取消</button>
             <button
               className="primary"
-              disabled={ids.includes(modal) && !canRecord}
+              disabled={(ids.includes(modal) && !canRecord) || (modal === 'accept' && !!step && !t.chat?.author)}
               onClick={() => {
                 if (ids.includes(modal)) send('manual', { item: modal, note, reference, verdict })
-                else send(modal)
+                // 分步验收要提交代码：把弹窗里显示的提交身份一起带上，和实际不一致时调度器会拒绝。
+                else send(modal, modal === 'accept' && step ? { author: t.chat?.author } : {})
                 set('')
               }}
             >
-              确认记录
+              {modal === 'accept' && step ? '确认验收并提交' : '确认记录'}
             </button>
           </div>
         </Modal>
@@ -941,32 +980,35 @@ export function RepoTask({ m, tab, go }: { m: Model; tab: number; go: (i: number
   )
 }
 
-export function RepoInspector({ m, go, data, children }: { m: Model; go: (i: number) => void; data: Data; children?: ReactNode }) {
+export function RepoInspector({ m, go, data, top, children }: { m: Model; go: (i: number) => void; data: Data; top?: ReactNode; children?: ReactNode }) {
   const { t, v, n, history, state, results } = m
   const count = results.filter((e) => e.status === '通过').length
   const total = results.length || 1
   return (
     <aside className="inspector">
-      <section>
-        <h3>
-          <ClipboardCheck />
-          验收条件 <span className="end small">{count} / {results.length}</span>
-        </h3>
-        <div className="meter">
-          <div style={{ width: (count / total) * 100 + '%' }} />
-        </div>
-        {results.map((c) => (
-          <button className="criterion" onClick={() => go(2)} key={c.item}>
-            <div className="row">
-              <code className="accent">{c.item}</code>
-              <ChevronRight className="end" />
-            </div>
-            <p>{conditionText(t, c.item)}</p>
-            <Badge text={c.status} />
-          </button>
-        ))}
-        {children}
-      </section>
+      {top}
+      {!t.repo.plain && (
+        <section>
+          <h3>
+            <ClipboardCheck />
+            验收条件 <span className="end small">{count} / {results.length}</span>
+          </h3>
+          <div className="meter">
+            <div style={{ width: (count / total) * 100 + '%' }} />
+          </div>
+          {results.map((c) => (
+            <button className="criterion" onClick={() => go(2)} key={c.item}>
+              <div className="row">
+                <code className="accent">{c.item}</code>
+                <ChevronRight className="end" />
+              </div>
+              <p>{conditionText(t, c.item)}</p>
+              <Badge text={c.status} />
+            </button>
+          ))}
+          {children}
+        </section>
+      )}
       <section>
         <h3>
           <GitBranch />
@@ -975,22 +1017,26 @@ export function RepoInspector({ m, go, data, children }: { m: Model; go: (i: num
         <dl>
           <dt>状态</dt>
           <dd>{state}</dd>
-          <dt>源仓库</dt>
+          <dt>{t.repo.plain ? '文件夹' : '源仓库'}</dt>
           <dd>
             <code>{t.repo.source}</code>
           </dd>
-          <dt>工作树</dt>
-          <dd>
-            <code>{t.repo.workspace}</code>
-          </dd>
-          <dt>分支</dt>
-          <dd>
-            {t.repo.branch} · 基线 {t.repo.baseline.slice(0, 7)}
-          </dd>
-          <dt>HEAD</dt>
-          <dd>{m.unverified ? '待核实' : (v.ref || '分离 HEAD') + ' @ ' + v.head.slice(0, 7)}</dd>
-          <dt>快照</dt>
-          <dd>{m.unverified ? '待核实' : 'v1.' + n + ' · ' + v.hash.slice(0, 10)}</dd>
+          {!t.repo.plain && (
+            <>
+              <dt>工作树</dt>
+              <dd>
+                <code>{t.repo.workspace}</code>
+              </dd>
+              <dt>分支</dt>
+              <dd>
+                {t.repo.branch} · 基线 {t.repo.baseline.slice(0, 7)}
+              </dd>
+              <dt>HEAD</dt>
+              <dd>{m.unverified ? '待核实' : (v.ref || '分离 HEAD') + ' @ ' + v.head.slice(0, 7)}</dd>
+              <dt>快照</dt>
+              <dd>{m.unverified ? '待核实' : 'v1.' + n + ' · ' + v.hash.slice(0, 10)}</dd>
+            </>
+          )}
           <dt>执行者</dt>
           <dd>{executorLabel(data)}</dd>
           {!history && t.op && (
@@ -1011,7 +1057,10 @@ export function RepoInspector({ m, go, data, children }: { m: Model; go: (i: num
 // 新增的复核中、失败、结果未知、未能解析的记录，都不算当前版本已有有效复核，不能让提示消失。
 export function staleBanner(t: Task | undefined, history: boolean): string {
   if (!t || history || t.type !== 'repo') return ''
-  const reviews = t.reviews ?? []
+  // 分步对话：两步之间没有要复核的内容；前面各步的复核已经随那一步验收，不算在这一步头上。
+  if (t.mode === 'chat' && !t.conditions?.length) return ''
+  const past = Math.max(0, ...(t.plan ?? []).map((s) => s.until ?? 0))
+  const reviews = (t.reviews ?? []).filter((r) => r.version > past)
   if (reviews.some((r) => !r.stale && r.status === 'done')) return ''
   const old = reviews.filter((r) => r.stale && r.status === 'done').at(-1)
   if (!old) return ''

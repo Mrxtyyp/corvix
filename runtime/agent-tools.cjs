@@ -376,4 +376,4 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
   })
 }
 
-module.exports = { LIMITS, resolveIn, listDir, readFile, search, planPatch, applyPatch, runCommand, killGroup, groupAlive, lineDiff, sha }
+module.exports = { LIMITS, excludedFile, resolveIn, listDir, readFile, search, planPatch, applyPatch, runCommand, killGroup, groupAlive, lineDiff, sha }

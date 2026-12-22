@@ -125,6 +125,7 @@ async function start() {
     'chat-grant',
     'chat-access',
     'chat-conditions',
+    'chat-plan',
     'pick-repo',
   ])
   ipcMain.on('command', async (event, req) => {
@@ -135,13 +136,13 @@ async function start() {
     )
       return
     // 真实任务要带目标和验收条件，上限 8 KB；对话消息最长 2 万字，单独放宽。
-    if (!req || !allowed.has(req.type) || JSON.stringify(req).length > (req.type === 'chat-send' ? 65536 : 8192)) return
+    if (!req || !allowed.has(req.type) || JSON.stringify(req).length > (['chat-send', 'chat-plan'].includes(req.type) ? 65536 : 8192)) return
     if (lost) return post({ lost })
     if (req.type === 'read' && latest) return post({ data: latest })
     if (!isolated) delete req.alias
     // 选目录只在主进程弹系统对话框，拿到路径后按 open-repo 转给调度器。页面本身拿不到文件系统。
     if (req.type === 'pick-repo') {
-      const picked = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: '选择本地 Git 仓库' })
+      const picked = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: req.plain ? '选择项目文件夹' : '选择本地 Git 仓库' })
       if (picked.canceled || !picked.filePaths[0]) return
       req = { ...req, type: 'open-repo', path: picked.filePaths[0] }
     }
@@ -182,6 +183,8 @@ async function start() {
     arch: process.arch,
   })
   worker.on('message', (msg) => {
+    // 逐字显示的片段不是完整投影，直接转给界面。
+    if (msg.live) return post(msg)
     latest = msg.data
     post(msg)
   })

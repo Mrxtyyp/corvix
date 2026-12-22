@@ -84,6 +84,15 @@ export async function mockReview(t, respond) {
       // respond 返回 null 表示一直不回复（模拟请求在途）；也可以返回 Promise，稍后再回复。
       const reply = await respond(body, requests.length)
       if (!reply) return
+      // sse：按给定的片段流式回复；片段可以是字符串、字节，或毫秒数（停顿）。drop：发完直接断开连接。
+      if (reply.sse) {
+        res.writeHead(reply.status ?? 200, { 'content-type': 'text/event-stream; charset=utf-8' })
+        for (const x of reply.sse) {
+          if (typeof x === 'number') await new Promise((r) => setTimeout(r, x))
+          else res.write(x)
+        }
+        return reply.drop ? res.destroy() : res.end()
+      }
       res.writeHead(reply.status ?? 200, { 'content-type': 'application/json' })
       // restAfter：先发响应头和开头一小段，隔这么久再发剩下的（模拟正文迟到）。
       if (reply.restAfter) {
@@ -149,7 +158,10 @@ export function harness(t, { vars = {}, env = {} } = {}) {
     let stderr = ''
     const replies = []
     child.stderr.on('data', (c) => (stderr += c))
+    // 逐字显示的片段单独收着，不当成完整投影。
+    const lives = []
     child.on('message', (m) => {
+      if (m.live) return void lives.push(m.live)
       data = m.data
       if (m.id) replies.push(m)
       for (const x of data?.tasks ?? []) if (x.op?.pid) groups.add(x.op.pid)
@@ -190,6 +202,7 @@ export function harness(t, { vars = {}, env = {} } = {}) {
       get data() {
         return data
       },
+      lives,
       get stderr() {
         return stderr
       },

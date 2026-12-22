@@ -37,7 +37,7 @@ export type ReviewRecord = {
   stale: boolean
 }
 export type Tools = { status: 'missing' | 'login-unknown' | 'runnable'; path?: string; version?: string; reason?: string }
-export type Opened = { path: string; branch: string | null; head: string; dirty: boolean; dirtyCount: number; req?: string | null }
+export type Opened = { path: string; branch: string | null; head: string; dirty: boolean; dirtyCount: number; req?: string | null; plain?: string }
 export type Evidence = {
   item: string
   passed: boolean
@@ -109,6 +109,9 @@ export type Op = {
   review?: string
   findings?: Finding[]
 }
+// 分步计划里的一步。
+export type PlanStep = { title: string; goal: string; conditions: { id: string; text: string }[] }
+export type Step = PlanStep & { id: string; status: 'todo' | 'doing' | 'done'; commit?: string | null; at?: number; until?: number }
 // 项目对话里的一条记录。tool 的 call 对应 assistant 里 calls 的 id。
 export type ChatItem = {
   id: string
@@ -118,6 +121,8 @@ export type ChatItem = {
   tone?: string
   call?: string
   calls?: { id: string; name: string; args: string }[]
+  // assistant：回复里带的分步计划
+  plan?: { steps?: PlanStep[]; error?: string }
   // step：Codex 执行过的命令、文件改动等
   name?: string
   title?: string
@@ -125,12 +130,15 @@ export type ChatItem = {
   exit?: number | null
   files?: { path: string; action: string }[]
 }
+// 正在输出的回复。编号和随后入库的那条相同
+export type Live = { task: string; id: string; text: string; thinking: boolean }
 export type ChatTarget = { ok: true; kind: 'api' | 'codex'; name: string; host: string; model: string; bind: string } | { ok: false; reason: string }
 export type Task = {
   id: string
   // 项目对话；没有这个字段的是先定目标的单个任务
   mode?: 'chat'
-  chat?: { access: 'read' | 'write'; grant: { bind: string; host: string; model: string; at: number } | null; unsent?: { id: string; text: string } }
+  chat?: { access: 'read' | 'write'; grant: { bind: string; host: string; model: string; at: number } | null; unsent?: { id: string; text: string }; author?: string | null; planFrom?: string }
+  plan?: Step[]
   readOnly?: boolean
   title: string
   type: string
@@ -138,7 +146,8 @@ export type Task = {
   goal?: string
   conditions?: { id: string; text: string }[]
   reviews?: ReviewRecord[]
-  repo: { baseline: string; source?: string; workspace?: string; branch?: string }
+  // plain：不是 Git 仓库的普通文件夹，只能对话
+  repo: { plain?: boolean; baseline: string; source?: string; workspace?: string; branch?: string }
   rev: number
   versions: Version[]
   events: { seq: number; title: string; version: number; at: number; output?: boolean; op?: string; kind?: string; final?: boolean }[]
@@ -216,7 +225,7 @@ declare global {
     workbench: {
       command: (msg: object) => void
       subscribe: (
-        cb: (msg: { id?: string; data?: Data; error?: string; lost?: boolean }) => void,
+        cb: (msg: { id?: string; data?: Data; error?: string; lost?: boolean; live?: Live }) => void,
       ) => () => void
     }
   }

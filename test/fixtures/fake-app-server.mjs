@@ -35,7 +35,12 @@ export function serve(record) {
   const item = (type, extra) => ({ id: 'item-' + randomUUID().slice(0, 8), type, ...extra })
   const started = (i) => out({ method: 'item/started', params: { threadId: thread.id, turnId: turn.id, item: i } })
   const completed = (i) => out({ method: 'item/completed', params: { threadId: thread.id, turnId: turn.id, item: i } })
-  const say = (text, phase = 'final_answer') => completed(item('agentMessage', { text, phase }))
+  // 和真实的一样：先逐段发增量，再发完整的一条。
+  const say = (text, phase = 'final_answer') => {
+    const i = item('agentMessage', { text, phase })
+    for (const c of text.match(/.{1,2}/gsu) ?? []) out({ method: 'item/agentMessage/delta', params: { threadId: thread.id, turnId: turn.id, itemId: i.id, delta: c } })
+    completed(i)
+  }
   const usage = () => {
     const last = { totalTokens: 110, inputTokens: 100, cachedInputTokens: 60, cacheWriteInputTokens: 0, outputTokens: 10, reasoningOutputTokens: 2 }
     thread.total = Object.fromEntries(Object.entries(last).map(([k, v]) => [k, (thread.total?.[k] ?? 0) + v]))

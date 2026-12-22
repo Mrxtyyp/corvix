@@ -3,9 +3,9 @@ import { createRoot } from 'react-dom/client'
 import { AlertTriangle, Bot, FolderGit2, Menu, MessageSquare, PanelRight, Plus, RefreshCw, Settings as Gear, ShieldCheck } from 'lucide-react'
 import { Badge } from './views'
 import { NewTask, RepoApproval, RepoInspector, RepoTask, staleBanner } from './repo'
-import { ChatGoal, ChatTab, NewChat } from './chat'
+import { ChatGoal, ChatTab, NewChat, PlanPanel } from './chat'
 import { SettingsPage } from './settings'
-import { type Data, type Model, type Command } from './model'
+import { type Data, type Live, type Model, type Command } from './model'
 import logo from './logo.svg'
 import './tokens.css'
 import './style.css'
@@ -22,6 +22,7 @@ function App() {
   const [tab, go] = useState(0)
   const [creating, create] = useState<'' | 'task' | 'chat'>('')
   const [configuring, configure] = useState(false)
+  const [live, setLive] = useState<Live>()
   const latest = useRef({ serial: 0, epoch: 0, request: '' })
   const tasks = data?.tasks.filter((r) => r.type === 'repo') ?? []
   const t = tasks.find((r) => r.id === data?.selected)
@@ -33,6 +34,7 @@ function App() {
         disconnect(true)
         return
       }
+      if (msg.live) return setLive(msg.live)
       const d = msg.data
       if (!d || d.serial <= latest.current.serial) return
       if (latest.current.epoch !== d.epoch || !msg.id) warn('')
@@ -139,7 +141,7 @@ function App() {
               </div>
               <div className="row">
                 <Badge text={r === t ? state : failure ? '失联 · 只读' : r.state} />
-                <code className="end">{r.repo.branch}</code>
+                <code className="end">{r.repo.plain ? '只对话' : r.repo.branch}</code>
               </div>
             </button>
           ))}
@@ -183,7 +185,7 @@ function App() {
           {t && (
             <span className="end repo">
               <FolderGit2 />
-              {unverified ? 'Git 待核实' : v && (v.ref || '分离 HEAD') + ' @ ' + v.head.slice(0, 7)}
+              {t.repo.plain ? '普通文件夹 · 只对话' : unverified ? 'Git 待核实' : v && (v.ref || '分离 HEAD') + ' @ ' + v.head.slice(0, 7)}
             </span>
           )}
           <span className={'source' + (t ? '' : ' end')}>
@@ -193,7 +195,7 @@ function App() {
         </header>
         {t && (
           <nav>
-            {[chat ? '对话' : '执行', '变更与复核', '验收'].map((label, i) => (
+            {(t.repo.plain ? ['对话'] : [chat ? '对话' : '执行', '变更与复核', '验收']).map((label, i) => (
               <button key={label} className={tab === i ? 'active' : ''} onClick={() => go(i)}>
                 {label}
                 {i === 1 && <span className="count">{unverified ? '待核实' : reviewCount}</span>}
@@ -253,7 +255,7 @@ function App() {
             {chat && tab === 0 ? (
               // 对话页不随版本变化重建，否则每写入一次补丁就会丢掉滚动位置。
               <div className="center chat" key={t?.id}>
-                <ChatTab m={m} data={data} error={error} configure={() => configure(true)} />
+                <ChatTab m={m} data={data} live={live} error={error} configure={() => configure(true)} />
               </div>
             ) : (
               <div className="center" key={[t?.id, n, tab, history, unverified].join('-')}>
@@ -261,8 +263,8 @@ function App() {
               </div>
             )}
             {side && (
-              <RepoInspector m={m} go={go} data={data}>
-                {chat && <ChatGoal m={m} key={t?.id} />}
+              <RepoInspector m={m} go={go} data={data} top={chat && !t?.repo.plain && <PlanPanel m={m} data={data} go={go} key={t?.id} />}>
+                {chat && !t?.repo.plain && <ChatGoal m={m} key={t?.id} />}
               </RepoInspector>
             )}
             {m.t.preview && !m.locked && <RepoApproval m={m} />}

@@ -1,7 +1,7 @@
 // 内置智能体的运行进程（PRD 第 4 节）。由调度器以独立进程组启动，命令行带操作编号。
 // 标准输入：第一行是配置；之后每行是用户对待批准请求（补丁、命令、冲突、超限）的决定。
 // 标准输出：逐行 JSON —— started / event / pending（等待决定）/ outcome（补丁或命令结果）/ group（命令进程组）/
-//   checkpoint（工作树可能变了，请调度器刷新版本）/ done。
+//   checkpoint（工作树可能变了，请调度器刷新版本）/ live（项目对话正在输出的文字，只供显示，不入库）/ done。
 // 读取类工具直接执行；补丁和命令必须等到对应的批准才执行，每次批准只对这一个请求有效。
 // 停止信号、调度器断开（标准输入关闭）走同一套取消：不再发请求、结束等待、结束命令进程组并核实。
 // 项目对话（配置里带 chat）：带着历史继续聊。每条新消息都以 turn 输出，由调度器存进任务库；运行中的插话从标准输入送来。
@@ -13,6 +13,8 @@ const { randomUUID } = require('node:crypto')
 const tools = require('./agent-tools.cjs')
 const { scrubber, scrubFields, rowText, scrubLine, intact, exposes } = require('./redact.cjs')
 const { assistantTurn } = require('./review.cjs')
+const { PROMPT: PLAN_PROMPT } = require('./plan.cjs')
+const stream = require('./stream.cjs')
 
 const [op, role] = process.argv.slice(2)
 const print = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -28,18 +30,20 @@ const SYSTEM = [
 ].join('\n')
 
 // 项目对话的系统提示。只读讨论时不提供补丁和命令工具。
-const chatSystem = (access) =>
+const chatSystem = (access, plain) =>
   [
-    '你在和用户就一个本地 Git 项目对话，帮用户弄清需求、定下计划、一步步完成较大的改动。你在 Corvix 建的独立工作树里工作，不影响用户自己的工作区。',
+    plain
+      ? '你在和用户就一个本地文件夹对话，帮用户看懂内容、理清思路。它不是 Git 仓库，这个对话只能看，不能修改任何文件。'
+      : '你在和用户就一个本地 Git 项目对话，帮用户弄清需求、定下计划、一步步完成较大的改动。你在 Corvix 建的独立工作树里工作，不影响用户自己的工作区。',
     '- 先看代码再下结论。需求不清楚就直接提问，不要猜。',
-    '- 任务较大时先给出分步计划，每步写清目标和怎么验证，等用户确认后再做。一次只做一步，做完说明改了什么、怎么验证的、建议下一步做什么。',
+    ...(plain ? [] : [PLAN_PROMPT]),
     '- list_dir、read_file、search 只读，用来了解代码。较早的工具结果可能已省略，需要时重新读取。',
     ...(access === 'write'
       ? [
           '- propose_patch 提出文件改动（给出每个文件的完整新内容），用户批准后才会写入，拒绝时先问清原因，不要重复提交同样的改动。',
           '- run_command 提出要运行的检查命令（argv 形式，不经过 shell），用户批准后才会运行。',
         ]
-      : ['- 现在是只读讨论，不能改文件，也不能运行命令。需要动手时，请用户在输入框旁边切换到“允许改代码”。']),
+      : [plain ? '- 需要改文件时，告诉用户先在这个文件夹里建 Git 仓库并提交一次，再重新打开。' : '- 现在是只读讨论，不能改文件，也不能运行命令。需要动手时，请用户在输入框旁边切换到“允许改代码”。']),
     '- 不需要再调用工具时，直接回复用户，这一轮就结束了。',
     '不要提交、推送或切换分支。不要读取或输出任何密钥。用中文回复。',
   ].join('\n')
@@ -241,7 +245,7 @@ async function main() {
   }
   say('session', '内置智能体会话 ' + sessionId + ' · ' + model, { sessionId })
   messages = chat
-    ? [{ role: 'system', content: chatSystem(chat.access) }, ...chat.history.map((h) => h.message)]
+    ? [{ role: 'system', content: chatSystem(chat.access, chat.plain) }, ...chat.history.map((h) => h.message)]
     : [
         { role: 'system', content: SYSTEM },
         { role: 'user', content: prompt },
@@ -256,8 +260,19 @@ async function main() {
     ids.set(message, id)
     print({ turn: { id, kind, body: message } })
   }
+  // 正在输出的文字：最多每 120 毫秒发一次，遮蔽后再发。编号和随后入库的那条相同，界面据此替换。
+  let streaming = !!chat && chat.stream !== false
+  let shownAt = 0
+  const show = (id, acc) => {
+    if (Date.now() - shownAt < 120) return
+    shownAt = Date.now()
+    print({ live: { id, text: hide(stream.holdBack(acc.content(), known)).slice(-20000), thinking: acc.thinking() } })
+  }
+  // 没说完的回复：末尾可能停在密钥中间，按逐字显示时同样的办法扣掉那几个字。
+  const tail = (content) => hide(stream.holdBack(content, known))
   const partial = (content) => {
-    if (chat) print({ turn: { id: randomUUID(), kind: 'partial', body: { role: 'assistant', content } } })
+    const safe = tail(content)
+    if (chat && safe.trim()) print({ turn: { id: randomUUID(), kind: 'partial', body: { role: 'assistant', content: safe } } })
   }
   const takeQueued = () => {
     for (const q of queued.splice(0)) push('user', { role: 'user', content: hide(q.text) }, q.id)
@@ -283,7 +298,9 @@ async function main() {
       if (stopping) break
     }
     turns++
-    const outgoing = JSON.stringify({ model, messages: messages.map(slim), tools: toolDefs, tool_choice: 'auto', stream: false })
+    // 项目对话用流式接收，边收边显示；单个任务照旧一次收完。
+    const live = streaming ? { stream: true, stream_options: { include_usage: true } } : { stream: false }
+    const outgoing = JSON.stringify({ model, messages: messages.map(slim), tools: toolDefs, tool_choice: 'auto', ...live })
     // 出站前最后一道检查：请求正文里出现任何已知密钥就停止，不发送。
     if (exposes(outgoing, known)) {
       failure = '待发请求里出现了已知密钥，已停止，没有发送'
@@ -291,9 +308,19 @@ async function main() {
     }
     // 响应头和正文放在同一段里等：无论停在哪个阶段，都能分清是主动停止、总时长到期、单次超时还是连接出错。
     const budget = AbortSignal.timeout(Math.max(1, deadline - Date.now()))
-    const single = AbortSignal.timeout(limits.requestMs)
+    // 单次等待：流式时每收到一段就重新计时，只管“多久没有动静”；总时长仍受 budget 限制。
+    const wait = new AbortController()
+    const single = wait.signal
+    let timer = setTimeout(() => wait.abort(), limits.requestMs)
+    const touch = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => wait.abort(), limits.requestMs)
+    }
+    const acc = stream.accumulator()
+    const id = randomUUID()
     let res
     let text
+    let body = null
     try {
       res = await fetch(url, {
         method: 'POST',
@@ -302,8 +329,13 @@ async function main() {
         redirect: 'error',
         signal: AbortSignal.any([controller.signal, budget, single]),
       })
-      text = await res.text()
+      if (streaming && res.ok && /text\/event-stream/i.test(res.headers.get('content-type') ?? '')) {
+        await stream.read(res.body, acc, { chunk: touch, update: () => show(id, acc) })
+        body = acc.body()
+      } else text = await res.text()
     } catch (e) {
+      // 断在半路：已经收到的正文留给用户看，标为不完整。
+      if (acc.content()) partial(acc.content())
       // 请求可能已经发出：结果一律记为未确认，不自动重发。
       record({ turn: turns, unconfirmed: true })
       if (stopping) {
@@ -315,27 +347,51 @@ async function main() {
         if (!(await holdAtLimit('达到时长上限', UNSURE + '；继续会重新发送这次请求'))) break
         continue
       }
+      if (['BAD_STREAM', 'TOO_LARGE'].includes(e.code)) {
+        failure = e.message + '。' + UNSURE
+        break
+      }
       const code = String(e.cause?.code || e.code || e.message)
       const neverSent = !res && ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(code)
       failure = single.aborted
-        ? `单次请求超过 ${Math.round(limits.requestMs / 1000)} 秒没有完成，已停止。${UNSURE}`
+        ? `${acc.content() || acc.thinking() ? '服务超过' : '单次请求超过'} ${Math.round(limits.requestMs / 1000)} 秒没有${acc.content() || acc.thinking() ? '新内容' : '完成'}，已停止。${UNSURE}`
         : '请求模型服务失败 · ' + code + (neverSent ? '' : '。' + UNSURE)
       break
     }
+    clearTimeout(timer)
     if (stopping) break
+    // 有的服务不支持流式：只有它明确说不支持流式参数，才改用普通方式再发一次，这个对话之后都用普通方式。
+    // 别的错误（例如上下文太长）照原样报告，不重发。
+    if (streaming && [400, 404, 405, 415, 422, 501].includes(res.status) && stream.refused(text)) {
+      streaming = false
+      record({ turn: turns, status: res.status, plain: true })
+      continue
+    }
     if (res.status < 200 || res.status >= 300) {
       failure = `模型服务返回 HTTP ${res.status} · ${hide(text).slice(0, 240)}`
       break
     }
-    let body
-    try {
-      body = JSON.parse(text)
-    } catch {
-      failure = '模型服务返回的不是 JSON'
-      break
+    if (body) {
+      const { error, finish } = acc.out
+      if (error || finish === 'error' || !finish) {
+        if (acc.content()) partial(acc.content())
+        failure = error ? '模型服务中途报错 · ' + hide(String(error.message ?? JSON.stringify(error))).slice(0, 240) : '回复没有正常结束就断开了。' + UNSURE
+        break
+      }
+    } else
+      try {
+        body = JSON.parse(text)
+      } catch {
+        failure = '模型服务返回的不是 JSON'
+        break
+      }
+    if (chat && !streaming && chat.stream !== false) {
+      chat.stream = false
+      print({ plain: true })
     }
-    usage.input += body.usage?.prompt_tokens ?? 0
-    usage.output += body.usage?.completion_tokens ?? 0
+    // 服务没给用量时按字节估算，token 上限才不会失效。
+    usage.input += body.usage?.prompt_tokens ?? estimate(messages)
+    usage.output += body.usage?.completion_tokens ?? Math.ceil(Buffer.byteLength(JSON.stringify(body.choices?.[0]?.message ?? '')) / 3)
     // 先解析，再遮蔽正文；字段名和调用编号不动。原文不进日志，也不展示。
     const raw = body.choices?.[0]?.message
     const msg = scrubFields(raw, hide, rowText)
@@ -347,6 +403,7 @@ async function main() {
     }
     // 工具调用缺编号、编号重复或格式不对：结果没法和调用配对，带回去会让后面的每一次请求都失败。整组不执行，也不进历史。
     const cut = body.choices[0].finish_reason === 'length'
+    if (cut && typeof msg.content === 'string') msg.content = tail(msg.content)
     if (!cut && msg.tool_calls?.length && !validCalls(msg.tool_calls, messages)) {
       record({ turn: turns, assistant: msg, rejected: true })
       if (msg.content) partial(msg.content)
@@ -362,7 +419,7 @@ async function main() {
       }
     record({ turn: turns, assistant: msg })
     // 被截断的回复：工具调用不完整，不进对话历史；正文单独记为“不完整”，不当成完整答复。
-    if (!cut) push('assistant', assistantTurn(msg))
+    if (!cut) push('assistant', assistantTurn(msg), id)
     else if (msg.content) partial(msg.content)
     if (msg.content) {
       lastMessage = msg.content

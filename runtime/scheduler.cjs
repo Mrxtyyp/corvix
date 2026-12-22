@@ -18,6 +18,9 @@ const { addition, base } = require('./orders.cjs')
 const { parse, argsFor, checkRoot } = require('./faults.cjs')
 // 真实仓库任务（type: 'repo'）。订单样例任务保留原路径，供测试和演示使用。
 const { openRepo, createWorkspace, resolveWorkspace } = require('./repo.cjs')
+const checkpoint = require('./repo.cjs')
+const plans = require('./plan.cjs')
+const { excludedFile } = require('./agent-tools.cjs')
 const snapshots = require('./snapshot.cjs')
 const codex = require('./codex.cjs')
 const review = require('./review.cjs')
@@ -537,7 +540,7 @@ function scanRepo(t, force) {
     guard(identity(root) === rootId)
     resolveWorkspace(t.repo)
     const prev = t.versions.at(-1)
-    const snap = snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
+    const snap = t.repo.plain ? snapshots.plain(t.criteria) : snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
     if (!force && !t.issue && !t.scanError && prev?.hash === snap.hash) return
     if (t.scanError || prev?.hash !== snap.hash) {
       t.versions.push({ ...snapshots.version(snap, t.criteria, redactAll()), time: Date.now() })
@@ -826,7 +829,7 @@ function handleRepoOutput(t, msg, receipt) {
 const MODEL_ROWS = ['user', 'assistant', 'tool']
 // step：Codex 执行过的命令和文件改动，只给用户看。Codex 自己保存会话，不靠这里的历史。
 // partial：没说完的回复。重试时不带上；用户接着说新的话时，带上并注明不完整。
-const row = (t, kind, body, id = uuid()) => ({ id, kind, body: redaction.scrubFields(body, redactAll(), redaction.rowText), at: Date.now(), op: t.op?.id })
+const row = (t, kind, body, id = uuid()) => ({ id, kind, body: redaction.scrubFields(body, redaction.cleaner(knownSecrets()), redaction.rowText), at: Date.now(), op: t.op?.id })
 const note = (t, text, tone) => row(t, 'note', { text: String(text).slice(0, 2000), tone })
 
 function handleChatOutput(t, msg) {
@@ -858,6 +861,8 @@ function handleChatOutput(t, msg) {
   }
   if (msg.delivered) Object.assign(op, { delivered: true, turn: msg.turnId })
   if (msg.settled) op.settled = true
+  // 这个服务不支持流式：之后都用普通方式，直到换了接收方。
+  if (msg.plain) t.chat.plain = t.chat.grant?.bind
   store.save(t, undefined, undefined, rows)
 }
 
@@ -900,9 +905,15 @@ function chatHistory(t) {
     else list.push({ id: r.id, message: r.body })
   }
   settle()
-  return list.map((x) => ({ ...x, message: redaction.scrubFields(x.message, redactAll(), redaction.rowText) }))
+  const clean = redaction.cleaner(knownSecrets())
+  return list.map((x) => ({ ...x, message: redaction.scrubFields(x.message, clean, redaction.rowText) }))
 }
 
+// 回复里带计划时，把代码块换成可以采用的计划卡片。
+function planItem(content, cut) {
+  const p = plans.extract(content)
+  return p ? { text: cut(p.rest, 40000), plan: p.steps ? { steps: p.steps } : { error: p.error } } : { text: cut(content, 40000) }
+}
 function wellFormed(calls, list) {
   const seen = new Set(list.flatMap((x) => (x.message.tool_calls ?? []).map((c) => c.id)))
   return calls.every((c) => typeof c.id === 'string' && c.id.trim() && !seen.has(c.id) && seen.add(c.id))
@@ -921,7 +932,7 @@ function codexRows(t, after) {
 const CHAT_ITEMS = 300
 function chatView(t) {
   if (chatCache?.task !== t.id) chatCache = { task: t.id, last: 0, total: 0, items: [], tail: null }
-  const scrub = redactAll()
+  const scrub = redaction.cleaner(knownSecrets())
   const cut = (s, n) => (s.length > n ? s.slice(0, n) + '…' : s)
   for (const r of store.chat(t.id, chatCache.last)) {
     chatCache.last = r.seq
@@ -933,7 +944,7 @@ function chatView(t) {
     else if (r.kind === 'assistant')
       chatCache.items.push({
         ...base,
-        text: cut(String(b.content ?? ''), 40000),
+        ...planItem(String(b.content ?? ''), cut),
         calls: (b.tool_calls ?? []).map((c) => ({ id: c.id, name: String(c.function?.name ?? ''), args: cut(String(c.function?.arguments ?? ''), 400) })),
       })
     else if (r.kind === 'user') chatCache.items.push({ ...base, text: cut(String(b.content ?? ''), 40000) })
@@ -1006,7 +1017,8 @@ function chatSend(t, req, cmd) {
     const { review: r, picked } = pickFindings(t, req, t.versions.at(-1).hash)
     value = chatText(codex.findingsText(picked))
     rows.push(note(t, '交回复核问题 · 来自 ' + r.model + ' 对 v1.' + r.version + ' 的复核'))
-  } else value = chatText(req.text)
+  } else if (req.step) value = startStep(t, req.step)
+  else value = chatText(req.text)
   const tool = ensureExecutor()
   if (value) {
     rows.push(row(t, 'user', { role: 'user', content: value }, req.id))
@@ -1025,7 +1037,118 @@ function chatSend(t, req, cmd) {
     if (process.connected) wrap(() => dispatch(t.id, op))
   })
 }
-// 对话的设置：同意接收方、切换权限、补写目标和验收条件。都要在没有运行时进行。
+// 开始一步：把这一步的目标和条件设为当前的，返回要发给模型的话。
+function startStep(t, id) {
+  const i = (t.plan ?? []).findIndex((s) => s.id === id)
+  const step = t.plan?.[i]
+  guard(step?.status === 'todo', '这一步不存在，或已经开始')
+  guard(!t.plan.some((s) => s.status === 'doing'), '还有一步没有验收，请先完成它')
+  guard(!t.plan.slice(0, i).some((s) => s.status === 'todo'), '请按顺序进行，或先调整计划')
+  guard(t.chat.access === 'write', '这一步要改代码，请先切换到“允许改代码”')
+  const who = checkpoint.author(t.repo.source, process.env.CORVIX_USER_HOME)
+  step.status = 'doing'
+  t.chat.author = who && who.name + ' <' + who.email + '>'
+  t.goal = step.goal
+  t.conditions = step.conditions
+  t.criteria++
+  scan(t)
+  event(t, '开始第 ' + (i + 1) + ' 步 · ' + step.title)
+  return chatText(plans.stepMessage(step, i + 1, t.plan.length))
+}
+// 逐字显示：只发给正在看这个对话的界面。执行进程已经遮蔽过，这里再用最新的密钥遮一遍（含结尾的半截）。
+function sendLive(task, line) {
+  if (closing || !process.connected || task !== selected || history) return
+  let live
+  try {
+    ;({ live } = JSON.parse(line))
+  } catch {
+    return
+  }
+  if (typeof live?.id !== 'string' || typeof live.text !== 'string') return
+  const text = redaction.cleaner(knownSecrets())(live.text)
+  try {
+    process.send({ live: { task, id: live.id, text, thinking: live.thinking === true } }, (e) => {
+      if (e) closeIPC('callback', e)
+    })
+  } catch (e) {
+    closeIPC('throw', e)
+  }
+}
+// 当前这一步验收通过：把验收过的内容提交到 corvix/ 任务分支，作为下一步的起点。
+// 只提交验收的那一版：算出树对象前后各核对一次版本哈希，内容变了就不提交。
+function commitStep(t, req) {
+  const step = t.plan?.find((s) => s.status === 'doing')
+  if (!step) return null
+  const who = checkpoint.author(t.repo.source, process.env.CORVIX_USER_HOME)
+  guard(who, '没有读到 Git 身份。请在源仓库设置 user.name 和 user.email，再验收')
+  const shown = who.name + ' <' + who.email + '>'
+  if (req.author !== shown) {
+    t.chat.author = shown
+    store.save(t)
+    throw new GuardError('提交身份和界面上显示的不一致，已更新为 ' + shown + '，请重新确认')
+  }
+  const v = t.versions.at(-1)
+  const same = () => snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
+  const snap = same()
+  guard(snap.hash === v.hash, '版本已变化，请重新核实')
+  const files = [...new Set([...snap.layers.map((l) => l.file), ...snap.untracked.map((u) => u.file)])]
+  // 先查密钥，再查别的：后面的提示会带文件名。链接看它指向哪里，不跟过去读文件。
+  const secrets = knownSecrets()
+  guard(!files.some((f) => redaction.exposes(f, secrets)), '文件名里出现了已保存的密钥，不能自动提交，请先改名')
+  guard(![...snap.layers, ...snap.untracked].some((x) => redaction.exposes(x.text ?? '', secrets)), '改动里出现了已保存的密钥，不能自动提交，请先删掉')
+  guard(!snap.untracked.some((x) => redaction.exposes(x.target ?? '', secrets)), '符号链接的目标里出现了已保存的密钥，不能自动提交，请先删掉')
+  const risky = files.filter((f) => excludedFile(path.basename(f)))
+  guard(!risky.length, '改动里有凭据类文件，不能自动提交：' + risky.slice(0, 3).join('、') + '。请移走，或加进 .gitignore 后重新核实')
+  // 暂存区和磁盘上不一样时，提交哪一份都会丢掉另一份：请用户先统一。
+  const layers = (name) => new Set(snap.layers.filter((l) => l.layer === name).map((l) => l.file))
+  const split = [...layers('已暂存')].filter((f) => layers('未暂存').has(f))
+  guard(!split.length, '暂存区和工作区的内容不一样，不能自动提交：' + split.slice(0, 3).join('、') + '。请用 git add 或 git restore --staged 统一后重新核实')
+  const linked = checkpoint.submodules(t.repo.workspace, files)
+  guard(!linked.length, '改动涉及子模块，内容进不了这次提交，不能自动提交：' + linked.slice(0, 3).join('、') + '。请先处理子模块，再重新核实')
+  const recased = checkpoint.caseRenames(t.repo.workspace)
+  guard(!recased.length, '有文件只改了名称的大小写，Git 没有认出来：' + recased.slice(0, 3).join('、') + '。请用 git mv 改名后重新核实')
+  // 套在里面的另一个 Git 仓库只会被记成一个引用，内容不会进提交。
+  const nested = files.filter((f) => f.endsWith('/'))
+  guard(!nested.length, '改动里有另一个 Git 仓库，不能自动提交：' + nested.slice(0, 3).join('、') + '。请移走，或加进 .gitignore 后重新核实')
+  // 二进制和大文件没有差异正文，直接查文件内容；大到没法核对的不提交。
+  for (const f of files) {
+    const full = path.join(t.repo.workspace, f)
+    const stat = fs.lstatSync(full, { throwIfNoEntry: false })
+    if (!stat?.isFile()) continue
+    guard(stat.size <= 16 * 1024 * 1024, '文件超过 16 MB，没法核对内容，不能自动提交：' + f + '。请加进 .gitignore，或自己提交')
+    const bytes = fs.readFileSync(full)
+    guard(!secrets.some((k) => bytes.includes(k)), '文件里出现了已保存的密钥，不能自动提交：' + f)
+  }
+  const tree = checkpoint.worktreeTree(t.repo.workspace, path.join(root, 'index-' + uuid()))
+  guard(same().hash === v.hash, '提交前工作树又有变化，请重新核实')
+  // 最后核对一遍：要提交的改动路径，和验收时列出的逐字一致。
+  const listed = [...new Set([...snap.layers.filter((l) => l.layer !== '已提交').map((l) => l.file), ...snap.untracked.map((u) => u.file)])].sort()
+  const staged = checkpoint.treeChanges(t.repo.workspace, tree).sort()
+  guard(JSON.stringify(listed) === JSON.stringify(staged), '要提交的文件和验收时列出的不一致，没有提交。请重新核实')
+  const body = [step.goal, '', ...step.conditions.map((c) => '- ' + c.text)].join('\n')
+  return { step, commit: checkpoint.commitTree(t.repo, tree, who, step.title + '\n\n' + body) }
+}
+// 提交之后：新的提交成为基线，目标和条件清空，等下一步开始。
+function finishStep(t, { step, commit }) {
+  const none = commit === t.repo.baseline
+  step.status = 'done'
+  step.at = Date.now()
+  step.commit = none ? null : commit
+  // 到这个版本为止的复核都属于这一步，不再拿来提醒后面的步骤。
+  step.until = t.versions.length
+  t.repo.origin ??= t.repo.baseline
+  t.repo.baseline = commit
+  t.goal = ''
+  t.conditions = []
+  t.criteria++
+  t.changed = false
+  scan(t)
+  const i = t.plan.indexOf(step) + 1
+  const words = '第 ' + i + ' 步已验收' + (none ? '，没有改动要提交' : '，已提交到 ' + t.repo.branch + ' · ' + commit.slice(0, 7))
+  event(t, words)
+  return [note(t, words + (i === t.plan.length ? '。计划全部完成，合并由你自己决定' : ''))]
+}
+// 对话的设置：同意接收方、切换权限、补写目标和验收条件、确认计划。都要在没有运行时进行。
 function chatConfigure(t, req, cmd) {
   const rows = []
   if (req.type === 'chat-grant') {
@@ -1036,10 +1159,25 @@ function chatConfigure(t, req, cmd) {
     rows.push(note(t, '已同意把这个对话的消息和读到的文件发给 ' + target.host + ' · ' + target.model))
   } else if (req.type === 'chat-access') {
     guard(['read', 'write'].includes(req.access), '无效的权限')
+    guard(req.access === 'read' || !t.repo.plain, NO_GIT)
     if (t.chat.access === req.access) return
     t.chat.access = req.access
     const direct = settings.executor?.kind === 'cli'
     rows.push(note(t, req.access === 'read' ? '已切回只读讨论' : direct ? '已允许改代码：Codex 在沙箱里直接改工作树，要联网或写到外面时会来问你' : '已允许改代码：每个补丁、每条命令仍要逐次批准'))
+  } else if (t.repo.plain) guard(false, NO_GIT)
+  else if (req.type === 'chat-plan') {
+    // 只替换还没开始的步骤；做完的和正在做的保持不变。
+    const kept = (t.plan ?? []).filter((s) => s.status !== 'todo')
+    const next = Array.isArray(req.steps) && !req.steps.length && kept.length ? { steps: [] } : plans.normalize(req.steps)
+    guard(!next.error, next.error)
+    guard(kept.length + next.steps.length <= plans.MAX_STEPS, '计划最多 ' + plans.MAX_STEPS + ' 步')
+    guard(!redaction.exposes(JSON.stringify(next.steps), knownSecrets()), '计划里出现了已保存的密钥，请删掉')
+    t.chat.steps ??= 0
+    // 记下这份计划来自哪条回复，界面上那张卡片就不再显示“采用”。
+    if (typeof req.from === 'string' && req.from.length <= 64) t.chat.planFrom = req.from
+    t.plan = [...kept, ...next.steps.map((s) => ({ id: 'S' + ++t.chat.steps, status: 'todo', ...s }))]
+    event(t, '计划已确认 · 共 ' + t.plan.length + ' 步')
+    rows.push(note(t, '计划已确认，共 ' + t.plan.length + ' 步，还有 ' + next.steps.length + ' 步没开始'))
   } else {
     const goal = text(req.goal, 2000, '目标')
     const conditions = readConditions(req.conditions)
@@ -1047,6 +1185,8 @@ function chatConfigure(t, req, cmd) {
     guard(!(t.reviews ?? []).some((r) => r.status === 'sending'), '复核请求还在进行中')
     t.goal = goal
     t.conditions = conditions
+    const doing = t.plan?.find((s) => s.status === 'doing')
+    if (doing) Object.assign(doing, { goal, conditions })
     // 条件变了，之前的复核和核实都属于旧版本。
     t.criteria++
     delete t.preview
@@ -1056,7 +1196,8 @@ function chatConfigure(t, req, cmd) {
   }
   store.save(t, cmd, undefined, rows)
 }
-const CHAT_CONFIG = ['chat-grant', 'chat-access', 'chat-conditions']
+const NO_GIT = '这个文件夹不是 Git 仓库，只能对话。要改代码，先建仓库并提交一次，再重新打开'
+const CHAT_CONFIG = ['chat-grant', 'chat-access', 'chat-conditions', 'chat-plan']
 
 function handleOutput(taskId, token, line, receipt) {
   const t = current(taskId, token)
@@ -1133,7 +1274,8 @@ function dispatch(id, token) {
   })
   readline
     .createInterface({ input: child.stdout })
-    .on('line', (line) => wrap(() => handleOutput(id, op, line, receipt)))
+    // 正在输出的文字只转给界面看，不入库、不触发整份投影。
+    .on('line', (line) => (line.startsWith('{"live":') ? sendLive(id, line) : wrap(() => handleOutput(id, op, line, receipt))))
   child.on('close', (code, signal) => {
     running.delete(op.id)
     // 运行期间保存过密钥：现在日志不再写入，可以清理了。
@@ -1161,7 +1303,7 @@ function dispatch(id, token) {
         JSON.stringify({
           workspace: t.repo.workspace,
           prompt: op.prompt,
-          chat: op.kind === 'chat' ? { access: op.access, history: chatHistory(t) } : undefined,
+          chat: op.kind === 'chat' ? { access: op.access, history: chatHistory(t), plain: !!t.repo.plain, stream: t.chat.plain !== t.chat.grant?.bind } : undefined,
           refuse: a.ok ? undefined : a.reason,
           url: a.ok ? a.url : '',
           model: op.tool.model,
@@ -1187,7 +1329,7 @@ function dispatch(id, token) {
           all: codexRows(t, 0),
           unsure: t.chat.thread?.unsure ?? null,
           echo: t.chat.thread?.echo ?? null,
-          instructions: codex.chatInstructions(op.access),
+          instructions: codex.chatInstructions(op.access, !!t.repo.plain),
           secrets: knownSecrets(),
         }) + '\n',
       )
@@ -1512,7 +1654,8 @@ function text(value, max, name) {
 }
 // 只基于已提交的代码建工作树。源仓库有未提交改动时拒绝建任务，避免用户以为这些改动也在任务里。
 function createRepoTask(req, cmd) {
-  const source = openRepo(req.path)
+  const plain = req.item === 'chat' && !!opened?.plain
+  const source = plain ? openPlain(req.path) : openRepo(req.path)
   // 只能给界面上最近一次成功打开的那个仓库建任务；界面带了打开请求的编号时，编号也要对得上。
   guard(
     opened && opened.path === source.path && (req.openReq == null || req.openReq === opened.req),
@@ -1532,7 +1675,10 @@ function createRepoTask(req, cmd) {
   guard(!redaction.exposes([title, goal, ...conditions.map((c) => c.text)].join('\n'), knownSecrets()), '任务标题、目标或验收条件里出现了已保存的密钥，请删掉后再建任务')
   guard(identity(root) === rootId, '数据目录身份已改变')
   const id = uuid()
-  const repo = createWorkspace(source, root, id, req.baseRef ?? 'HEAD')
+  // 普通文件夹直接在原处只读，不建工作树；占用按对话区分，同一个文件夹可以开多个对话。
+  const repo = plain
+    ? { plain: true, source: source.path, sourceId: source.id, workspace: source.path, dir: 'plain-' + id, branch: null, baseline: '' }
+    : createWorkspace(source, root, id, req.baseRef ?? 'HEAD')
   const t = {
     id,
     type: 'repo',
@@ -1553,11 +1699,12 @@ function createRepoTask(req, cmd) {
   }
   scan(t)
   guard(!t.issue, '工作树初始化失败 · ' + t.issue)
-  event(t, '创建工作树 · 分支 ' + repo.branch + ' · 基线 ' + repo.baseline.slice(0, 7))
-  store.save(t, cmd, undefined, chat && source.dirty ? [note(t, '源仓库有 ' + source.dirtyCount + ' 处未提交改动，不在这个对话里。对话从提交 ' + repo.baseline.slice(0, 7) + ' 开始')] : [])
+  event(t, plain ? '打开文件夹 · 只对话' : '创建工作树 · 分支 ' + repo.branch + ' · 基线 ' + repo.baseline.slice(0, 7))
+  store.save(t, cmd, undefined, plain ? [note(t, source.plain + '，只能对话，不能改代码。要改代码，先建仓库并提交一次，再重新打开')] : chat && source.dirty ? [note(t, '源仓库有 ' + source.dirtyCount + ' 处未提交改动，不在这个对话里。对话从提交 ' + repo.baseline.slice(0, 7) + ' 开始')] : [])
   selected = id
   epoch++
 }
+const openPlain = (p) => checkpoint.openFolder(p, process.env.CORVIX_USER_HOME, path.dirname(root))
 function readConditions(list) {
   guard(Array.isArray(list) && list.length >= 1 && list.length <= 10, '验收条件需要 1 到 10 条')
   return list.map((c, i) => ({ id: 'C' + (i + 1), text: text(c, 300, '验收条件') }))
@@ -1589,7 +1736,15 @@ function action(req) {
   if (type === 'open-repo') {
     // 先作废上一次的结果：这次打开失败时，界面上不会留下一个仍可用来建任务的旧仓库。
     opened = null
-    opened = { ...openRepo(req.path), req: typeof req.id === 'string' ? req.id : null }
+    let found
+    try {
+      found = openRepo(req.path)
+    } catch (e) {
+      // 项目对话也能打开普通文件夹；建任务必须是 Git 仓库。
+      if (req.plain !== true || !/不是 Git 仓库|还没有任何提交/.test(e.message)) throw e
+      found = openPlain(req.path)
+    }
+    opened = { ...found, req: typeof req.id === 'string' ? req.id : null }
     tools = codex.detect(process.env)
     return
   }
@@ -1763,9 +1918,13 @@ function action(req) {
     const a = assessment(t)
     guard(type === 'accept' ? a.passed : !a.passed, '验收条件已变化')
     const label = type === 'accept' ? '已验收' : '带风险结束'
+    const doing = t.plan?.find((s) => s.status === 'doing')
+    guard(type === 'accept' || !doing, '分步对话里不能带风险结束。请继续修改，或调整这一步的验收条件')
+    const done = commitStep(t, req)
     t.decisions.push({ ...basis, label, at: Date.now(), results: a.results })
     delete t.preview
     event(t, label)
+    if (done) return store.save(t, cmd, undefined, finishStep(t, done))
   } else throw Error('不支持此操作')
   store.save(t, cmd)
 }

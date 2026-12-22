@@ -6,7 +6,8 @@ const { git } = require('./repo.cjs')
 const { requireThat: guard } = require('./repository.cjs')
 
 const sha = (data) => createHash('sha256').update(data).digest('hex')
-const DIFF_OPTIONS = ['--no-ext-diff', '--no-textconv', '--no-color', '--no-renames']
+// 子模块里有没提交的改动也要显示出来，不受仓库自己的忽略设置影响。
+const DIFF_OPTIONS = ['--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--ignore-submodules=none']
 // 新文件超过 1 MB 不生成差异正文（不进复核材料），但仍参与版本判断。
 const MAX_UNTRACKED = 1024 * 1024
 // 不超过 16 MB 的新文件按完整内容算摘要；更大的文件按大小、修改时间、变更时间和 inode 算摘要，任何写入都会改变它们。
@@ -44,6 +45,12 @@ function snapshot(dir, baseline, criteria) {
       const full = path.join(dir, file)
       const stat = fs.lstatSync(full, { bigint: true })
       const bytes = Number(stat.size)
+      // 链接按它指向哪里判断版本：换了目标就是新版本。只读链接本身，不跟过去读文件。
+      // 目标原文只用于判断和提交前检查；留档和显示的文字在 version 里遮蔽后生成。
+      if (stat.isSymbolicLink()) {
+        const raw = fs.readlinkSync(full, { encoding: 'buffer' })
+        return { file, bytes, sha: sha(Buffer.concat([Buffer.from('link:'), raw])), skipped: '符号链接', target: raw.toString('utf8') }
+      }
       if (!stat.isFile()) return { file, bytes, sha: sha('type:' + stat.mode), skipped: '非普通文件' }
       const digest = fileDigest(full, stat)
       if (bytes > MAX_UNTRACKED) return { file, bytes, ...digest, skipped: '超过 1 MB，不生成差异正文' }
@@ -81,7 +88,11 @@ function version(snap, criteria, redact = (s) => s) {
     return out
   }
   const diff = snap.layers.map(({ layer, file, bytes, text }) => ({ layer, file, bytes, text: redact(keep(text)) }))
-  const untracked = snap.untracked.map(({ text, ...rest }) => ({ ...rest, text: text ? redact(keep(text)) : undefined }))
+  const untracked = snap.untracked.map(({ text, target, ...rest }) => ({
+    ...rest,
+    ...(target === undefined ? {} : { skipped: '符号链接，指向 ' + redact(target) }),
+    text: text ? redact(keep(text)) : undefined,
+  }))
   return {
     hash: snap.hash,
     marker: snap.hash,
@@ -94,4 +105,7 @@ function version(snap, criteria, redact = (s) => s) {
   }
 }
 
-module.exports = { snapshot, version, sha }
+// 不是 Git 仓库的文件夹没有版本可言，只对话不改动：用一个固定的空快照占位。
+const plain = (criteria) => ({ hash: sha(JSON.stringify(['plain', criteria])), head: '', ref: '', index: '', layers: [], untracked: [] })
+
+module.exports = { snapshot, plain, version, sha }
