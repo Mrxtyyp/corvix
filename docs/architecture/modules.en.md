@@ -23,6 +23,19 @@ The program has three layers that communicate only through messages.
 | Execution and authorization | F13, F14 | Coordinate exclusive write access, interruption recovery, outbound permissions and cost notices. Explain why an action can run or needs confirmation. | T02, T05, T07 | `runtime/scheduler.cjs`, `main.cjs`, `redact.cjs`, `purge.cjs`, `usage.cjs` |
 | User acceptance | F16 | Collect evidence, gaps, issues and the user’s decision for each acceptance criterion. | T01, T03, T08, T09 | `runtime/state.cjs`, `repo.cjs`, `src/repo.tsx`, `overview.tsx` |
 
+**Skills, added in the Alpha,** span the built-in agent, local CLI and authorization modules. Their code is separate.
+
+| Code | Responsibility |
+| --- | --- |
+| `runtime/skills.cjs`, `zip.cjs` | Parse `SKILL.md`, read a folder in one pass and fingerprint it, read and write ZIP files |
+| `runtime/skill-store.cjs` | Enabled state, installs, updates, exports, and the authorization check before each use |
+| `runtime/skills-github.cjs` | Parse repository addresses, pin a commit and download it |
+| `runtime/skill-copies.cjs` | Prepare verified copies for Codex and remove them after the run |
+| `runtime/local-paths.cjs` | Remove local paths before a conversation goes to another model |
+| `src/skills.tsx`, `skill-view.ts` | The Skills page and the `/` menu in the message box |
+
+Only the scheduler decides authorization. The built-in agent is checked again each time it reads a file from a skill, and runners never learn where the skill folder is. Codex reads verified copies only.
+
 ## How the workbench connects the modules
 
 - **The left panel** lists conversations and tasks by project and marks the ones that need attention, such as a pending approval or review.
@@ -39,6 +52,8 @@ The program has three layers that communicate only through messages.
 | The target or material changes after preview | Revoke the previous confirmation, show the new content and request authorization again. |
 | Contact with a process is lost or the outcome of a write is unknown | Pause further writes. Keep the last confirmed record. Check the process state and actual changes before continuing. |
 | The version changes during a round | Keep the round. Earlier checks, reviews and manual verification stay with their original version and cannot enable acceptance of the current version. |
+| A skill is disabled, removed or changed | Stop sending it to new recipients and stop reads of its files at once. Do not retry an unsent message with it. A recipient that has already seen it keeps its history. |
+| A conversation goes to another model | First drop removed skills, command output and old summaries, then make recognized local paths relative. Leave the user’s own words as written. |
 | The CLI exits normally or a review finds no issues | Record execution and review outcomes separately. Neither establishes that checks passed. |
 
 ## Public scope

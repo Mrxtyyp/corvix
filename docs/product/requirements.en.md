@@ -47,6 +47,7 @@ The original list was written for small tasks with a clear goal. Trials showed t
 | Step-by-step plans | The model proposes a plan. The user edits and confirms it, then reviews, accepts and commits one step at a time. |
 | Switching models mid-conversation | Move between Codex and model services and keep the context. Each recipient is approved once per conversation. |
 | Files tab | Browse the task directory and preview files. Dependencies, build output and credential files are hidden. |
+| Skills | Write a routine once and use it in conversations. Skills can be written, imported and exported, or installed and updated from public GitHub repositories. Every file can be read before installing, project skills start disabled, and no skill loosens a permission. |
 | Two themes | 锋刃 (Blade) and 水墨 (Ink), with the same layout. |
 
 As a result, the first release no longer rules out every commit after acceptance. Commits happen only in step-by-step conversations, on the local task branch, after checking that the content matches what was accepted.

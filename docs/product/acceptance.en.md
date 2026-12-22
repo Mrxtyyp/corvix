@@ -20,6 +20,8 @@
 
 Project conversations were added later and are not part of these nine scenarios. Their plans, reviews, rework, acceptance and commits have been run end to end once with a Codex stand-in and once with a loopback model service. A real model service completed step 1 through to the automatic commit. The real Codex CLI has only handled short conversations.
 
+Skills are not part of the nine scenarios either. Automated tests cover malicious archives and links, reading before installing, update diffs, enabling project skills by content, disabling during a run, retrying after a failure, switching models and export checks, all with local stand-ins and a loopback GitHub. With the real Codex CLI we only confirmed that it can load skills from a given folder, without running a turn. The real GitHub has not been contacted.
+
 ## Sample and prerequisites
 
 Prepare a disposable local Git repository and keep a copy of the previous order export template. The sample task adds an optional notes column.

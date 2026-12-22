@@ -26,8 +26,11 @@ Corvix is a local-first desktop workbench. It creates a separate worktree next t
 - **Single tasks.** For small work with a clear goal, write the acceptance criteria and hand it over.
 - **Two kinds of executor.** Use the local Codex CLI, or any model service compatible with OpenAI Chat Completions (base URL, API key and model name). You can switch between them mid-conversation and keep the context.
 - **Independent review.** Choose files and send them to another model. You see the full request before it goes out, and you pick which findings to send back for rework.
+- **Skills.** Write a routine down once as a skill, then type `/` in a conversation to use it. Skills can be written, imported and exported, or installed and updated from public GitHub repositories.
 - **Acceptance by version.** You record the evidence for each criterion. The executor’s own account and the review findings are for reference only.
 - **Visible usage.** Each turn shows the model, duration, cache hit rate and cost. Codex usage is converted at OpenAI’s list prices as an equivalent, OpenRouter shows the charge it reports, and anything that cannot be worked out is shown as unknown.
+
+![The Skills page. A list of skills with switches in the middle, and the selected skill’s description, content and source on the right.](docs/assets/corvix-alpha-skills.png)
 
 ## Quick start
 
@@ -57,19 +60,32 @@ The first launch creates a locally signed `Corvix.app` under `.cache/` and reuse
 3. **Approve changes.** With a model service, you approve every patch and every command. Codex edits the task worktree directly inside its sandbox and asks only when it needs network access or wants to write elsewhere.
 4. **Review and accept.** Request a review under 变更 (Changes) in the right panel, then record your evidence for each criterion under 验收 (Acceptance).
 
+### Using skills
+
+A skill is a folder whose `SKILL.md` says when to use it and what to do. The format follows the open [Agent Skills specification](https://agentskills.io/specification), so Codex and other tools can read it too.
+
+- **Use.** Type `/` in the message box and pick up to three. They are sent with that message.
+- **Install.** On the Skills page, select 导入 (Import) for a folder or ZIP file, or 从 GitHub 安装 (Install from GitHub) and enter `owner/repository`. You can read every file first, and what you read is what gets installed.
+- **Update.** Skills installed from GitHub can be checked for updates. You see the diff before replacing anything, and the old copy is kept.
+- **Share.** Export a ZIP file. Export is blocked if the skill contains a saved key or a credential file, and you are warned about personal paths.
+
 ## What it touches
 
 | | Rule |
 | --- | --- |
 | Your repository | Registers one worktree and one local branch starting with `corvix/`. Files in your working directory and your other branches are left alone |
 | Commits | In a step-by-step conversation, each accepted step is committed to that `corvix/` branch. Nothing else is committed. Corvix never merges or pushes |
-| Outbound data | A review shows the full request first, and cancelling sends nothing. A conversation names the recipient first. Changing the service, address, key or executor asks again |
+| Outbound data | A review shows the full request first, and cancelling sends nothing. A conversation names the recipient first. Changing the service, address, key or executor asks again. Switching models hands over a tidied version of the earlier conversation, without command output and with recognized local paths removed |
+| Skills | `~/.agents/skills` changes only when you create, edit, install, update or remove a skill. Other tools share this folder. Removed skills move to the task data folder and are not deleted |
+| GitHub | `api.github.com` and `codeload.github.com` are contacted only when you install a skill or check for updates. No account information is sent |
 | API keys | Stored only in the macOS keychain. Saved keys are masked before anything reaches the task database, logs or interface |
 | Task data | Kept on your machine in `installs/CorvixData/development/` |
 
 Limits to be aware of:
 
 - Commands you approve do not run in a file system sandbox. They can do whatever you could do in a terminal.
+- A skill is a set of instructions written by someone else, and the model follows it once you use it. Install only what you trust. A skill never loosens any permission, and its scripts do not run on their own. Skills that come with a project start disabled. You read them before enabling, and any change disables them again.
+- Disabling a skill affects Corvix only. It is no longer sent to new models, but a model that has already used it in a conversation still remembers it. Codex also reads `~/.agents/skills` and the project’s `.agents/skills` by itself.
 - The Codex sandbox restricts writing and network access, not reading, so Codex may read files outside the project. It also keeps its own copy of the session in `~/.codex`.
 
 ## Known limitations
@@ -78,6 +94,7 @@ Limits to be aware of:
 - Model services must be compatible with OpenAI Chat Completions. The system proxy is not used.
 - Claude Code can be selected in the settings but has not been verified with the real tool.
 - Codex conversations rely on an interface that Codex marks as experimental. It was verified with codex-cli 0.179.0 and may need changes after an upgrade.
+- Skills have been tested with local stand-ins only, not with the real Codex CLI or GitHub. Only public repositories are supported.
 - List prices are part of the source. They were checked on 2026-12-22 and can fall behind the official ones.
 
 ## Verification
@@ -88,11 +105,11 @@ npm run build
 npm test
 ```
 
-All three commands and all 380 tests passed on 2026-12-22 on macOS 27.3 (arm64) with Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
+All three commands and all 455 tests passed on 2026-12-22 on macOS 27.3 (arm64) with Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
 
-- **Automated tests** use local stand-ins for Codex and the model services. They never call a real model or touch the keychain.
+- **Automated tests** use local stand-ins for Codex, the model services and GitHub. They never call a real model or touch the keychain.
 - **Real tools** have had small-scale checks only. The real Codex CLI and DeepSeek on OpenRouter each completed small tasks and short conversations, and we switched between them within one conversation.
-- **Not covered yet:** large repositories, long runs, other platforms, and the full path from plan to automatic commit with the real Codex CLI.
+- **Not covered yet:** large repositories, long runs, other platforms, the full path from plan to automatic commit with the real Codex CLI, and skills in real use.
 
 ## Product and architecture
 
