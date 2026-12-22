@@ -63,7 +63,7 @@ export type Op = {
   patch?: string
   // 真实仓库任务
   prompt?: string
-  tool?: { path: string; version: string }
+  tool?: { path: string; version: string; name?: string; model?: string }
   session?: string
   exit?: number | null
   toolExit?: number | null
@@ -154,6 +154,8 @@ export type Model = {
   locked: boolean
   results: Task['results']
   state: string
+  // 当前设置的开发执行者名称，用于按钮和说明文字
+  executor: string
 }
 declare global {
   interface Window {

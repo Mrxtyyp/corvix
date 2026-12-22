@@ -614,6 +614,8 @@ function dispatch(id, token) {
               workspace: t.repo.workspace,
               prompt: op.prompt,
               bin: op.tool.path,
+              tool: op.tool.name ?? 'codex',
+              model: op.tool.model ?? '',
               runDir: path.join(root, 'runs', op.id),
               env: codex.env(process.env),
               // 只供包装进程在写日志前遮蔽，不会进入 Codex 的环境变量。
@@ -670,19 +672,27 @@ function recover() {
     }
   }
 }
-function ensureCodex() {
-  // 预览前重新检测，避免沿用过期的登录状态。
-  tools = codex.detect(process.env)
+// 按设置确认开发执行者可用。预览前重新检测，避免沿用过期的登录状态。
+function ensureExecutor() {
+  const e = settings.executor
+  guard(e?.kind === 'cli', '内置智能体（模型服务执行者）尚未开放，请在设置里先选择本机 CLI')
+  if (e.tool === 'claude') {
+    const d = clis_.detect('claude', process.env, e.path)
+    guard(d.status !== 'missing', '未找到 Claude Code。请在设置里重新检测或手选路径')
+    guard(d.status === 'runnable', 'Claude Code 尚未登录，请先在终端运行 claude auth login')
+    return { name: 'claude', path: d.path, version: d.version, model: e.model || '' }
+  }
+  tools = codex.detect(e.path ? { ...process.env, CORVIX_CODEX_PATH: e.path } : process.env)
   guard(tools.status !== 'missing', '未找到 Codex。请安装 Codex，或设置 CORVIX_CODEX_PATH')
   guard(tools.status === 'runnable', 'Codex 登录状态未知，请先在终端运行 codex login')
-  return { path: tools.path, version: tools.version }
+  return { name: 'codex', path: tools.path, version: tools.version, model: e.model || '' }
 }
 // 实施和返工都由 Codex 在任务工作树里执行。返工一律开新会话，提示词带上选中的问题。
 function previewCodex(t, req, basis, item) {
   if (item === 'implement') {
-    const tool = ensureCodex()
+    const tool = ensureExecutor()
     t.preview = { ...basis, id: uuid(), kind: 'implement', prompt: codex.prompt(t), tool }
-    event(t, '申请由 Codex 实施 · ' + tool.version)
+    event(t, '申请由 ' + clis_.NAMES[tool.name] + ' 实施 · ' + tool.version)
     return
   }
   const r = (t.reviews ?? []).find((x) => x.id === req.review)
@@ -697,7 +707,7 @@ function previewCodex(t, req, basis, item) {
     return hits[0]
   })
   guard(picked.every(Boolean), '勾选的问题不在这条复核里')
-  const tool = ensureCodex()
+  const tool = ensureExecutor()
   t.preview = {
     ...basis,
     id: uuid(),

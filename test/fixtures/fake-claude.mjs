@@ -18,8 +18,26 @@ process.stdin.setEncoding('utf8')
 for await (const c of process.stdin) input += c
 if (process.env.FAKE_CLAUDE_RECORD)
   fs.appendFileSync(process.env.FAKE_CLAUDE_RECORD, JSON.stringify({ args, cwd: process.cwd(), input }) + '\n')
+// 执行者模式（stream-json）：在工作目录里追加 notes.txt，按官方 stream-json 格式输出事件。
+//   FAKE_CLAUDE_SLOW = 1 时不结束，等停止信号（SIGTERM 时以 143 退出，与官方文档一致）
+if (args.includes('stream-json')) {
+  process.on('SIGTERM', () => process.exit(143))
+  const emit = (e) => console.log(JSON.stringify(e))
+  emit({ type: 'system', subtype: 'init', session_id: 'fake-claude-session', model: 'fake-model', tools: ['Read', 'Edit'] })
+  emit({ type: 'assistant', message: { content: [{ type: 'text', text: '先看看仓库结构' }, { type: 'tool_use', name: 'Edit', input: { file_path: 'notes.txt' } }] } })
+  if (process.env.FAKE_CLAUDE_SLOW === '1') {
+    setInterval(() => {}, 1000)
+  } else {
+    fs.appendFileSync('notes.txt', 'hello from claude\n')
+    emit({ type: 'user', message: { content: [{ type: 'tool_result', content: 'ok', is_error: false }] } })
+    emit({ type: 'user', message: { content: [{ type: 'tool_result', content: 'Bash not allowed', is_error: true }] } })
+    emit({ type: 'result', subtype: 'success', is_error: false, result: '已新建 notes.txt', session_id: 'fake-claude-session', total_cost_usd: 0.0123, num_turns: 2, usage: { input_tokens: 1200, cache_read_input_tokens: 800, output_tokens: 90 }, permission_denials: [{ tool_name: 'Bash' }] })
+    process.exit(0)
+  }
+} else {
 const reply = process.env.FAKE_CLAUDE_REPLY ?? '{"findings":[]}'
 const out = reply.startsWith('raw:')
   ? { type: 'result', subtype: 'success', is_error: false, result: reply.slice(4) }
   : { type: 'result', subtype: 'success', is_error: false, result: '已完成', structured_output: JSON.parse(reply) }
 console.log(JSON.stringify({ ...out, usage: { input_tokens: 321, output_tokens: 45 }, total_cost_usd: 0.0012 }))
+}

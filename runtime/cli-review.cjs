@@ -56,6 +56,9 @@ function command({ tool, model, workspace, scratch }) {
       '',
       '--disable-slash-commands',
       '--no-session-persistence',
+      // 显式关闭全部 hooks（官方文档给出的做法）。
+      '--settings',
+      JSON.stringify({ disableAllHooks: true }),
     ]
     if (model) args.push('--model', model)
     return { args, cwd: scratch }

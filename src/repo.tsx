@@ -321,7 +321,7 @@ function RunActions({ m }: { m: Model }) {
     <div className="actions inline">
       <button className="primary" onClick={() => send('preview', { item: 'implement' })}>
         <Play />
-        {run ? '让 Codex 继续实施' : '由 Codex 实施'}
+        {run ? '让 ' + m.executor + ' 继续实施' : '由 ' + m.executor + ' 实施'}
       </button>
     </div>
   )
@@ -512,7 +512,7 @@ function ReviewCard({ m, r }: { m: Model; r: ReviewRecord }) {
             onClick={() => m.send('preview', { item: 'rework', review: r.id, findings: picked })}
           >
             <RotateCcw />
-            发回 Codex 返工（已选 {picked.length} 个）
+            发回 {m.executor} 返工（已选 {picked.length} 个）
           </button>
         </div>
       )}
@@ -826,12 +826,14 @@ export function RepoApproval({ m }: { m: Model }) {
       </Modal>
     )
   const rework = p.kind === 'rework'
+  const who = p.tool?.name === 'claude' ? 'Claude Code' : 'Codex'
   return (
-    <Modal title={rework ? '确认返工（新会话）' : '确认由 Codex 实施'} close={reject}>
+    <Modal title={rework ? '确认返工（新会话）' : '确认由 ' + who + ' 实施'} close={reject}>
       <p>
         {rework
-          ? 'Codex 会开一个新会话，只收到下面勾选的问题和原需求。'
-          : 'Codex 会在任务工作树里按下面的提示词工作，完成后停下，改动保持未提交。'}
+          ? who + ' 会开一个新会话，只收到下面勾选的问题和原需求。'
+          : who + ' 会在任务工作树里按下面的提示词工作，完成后停下，改动保持未提交。'}
+        {p.tool?.name === 'claude' && ' 只开放读写文件的工具（不能执行命令），编辑自动批准，不加载你的 MCP、设置文件和技能。'}
       </p>
       <dl>
         <dt>执行者</dt>
