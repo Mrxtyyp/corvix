@@ -65,6 +65,10 @@ let tools = null,
   opened = null
 // 设置：执行者与复核者的接入方式、模型服务配置。密钥只在钥匙串，内存里缓存一份用于遮蔽。
 let settings = settingsStore.load(root)
+// 每个角色有一个版本号：实际配置每变一次就换一个新的随机值，切回原来的选择也不会恢复，所以旧预览不会复活。
+const ROLES = ['executor', 'reviewer']
+const signatures = () => Object.fromEntries(ROLES.map((k) => [k, settingsStore.signature(settings, k)]))
+let committed = signatures()
 let vaultCache = null
 function vault() {
   vaultCache ??= secretsStore.backend(process.env, path.basename(root).startsWith('test-'))
@@ -279,10 +283,14 @@ function settingsAction(req) {
 function commitSettings(fresh) {
   try {
     settings = settingsStore.normalize(settings)
+    const next = signatures()
+    for (const k of ROLES) if (next[k] !== committed[k]) settings.rev[k] = settingsStore.newRev()
     settingsStore.save(root, settings)
+    committed = next
   } catch (e) {
     if (fresh) dropKey(fresh)
     settings = settingsStore.load(root)
+    committed = signatures()
     refreshSecrets()
     throw Error('设置没能保存，请重试。原来的配置保持不变')
   }
@@ -811,8 +819,9 @@ function agentTarget(tool) {
   if (!cfg.ok) return { ok: false, reason: cfg.reason }
   return { ok: true, url: cfg.url, model: tool.model, key }
 }
-// 预览时记下当时选的执行者；批准前改选了执行者、路径或模型，旧预览作废。
-const executorBind = () => JSON.stringify(settings.executor)
+// 预览时记下当时的角色版本和配置；批准前改选过执行者、路径或模型（哪怕又改回来），旧预览都作废。
+const roleBind = (k) => (settings.rev[k] ?? '-') + ' ' + settingsStore.signature(settings, k)
+const executorBind = () => roleBind('executor')
 // 按设置确认开发执行者可用。预览前重新检测，避免沿用过期的登录状态。
 function ensureExecutor() {
   const e = settings.executor
@@ -886,12 +895,12 @@ function previewCodex(t, req, basis, item) {
 }
 // 复核预览：按当前快照生成完整请求体，原样存进预览，供用户查看。
 // 当前的复核目标：模型服务（环境变量或设置），或本机 CLI（只读）。
-// bind 标明“这份配置是哪一份”：来源、所选服务、密钥条目名（都不是密钥）。预览时记下，批准时必须相同。
+// bind 标明“这份配置是哪一份”：角色版本号加上实际配置（都不是密钥）。预览时记下，批准时必须相同。
 function reviewerTarget() {
   const r = settings.reviewer
   if (r?.kind === 'invalid') return { ok: false, reason: '未配置复核服务：设置里原来选的复核者已失效，请在设置里重新选择' }
   const p0 = r?.kind === 'api' ? settings.profiles.find((x) => x.id === r.profile) : null
-  const bind = r ? JSON.stringify([r, p0?.keyRef ?? null]) : 'env:' + BOOT
+  const bind = roleBind('reviewer') + (r ? '' : ' env:' + BOOT)
   if (!reviewFromEnv() && r?.kind === 'cli')
     for (const v of [r.model, r.path])
       if (v && redaction.exposes(v, knownSecrets())) return { ok: false, reason: '复核者配置里出现了已保存的密钥，请在设置里改掉' }
@@ -1223,11 +1232,12 @@ function action(req) {
     )
     guard(!req.alias || path.basename(root).startsWith('test-'))
     checkWorkspace(t, req.alias)
-    if (type === 'approve' && ['implement', 'rework'].includes(p.kind)) guard(p.bind === executorBind(), '开发执行者的设置已变化，请重新预览')
     if (type === 'approve' && p.tool?.name === 'agent') {
       const a = agentTarget(p.tool)
       guard(a.ok, a.reason)
     }
+    // 上面先报具体原因；这里兜底，凡是改选过执行者的旧预览都作废。
+    if (type === 'approve' && ['implement', 'rework'].includes(p.kind)) guard(p.bind === executorBind(), '开发执行者的设置已变化，请重新预览')
     delete t.preview
     if (type === 'reject') {
       // 请求正文和提示词不进历史，只留摘要。取消复核时不会发出任何请求。

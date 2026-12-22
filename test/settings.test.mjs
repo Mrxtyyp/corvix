@@ -4,8 +4,10 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
+import { createRequire } from 'node:module'
 import { chatReply, harness, implement, makeRepo, mockReview, newTask, tempDir, until } from './helpers/harness.mjs'
 
+const store = createRequire(import.meta.url)('../runtime/settings.cjs')
 const FINDINGS = { findings: [{ id: 'F1', file: 'notes.txt', line: 1, severity: 'minor', title: '示例', detail: '示例说明' }] }
 const newKey = () => 'sk-set-' + randomUUID()
 const settings = (w, action, extra = {}, expected) => w.command('settings', { action, ...extra }, expected)
@@ -195,7 +197,7 @@ test('R 复核反例：选中的服务记录丢失后重启，不会改用启动
   assert.equal(mock.requests.length, 0)
 })
 
-test('R 复核反例：地址和模型都相同，只换来源或密钥，旧预览也作废', async (t) => {
+test('R 复核反例：地址和模型都相同，只换来源或密钥，旧预览也作废；再切回原来的选择也不恢复', async (t) => {
   const mock = await mockReview(t, okReview)
   const h = harness(t, { env: { CORVIX_REVIEW_BASE_URL: mock.base, CORVIX_REVIEW_MODEL: 'same-m', CORVIX_REVIEW_API_KEY: newKey() } })
   const w = h.launch()
@@ -209,32 +211,93 @@ test('R 复核反例：地址和模型都相同，只换来源或密钥，旧预
   await reviewPreview(w)
   await reviewer(w, a)
   await w.command('approve', {}, stale)
+  await reviewer(w, null)
+  await w.command('approve', {}, stale)
+  await reviewer(w, a)
   // A 换密钥
   await reviewPreview(w)
   await settings(w, 'save-profile', { profile: { id: a, name: 'A', baseUrl: mock.base, model: 'same-m' }, key: newKey() })
   await w.command('approve', {}, stale)
-  // A → B
+  // A 的模型改了又改回来
+  await reviewPreview(w)
+  for (const model of ['other-m', 'same-m']) await settings(w, 'save-profile', { profile: { id: a, name: 'A', baseUrl: mock.base, model } })
+  await w.command('approve', {}, stale)
+  // A → B → A
   await reviewPreview(w)
   await reviewer(w, b)
   await w.command('approve', {}, stale)
+  await reviewer(w, a)
+  await w.command('approve', {}, stale)
+  await reviewer(w, b)
   assert.equal(mock.requests.length, 0)
+  // 重新预览后可以发；再保存一次同样的选择、只改服务名称，都不算改选。
   await reviewPreview(w)
+  await reviewer(w, b)
+  await settings(w, 'save-profile', { profile: { id: b, name: 'B2', baseUrl: mock.base, model: 'same-m' } })
   await w.command('approve')
   await until(() => w.task().reviews?.at(-1)?.status === 'done')
   assert.equal(mock.requests.length, 1)
   assert.equal(mock.requests[0].headers.authorization, 'Bearer ' + keyB)
+  // 返工预览同样：执行者换走再换回，旧预览作废，不派发。
+  const r = w.task().reviews.at(-1)
+  await w.command('preview', { item: 'rework', review: r.id, findings: ['F1'] })
+  const before = w.task().operations.length
+  for (const value of [{ kind: 'api', profile: a }, { kind: 'cli', tool: 'codex' }]) await settings(w, 'set-role', { role: 'executor', value })
+  await w.command('approve', {}, /开发执行者的设置已变化，请重新预览/)
+  assert.equal(w.task().op, undefined)
+  assert.equal(w.task().operations.length, before)
 })
 
-test('预览后改了执行者的模型：旧预览作废，重新预览后才能派发', async (t) => {
+test('预览后改了执行者的模型：旧预览作废，改回来也不恢复（跨重启同样），重新预览后才能派发', async (t) => {
   const h = harness(t)
   const w = h.launch()
   await newTask(w, makeRepo(t))
   await w.command('preview', { item: 'implement' })
   await settings(w, 'set-role', { role: 'executor', value: { kind: 'cli', tool: 'codex', model: 'other-m' } })
-  await w.command('approve', {}, /开发执行者的设置已变化，请重新预览/)
-  assert.equal(w.task().op, undefined)
-  await w.command('preview', { item: 'implement' })
-  assert.equal(w.task().preview.tool.model, 'other-m')
+  const stale = /开发执行者的设置已变化，请重新预览/
+  await w.command('approve', {}, stale)
+  await settings(w, 'set-role', { role: 'executor', value: { kind: 'cli', tool: 'codex' } })
+  await w.command('approve', {}, stale)
+  await w.close()
+  const w2 = h.launch()
+  await w2.ready()
+  await w2.command('approve', {}, stale)
+  assert.equal(w2.task().op, undefined)
+  await settings(w2, 'set-role', { role: 'executor', value: { kind: 'cli', tool: 'codex', model: 'other-m' } })
+  await w2.command('preview', { item: 'implement' })
+  assert.equal(w2.task().preview.tool.model, 'other-m')
+})
+
+test('R 复审反例：设置文件缺字段不等于没选过；首次启动和明确没选复核者照常', (t) => {
+  const dir = tempDir(t, 'cx-set-')
+  const file = path.join(dir, 'settings.json')
+  const load = (content) => {
+    fs.rmSync(file + '.broken', { force: true })
+    fs.writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content))
+    const s = store.load(dir)
+    return [s.executor.kind, s.reviewer && s.reviewer.kind, fs.existsSync(file + '.broken')]
+  }
+  // 首次启动：没有文件。
+  const first = store.load(dir)
+  assert.deepEqual([first.executor, first.reviewer], [{ kind: 'cli', tool: 'codex' }, null])
+  const cli = { kind: 'cli', tool: 'codex' }
+  const full = { version: 1, executor: cli, reviewer: null, profiles: [], trash: [] }
+  const without = (...keys) => Object.fromEntries(Object.entries(full).filter(([k]) => !keys.includes(k)))
+  assert.deepEqual(load(full), ['cli', null, false], '明确没选')
+  for (const [content, expected] of [
+    ['{}', ['invalid', 'invalid', true]],
+    ['null', ['invalid', 'invalid', true]],
+    ['[]', ['invalid', 'invalid', true]],
+    ['', ['invalid', 'invalid', true]],
+    [without('version'), ['invalid', 'invalid', true]],
+    [without('profiles'), ['invalid', 'invalid', true]],
+    [without('reviewer'), ['cli', 'invalid', true]],
+    [without('executor'), ['invalid', null, true]],
+    [{ ...full, executor: null }, ['invalid', null, false]],
+    [{ ...full, reviewer: false }, ['cli', 'invalid', false]],
+    [{ ...full, reviewer: { kind: 'api', profile: 'p-00000000' } }, ['cli', 'invalid', false]],
+  ])
+    assert.deepEqual(load(content), expected, JSON.stringify(content))
 })
 
 test('设置文件损坏：两个角色都要求重新选择，不退回默认工具或启动命令里的模型；原文件留副本', async (t) => {
@@ -245,11 +308,17 @@ test('设置文件损坏：两个角色都要求重新选择，不退回默认�
   await w.close()
   const file = path.join(h.root, 'settings.json')
   fs.writeFileSync(file, '{"version":1,')
+  // 能解析但缺字段，也一样（用空对象再启动一次）。
+  for (const content of ['{}', '{"version":1,']) {
+    fs.writeFileSync(file, content)
+    const wx = h.launch()
+    await wx.ready()
+    assert.deepEqual([wx.data.settings.executor.kind, wx.data.settings.reviewer.kind], ['invalid', 'invalid'], content)
+    await wx.command('preview', { item: 'implement' }, /开发执行者已失效/)
+    await wx.close()
+  }
   const w2 = h.launch()
   await w2.ready()
-  assert.equal(w2.data.settings.executor.kind, 'invalid')
-  assert.equal(w2.data.settings.reviewer.kind, 'invalid')
-  await w2.command('preview', { item: 'implement' }, /开发执行者已失效/)
   assert.equal(fs.readFileSync(file + '.broken', 'utf8'), '{"version":1,')
   await settings(w2, 'set-role', { role: 'executor', value: { kind: 'cli', tool: 'codex' } })
   await w2.command('preview', { item: 'implement' })
