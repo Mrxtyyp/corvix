@@ -40,6 +40,13 @@ record({ prompt })
 const emit = (event) => console.log(JSON.stringify(event))
 
 emit({ type: 'thread.started', thread_id: 'fake-thread-0001' })
+// 只读复核：不写任何文件，最终回答是 FAKE_CODEX_REVIEW（默认空问题列表）。
+if (args.includes('read-only')) {
+  emit({ type: 'turn.started' })
+  emit({ type: 'item.completed', item: { id: 'item_r', type: 'agent_message', text: process.env.FAKE_CODEX_REVIEW || '{"findings":[]}', phase: 'final_answer' } })
+  emit({ type: 'turn.completed', usage: { input_tokens: 50, cached_input_tokens: 0, output_tokens: 7 } })
+  process.exit(0)
+}
 emit({ type: 'turn.started' })
 if (scenario === 'slow') {
   emit({ type: 'item.completed', item: { id: 'item_0', type: 'agent_message', text: '开始一个很慢的任务', phase: 'commentary' } })

@@ -80,6 +80,7 @@ export type Op = {
   truncated?: boolean
   body?: string
   cost?: string
+  cli?: { tool: string; path: string; disclosure: string }
   review?: string
   findings?: Finding[]
 }

@@ -768,7 +768,11 @@ export function RepoApproval({ m }: { m: Model }) {
   if (p.kind === 'review')
     return (
       <Modal title="确认外发复核" close={reject}>
-        <p>下面的内容会原样发给复核服务。不包含 Codex 的会话记录、任何凭据或本地工具。</p>
+        {p.cli ? (
+          <p className="conflict">{p.cli.disclosure}</p>
+        ) : (
+          <p>下面的内容会原样发给复核服务。不包含 Codex 的会话记录、任何凭据或本地工具。</p>
+        )}
         <dl>
           <dt>接收方</dt>
           <dd>

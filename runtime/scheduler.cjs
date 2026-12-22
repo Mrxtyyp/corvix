@@ -23,6 +23,7 @@ const codex = require('./codex.cjs')
 const review = require('./review.cjs')
 const settingsStore = require('./settings.cjs')
 const clis_ = require('./clis.cjs')
+const cliReview = require('./cli-review.cjs')
 const secretsStore = require('./secrets.cjs')
 const redaction = require('./redact.cjs')
 // 由 Codex 包装进程执行的操作类型。
@@ -709,8 +710,32 @@ function previewCodex(t, req, basis, item) {
   event(t, '申请返工 · 新会话，已附所选 ' + picked.length + ' 个问题')
 }
 // 复核预览：按当前快照生成完整请求体，原样存进预览，供用户查看。
-function previewReview(t, req, basis) {
+// 当前的复核目标：模型服务（环境变量或设置），或本机 CLI（只读）。
+function reviewerTarget() {
+  const r = settings.reviewer
+  if (!reviewFromEnv() && r?.kind === 'cli') {
+    const d = clis_.detect(r.tool, process.env, r.path)
+    const name = clis_.NAMES[r.tool]
+    if (d.status === 'missing') return { ok: false, reason: '未配置复核服务：找不到 ' + name + '，请在设置里重新检测或手选路径' }
+    if (d.status !== 'runnable')
+      return {
+        ok: false,
+        reason: r.tool === 'claude' ? 'Claude Code 尚未登录：在终端运行 claude auth login 后再申请复核' : 'Codex 登录状态未知：在终端运行 codex login 后再申请复核',
+      }
+    return { ok: true, kind: 'cli', tool: r.tool, bin: d.path, model: r.model || '', url: 'cli:' + r.tool + ':' + d.path, host: name + '（本机 CLI）' }
+  }
   const cfg = review.config(reviewEnv())
+  if (!cfg.ok && !reviewFromEnv() && !r) return { ok: false, reason: '未配置复核服务：在设置里选择独立复核者，或设置 CORVIX_REVIEW_* 环境变量' }
+  return { ...cfg, kind: 'api' }
+}
+// 复核请求正文：模型服务是 Chat Completions 请求体；本机 CLI 是由同一份材料拼成的提示词。
+function reviewBody(cfg, built) {
+  if (cfg.kind !== 'cli') return { body: built.body, bodySha: built.bodySha }
+  const body = cliReview.promptFrom(built.body)
+  return { body, bodySha: sha(body) }
+}
+function previewReview(t, req, basis) {
+  const cfg = reviewerTarget()
   guard(cfg.ok, cfg.reason)
   guard(
     Array.isArray(req.files) &&
@@ -721,35 +746,39 @@ function previewReview(t, req, basis) {
   )
   const snap = snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
   guard(snap.hash === basis.hash, '版本已变化，请刷新后重新选择')
-  const built = review.build({ task: t, snap, files: req.files, model: cfg.model })
+  const built = review.build({ task: t, snap, files: req.files, model: cfg.model || 'cli' })
   guard(!built.missing.length, '所选文件不在当前差异里：' + built.missing.slice(0, 3).join('、'))
-  guard(!redaction.exposes(built.body, knownSecrets()), '所选内容里出现了已保存的密钥，已停止。请取消选择相关文件')
+  const { body, bodySha } = reviewBody(cfg, built)
+  guard(!redaction.exposes(body, knownSecrets()), '所选内容里出现了已保存的密钥，已停止。请取消选择相关文件')
   t.preview = {
     ...basis,
     id: uuid(),
     kind: 'review',
     url: cfg.url,
     host: cfg.host,
-    model: cfg.model,
+    model: cfg.kind === 'cli' ? cfg.model || '工具默认' : cfg.model,
+    reviewModel: cfg.model,
+    cli: cfg.kind === 'cli' ? { tool: cfg.tool, path: cfg.bin, disclosure: cliReview.disclosure(cfg.tool) } : undefined,
     selected: [...req.files],
     files: built.files,
-    totalBytes: built.totalBytes,
+    totalBytes: cfg.kind === 'cli' ? Buffer.byteLength(body) : built.totalBytes,
     truncated: built.truncated,
-    bodySha: built.bodySha,
-    body: built.body,
+    bodySha,
+    body,
     cost: '未知',
   }
   event(t, '申请独立复核 · ' + cfg.host + ' · ' + built.files.length + ' 个文件 · ' + built.totalBytes + ' 字节')
 }
 // 批准后重新生成请求体，与预览逐字节比对，一致才发送。复核不写工作树，所以不占用写入锁。
 function approveReview(t, p, cmd) {
-  const cfg = review.config(reviewEnv())
+  const cfg = reviewerTarget()
   guard(cfg.ok, cfg.reason)
-  guard(cfg.url === p.url && cfg.model === p.model, '复核服务配置已变化，请重新预览')
+  guard(cfg.url === p.url && cfg.model === (p.reviewModel ?? p.model), '复核服务配置已变化，请重新预览')
   const snap = snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
   guard(snap.hash === p.hash, '许可已失效')
-  const built = review.build({ task: t, snap, files: p.selected, model: p.model })
-  guard(built.body === p.body && built.bodySha === p.bodySha, '请求内容与预览不一致，已停止发送')
+  const built = review.build({ task: t, snap, files: p.selected, model: cfg.model || 'cli' })
+  const again = reviewBody(cfg, built)
+  guard(again.body === p.body && again.bodySha === p.bodySha, '请求内容与预览不一致，已停止发送')
   guard(!redaction.exposes(p.body, knownSecrets()), '待发正文里出现了已保存的密钥，已停止发送')
   const dir = path.join(root, 'runs', 'review-' + p.id)
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -772,7 +801,20 @@ function approveReview(t, p, cmd) {
   event(t, '复核请求已发送 · ' + p.host + ' · ' + p.totalBytes + ' 字节')
   store.save(t, cmd)
   log(t, 'review-sent', { review: p.id, host: p.host, bytes: p.totalBytes, bodySha: p.bodySha })
-  review.send({ url: p.url, body: p.body, env: reviewEnv() }).then((result) => {
+  const sending =
+    cfg.kind === 'cli'
+      ? cliReview.run({
+          tool: cfg.tool,
+          bin: cfg.bin,
+          model: cfg.model,
+          workspace: t.repo.workspace,
+          scratch: path.join(dir, 'cli'),
+          prompt: p.body,
+          env: codex.env(process.env),
+          redact: redactAll(),
+        })
+      : review.send({ url: p.url, body: p.body, env: reviewEnv() })
+  sending.then((result) => {
     if (!closing) wrap(() => finishReview(t.id, p.id, result))
   })
 }
