@@ -15,6 +15,7 @@ const { scrubber, scrubFields, rowText, scrubLine, intact, exposes } = require('
 const { assistantTurn } = require('./review.cjs')
 const { PROMPT: PLAN_PROMPT } = require('./plan.cjs')
 const stream = require('./stream.cjs')
+const { meter, neverSent, unsureStatus } = require('./usage.cjs')
 
 const [op, role] = process.argv.slice(2)
 const print = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -196,7 +197,7 @@ async function main() {
     return { approved: decisions.get(id) }
   }
 
-  const usage = { input: 0, output: 0 }
+  const usage = meter()
   let deadline = Date.now() + limits.wallMs
   let tokenBudget = limits.tokens
   let turnBudget = limits.turns
@@ -210,14 +211,14 @@ async function main() {
   const holdAtLimit = async (reason, note) => {
     say('error', reason + '，已暂停，等你决定是否继续' + (note ? '。' + note : ''))
     const id = randomUUID()
-    print({ pending: { id, kind: 'limit', reason, note, turns, tokens: usage.input + usage.output } })
+    print({ pending: { id, kind: 'limit', reason, note, turns, tokens: usage.tokens } })
     const d = await decide(id)
     if (!d.approved) {
       if (!stopping) failure = reason + '，你选择了停止'
       return false
     }
     turnBudget = turns + limits.turns
-    tokenBudget = usage.input + usage.output + limits.tokens
+    tokenBudget = usage.tokens + limits.tokens
     deadline = Date.now() + limits.wallMs
     say('session', '已继续，再给一份同样的额度')
     return true
@@ -281,8 +282,8 @@ async function main() {
   const limitReason = () =>
     turns >= turnBudget
       ? `已用 ${turns} 轮，达到轮数上限`
-      : usage.input + usage.output >= tokenBudget
-        ? `已用 ${usage.input + usage.output} tokens，达到 token 上限`
+      : usage.tokens >= tokenBudget
+        ? `已用 ${usage.tokens} tokens，达到 token 上限`
         : Date.now() >= deadline
           ? '达到时长上限'
           : ''
@@ -338,6 +339,9 @@ async function main() {
       if (acc.content()) partial(acc.content())
       // 请求可能已经发出：结果一律记为未确认，不自动重发。
       record({ turn: turns, unconfirmed: true })
+      const code = String(e.cause?.code || e.code || e.message)
+      const unsent = !res && neverSent(e)
+      if (!unsent) usage.miss()
       if (stopping) {
         say('error', '停止时' + UNSURE)
         break
@@ -351,15 +355,16 @@ async function main() {
         failure = e.message + '。' + UNSURE
         break
       }
-      const code = String(e.cause?.code || e.code || e.message)
-      const neverSent = !res && ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(code)
       failure = single.aborted
         ? `${acc.content() || acc.thinking() ? '服务超过' : '单次请求超过'} ${Math.round(limits.requestMs / 1000)} 秒没有${acc.content() || acc.thinking() ? '新内容' : '完成'}，已停止。${UNSURE}`
-        : '请求模型服务失败 · ' + code + (neverSent ? '' : '。' + UNSURE)
+        : '请求模型服务失败 · ' + code + (unsent ? '' : '。' + UNSURE)
       break
     }
     clearTimeout(timer)
-    if (stopping) break
+    if (stopping) {
+      usage.miss()
+      break
+    }
     // 有的服务不支持流式：只有它明确说不支持流式参数，才改用普通方式再发一次，这个对话之后都用普通方式。
     // 别的错误（例如上下文太长）照原样报告，不重发。
     if (streaming && [400, 404, 405, 415, 422, 501].includes(res.status) && stream.refused(text)) {
@@ -368,6 +373,7 @@ async function main() {
       continue
     }
     if (res.status < 200 || res.status >= 300) {
+      if (unsureStatus(res.status)) usage.miss()
       failure = `模型服务返回 HTTP ${res.status} · ${hide(text).slice(0, 240)}`
       break
     }
@@ -375,6 +381,8 @@ async function main() {
       const { error, finish } = acc.out
       if (error || finish === 'error' || !finish) {
         if (acc.content()) partial(acc.content())
+        if (acc.out.usage) usage.chat(acc.out.usage, { url, model, guess: {} })
+        else usage.miss()
         failure = error ? '模型服务中途报错 · ' + hide(String(error.message ?? JSON.stringify(error))).slice(0, 240) : '回复没有正常结束就断开了。' + UNSURE
         break
       }
@@ -383,6 +391,7 @@ async function main() {
         body = JSON.parse(text)
       } catch {
         failure = '模型服务返回的不是 JSON'
+        usage.miss()
         break
       }
     if (chat && !streaming && chat.stream !== false) {
@@ -390,8 +399,7 @@ async function main() {
       print({ plain: true })
     }
     // 服务没给用量时按字节估算，token 上限才不会失效。
-    usage.input += body.usage?.prompt_tokens ?? estimate(messages)
-    usage.output += body.usage?.completion_tokens ?? Math.ceil(Buffer.byteLength(JSON.stringify(body.choices?.[0]?.message ?? '')) / 3)
+    usage.chat(body.usage, { url, model, guess: { input: estimate(messages), output: Math.ceil(Buffer.byteLength(JSON.stringify(body.choices?.[0]?.message ?? '')) / 3) } })
     // 先解析，再遮蔽正文；字段名和调用编号不动。原文不进日志，也不展示。
     const raw = body.choices?.[0]?.message
     const msg = scrubFields(raw, hide, rowText)
@@ -458,9 +466,8 @@ async function main() {
     }
   }
 
-  say('usage', `本轮结束 · 输入 ${usage.input} · 输出 ${usage.output} tokens · 费用未知，按服务计费`, {
-    usage: { input: usage.input, cached: null, output: usage.output, reasoning: null },
-  })
+  const used = usage.total()
+  say('usage', `本轮结束 · 输入 ${used.input} · 输出 ${used.output} tokens`, { usage: used })
   if (failure && !stopping) say('error', failure)
   return finish(stopping ? null : failure ? 1 : 0, !!failure, failure)
 
@@ -510,8 +517,9 @@ async function main() {
     })
     if (exposes(body, known)) return null
     turns++
+    let res
     try {
-      const res = await fetch(url, {
+      res = await fetch(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
         body,
@@ -519,14 +527,17 @@ async function main() {
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(Math.min(limits.requestMs, Math.max(1, deadline - Date.now())))]),
       })
       const text = await res.text()
-      if (!res.ok) return null
+      if (!res.ok) {
+        if (unsureStatus(res.status)) usage.miss()
+        return null
+      }
       const json = JSON.parse(text)
-      usage.input += json.usage?.prompt_tokens ?? 0
-      usage.output += json.usage?.completion_tokens ?? 0
+      usage.chat(json.usage, { url, model, guess: {} })
       const out = json.choices?.[0]?.message?.content
       return typeof out === 'string' && out.trim() ? hide(out.trim()).slice(0, 12000) : null
-    } catch {
+    } catch (e) {
       record({ turn: turns, unconfirmed: true, summary: true })
+      if (res || !neverSent(e)) usage.miss()
       return null
     }
   }

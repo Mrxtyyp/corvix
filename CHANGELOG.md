@@ -2,7 +2,42 @@
 
 # Corvix release notes
 
+## Alpha · Unreleased
+
+Updated 2026-12-22. Corvix has moved from a built-in order sample to an Alpha that works in real Git repositories. It runs from source only, and the version number is still `0.1.4-rc.5`.
+
+### Added
+
+- **Real repositories.** Each task has its own worktree and `corvix/` branch. Your working directory stays as it was.
+- **Executors.** The local Codex CLI, or a model service compatible with OpenAI Chat Completions. With a service, the built-in agent reads code, proposes patches and asks to run commands, and each one needs approval.
+- **Independent review.** The full request is shown before it is sent, and selected findings can go back for rework. The reviewer can be a model service or a local CLI running read-only.
+- **Project conversations.** Multiple turns, streamed replies and messages added while the agent is running. A conversation can be split into a plan whose steps are reviewed and accepted one at a time, and each accepted step is committed to the task branch. Folders that are not Git repositories are limited to conversation.
+- **Switching models.** Move between Codex and model services within one conversation. Earlier content is handed to the new model. One service can hold several models.
+- **Settings.** Choose the executor and reviewer, manage model services and check tool-call support remotely. API keys go to the macOS keychain.
+- **Files tab.** Browse the task directory and preview files, with additions, changes and deletions marked.
+- **Usage and cost.** Each turn shows the cache hit rate and cost, and states whether the figure is a list-price equivalent or an actual charge. Anything that cannot be worked out is shown as unknown.
+
+### Changed
+
+- **New layout.** Conversations are grouped by project on the left and stay in the middle. Overview, files, changes, reviews and acceptance are in the right panel. There are two themes, 锋刃 (Blade) and 水墨 (Ink).
+- The full version number has moved from the footer to the bottom of the settings window.
+- Earlier versions show the acceptance criteria as they were at the time. Older versions whose criteria changed before this update did not keep the original text and say so.
+- The order sample is no longer shown in the interface and remains only for automated tests.
+
+### Fixed
+
+- Existing tasks could fail to open after a restart of the computer.
+- The remote check rejected models that think before answering.
+- The interface froze for several seconds when hundreds of files were added at once.
+- A malformed command from a model could leave the interface blank.
+
+### Limits
+
+Verified only on macOS (Apple silicon). There is no installer or signing, and the system proxy is not used. Claude Code can be selected but has not been verified with the real tool. See the [README](README.md#known-limitations) for the full list.
+
 ## 0.1.4 RC5 · Unreleased
+
+*This section describes the sample stage as of 2026-12-18 and is kept as a record. For current features and test results, see Alpha above.*
 
 **Source candidate `v0.1.4-rc.5`.** No prebuilt installer has been published. The workbench footer now shows the full version from the root `package.json`, `0.1.4-rc.5`. The earlier local macOS test ZIP remains at `0.1.4`. Its test results do not cover the source changes below.
 

@@ -15,15 +15,18 @@ import {
 } from 'lucide-react'
 import { detail, summary, items, time, type Model, type Task } from './model'
 
-export function Badge({ text }: { text: string }) {
-  const color = /风险|失败|失联|不通过|未找到/.test(text)
+// 状态文字该用什么语气。
+export function tone(text: string): 'red' | 'yellow' | 'green' | 'neutral' {
+  return /风险|失败|失联|不通过|未找到/.test(text)
     ? 'red'
     : /只读|过期|核实|停止|旧版本|未知|未能解析|待返工|待复验/.test(text)
       ? 'yellow'
       : /已验收|^通过$|^干净$|^可运行/.test(text)
         ? 'green'
         : 'neutral'
-  return <span className={'badge ' + color}>{text}</span>
+}
+export function Badge({ text }: { text: string }) {
+  return <span className={'badge ' + tone(text)}>{text}</span>
 }
 export function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)

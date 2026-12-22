@@ -8,23 +8,38 @@
 
 # Corvix
 
-**Inspect Git changes, run checks, and approve each requirement against a specific version.**
+**Let a coding agent change the code, have another model review it, and accept each requirement yourself, version by version.**
 
-Corvix is a local-first workbench for coding agents. This candidate includes only built-in order samples and a simulated executor. The interface is in Chinese.
+Corvix is a local-first desktop workbench. It creates a separate worktree next to your Git repository and lets Codex or a model you configure work there. You decide what gets written, run and sent. When the code changes, earlier reviews and checks stay with the old version and never count toward the current one.
 
-**Source candidate `v0.1.4-rc.5` (0.1.4 RC5).** No prebuilt installer has been published. [Release notes](CHANGELOG.md)
+> **Status: Alpha, source only.** Verified on macOS (Apple silicon) only. There is no installer, and the interface is in Chinese. The source version is `0.1.4-rc.5`. See the [release notes](CHANGELOG.md) for recent changes.
 
-![The order sample has changes in orders.cjs. Both requirements are still unverified.](docs/assets/corvix-rc5-workbench-diff.png)
+![Blade theme. Conversations grouped by project on the left, a step-by-step conversation in the middle, and code changes awaiting review on the right.](docs/assets/corvix-alpha-blade.png)
 
-*The Chinese interface in a local RC5 sample shows changes to `orders.cjs` with both requirements still unverified. This screenshot comes from the earlier packaged app and does not establish the verification result for this source candidate.*
+![Ink theme. The model has proposed a patch and is waiting for approval.](docs/assets/corvix-alpha-ink.png)
 
-## Quick start (RC5)
+*The two themes, 锋刃 (Blade) and 水墨 (Ink), shown with demo data.*
 
-### Run from source
+## What it does
 
-We tested on macOS 27.3 (Apple silicon, arm64) with Node.js 24.1.0, npm 11.3.0, Apple Git 2.54.0 (`/usr/bin/git`) and Electron 45.8.1. The macOS launcher uses `sips`, `iconutil`, `plutil` and `codesign` from `/usr/bin`. Other environments are unverified.
+- **Project conversations.** Open a project and talk it through before changing anything. For larger work, ask for a step-by-step plan, confirm it, then review and accept one step at a time.
+- **Single tasks.** For small work with a clear goal, write the acceptance criteria and hand it over.
+- **Two kinds of executor.** Use the local Codex CLI, or any model service compatible with OpenAI Chat Completions (base URL, API key and model name). You can switch between them mid-conversation and keep the context.
+- **Independent review.** Choose files and send them to another model. You see the full request before it goes out, and you pick which findings to send back for rework.
+- **Acceptance by version.** You record the evidence for each criterion. The executor’s own account and the review findings are for reference only.
+- **Visible usage.** Each turn shows the model, duration, cache hit rate and cost. Codex usage is converted at OpenAI’s list prices as an equivalent, OpenRouter shows the charge it reports, and anything that cannot be worked out is shown as unknown.
 
-Run these commands in a fresh, writable source directory. The first installation needs internet access to download the locked npm dependencies and the official Electron runtime. Create a writable `installs` directory before starting. Allow space for one additional local copy of Electron.
+## Quick start
+
+### Requirements
+
+- macOS on Apple silicon, Node.js 22.14 or later, npm 11 or later, and the system Git
+- For Codex: installed and signed in. The copy bundled with the ChatGPT desktop app is found automatically
+- For a model service: its base URL, an API key and a model name. The model must support tool calls
+
+### Install and run
+
+The first installation downloads the dependencies and the Electron runtime.
 
 ```sh
 npm ci --ignore-scripts
@@ -33,27 +48,39 @@ mkdir -p installs
 npm start
 ```
 
-`npm start` builds the interface and runs `scripts/start.cjs`. On first launch on macOS, it creates an ad hoc signed `Corvix.app` under `.cache/` with a separate development bundle ID and the Corvix icon. The official Electron installation stays intact. Subsequent launches verify the cached app’s contents and signature before reuse.
+The first launch creates a locally signed `Corvix.app` under `.cache/` and reuses it afterward. The official Electron installation is not modified.
 
-The workbench footer shows the full version from the root `package.json`, `0.1.4-rc.5`. The earlier local macOS test ZIP remains at `0.1.4`. Run `npm start` again from the same directory to reopen tasks saved in `installs/CorvixData/development/`.
+### First use
 
-### Try the order export
+1. **Choose an executor and a reviewer.** Open 设置 (Settings) at the bottom left. For a model service, add it first, then run 远程检测 (remote check) to confirm that it supports tool calls. Choose a reviewer that differs from the executor.
+2. **Start a conversation.** Select 项目对话 (project conversation), pick a Git repository, check who will receive the content, then agree. Conversations start in 只读讨论 (read-only). Switch to 允许改代码 (allow changes) when you are ready.
+3. **Approve changes.** With a model service, you approve every patch and every command. Codex edits the task worktree directly inside its sandbox and asks only when it needs network access or wants to write elsewhere.
+4. **Review and accept.** Request a review under 变更 (Changes) in the right panel, then record your evidence for each criterion under 验收 (Acceptance).
 
-The simulator edits real files in an isolated Git repository. RC5 supports built-in samples only. Real coding CLI and model integrations are planned. No account or API key is needed.
+## What it touches
 
-1. Create the **订单导出新增可选备注列** task (add an optional notes column). Preview and approve the change in **执行** (Run). Inspect the `orders.cjs` diff in **变更与复核** (Changes & review). Expect **待验证** (unverified).
-2. In **执行**, request and approve each check separately. **C1** verifies the original two columns and three fictional orders with the option omitted or `false`. **C2** verifies that `true` appends one column and preserves empty notes, commas, double quotes and embedded line breaks.
-3. Compare the actual and expected CSV in **验收** (Acceptance). When both checks pass for this version, select **确认验收** (Confirm acceptance), then **确认记录** (Save). Quit and reopen Corvix to see the saved decision. Acceptance does not commit changes.
+| | Rule |
+| --- | --- |
+| Your repository | Registers one worktree and one local branch starting with `corvix/`. Files in your working directory and your other branches are left alone |
+| Commits | In a step-by-step conversation, each accepted step is committed to that `corvix/` branch. Nothing else is committed. Corvix never merges or pushes |
+| Outbound data | A review shows the full request first, and cancelling sends nothing. A conversation names the recipient first. Changing the service, address, key or executor asks again |
+| API keys | Stored only in the macOS keychain. Saved keys are masked before anything reaches the task database, logs or interface |
+| Task data | Kept on your machine in `installs/CorvixData/development/` |
 
-Run C2 on a separate fresh sample before applying the change to see how a missing column blocks acceptance.
+Limits to be aware of:
 
-**Recovery.** Reopen the task and inspect the diff. In a separate test of the locally packaged RC5 app, the app stopped after a write but before recording its result. The diff survived, the result stayed unknown, and no repeat write was observed. If Corvix cannot identify the writer, the task stays read-only. Changes to the lockfile or acceptance criteria invalidate earlier checks.
+- Commands you approve do not run in a file system sandbox. They can do whatever you could do in a terminal.
+- The Codex sandbox restricts writing and network access, not reading, so Codex may read files outside the project. It also keeps its own copy of the session in `~/.codex`.
 
-**Offline scope.** With Chromium offline emulation enabled, the page reported `online=false` at load time. Rendering timing, system-wide disconnection and network traffic have not been verified.
+## Known limitations
+
+- Verified only on macOS 27.3 (Apple silicon). There is no signing, notarization or installer.
+- Model services must be compatible with OpenAI Chat Completions. The system proxy is not used.
+- Claude Code can be selected in the settings but has not been verified with the real tool.
+- Codex conversations rely on an interface that Codex marks as experimental. It was verified with codex-cli 0.179.0 and may need changes after an upgrade.
+- List prices are part of the source. They were checked on 2026-12-22 and can fall behind the official ones.
 
 ## Verification
-
-After completing setup on the Mac described above, quit the app and run these commands at the repository root. Keep the system Git executable available and the temporary directory writable.
 
 ```sh
 npm run typecheck
@@ -61,28 +88,18 @@ npm run build
 npm test
 ```
 
-All three commands passed locally. The build repeats the type check and writes the interface to `dist/`. All 82 tests passed with no skips on the Mac above.
+All three commands and all 380 tests passed on 2026-12-22 on macOS 27.3 (arm64) with Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
 
-- 54 isolation tests use stand-ins for Electron and Git.
-- 12 scheduler startup tests use an Electron stand-in to prepare directories, then launch the real scheduler directly without a Git stand-in. Nine check expected rejections. Three check that unexpected I/O, programming and database startup errors still surface.
-- 8 scheduler IPC tests cover three local workflows and five injected transport conditions.
-- 4 desktop tests cover the footer version and macOS startup. The host integration test uses Electron in Node mode and skips when macOS or the installed runtime is unavailable.
-- 3 tests cover CSV behavior and 1 exercises an isolated system Git workflow.
-
-For expected argument or directory rejections, the internal scheduler now reports only a short reason before opening the database. Other errors can still include diagnostic details. See the [scope of startup diagnostics](CHANGELOG.md).
-
-These checks cover built-in samples. Real coding CLI and model integrations remain untested. See [IPC delivery and recovery limits](CHANGELOG.md).
+- **Automated tests** use local stand-ins for Codex and the model services. They never call a real model or touch the keychain.
+- **Real tools** have had small-scale checks only. The real Codex CLI and DeepSeek on OpenRouter each completed small tasks and short conversations, and we switched between them within one conversation.
+- **Not covered yet:** large repositories, long runs, other platforms, and the full path from plan to automatic commit with the real Codex CLI.
 
 ## Product and architecture
 
-These documents describe the planned product. Some features are still in development.
-
-- [Product requirements and 16 features](docs/product/requirements.en.md)
-- [Eight modules and their responsibilities](docs/architecture/modules.en.md)
-- [Nine acceptance scenarios](docs/product/acceptance.en.md)
-
-We plan to group future commits by feature and create annotated tags at milestones that can be independently reproduced.
+- [Requirements and Alpha status](docs/product/requirements.en.md)
+- [Modules and where the code lives](docs/architecture/modules.en.md)
+- [Acceptance scenarios and coverage](docs/product/acceptance.en.md)
 
 ## Feedback
 
-Report issues through [GitHub Issues](https://github.com/iquhe/corvix/issues). Include the source version, environment, steps, expected result and actual result. Use fictional or redacted examples. Omit credentials, private code, personal paths and customer data.
+Report issues through [GitHub Issues](https://github.com/iquhe/corvix/issues). Include the version, environment, steps, expected result and actual result. Use fictional or redacted examples. Leave out credentials, private code, personal paths and customer data.

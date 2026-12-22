@@ -1,16 +1,18 @@
 // 项目对话的界面：打开项目 → 同意接收方 → 多轮对话。改代码时的补丁和命令仍在这里逐次批准，
 // 改完去“变更与复核”，条件写好后去“验收”，流程和单个任务相同。
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, Check, ChevronRight, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
+import { commandText, field, pairResults } from './runs'
+import { hitRate, money, tokens, totalMoney } from './usage'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, Check, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
 import { Modal } from './views'
 import { AgentPending, PickRepo, RunActions } from './repo'
-import { modelsOf, time, type ChatItem, type Command, type Data, type Live, type Model, type PlanStep, type Task } from './model'
+import { modelsOf, time, type ChatItem, type Command, type Data, type Live, type Model, type Op, type PlanStep, type Task } from './model'
 import * as pick from './open-request'
 
 // ---------- 打开项目 ----------
 
-export function NewChat({ data, send, close }: { data: Data; send: Command; close: () => void }) {
-  const [sel, setSel] = useState(() => pick.initial(data.opened?.path ?? ''))
+export function NewChat({ data, from, send, close }: { data: Data; from?: string; send: Command; close: () => void }) {
+  const [sel, setSel] = useState(() => pick.initial(from || (data.opened?.path ?? '')))
   const [ack, setAck] = useState<string | null>(null)
   const opened = pick.current(sel, data.opened)
   const ready = pick.canChat(sel, data.opened, ack)
@@ -83,18 +85,25 @@ export function ChatTab({ m, data, live, error, mentioned, configure }: { m: Mod
   useLayoutEffect(() => {
     if (stick.current) toEnd()
   }, [tail])
+  // 右栏展开、窗口变宽窄都会让文字重排：原本在最底部的，重排后仍停在最底部。
+  useEffect(() => {
+    const el = list.current
+    if (!el) return
+    const watch = new ResizeObserver(() => stick.current && toEnd())
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
+  // 每一轮结束的地方：显示谁回答的、用时和用量。
+  const ends = useMemo(() => {
+    const runs = new Map(t.operations.filter((o) => o.kind === 'chat' && o.ended).map((o) => [o.id, o]))
+    const last = new Map<string, string>()
+    for (const x of items) if (x.op && x.kind !== 'user' && x.kind !== 'tool' && runs.has(x.op)) last.set(x.op, x.id)
+    return new Map([...last].map(([id, item]) => [item, runs.get(id)!]))
+  }, [items, t.operations.length])
   // 只有最近一份计划可以采用，旧的只供查看。
   const lastPlan = items.filter((x) => x.plan).at(-1)?.id
   // 工具结果按位置配给前面那条回复：不同模型可能用同一个编号。
-  const results = useMemo(() => {
-    const out = new Map<string, string | undefined>()
-    let owner = ''
-    for (const x of items) {
-      if (x.kind === 'assistant') owner = x.id
-      else if (x.kind === 'tool' && owner && !out.has(owner + ' ' + x.call)) out.set(owner + ' ' + x.call, x.text)
-    }
-    return out
-  }, [items])
+  const results = useMemo(() => pairResults(items), [items])
   return (
     <>
       <div
@@ -111,7 +120,10 @@ export function ChatTab({ m, data, live, error, mentioned, configure }: { m: Mod
         {!!chat?.earlier && <p className="muted middle">更早的 {chat.earlier} 条记录没有显示，全文保存在本机</p>}
         {!items.length && <Welcome t={t} />}
         {items.map((x) => (
-          <Item key={x.id} x={x} results={results} live={!!op} m={m} latest={x.id === lastPlan} />
+          <Fragment key={x.id}>
+            <Item x={x} results={results} live={!!op} m={m} latest={x.id === lastPlan} />
+            {ends.has(x.id) && <Usage op={ends.get(x.id)!} />}
+          </Fragment>
         ))}
         {op?.pending && <AgentPending m={m} />}
         {op?.queued?.map((q) => (
@@ -125,18 +137,18 @@ export function ChatTab({ m, data, live, error, mentioned, configure }: { m: Mod
             <Rich text={unfinished(typing.text)} />
           </div>
         )}
-        {op && !op.pending && !unknown && !typing?.text && <Working op={op} thinking={!!typing?.thinking} />}
+        {op && !op.pending && !unknown && !failure && !typing?.text && <Working op={op} thinking={!!typing?.thinking} />}
         {unknown && <RunActions m={m} />}
         {!op && chat?.retry && granted && !history && (
           <div className="middle">
-            <button onClick={() => send('chat-send', { retry: true })}>
+            <button disabled={!!failure} onClick={() => send('chat-send', { retry: true })}>
               <RotateCcw />
               重试这一轮
             </button>
           </div>
         )}
       </div>
-      {away && op?.pending && !history && (
+      {away && op?.pending && !history && !failure && (
         <button className="jump" onClick={toEnd}>
           <ArrowDown />
           有一项在等你批准
@@ -169,6 +181,26 @@ function Welcome({ t }: { t: Task }) {
   )
 }
 
+function Usage({ op }: { op: Op }) {
+  // Codex 会报实际用的模型；旧记录没有，就写设置里指定的。
+  const model = op.usage?.models?.join(' → ') || op.usage?.model || op.tool?.model
+  const who = op.tool?.name === 'agent' ? op.tool.model : 'Codex' + (model ? ' ' + model : '')
+  const hit = hitRate([op.usage])
+  const cost = money(op.usage)
+  const s = op.approved && op.ended ? (op.ended - op.approved) / 1000 : 0
+  return (
+    <p className="usage">
+      <span>{who}</span>
+      {s > 0 && <span>{s < 60 ? s.toFixed(1) + ' 秒' : Math.floor(s / 60) + ' 分 ' + Math.round(s % 60) + ' 秒'}</span>}
+      {!!op.usage?.input && <span>输入 {tokens(op.usage.input, op.usage.estimated)}</span>}
+      {hit && <span title="这一轮的输入里，命中缓存的比例">缓存命中 {hit}</span>}
+      {!!op.usage?.output && <span>输出 {tokens(op.usage.output, op.usage.estimated)}</span>}
+      {cost && <span title={cost.title}>{cost.text}</span>}
+      {op.phase !== '正常退出' && <span className="mark yellow">{op.phase}</span>}
+    </p>
+  )
+}
+
 function Item({ x, results, live, m, latest }: { x: ChatItem; results: Map<string, string | undefined>; live: boolean; m: Model; latest: boolean }) {
   if (x.kind === 'tool') return null
   if (x.kind === 'user')
@@ -192,29 +224,20 @@ function Item({ x, results, live, m, latest }: { x: ChatItem; results: Map<strin
       {x.text && <Rich text={x.text} />}
       {x.plan && <PlanCard plan={x.plan} from={x.id} m={m} latest={latest} />}
       {x.tone === 'partial' && <span className="small warn">这条回复没有说完</span>}
-      {x.calls?.map((c) => (
-        <Step key={c.id} name={c.name} args={c.args} result={results.get(x.id + ' ' + c.id)} live={live} />
-      ))}
+      {bundle(x, results).map((g) =>
+        g.length > 1 ? <Reads key={g[0].id} list={g} results={results} owner={x.id} /> : <Step key={g[0].id} name={g[0].name} args={g[0].args} result={results.get(x.id + ' ' + g[0].id)} live={live} />,
+      )}
     </div>
   )
 }
 
-// 参数和结果可能只有开头一段，不能整段按 JSON 解析，只取需要的字段。
-function field(json: string, name: string): string {
-  const hit = new RegExp('"' + name + '"\\s*:\\s*("(?:[^"\\\\]|\\\\.)*"|-?\\d+)').exec(json)
-  if (!hit) return ''
-  try {
-    return String(JSON.parse(hit[1]))
-  } catch {
-    return ''
-  }
-}
-const STEP: Record<string, (a: string) => string> = {
-  list_dir: (a) => '查看目录 ' + (field(a, 'path') || '.'),
-  read_file: (a) => '读取 ' + field(a, 'path') + (field(a, 'start_line') ? ' 第 ' + field(a, 'start_line') + ' 行起' : ''),
-  search: (a) => '搜索 “' + field(a, 'query') + '”',
-  propose_patch: (a) => '提出补丁' + (field(a, 'summary') ? '：' + field(a, 'summary') : ''),
-  run_command: (a) => '运行命令 ' + field(a, 'cmd') + ' ' + (/"args"\s*:\s*\[([^\]]*)\]/.exec(a)?.[1] ?? '').replaceAll('"', '').replaceAll(',', ' '),
+// 每种操作写成“做什么、对谁”两栏。
+const STEP: Record<string, (a: string) => [string, string]> = {
+  list_dir: (a) => ['查看', (field(a, 'path') || '.') + ' 目录'],
+  read_file: (a) => ['读取', field(a, 'path') + (field(a, 'start_line') ? '，第 ' + field(a, 'start_line') + ' 行起' : '')],
+  search: (a) => ['搜索', '“' + field(a, 'query') + '”'],
+  propose_patch: (a) => ['补丁', field(a, 'summary') || '没有说明'],
+  run_command: (a) => ['运行', commandText(a) || '参数无效的命令'],
 }
 function outcome(name: string, r: string | undefined, live: boolean): [string, string] {
   if (r == null) return live ? ['进行中', ''] : ['结果未知', 'warn']
@@ -226,14 +249,48 @@ function outcome(name: string, r: string | undefined, live: boolean): [string, s
   if (name === 'run_command') return /"code":(\d+)/.test(r) ? ['退出码 ' + /"code":(\d+)/.exec(r)![1], /"code":0\b/.test(r) ? '' : 'warn'] : ['已结束', 'warn']
   return ['', '']
 }
-function Step({ name, args, result, live }: { name: string; args: string; result?: string; live: boolean }) {
-  const [text, tone] = outcome(name, result, live)
+type Call = { id: string; name: string; args: string }
+// 同一条回复里连着读几个文件，合成一行；没读成的单独列出来。
+function bundle(x: ChatItem, results: Map<string, string | undefined>): Call[][] {
+  const out: Call[][] = []
+  const fine = (c: Call) => c.name === 'read_file' && !/^\{"(error|interrupted)":/.test(results.get(x.id + ' ' + c.id) ?? '{"error":')
+  for (const c of x.calls ?? []) {
+    const last = out.at(-1)
+    if (last && fine(c) && fine(last[0])) last.push(c)
+    else out.push([c])
+  }
+  return out
+}
+function Reads({ list, results, owner }: { list: Call[]; results: Map<string, string | undefined>; owner: string }) {
+  const names = list.map((c) => field(c.args, 'path')).join('，')
   return (
     <details className="step">
       <summary>
-        <ChevronRight />
-        <span className="what">{STEP[name]?.(args) ?? name}</span>
-        {text && <span className={'small ' + tone}>{text}</span>}
+        <span className="kind">读取</span>
+        <span className="what" title={names}>
+          {names}
+        </span>
+        <span className="mark">{list.length} 个文件</span>
+      </summary>
+      {list.map((c) => (
+        <pre className="console short" key={c.id}>
+          {results.get(owner + ' ' + c.id)}
+        </pre>
+      ))}
+    </details>
+  )
+}
+function Step({ name, args, result, live }: { name: string; args: string; result?: string; live: boolean }) {
+  const [text, tone] = outcome(name, result, live)
+  const [kind, what] = STEP[name]?.(args) ?? ['操作', name]
+  return (
+    <details className="step">
+      <summary>
+        <span className="kind">{kind}</span>
+        <span className="what" title={what}>
+          {what}
+        </span>
+        <span className={'mark ' + (tone === 'warn' ? 'yellow' : /^(已写入|退出码 0)/.test(text) ? 'green' : '')}>{text}</span>
       </summary>
       <pre className="console short">{result ?? '还没有结果'}</pre>
     </details>
@@ -244,13 +301,15 @@ const CODEX_STATUS: Record<string, string> = { declined: '已拒绝', interrupte
 function CodexStep({ x }: { x: ChatItem }) {
   const bad = x.status !== 'completed' || (x.exit != null && x.exit !== 0)
   const label = x.name === 'command' && x.exit != null ? '退出码 ' + x.exit : CODEX_STATUS[x.status ?? ''] ?? ''
-  const files = x.files?.map((f) => ({ create: '新增 ', modify: '修改 ', delete: '删除 ' })[f.action] + f.path).join('、')
+  const files = x.files?.map((f) => ({ create: '新增 ', modify: '', delete: '删除 ' })[f.action] + f.path).join('，')
   return (
     <details className="step">
       <summary>
-        <ChevronRight />
-        <span className="what">{x.name === 'command' ? '运行 ' + x.title : files || x.title}</span>
-        {label && <span className={'small ' + (bad ? 'warn' : '')}>{label}</span>}
+        <span className="kind">{x.name === 'command' ? '运行' : '修改'}</span>
+        <span className="what" title={x.name === 'command' ? x.title : files || x.title}>
+          {x.name === 'command' ? x.title : files || x.title}
+        </span>
+        <span className={'mark ' + (bad ? 'yellow' : label ? 'green' : '')}>{label}</span>
       </summary>
       <pre className="console short">{x.text || '没有输出'}</pre>
     </details>
@@ -344,7 +403,8 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
     returned.set(t.id, unsent.id)
     setDraft(draft ? unsent.text + '\n\n' + draft : unsent.text)
   }, [unsent?.id])
-  const used = [...t.operations, ...(op ? [op] : [])].reduce((n, o) => ({ input: n.input + (o.usage?.input ?? 0), output: n.output + (o.usage?.output ?? 0) }), { input: 0, output: 0 })
+  const used = [...t.operations, ...(op ? [op] : [])].reduce((n, o) => ({ input: n.input + (o.usage?.input ?? 0), output: n.output + (o.usage?.output ?? 0), rough: n.rough || !!o.usage?.estimated }), { input: 0, output: 0, rough: false })
+  const cost = totalMoney([...t.operations, op])
   const switcher = <Switcher m={m} data={data} disabled={blocked || !!op} />
   if (!target?.ok)
     return (
@@ -352,7 +412,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
         <p className="conflict">{target?.reason ?? '正在读取设置'}</p>
         <div className="actions inline">
           {switcher}
-          <button className="primary" onClick={configure}>
+          <button className="primary" disabled={m.lost} onClick={configure}>
             <Gear />
             打开设置
           </button>
@@ -422,12 +482,12 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
           ))}
         </div>}
         {switcher}
-        <button className="quiet" aria-label="打开设置" title="在设置里增加或检测模型" onClick={configure}>
+        <button className="quiet" aria-label="打开设置" title="在设置里增加或检测模型" disabled={m.lost} onClick={configure}>
           <Gear />
         </button>
         <span className="grow" />
         {op && !op.stopping && op.pid && (
-          <button className="red" onClick={() => send('stop')}>
+          <button className="red" disabled={m.lost} onClick={() => send('stop')}>
             <Square />
             停止
           </button>
@@ -439,7 +499,13 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
       </div>
       <p className="small">
         {access === 'read' ? '只能看代码' : target.kind === 'codex' ? '在沙箱里直接改，越界时来问你' : '补丁和命令仍逐次批准'} · 发给 {target.host}
-        {used.input > 0 && ` · 已用 ${used.input.toLocaleString()} / ${used.output.toLocaleString()} tokens`}
+        {used.input > 0 && ` · 已用${used.rough ? '约' : ''} ${used.input.toLocaleString()} / ${used.output.toLocaleString()} tokens`}
+        {cost && (
+          <>
+            {' · '}
+            <span title={cost.title}>{cost.text}</span>
+          </>
+        )}
         {op && ' · 这一轮结束后可以换模型'}
       </p>
     </div>
@@ -570,16 +636,15 @@ export function PlanPanel({ m, data, go }: { m: Model; data: Data; go: (i: numbe
   const off = !!t.op || !!m.failure || t.readOnly === true
   const commits = plan.filter((s) => s.commit).length
   return (
-    <section>
-      <h3>
-        <ListOrdered />
-        分步计划
+    <section className="block">
+      <div className="title">
+        <h3>分步计划</h3>
         {plan.length > 0 && (
-          <span className="end small">
-            {plan.filter((s) => s.status === 'done').length} / {plan.length}
+          <span className="small">
+            {plan.filter((s) => s.status === 'done').length}/{plan.length}
           </span>
         )}
-      </h3>
+      </div>
       {!plan.length && <p className="muted">大任务可以让它先给出分步计划，逐步复核和验收；也可以自己写。</p>}
       <ol className="steps">
         {plan.map((s) => (

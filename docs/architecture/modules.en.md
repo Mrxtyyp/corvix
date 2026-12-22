@@ -4,24 +4,32 @@
 
 [Project home](../../README.md) / [Requirements](../product/requirements.en.md) / [Acceptance scenarios](../product/acceptance.en.md)
 
-The first release centers on a desktop workbench. One repository holds the public components. The eight modules below share task IDs, versions and evidence. Their responsibilities guide planning. The source directories and independently releasable packages have yet to be decided.
+The first release centers on a desktop workbench kept in one repository. The eight modules below are divided by responsibility and share task IDs, versions and evidence.
 
-| Module | Primary features | Inputs and outputs | Related scenarios |
-| --- | --- | --- | --- |
-| Projects and tasks | F01, F02 | Take a repository, task goal and acceptance criteria. Provide the task, round and current executor. | T01, T04, T05 |
-| Local CLI | F03, F04 | Connect the user’s existing coding tool and provide its session, output and verifiable exit status. | T01, T05 |
-| Model integration | F05, F06 | Manage service settings and credential references. Provide verified support for chat, tool requests and returning results. | T02, T06, T07 |
-| Built-in agent | F07, F08, F09 | Locate code, propose patches and request checks within the authorized scope. Record actual execution results. | T02, T04, T06, T09 |
-| Changes and versions | F10, F15 | Compare local changes with the task baseline, identify material available for review and determine whether past evidence still applies. | T01, T02, T03, T04, T08, T09 |
-| Review and revision | F11, F12 | Request an independent review of selected material and return the user’s chosen findings and locations to the original CLI. | T03, T07 |
-| Execution and authorization | F13, F14 | Coordinate exclusive write access, interruption recovery, outbound permissions and cost notices. Explain why an action can run or needs confirmation. | T02, T05, T07 |
-| User acceptance | F16 | Collect evidence, gaps, issues and the user’s decision for each acceptance criterion. | T01, T03, T08, T09 |
+The program has three layers that communicate only through messages.
+
+- **Interface** (`src/`, React). Shows state and sends requests. It has no file system or network access.
+- **Scheduler** (`runtime/scheduler.cjs`, a separate process). Stores tasks, checks authorization, dispatches runs and decides versions. It authorizes and starts every run.
+- **Runners** (`runtime/*-runner.cjs`). Each run starts its own process group and exits when it finishes.
+
+| Module | Primary features | Inputs and outputs | Related scenarios | Code |
+| --- | --- | --- | --- | --- |
+| Projects and tasks | F01, F02 | Take a repository, task goal and acceptance criteria. Provide the task, round and current executor. | T01, T04, T05 | `runtime/repo.cjs`, `state.cjs`, `src/sidebar.tsx`, `chat.tsx`, `repo.tsx` |
+| Local CLI | F03, F04 | Connect the user’s existing coding tool and provide its session, output and verifiable exit status. | T01, T05 | `runtime/clis.cjs`, `codex.cjs`, `codex-runner.cjs`, `codex-chat-runner.cjs`, `claude.cjs` |
+| Model integration | F05, F06 | Manage service settings and credential references. Provide verified support for chat, tool requests and returning results. | T02, T06, T07 | `runtime/settings.cjs`, `secrets.cjs`, `stream.cjs`, `src/settings.tsx` |
+| Built-in agent | F07, F08, F09 | Locate code, propose patches and request checks within the authorized scope. Record actual execution results. | T02, T04, T06, T09 | `runtime/agent-runner.cjs`, `agent-tools.cjs`, `plan.cjs` |
+| Changes and versions | F10, F15 | Compare local changes with the task baseline, identify material available for review and determine whether past evidence still applies. | T01, T02, T03, T04, T08, T09 | `runtime/snapshot.cjs`, `repository.cjs`, `src/diff.ts`, `files.tsx` |
+| Review and revision | F11, F12 | Request an independent review of selected material and return the user’s chosen findings and locations to the executor. | T03, T07 | `runtime/review.cjs`, `cli-review.cjs` |
+| Execution and authorization | F13, F14 | Coordinate exclusive write access, interruption recovery, outbound permissions and cost notices. Explain why an action can run or needs confirmation. | T02, T05, T07 | `runtime/scheduler.cjs`, `main.cjs`, `redact.cjs`, `purge.cjs`, `usage.cjs` |
+| User acceptance | F16 | Collect evidence, gaps, issues and the user’s decision for each acceptance criterion. | T01, T03, T08, T09 | `runtime/state.cjs`, `repo.cjs`, `src/repo.tsx`, `overview.tsx` |
 
 ## How the workbench connects the modules
 
-- **Run** shows the current repository, task, executor and actions waiting for approval. The CLI and the built-in agent manage separate sessions. Both must pass the write checks.
-- **Review** places changes and findings side by side. The first request sends selected review material. When requesting revisions, the user previews the selected findings separately. Each recipient requires its own confirmation.
-- **Acceptance** lists runs, applicable versions and coverage gaps by criterion. History is read-only. Switching tasks or versions never transfers authorization or eligibility for acceptance.
+- **The left panel** lists conversations and tasks by project and marks the ones that need attention, such as a pending approval or review.
+- **The middle** holds the conversation or task. Patches, commands and outbound requests waiting for approval appear here. The CLI and the built-in agent manage separate sessions. Both must pass the write checks.
+- **Overview and files**, in the right panel, summarize the plan, criteria, changes, commands, reviews, commits and usage, and let the user browse the task directory.
+- **Changes and reviews**, in the right panel, show changes and findings. The first request sends selected review material. A revision returns the findings the user picked. The executor and the reviewer are confirmed as separate recipients.
+- **Acceptance**, in the right panel, lists evidence and applicable versions by criterion. History is read-only. Switching tasks or versions never transfers authorization or eligibility for acceptance.
 
 ## Rules shared across modules
 
@@ -35,4 +43,4 @@ The first release centers on a desktop workbench. One repository holds the publi
 
 ## Public scope
 
-Public documentation describes user-visible behavior and the information exchanged between modules. Keep core implementations whose publication is undecided separate from the public repository. The public components should explain their dependencies, demonstrate examples and support verification of observable behavior on their own.
+This repository contains the full Alpha source. Public documentation describes user-visible behavior and the information exchanged between modules. Examples use fictional or redacted data only.

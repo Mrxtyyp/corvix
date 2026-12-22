@@ -29,6 +29,7 @@ const clis_ = require('./clis.cjs')
 const cliReview = require('./cli-review.cjs')
 const secretsStore = require('./secrets.cjs')
 const { purgeRun } = require('./purge.cjs')
+const { settle } = require('./usage.cjs')
 const redaction = require('./redact.cjs')
 // 由 Codex 包装进程执行的操作类型。
 const CODEX_KINDS = ['implement', 'rework', 'chat']
@@ -248,6 +249,7 @@ function settingsView() {
 }
 function settingsShape(bound) {
   return {
+    theme: settings.theme,
     executor: settings.executor,
     reviewer: reviewFromEnv()
       ? { kind: 'api', origin: 'env', ...envReviewer() }
@@ -297,6 +299,11 @@ function applySettings(req) {
       (a === 'set-role' && req.role === 'executor' && busy.some((t) => !t.chat.executor)) ||
       (['save-profile', 'unbind-key', 'remove-profile'].includes(a) && !!target && busy.some((t) => t.op.tool?.profile === target))
     guard(!inUse, '有对话正在使用这个配置，请先停止它，或等这一轮结束再改')
+  }
+  if (a === 'set-theme') {
+    guard(settingsStore.THEMES.includes(req.theme), '没有这个主题')
+    settings.theme = req.theme
+    return commitSettings()
   }
   if (a === 'detect') {
     clis = {}
@@ -562,7 +569,8 @@ function scanRepo(t, force) {
     const snap = t.repo.plain ? snapshots.plain(t.criteria) : snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
     if (!force && !t.issue && !t.scanError && prev?.hash === snap.hash) return
     if (t.scanError || prev?.hash !== snap.hash) {
-      t.versions.push({ ...snapshots.version(snap, t.criteria, redactAll()), time: Date.now() })
+      // 条件和基线后来都可能变，随版本各存一份，回看历史时才对得上。
+      t.versions.push({ ...snapshots.version(snap, t.criteria, redactAll()), conditions: t.conditions, baseline: t.repo.baseline, time: Date.now() })
       event(t, '记录版本 v1.' + t.versions.length)
       delete t.preview
     }
@@ -826,7 +834,7 @@ function handleRepoOutput(t, msg, receipt) {
     op.session = e.sessionId
     t.session = { id: e.sessionId, op: op.id }
   }
-  if (e?.usage) op.usage = e.usage
+  if (e?.usage) op.usage = settle(e.usage, op.tool)
   const title =
     e?.text ??
     msg.error ??
@@ -1043,7 +1051,8 @@ function chatView(t) {
   for (const r of store.chat(t.id, chatCache.last)) {
     chatCache.last = r.seq
     chatCache.total++
-    const base = { id: r.id, kind: r.kind, at: r.at }
+    // op：这条记录属于哪一次运行，界面据此在每轮末尾显示用时和用量。
+    const base = { id: r.id, kind: r.kind, at: r.at, op: r.op ?? undefined }
     const b = redaction.scrubFields(r.body, scrub, redaction.rowText)
     if (MODEL_ROWS.includes(r.kind) || r.kind === 'partial') chatCache.tail = { kind: r.kind, calls: !!b.tool_calls?.length }
     if (r.kind === 'tool') chatCache.items.push({ ...base, call: b.tool_call_id, text: cut(String(b.content ?? ''), 2000) })
@@ -1456,6 +1465,8 @@ function dispatch(id, token) {
           all: codexRows(t, 0),
           unsure: t.chat.thread?.unsure ?? null,
           echo: t.chat.thread?.echo ?? null,
+          // 这个会话最近一次受理的轮次，用来确认它报的历史累计
+          lastTurn: t.operations.findLast((o) => o.kind === 'chat' && o.session === t.chat.thread?.id && o.turn)?.turn ?? '',
           instructions: codex.chatInstructions(op.access, !!t.repo.plain),
           secrets: knownSecrets(),
         }) + '\n',
@@ -1738,7 +1749,7 @@ function approveReview(t, p, cmd) {
           env: codex.env(process.env),
           redact: redactAll(),
         })
-      : review.send({ url: p.url, body: p.body, env: reviewEnv() })
+      : review.send({ url: p.url, body: p.body, model: p.model, env: reviewEnv() })
   sending.then((result) => {
     if (!closing) wrap(() => finishReview(t.id, p.id, result))
   })

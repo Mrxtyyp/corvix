@@ -1,0 +1,102 @@
+/* 两套界面主题，布局完全相同，只有颜色、字体和少量笔触不同。
+   blade 锋刃：深色、直角、细线，紫色只留给“批准”。
+   ink 水墨：纸色底，用墨的浓淡分层次，朱色只留给“批准”和需要警惕的状态。 */
+:root[data-theme='blade'],
+:root[data-theme='ink'] {
+  --cx-radius-xs: 0;
+  --cx-radius-sm: 0;
+  --cx-radius-md: 0;
+  --cx-radius-lg: 0;
+  --cx-font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+}
+:root[data-theme='blade'] {
+  color-scheme: dark;
+  --cx-font-sans: -apple-system, 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+  --cx-bg-void: #090b0e;
+  --cx-bg-canvas: #090b0e;
+  --cx-bg-surface: #0d1014;
+  --cx-bg-elevated: #12161c;
+  --cx-bg-hover: #1a2028;
+  --cx-text-primary: #edf0f4;
+  --cx-text-secondary: #a6afbb;
+  --cx-text-muted: #7f8996;
+  --cx-text-disabled: #57606c;
+  --cx-silver-sheen: #cdd5df;
+  --cx-border-subtle: #161b21;
+  --cx-border-default: #1f252c;
+  --cx-border-strong: #39424d;
+  --cx-shadow-elevated: 0 18px 44px rgba(0, 0, 0, 0.6);
+  /* 400 和 subtle、border 用在选中、焦点、链接上，用银白；500 到 700 只给批准按钮。 */
+  --cx-accent-400: #cdd5df;
+  --cx-accent-500: #7c5cfa;
+  --cx-accent-600: #7250f2;
+  --cx-accent-700: #5d3dd6;
+  --cx-accent-subtle: #1f262f;
+  --cx-accent-border: #57606c;
+  --cx-aurora-glow: none;
+  --cx-backdrop: rgba(4, 5, 7, 0.66);
+  --cx-info-text: #6fb7ff;
+  --cx-diff-add-bg: rgba(74, 222, 155, 0.1);
+  --cx-diff-add-text: #edf0f4;
+  --cx-diff-del-bg: rgba(248, 113, 113, 0.1);
+  --cx-diff-del-text: #d9b4b4;
+  --del-line: none;
+  --add-weight: 400;
+  --title-weight: 600;
+  --face-on: var(--cx-text-primary);
+  --text-on: var(--cx-bg-canvas);
+  --mark-on: #5b38de;
+}
+:root[data-theme='ink'] {
+  color-scheme: light;
+  --cx-font-sans: 'Songti SC', 'STSong', 'PingFang SC', serif;
+  --cx-bg-void: #e9e9e3;
+  --cx-bg-canvas: #f1f1ec;
+  --cx-bg-surface: #ebebe5;
+  --cx-bg-elevated: #f7f7f3;
+  --cx-bg-hover: #dfdfd8;
+  --cx-text-primary: #141515;
+  --cx-text-secondary: #3b3d3d;
+  --cx-text-muted: #5f6262;
+  --cx-text-disabled: #8d908e;
+  --cx-silver-sheen: #26282a;
+  --cx-border-subtle: #e0e0da;
+  --cx-border-default: #d2d3cd;
+  --cx-border-strong: #141515;
+  --cx-shadow-elevated: 0 18px 44px rgba(20, 21, 21, 0.18);
+  --cx-backdrop: rgba(20, 21, 21, 0.34);
+  --cx-accent-400: #3b3d3d;
+  --cx-accent-500: #141515;
+  --cx-accent-600: #141515;
+  --cx-accent-700: #3b3d3d;
+  --cx-accent-subtle: #e2e2dc;
+  --cx-accent-border: #8d908e;
+  --cx-aurora-glow: none;
+  --cx-success-text: #2f5d4a;
+  --cx-success-bg: transparent;
+  --cx-success-border: #9db3a8;
+  --cx-warning-text: #7a4a12;
+  --cx-warning-bg: #eee6d6;
+  --cx-warning-border: #c4a97e;
+  --cx-danger-text: #b0261c;
+  --cx-danger-bg: transparent;
+  --cx-danger-border: #cf8d86;
+  --cx-info-text: #3b3d3d;
+  --cx-info-bg: transparent;
+  --cx-info-border: #b9bbb7;
+  --cx-neutral-text: #3b3d3d;
+  --cx-neutral-bg: transparent;
+  --cx-neutral-border: #b9bbb7;
+  --cx-diff-add-bg: rgba(20, 21, 21, 0.09);
+  --cx-diff-add-text: #141515;
+  --cx-diff-del-bg: transparent;
+  --cx-diff-del-text: #5f6262;
+  --cx-diff-add-line: #141515;
+  --cx-diff-del-line: #b9bbb7;
+  --del-line: line-through;
+  --add-weight: 500;
+  --title-weight: 700;
+  --face-on: #141515;
+  --text-on: #f7f7f3;
+  --mark-on: #f7f7f3;
+}

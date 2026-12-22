@@ -1,7 +1,10 @@
+import type { Usage } from './usage'
 export type Version = {
   hash: string
   criteria: number
   focus?: string
+  // 记录这个版本时的基线提交
+  baseline?: string
   head: string
   ref: string
   diff: { layer: string; file: string; text: string; bytes?: number }[]
@@ -31,7 +34,7 @@ export type ReviewRecord = {
   findings?: Finding[]
   raw?: string
   error?: string
-  usage?: { input: number | null; output: number | null } | null
+  usage?: Usage | null
   at: number
   ended?: number
   stale: boolean
@@ -68,9 +71,11 @@ export type Op = {
   exit?: number | null
   toolExit?: number | null
   lastMessage?: string
-  usage?: { input: number | null; cached: number | null; output: number | null }
+  usage?: Usage
   stopping?: boolean
   approved?: number
+  // 真正派发出去的时间；没派发就没有
+  consumed?: number
   ended?: number
   // 项目对话：排队的插话、最近一步
   queued?: { id: string; text: string }[]
@@ -115,6 +120,8 @@ export type Step = PlanStep & { id: string; status: 'todo' | 'doing' | 'done'; c
 // 项目对话里的一条记录。tool 的 call 对应 assistant 里 calls 的 id。
 export type ChatItem = {
   id: string
+  // 属于哪一次运行
+  op?: string
   kind: 'user' | 'assistant' | 'tool' | 'note' | 'summary' | 'step'
   at: number
   text: string
@@ -152,7 +159,8 @@ export type Task = {
   conditions?: { id: string; text: string }[]
   reviews?: ReviewRecord[]
   // plain：不是 Git 仓库的普通文件夹，只能对话
-  repo: { plain?: boolean; baseline: string; source?: string; workspace?: string; branch?: string }
+  // origin：任务最初的基线；分步提交后 baseline 会前移，这时才有
+  repo: { plain?: boolean; baseline: string; origin?: string; source?: string; workspace?: string; branch?: string }
   rev: number
   versions: Version[]
   events: { seq: number; title: string; version: number; at: number; output?: boolean; op?: string; kind?: string; final?: boolean }[]
@@ -167,7 +175,10 @@ export type Task = {
   hasLegacy?: boolean
   issue?: string
   scanError?: boolean
-  results: { item: string; status: string }[]
+  // text：那个版本当时的条件原文；没有就是早先没保存、无法核实
+  results: { item: string; status: string; text?: string }[]
+  // 看的历史版本没有保存条件：结果只是留下的核实记录，不知道当时一共几条
+  lostConditions?: boolean
   passed: boolean
 }
 export type CliTool = 'codex' | 'claude'
@@ -187,7 +198,9 @@ export type Profile = {
 }
 export const modelsOf = (p: Profile) => [{ model: p.model, check: p.check }, ...(p.extra ?? [])]
 export type CliStatus = Tools & { tool: CliTool; at?: number }
+export type Theme = 'blade' | 'ink'
 export type Settings = {
+  theme?: Theme
   // invalid：原来选过，但引用的服务不在了或设置损坏，要重新选
   executor: Role | { kind: 'invalid' }
   reviewer:
@@ -224,7 +237,9 @@ export type Model = {
   n: number
   history: boolean
   unverified: boolean
+  // failure 是任何不能操作的故障；lost 专指调度失联，这时连停止也发不出去
   failure: string
+  lost: boolean
   send: Command
   locked: boolean
   results: Task['results']
@@ -235,6 +250,8 @@ export type Model = {
 declare global {
   interface Window {
     workbench: {
+      // 开窗时已知的主题；浏览器预览里没有
+      theme?: string
       command: (msg: object) => void
       subscribe: (
         cb: (msg: { id?: string; data?: Data; error?: string; lost?: boolean; live?: Live; files?: FileReply }) => void,

@@ -63,7 +63,7 @@ async function desktop({ runtime, install, packaged }, args) {
     whenReady: () => ({ then: (start) => { ready = start() } }), getVersion: () => 'fixture',
   }
   const electron = {
-    app, Menu: { setApplicationMenu: noop, buildFromTemplate: noop }, ipcMain: { on: noop },
+    app, nativeTheme: {}, Menu: { setApplicationMenu: noop, buildFromTemplate: noop }, ipcMain: { on: noop },
     session: { defaultSession: {
       setPermissionRequestHandler: noop, setPermissionCheckHandler: noop,
       enableNetworkEmulation: noop, webRequest: { onBeforeRequest: noop },
