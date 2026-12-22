@@ -14,13 +14,19 @@ function open(root) {
     '任务库缺失',
   )
   const db = new DatabaseSync(file)
-  db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
-    CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,workspace TEXT UNIQUE,body TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,digest TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS leases(workspace TEXT PRIMARY KEY REFERENCES tasks(workspace),generation INTEGER NOT NULL,owner TEXT UNIQUE);
-  `)
-  requireThat(db.prepare('PRAGMA quick_check').get().quick_check === 'ok')
-  migrateIdentity(db)
+  try {
+    db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+      CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,workspace TEXT UNIQUE,body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,digest TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS leases(workspace TEXT PRIMARY KEY REFERENCES tasks(workspace),generation INTEGER NOT NULL,owner TEXT UNIQUE);
+    `)
+    requireThat(db.prepare('PRAGMA quick_check').get().quick_check === 'ok')
+    migrateIdentity(db)
+  } catch (error) {
+    // 打不开就关掉连接，不留着锁挡住别人。
+    db.close()
+    throw error
+  }
   function all() {
     return db
       .prepare('SELECT body FROM tasks ORDER BY rowid DESC')
@@ -70,7 +76,7 @@ function open(root) {
       db.prepare('UPDATE tasks SET body=? WHERE id=?').run(JSON.stringify(t), t.id)
       db.exec('COMMIT')
     } catch (error) {
-      if (db.isTransaction) db.exec('ROLLBACK')
+      rollback(db)
       throw error
     }
   }
@@ -84,13 +90,14 @@ function open(root) {
   }
 }
 // 旧任务库里的目录身份带设备号，重启电脑后会失效：一次性换成不带设备号的格式。占用关系和代次不变。
+// 锁外只判断有没有旧记录；真正要改的内容取得写锁后重新读，避免用旧正文盖掉别的进程刚提交的状态。
 function migrateIdentity(db) {
-  const old = db.prepare('SELECT id, workspace, body FROM tasks').all().filter((r) => stableId(r.workspace) !== r.workspace)
-  if (!old.length) return
+  const isOld = (r) => stableId(r.workspace) !== r.workspace
+  if (!db.prepare('SELECT workspace FROM tasks').all().some(isOld)) return
   db.exec('BEGIN IMMEDIATE')
   try {
     db.exec('PRAGMA defer_foreign_keys=ON')
-    for (const r of old) {
+    for (const r of db.prepare('SELECT id, workspace, body FROM tasks').all().filter(isOld)) {
       const t = JSON.parse(r.body)
       for (const k of ['dir', 'git', 'sourceId']) if (t.repo?.[k]) t.repo[k] = stableId(t.repo[k])
       db.prepare('UPDATE tasks SET workspace=?, body=? WHERE id=?').run(stableId(r.workspace), JSON.stringify(t), r.id)
@@ -98,9 +105,15 @@ function migrateIdentity(db) {
     }
     db.exec('COMMIT')
   } catch (error) {
-    if (db.isTransaction) db.exec('ROLLBACK')
+    rollback(db)
     throw error
   }
+}
+// 不依赖 db.isTransaction：Node 22.14 没有这个属性，会漏掉回滚。事务已经自动结束时 ROLLBACK 会报错，忽略即可，保留原来的错误。
+function rollback(db) {
+  try {
+    db.exec('ROLLBACK')
+  } catch {}
 }
 function event(t, title, extra = {}) {
   t.events.push({

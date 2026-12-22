@@ -94,3 +94,68 @@ test('迁移任务库：占用者和代次不变，再次打开不重复改', (t
     s.db.close()
   }
 })
+
+// 建一个旧格式的任务库：一个任务，占用者和代次可指定。
+function oldLibrary(t, { owner = null, generation = 5, op } = {}) {
+  const root = tempDir(t, 'cx-db-')
+  fs.mkdirSync(path.join(root, 'samples'))
+  const s = open(root)
+  const dir = OLD_DEV + '123-456'
+  s.db.prepare('INSERT INTO tasks VALUES (?,?,?)').run('t1', dir, JSON.stringify({ id: 't1', rev: 7, repo: { dir }, operations: [], op }))
+  s.db.prepare('INSERT INTO leases VALUES (?,?,?)').run(dir, generation, owner)
+  s.db.close()
+  return root
+}
+
+test('R 复核反例：迁移取得写锁前，别的进程已提交占用或释放：不能被旧正文盖掉', (t) => {
+  const exec = DatabaseSync.prototype.exec
+  t.after(() => (DatabaseSync.prototype.exec = exec))
+  for (const lease of ['acquire', 'release']) {
+    const held = { id: 'op-1', generation: 5 }
+    const root = oldLibrary(t, lease === 'release' ? { owner: 'op-1', op: held } : {})
+    let other = null
+    DatabaseSync.prototype.exec = function (sql) {
+      if (sql === 'BEGIN IMMEDIATE' && !other) {
+        // 甲正要取锁时，乙完整地迁移并提交一次正常操作。
+        other = true
+        const b = open(root)
+        const task = b.get('t1')
+        if (lease === 'acquire') task.op = { id: 'op-2' }
+        b.save(task, { id: 'cmd-' + lease, digest: 'd' }, lease)
+        other = { task: b.get('t1'), lease: { ...b.db.prepare('SELECT * FROM leases').get() } }
+        b.db.close()
+      }
+      return exec.call(this, sql)
+    }
+    const a = open(root)
+    DatabaseSync.prototype.exec = exec
+    assert.equal(other.task.rev, 8)
+    assert.deepEqual(a.get('t1'), other.task, lease)
+    assert.deepEqual({ ...a.db.prepare('SELECT * FROM leases').get() }, other.lease, lease)
+    assert.equal(other.lease.owner, lease === 'acquire' ? 'op-2' : null)
+    assert.equal(a.seen('cmd-' + lease), 'd')
+    a.db.close()
+  }
+})
+
+test('迁移失败：整体不变，不留锁；排除原因后重试成功', (t) => {
+  const root = oldLibrary(t)
+  const db = new DatabaseSync(path.join(root, 'state.db'))
+  const rows = () => JSON.stringify([db.prepare('SELECT * FROM tasks').all(), db.prepare('SELECT * FROM leases').all()])
+  // 别的进程占着写锁：明确失败。
+  db.exec('BEGIN IMMEDIATE')
+  assert.throws(() => open(root), /locked/)
+  db.exec('ROLLBACK')
+  // 第二条任务正文损坏：第一条也不能只改一半。
+  db.prepare('INSERT INTO tasks VALUES (?,?,?)').run('t2', OLD_DEV + '7-8', '{坏')
+  const before = rows()
+  assert.throws(() => open(root), SyntaxError)
+  assert.equal(rows(), before)
+  db.exec('BEGIN IMMEDIATE')
+  db.prepare("DELETE FROM tasks WHERE id='t2'").run()
+  db.exec('COMMIT')
+  const s = open(root)
+  assert.equal(s.get('t1').repo.dir, '123-456')
+  s.db.close()
+  db.close()
+})
