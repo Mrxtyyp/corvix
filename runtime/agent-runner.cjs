@@ -360,9 +360,9 @@ async function main() {
     }
     clearTimeout(timer)
     if (stopping) break
-    // 有的服务不支持流式：只有它明确说是流式参数的问题，才改用普通方式再发一次，这个对话之后都用普通方式。
+    // 有的服务不支持流式：只有它明确说不支持流式参数，才改用普通方式再发一次，这个对话之后都用普通方式。
     // 别的错误（例如上下文太长）照原样报告，不重发。
-    if (streaming && [400, 404, 405, 415, 422, 501].includes(res.status) && /\bstream(ing|_options)?\b/i.test(text)) {
+    if (streaming && [400, 404, 405, 415, 422, 501].includes(res.status) && stream.refused(text)) {
       streaming = false
       record({ turn: turns, status: res.status, plain: true })
       continue

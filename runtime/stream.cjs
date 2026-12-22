@@ -99,4 +99,26 @@ function holdBack(text, keys) {
   return cut ? text.slice(0, -cut) : text
 }
 
-module.exports = { accumulator, read, holdBack }
+// 错误说明是不是在说“不支持流式”。先看出错的参数名，再看错误正文里“流式”和“不支持”是否说的是同一件事。
+// 只是提到 stream（例如把请求参数原样抄回来）不算。
+const FIELD = /^stream(_options)?(\.|$)/
+const WORD = 'stream(?:ing|_options)?\\b'
+const NO = '(?:not (?:currently )?(?:support(?:ed)?|available|allowed|enabled|implemented|permitted)|unsupported|unknown|unrecogni[sz]ed|unexpected|disabled|不支持|未开启)'
+const GAP = '[^.,;:。，；：{}\\n]{0,40}'
+const SAYS = new RegExp(`\\b${WORD}(?:["'\`]?\\s*[=:]\\s*true)?${GAP}${NO}|${NO}(?:${GAP}|[^.,;。，；{}\\n]{0,24}:\\s*["'\`]?)\\b${WORD}(?!["'\`]?\\s*[=:])`, 'i')
+function refused(text) {
+  let body
+  try {
+    body = JSON.parse(text)
+  } catch {
+    return SAYS.test(String(text).slice(0, 4000))
+  }
+  const err = body?.error ?? body
+  if (typeof err?.param === 'string' && err.param) return FIELD.test(err.param)
+  // 有的服务按字段列出问题：[{ loc: ['body', 'stream_options'], msg }]。
+  const list = [err?.detail, body?.detail].find(Array.isArray)
+  if (list) return list.some((d) => Array.isArray(d?.loc) && d.loc.some((x) => FIELD.test(String(x))))
+  return [err, err?.message, err?.detail, body?.message, body?.detail].some((m) => typeof m === 'string' && SAYS.test(m.slice(0, 4000)))
+}
+
+module.exports = { accumulator, read, holdBack, refused }

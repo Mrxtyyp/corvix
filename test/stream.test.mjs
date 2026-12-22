@@ -146,6 +146,44 @@ test('和流式无关的请求错误：不重发，原因照实显示', async (t
   assert.match(items(w, 'note').map((x) => x.text).join('|'), /HTTP 400 · .*context too long/)
 })
 
+test('R 复核反例：只有明确说不支持流式才算，抄回请求参数不算', async (t) => {
+  const { refused } = createRequire(import.meta.url)('../runtime/stream.cjs')
+  const err = (message, more = {}) => JSON.stringify({ error: { message, ...more } })
+  for (const x of [
+    err('stream not supported'),
+    err('Streaming is not supported for this model.'),
+    err('This model does not support streaming'),
+    err('stream=true is not supported'),
+    err("Unknown parameter: 'stream_options'."),
+    err('Unsupported parameter: stream'),
+    err('bad value', { param: 'stream_options' }),
+    err('bad value', { param: 'stream_options.include_usage' }),
+    JSON.stringify({ detail: [{ loc: ['body', 'stream_options'], msg: 'Extra inputs are not permitted' }] }),
+    JSON.stringify({ error: '该模型不支持 stream 参数' }),
+    'streaming is disabled',
+  ])
+    assert.equal(refused(x), true, x)
+  for (const x of [
+    err('context too long'),
+    err('context too long, request: {"model":"m","stream":true}'),
+    err('Unsupported parameter: temperature. Received: stream=true, temperature=1'),
+    err('model is not supported (stream=true)'),
+    err('unknown model m {"stream": true}'),
+    err('Unknown parameter: tools, stream: true'),
+    err('streaming is not supported', { param: 'model' }),
+    JSON.stringify({ error: { message: 'context too long' }, request: { stream: true, note: 'stream not supported' } }),
+    JSON.stringify({ detail: [{ loc: ['body', 'messages'], msg: 'too long', input: 'stream' }] }),
+    'upstream not supported',
+    '',
+  ])
+    assert.equal(refused(x), false, x)
+  // 从头走一遍：抄回参数的错误不重发，之后仍用流式。
+  const { w, seen } = await openChat(t, () => ({ status: 400, text: err('context too long. Request was: {"stream":true}') }))
+  await say(w, '一')
+  await say(w, '二')
+  assert.deepEqual(seen.map((b) => b.stream), [true, true])
+})
+
 test('只要一直有新内容就不算超时；没有动静才停', async (t) => {
   const { w } = await openChat(t, (b, n) => ({ sse: n === 1 ? typed('慢慢说完这句话', 120) : [piece({ content: '卡住' }), 5000] }), { env: { CORVIX_AGENT_LIMITS: JSON.stringify({ requestMs: 500 }) } })
   await say(w, '一')

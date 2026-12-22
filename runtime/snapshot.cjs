@@ -45,10 +45,11 @@ function snapshot(dir, baseline, criteria) {
       const full = path.join(dir, file)
       const stat = fs.lstatSync(full, { bigint: true })
       const bytes = Number(stat.size)
-      // 链接按它指向哪里判断版本：换了目标就是新版本。
+      // 链接按它指向哪里判断版本：换了目标就是新版本。只读链接本身，不跟过去读文件。
+      // 目标原文只用于判断和提交前检查；留档和显示的文字在 version 里遮蔽后生成。
       if (stat.isSymbolicLink()) {
-        const target = fs.readlinkSync(full)
-        return { file, bytes, sha: sha('link:' + target), skipped: '符号链接，指向 ' + target }
+        const raw = fs.readlinkSync(full, { encoding: 'buffer' })
+        return { file, bytes, sha: sha(Buffer.concat([Buffer.from('link:'), raw])), skipped: '符号链接', target: raw.toString('utf8') }
       }
       if (!stat.isFile()) return { file, bytes, sha: sha('type:' + stat.mode), skipped: '非普通文件' }
       const digest = fileDigest(full, stat)
@@ -87,7 +88,11 @@ function version(snap, criteria, redact = (s) => s) {
     return out
   }
   const diff = snap.layers.map(({ layer, file, bytes, text }) => ({ layer, file, bytes, text: redact(keep(text)) }))
-  const untracked = snap.untracked.map(({ text, ...rest }) => ({ ...rest, text: text ? redact(keep(text)) : undefined }))
+  const untracked = snap.untracked.map(({ text, target, ...rest }) => ({
+    ...rest,
+    ...(target === undefined ? {} : { skipped: '符号链接，指向 ' + redact(target) }),
+    text: text ? redact(keep(text)) : undefined,
+  }))
   return {
     hash: snap.hash,
     marker: snap.hash,
