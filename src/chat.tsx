@@ -1,6 +1,6 @@
 // 项目对话的界面：打开项目 → 同意接收方 → 多轮对话。改代码时的补丁和命令仍在这里逐次批准，
 // 改完去“变更与复核”，条件写好后去“验收”，流程和单个任务相同。
-import { commandText, field, pairResults } from './runs'
+import { commandText, field, foldNotes, pairResults } from './runs'
 import { hitRate, money, tokens, totalMoney } from './usage'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Check, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
@@ -119,12 +119,23 @@ export function ChatTab({ m, data, live, error, mentioned, configure }: { m: Mod
       >
         {!!chat?.earlier && <p className="muted middle">更早的 {chat.earlier} 条记录没有显示，全文保存在本机</p>}
         {!items.length && <Welcome t={t} />}
-        {items.map((x) => (
-          <Fragment key={x.id}>
-            <Item x={x} results={results} live={!!op} m={m} latest={x.id === lastPlan} />
-            {ends.has(x.id) && <Usage op={ends.get(x.id)!} />}
-          </Fragment>
-        ))}
+        {foldNotes(items, (x) => ends.has(x.id)).map((group) =>
+          group.length > 1 ? (
+            <details className="notes" key={group[0].id}>
+              <summary>
+                {group.at(-1)!.text}，另有 {group.length - 1} 条变更
+              </summary>
+              {group.slice(0, -1).map((x) => (
+                <Item key={x.id} x={x} results={results} live={!!op} m={m} latest={false} />
+              ))}
+            </details>
+          ) : (
+            <Fragment key={group[0].id}>
+              <Item x={group[0]} results={results} live={!!op} m={m} latest={group[0].id === lastPlan} />
+              {ends.has(group[0].id) && <Usage op={ends.get(group[0].id)!} />}
+            </Fragment>
+          ),
+        )}
         {op?.pending && <AgentPending m={m} />}
         {op?.queued?.map((q) => (
           <div className="bubble mine waiting" key={q.id}>
@@ -492,9 +503,8 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
             停止
           </button>
         )}
-        <button className="primary" disabled={!can} aria-label="发送" onClick={submit}>
+        <button className="primary send" disabled={!can} aria-label="发送" title={op ? '插话：在它做下一步之前告诉它（回车）' : '发送（回车）'} onClick={submit}>
           <ArrowUp />
-          {op ? '插话' : '发送'}
         </button>
       </div>
       <p className="small">

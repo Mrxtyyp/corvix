@@ -1,12 +1,8 @@
-/* 两套界面主题，布局完全相同，只有颜色、字体和少量笔触不同。
-   blade 锋刃：深色、直角、细线，紫色只留给“批准”。
+/* 两套界面主题，布局完全相同，只有颜色、字体、圆角和少量笔触不同。
+   blade 锋刃：深色、细线、小圆角，紫色只留给“批准”。
    ink 水墨：纸色底，用墨的浓淡分层次，朱色只留给“批准”和需要警惕的状态。 */
 :root[data-theme='blade'],
 :root[data-theme='ink'] {
-  --cx-radius-xs: 0;
-  --cx-radius-sm: 0;
-  --cx-radius-md: 0;
-  --cx-radius-lg: 0;
   --cx-font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
 }
 :root[data-theme='blade'] {
@@ -45,7 +41,24 @@
   --title-weight: 600;
   --face-on: var(--cx-text-primary);
   --text-on: var(--cx-bg-canvas);
-  --mark-on: #5b38de;
+  /* 选中的对话 */
+  --pick: #232a33;
+  --pick-text: #ffffff;
+  --mark-on: #cdd5df;
+  /* 普通按钮和分段开关：半透明叠在底色上，放在哪层都协调 */
+  --soft: rgba(205, 213, 223, 0.08);
+  --soft-hover: rgba(205, 213, 223, 0.14);
+  --soft-line: rgba(205, 213, 223, 0.1);
+  /* 下拉框要盖住放不下的文字，底色不能透明 */
+  --field: #1a1f26;
+  --field-hover: #242b34;
+  --seg-on: #303945;
+  --seg-text: #ffffff;
+  --thumb: rgba(205, 213, 223, 0.18);
+  --cx-radius-xs: 5px;
+  --cx-radius-sm: 7px;
+  --cx-radius-md: 10px;
+  --cx-radius-lg: 14px;
 }
 :root[data-theme='ink'] {
   color-scheme: light;
@@ -98,5 +111,19 @@
   --title-weight: 700;
   --face-on: #141515;
   --text-on: #f7f7f3;
+  --pick: #141515;
+  --pick-text: #f7f7f3;
   --mark-on: #f7f7f3;
+  --soft: rgba(20, 21, 21, 0.05);
+  --soft-hover: rgba(20, 21, 21, 0.1);
+  --soft-line: rgba(20, 21, 21, 0.2);
+  --field: #e3e3dc;
+  --field-hover: #d8d8d1;
+  --seg-on: #141515;
+  --seg-text: #f7f7f3;
+  --thumb: rgba(20, 21, 21, 0.2);
+  --cx-radius-xs: 3px;
+  --cx-radius-sm: 5px;
+  --cx-radius-md: 7px;
+  --cx-radius-lg: 9px;
 }

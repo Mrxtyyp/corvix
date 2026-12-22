@@ -176,3 +176,24 @@ test('内容相同的两个版本：后来那次复核不算到前一个头上�
   assert.equal(again, 1)
   assert.ok(now[2].includes('已有 1 次复核') && now[3].includes('问题标题') && !now[0].includes('其他版本'))
 })
+
+test('连着三条以上的普通提示合成一行，报错单独留着；内容一条不少', () => {
+  const note = (id, tone) => ({ id, kind: 'note', at: 1, text: '提示' + id, tone })
+  const user = { id: 'u', kind: 'user', at: 1, text: '你好' }
+  const ids = (list, keep) => ui.foldNotes(list, keep).map((g) => g.map((x) => x.id).join(''))
+  assert.deepEqual(ids([note('a'), note('b'), note('c'), user, note('d'), note('e')]), ['abc', 'u', 'd', 'e'])
+  assert.deepEqual(ids([note('a'), note('b'), note('x', 'error'), note('c'), note('d'), note('e')]), ['a', 'b', 'x', 'cde'])
+  assert.deepEqual(ids([note('a'), note('b'), note('c'), note('d')], (x) => x.id === 'd'), ['abc', 'd'])
+  assert.deepEqual(ids([]), [])
+  const text = plainText(render(ui.ChatTab, { m: model(), data: data([note('a'), note('b'), note('c'), user]), error: '', mentioned: 0, configure() {} }))
+  assert.match(text, /提示c，另有 2 条变更/)
+  for (const x of ['提示a', '提示b', '你好']) assert.ok(text.includes(x), x)
+})
+
+test('差异不重复显示文件头，但新增、删除、改名、改权限要看得到', () => {
+  const show = (t) => ui.shown(ui.diffLines(t)).map(([line]) => line)
+  assert.deepEqual(show('diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- 正文\n+++ 正文\n'), ['@@ -1 +1 @@', '--- 正文', '+++ 正文'])
+  assert.deepEqual(show('diff --git a/x b/y\nsimilarity index 90%\nrename from x\nrename to y\n'), ['similarity index 90%', 'rename from x', 'rename to y'])
+  assert.deepEqual(show('diff --git a/x b/x\nold mode 100644\nnew mode 100755\n'), ['old mode 100644', 'new mode 100755'])
+  assert.deepEqual(show('diff --git a/x b/x\ndeleted file mode 100644\nindex 1..0\n--- a/x\n+++ /dev/null\n@@ -1 +0,0 @@\n-旧\n'), ['deleted file mode 100644', '@@ -1 +0,0 @@', '-旧'])
+})

@@ -216,9 +216,11 @@ for (const [name, args, input, usd, more = {}] of [
   ['接续后改派：历史晚到不影响各按各的价', { events: [A, got(3), B, got(4)], history: [{ turn: 'p', total: at(2) }], previous: 'p' }, 200, a + b, { models: [A.model, B.model] }],
   ['漏了改派前的一条：只留 token 数', { events: [A, got(1), B, got(3)], fresh: true }, 300, undefined, { models: [A.model, B.model] }],
   ['漏了中间那个模型的：换回来也照实列', { events: [A, got(1), B, A, got(3)], fresh: true }, 300, undefined, { models: [A.model, B.model, A.model], model: A.model }],
-  ['有改派时乱序到达：分不清属于哪个模型', { events: [A, got(1), B, got(3), got(2)], fresh: true }, 300, undefined],
+  ['有改派时乱序到达：分不清属于哪个模型', { events: [A, got(1), B, got(3), got(2)], fresh: true }, 300, undefined, { models: [A.model, B.model], cached: 180 }],
   ['上一轮的末值比本轮还大：不可信', { events: [A, got(2)], history: [{ turn: 'p', total: at(5) }], previous: 'p' }, 100, undefined, { estimated: true }],
-  ['旧版没有写入缓存这一项', { events: [A, { total: { ...at(1), cacheWriteInputTokens: undefined }, last: { ...at(1), cacheWriteInputTokens: undefined } }], fresh: true }, 100, undefined],
+  ['旧版没有写入缓存这一项', { events: [A, { total: { ...at(1), cacheWriteInputTokens: undefined }, last: { ...at(1), cacheWriteInputTokens: undefined } }], fresh: true }, 100, undefined, { cached: 60, estimated: undefined }],
+  ['没有写入数，但这个模型写入不另收费', { events: [{ model: 'gpt-5.3-codex' }, { total: { ...at(1), cacheWriteInputTokens: undefined }, last: { ...at(1), cacheWriteInputTokens: undefined } }], fresh: true }, 100, 0.0002205, { cached: 60 }],
+  ['没有思考数，不影响别的', { events: [A, { total: { ...at(1), reasoningOutputTokens: undefined }, last: { ...at(1), reasoningOutputTokens: undefined } }], fresh: true }, 100, a, { cached: 60, reasoning: null }],
 ])
   test('Codex 一轮用量 · ' + name, () => {
     const u = threadUsage(args)
