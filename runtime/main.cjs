@@ -1,9 +1,10 @@
-const { app, BrowserWindow, ipcMain, session, Menu, dialog } = require('electron')
+const { app, BrowserWindow, ipcMain, session, Menu, dialog, nativeTheme } = require('electron')
 const { fork } = require('node:child_process')
 const { pathToFileURL } = require('node:url')
 const path = require('node:path')
 const fs = require('node:fs')
 const { identity } = require('./repository.cjs')
+const settingsStore = require('./settings.cjs')
 const { parse, argsFor, checkDir, checkRoot } = require('./faults.cjs')
 const { profile, fault } = parse(process.argv, true)
 const isolated = !!profile
@@ -65,7 +66,16 @@ function disconnect(code) {
   log('disconnected', { code })
   post({ lost })
 }
+// 窗口底色和系统控件跟着界面主题走，开窗时就用上次选的，不先闪一下别的颜色。
+const BACKDROP = { blade: '#090B0E', ink: '#F1F1EC' }
+let theme = settingsStore.readTheme(root)
+function paint(next) {
+  theme = next
+  nativeTheme.themeSource = theme === 'ink' ? 'light' : 'dark'
+  if (win && !win.isDestroyed()) win.setBackgroundColor(BACKDROP[theme])
+}
 async function start() {
+  paint(theme)
   const ses = session.defaultSession
   ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
   ses.setPermissionCheckHandler(() => false)
@@ -89,9 +99,13 @@ async function start() {
     minWidth: 720,
     minHeight: 520,
     useContentSize: true,
-    backgroundColor: '#0D1017',
+    backgroundColor: BACKDROP[theme],
+    // 标题栏并进界面，只留左上角的三个窗口按钮；顶部空白处可以拖动窗口。
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 14, y: 15 },
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: ['--corvix-theme=' + theme],
       sandbox: true,
       nodeIntegration: false,
       contextIsolation: true,
@@ -188,6 +202,8 @@ async function start() {
     // 逐字显示的片段、目录和文件内容不是完整投影，直接转给界面。
     if (msg.live || msg.files) return post(msg)
     latest = msg.data
+    const next = msg.data?.settings?.theme
+    if (next && next !== theme) paint(next)
     post(msg)
   })
   worker.on('exit', disconnect)

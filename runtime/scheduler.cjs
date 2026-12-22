@@ -248,6 +248,7 @@ function settingsView() {
 }
 function settingsShape(bound) {
   return {
+    theme: settings.theme,
     executor: settings.executor,
     reviewer: reviewFromEnv()
       ? { kind: 'api', origin: 'env', ...envReviewer() }
@@ -297,6 +298,11 @@ function applySettings(req) {
       (a === 'set-role' && req.role === 'executor' && busy.some((t) => !t.chat.executor)) ||
       (['save-profile', 'unbind-key', 'remove-profile'].includes(a) && !!target && busy.some((t) => t.op.tool?.profile === target))
     guard(!inUse, '有对话正在使用这个配置，请先停止它，或等这一轮结束再改')
+  }
+  if (a === 'set-theme') {
+    guard(settingsStore.THEMES.includes(req.theme), '没有这个主题')
+    settings.theme = req.theme
+    return commitSettings()
   }
   if (a === 'detect') {
     clis = {}
@@ -562,7 +568,8 @@ function scanRepo(t, force) {
     const snap = t.repo.plain ? snapshots.plain(t.criteria) : snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
     if (!force && !t.issue && !t.scanError && prev?.hash === snap.hash) return
     if (t.scanError || prev?.hash !== snap.hash) {
-      t.versions.push({ ...snapshots.version(snap, t.criteria, redactAll()), time: Date.now() })
+      // 条件和基线后来都可能变，随版本各存一份，回看历史时才对得上。
+      t.versions.push({ ...snapshots.version(snap, t.criteria, redactAll()), conditions: t.conditions, baseline: t.repo.baseline, time: Date.now() })
       event(t, '记录版本 v1.' + t.versions.length)
       delete t.preview
     }
@@ -1043,7 +1050,8 @@ function chatView(t) {
   for (const r of store.chat(t.id, chatCache.last)) {
     chatCache.last = r.seq
     chatCache.total++
-    const base = { id: r.id, kind: r.kind, at: r.at }
+    // op：这条记录属于哪一次运行，界面据此在每轮末尾显示用时和用量。
+    const base = { id: r.id, kind: r.kind, at: r.at, op: r.op ?? undefined }
     const b = redaction.scrubFields(r.body, scrub, redaction.rowText)
     if (MODEL_ROWS.includes(r.kind) || r.kind === 'partial') chatCache.tail = { kind: r.kind, calls: !!b.tool_calls?.length }
     if (r.kind === 'tool') chatCache.items.push({ ...base, call: b.tool_call_id, text: cut(String(b.content ?? ''), 2000) })

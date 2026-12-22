@@ -1,0 +1,178 @@
+// 改版复核意见的反例：直接渲染组件，看写坏的命令、历史版本、失联和差异展开时界面显示什么。
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import test from 'node:test'
+import vm from 'node:vm'
+import { createRequire } from 'node:module'
+import { build } from 'esbuild'
+
+const out = await build({
+  stdin: {
+    contents: `export * from './diff'
+export * from './runs'
+export * from './panes'
+export { Overview } from './overview'
+export { AgentPending, ChangesPane, RepoAcceptance, ReviewsPane, RunActions } from './repo'
+export { ChatTab } from './chat'
+export { createElement } from 'react'
+export { renderToStaticMarkup } from 'react-dom/server'`,
+    resolveDir: path.resolve(import.meta.dirname, '../src'),
+    loader: 'ts',
+  },
+  bundle: true,
+  format: 'cjs',
+  platform: 'node',
+  jsx: 'automatic',
+  write: false,
+  loader: { '.svg': 'dataurl', '.css': 'empty' },
+  define: { __CORVIX_VERSION__: '"测试"' },
+})
+const mod = { exports: {} }
+vm.runInThisContext('(function(module,exports,require){' + out.outputFiles[0].text + '\n})')(mod, mod.exports, createRequire(import.meta.url))
+const ui = mod.exports
+const render = (C, props) => ui.renderToStaticMarkup(ui.createElement(C, { go() {}, ...props }))
+const plainText = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+const button = (html, text) => [...html.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].find(([, , body]) => plainText(body).trim() === text)
+
+const version = (n, more = {}) => ({ hash: 'hash-' + n, criteria: 1, head: 'abcdef' + n + '000', ref: 'corvix/x', diff: [], untracked: [], ...more })
+function model(task = {}, more = {}) {
+  const t = {
+    id: 't1', title: '示例', mode: 'chat', state: '对话中', goal: '目标', conditions: [], events: [], evidence: [], decisions: [], operations: [], reviews: [], results: [], versions: [version(1), version(2)],
+    repo: { source: '/repo/demo', workspace: '/work/t1', branch: 'corvix/x', baseline: 'base0000000' }, chat: { access: 'write', grants: [] }, ...task,
+  }
+  const n = more.n ?? t.versions.length
+  return { t, v: t.versions[n - 1], n, history: false, unverified: false, failure: '', lost: false, send() {}, locked: false, results: t.results, state: t.state, executor: '内置智能体', ...more }
+}
+const data = (items = []) => ({ tasks: [], selected: 't1', settings: { executor: { kind: 'cli', tool: 'codex' }, reviewer: null, profiles: [] }, chatTarget: { ok: true, granted: true, kind: 'api', host: 'h', model: 'm', bind: 'b' }, chat: { task: 't1', items, earlier: 0 } })
+const calls = (...list) => list.flatMap(([args, result], i) => [
+  { id: 'a' + i, kind: 'assistant', at: 1, text: '', calls: [{ id: 'call_0', name: 'run_command', args }] },
+  ...(result === undefined ? [] : [{ id: 'r' + i, kind: 'tool', at: 1, call: 'call_0', text: result }]),
+])
+
+test('写坏的命令参数：概况和对话照常显示，只列真正运行过的命令', () => {
+  const bad = '{"error":"args 必须是字符串数组"}'
+  const list = calls(
+    ['{"cmd":"cat","args":{}}', bad], ['null', bad], ['[]', bad], ['"x"', bad], ['{"cmd":5}', bad], ['{"cmd":"ls","args":"-l"}', bad], ['', bad],
+    ['{"cmd":"rm","args":["a"]}', '{"rejected":true,"status":"未运行"}'], ['{"cmd":"sleep"}', '{"halted":true}'], ['{"cmd":"date"}', undefined],
+    ['{"cmd":"node","args":["--test",1]}', '{"code":0,"signal":null,"timedOut":false}'], ['{"cmd":"npm","args":["test"]}', '{"code":2}'], ['{"cmd":"yes"}', '{"code":null,"timedOut":true}'], ['{"cmd":"who"}', '{"interrupted":true}'],
+    ['{"cmd":"late"}', '{"code":null,"notStarted":true,"error":"没有启动"}'],
+  )
+  assert.deepEqual(ui.chatRuns(list), [
+    { text: 'node --test 1', result: '正常', ok: true }, { text: 'npm test', result: '退出码 2', ok: false }, { text: 'yes', result: '超时', ok: false }, { text: 'who', result: '结果未知', ok: false },
+  ])
+  // 结果对了但参数形状不对（旧数据）也不能让界面崩掉。
+  assert.deepEqual(ui.chatRuns(calls(['{"cmd":"cat","args":{}}', '{"code":0}'])), [])
+  assert.match(plainText(render(ui.Overview, { m: model(), data: data(list) })), /运行过的命令 4 次/)
+  assert.match(plainText(render(ui.ChatTab, { m: model(), data: data(list), error: '', mentioned: 0, configure() {} })), /参数无效的命令/)
+  // 过长的参数在投影里会被截断。
+  assert.equal(ui.commandText('{"cmd":"node","args":["-e","' + 'x'.repeat(300)), 'node …')
+})
+
+test('历史验收：显示当时的条件原文；原文没有保存时不配现在的文字', () => {
+  const now = [{ id: 'C1', text: '检查退款列' }]
+  const evidence = [{ item: 'C1', version: 1, hash: 'hash-1', criteria: 1, source: 'manual', passed: true, at: 1, note: '订单列已通过', reference: 'a' }]
+  const see = (text) => {
+    const m = model({ conditions: now, evidence }, { n: 1, history: true, locked: true, results: [{ item: 'C1', status: '通过', text }] })
+    return plainText(render(ui.RepoAcceptance, { m })) + plainText(render(ui.Overview, { m, data: data() }))
+  }
+  const kept = see('检查订单列')
+  assert.ok(kept.includes('检查订单列') && !kept.includes('检查退款列'))
+  // 原文没有保存：不写比例，不挂“通过”，只留编号、当时的人工结论和依据。
+  const unknown = (evidence, results) => {
+    const m = model({ conditions: now, evidence, lostConditions: true }, { n: 1, history: true, locked: true, results })
+    assert.equal(ui.paneList(m).find(([k]) => k === 'accept')[2], undefined)
+    return [plainText(render(ui.Overview, { m, data: data() })), plainText(render(ui.RepoAcceptance, { m }))]
+  }
+  const [over, page] = unknown(evidence, [{ item: 'C1', status: '无法核实' }])
+  assert.ok(!/\d+\/\d+/.test(over) && !over.includes('通过') && over.includes('无法核实'), over)
+  assert.ok(page.includes('无法核实') && page.includes('人工核实 通过') && page.includes('订单列已通过'), page)
+  for (const x of unknown([], [])) assert.ok(x.includes('原条件无法核实，也没有找到核实记录') && !x.includes('还没有验收条件'), x)
+  const lost = see(undefined)
+  assert.ok(lost.includes('当时的条件原文没有保存') && lost.includes('订单列已通过') && !lost.includes('检查退款列'))
+})
+
+test('历史版本：页签、概况和复核页只数这个版本的；整项任务的累计不当成当时的现场', () => {
+  const review = { id: 'r', version: 2, hash: 'hash-2', model: '复核模型', status: 'done', findings: [], at: 1, files: [] }
+  const task = {
+    reviews: [review], plan: [{ id: 'S1', title: '第一步标题', goal: '', conditions: [], status: 'done', commit: 'c0ffee1234' }],
+    operations: [{ id: 'o', kind: 'chat', usage: { input: 777, output: 1 } }], repo: { source: '/repo/demo', workspace: '/w', branch: 'corvix/x', baseline: 'newbase000', origin: 'oldbase000' },
+  }
+  const run = calls(['{"cmd":"node"}', '{"code":0}'])
+  const old = model(task, { n: 1, history: true, locked: true })
+  const count = (m) => Object.fromEntries(ui.paneList(m).map(([k, , c]) => [k, c]))
+  assert.equal(count(old).reviews, undefined)
+  const html = plainText(render(ui.Overview, { m: old, data: data(run) }))
+  for (const x of ['复核模型', '第一步标题', '777', 'newbase', '运行过的命令']) assert.ok(!html.includes(x), x)
+  assert.match(html, /基线 没有记录/)
+  assert.match(plainText(render(ui.ReviewsPane, { m: old })), /v1\.1 没有对应的复核记录/)
+  const own = model(task, { n: 2, history: true, locked: true })
+  assert.equal(count(own).reviews, 1)
+  assert.ok(plainText(render(ui.Overview, { m: own, data: data() })).includes('复核模型'))
+  // 随版本保存过基线的，显示当时的。
+  const kept = model({ ...task, versions: [version(1, { baseline: 'oldbase000' }), version(2)] }, { n: 1, history: true, locked: true })
+  assert.match(plainText(render(ui.Overview, { m: kept, data: data() })), /基线 oldbase/)
+  assert.match(plainText(render(ui.ChangesPane, { m: kept })), /oldbase →/)
+  const current = plainText(render(ui.Overview, { m: model(task), data: data(run) }))
+  for (const x of ['复核模型', '第一步标题', '777', 'newbase', '运行过的命令']) assert.ok(current.includes(x), x)
+})
+
+test('失联：批准、拒绝、停止、重试都不能点；数据库故障但调度在线时仍能停止', () => {
+  const pendings = [
+    { id: 'p', kind: 'patch', at: 1, files: [{ path: 'a', action: 'create', bytes: 1, diff: '+a' }] }, { id: 'p', kind: 'command', at: 1, cmd: 'ls', args: [], cwd: '/w' },
+    { id: 'p', kind: 'escalate', at: 1, cmd: 'curl' }, { id: 'p', kind: 'conflict', at: 1, results: [] }, { id: 'p', kind: 'limit', at: 1, reason: '上限' },
+  ]
+  for (const pending of pendings) {
+    const op = { id: 'o', kind: 'chat', phase: '执行中', pid: 9, pending }
+    const [yes, no] = ['conflict', 'limit'].includes(pending.kind) ? ['继续', '停止'] : ['仅批准这一次', '拒绝']
+    for (const [failure, off] of [['', false], ['调度失联 · 只读', true], ['数据库写入失败', true]]) {
+      const html = render(ui.AgentPending, { m: model({ op }, { failure }) })
+      for (const x of [yes, no]) assert.equal(/ disabled/.test(button(html, x)[1]), off, pending.kind + ' ' + x + ' ' + failure)
+    }
+  }
+  const op = { id: 'o', kind: 'chat', phase: '执行中', pid: 9 }
+  const stop = (more) => button(render(ui.ChatTab, { m: model({ op }, { locked: true, ...more }), data: data(), error: '', mentioned: 0, configure() {} }), '停止')[1]
+  assert.doesNotMatch(stop({}), / disabled/)
+  assert.doesNotMatch(stop({ failure: '数据库写入失败' }), / disabled/)
+  assert.match(stop({ failure: '调度失联 · 只读', lost: true }), / disabled/)
+  const retry = (more) => button(render(ui.ChatTab, { m: model({}, more), data: { ...data([{ id: 'u', kind: 'user', at: 1, text: '你好' }]), chat: { task: 't1', earlier: 0, retry: true, items: [] } }, error: '', mentioned: 0, configure() {} }), '重试这一轮')[1]
+  assert.doesNotMatch(retry({}), / disabled/)
+  assert.match(retry({ failure: '调度失联 · 只读', lost: true }), / disabled/)
+  const single = (more) => render(ui.RunActions, { m: model({ mode: 'task', op }, more) })
+  assert.ok(button(single({ failure: '数据库写入失败' }), '请求停止'))
+  assert.equal(single({ failure: '调度失联 · 只读', lost: true }), '')
+})
+
+test('差异默认展开：累计不超过 400 行，结尾有没有换行结果一样', () => {
+  const body = (n, tail) => Array.from({ length: n }, () => '+x').join('\n') + tail
+  for (const tail of ['', '\n']) {
+    for (const [n, open] of [[399, true], [400, true], [401, false]]) assert.equal(ui.openFirst([['a', body(n, tail)]]).has('a'), open, n + JSON.stringify(tail))
+    for (const [n, open] of [[199, true], [200, true], [201, false]]) assert.deepEqual([...ui.openFirst([['a', body(200, tail)], ['b', body(n, tail)]])], open ? ['a', 'b'] : ['a'])
+  }
+  assert.equal(ui.diffLines('+a\n\n').length, 2, '正文末尾的空行仍算一行')
+  assert.deepEqual(ui.diffLines(''), [])
+  const diff = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- 原来是 SQL 注释\n+++ 新的\n'
+  assert.deepEqual(ui.diffLines(diff).map(([, k]) => k), ['meta', 'meta', 'meta', 'hunk', 'del', 'add'])
+  assert.equal(ui.lineCount(diff), '+1 −1')
+  const files = [{ layer: '未暂存', file: 'x', text: body(400, '\n') }]
+  assert.match(render(ui.ChangesPane, { m: model({ versions: [version(1, { diff: files })] }) }), /<details open/)
+})
+
+test('内容相同的两个版本：后来那次复核不算到前一个头上；当前版本仍按内容判断', () => {
+  const review = { id: 'r', version: 3, hash: 'same', model: '复核模型', host: 'h', status: 'done', findings: [{ id: 'F1', file: 'a', line: 1, severity: 'minor', title: '问题标题', detail: '' }], at: 1, sent: 1, files: [] }
+  const versions = [version(1, { hash: 'same' }), version(2), version(3, { hash: 'same' })]
+  const see = (n, history, list = versions) => {
+    const m = model({ versions: list, reviews: [review], conditions: [{ id: 'C1', text: '条件' }] }, { n, history, locked: history })
+    const pages = [ui.Overview, ui.ReviewsPane, ui.ChangesPane, ui.RepoAcceptance].map((C) => plainText(render(C, { m, data: data() })))
+    return [ui.paneList(m).find(([k]) => k === 'reviews')[2], pages]
+  }
+  const [none, first] = see(1, true)
+  assert.equal(none, undefined)
+  for (const x of first) assert.ok(!x.includes('复核模型') && !x.includes('问题标题') && !x.includes('已有 1 次复核'), x)
+  const [one, own] = see(3, true)
+  assert.equal(one, 1)
+  assert.ok(own[0].includes('复核模型') && own[1].includes('问题标题') && own[2].includes('已有 1 次复核') && own[3].includes('问题标题'))
+  // 当前是第 4 版，内容又改回来：之前那次复核仍然有效。
+  const [again, now] = see(4, false, [...versions, version(4, { hash: 'same' })])
+  assert.equal(again, 1)
+  assert.ok(now[2].includes('已有 1 次复核') && now[3].includes('问题标题') && !now[0].includes('其他版本'))
+})

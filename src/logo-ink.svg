@@ -1,0 +1,7 @@
+<svg width="256" height="256" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Corvix 鸦序">
+  <path d="M7 10H16L25 21L20.5 25.5L7 10Z" fill="#3B3D3D"/>
+  <path d="M7 38H16L25.5 26.5L21 22L7 38Z" fill="#141515"/>
+  <path d="M24 24L29 19.5L41 38H32L24 27.5V24Z" fill="#141515"/>
+  <path d="M24 20L31.5 10H35L43 13.5L34 18L28.5 23.5L24 20Z" fill="#B0261C"/>
+  <circle cx="33" cy="13.5" r="1.4" fill="#F1F1EC"/>
+</svg>
