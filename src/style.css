@@ -815,8 +815,14 @@ pre.diff .hunk {
   align-self: center;
   text-align: center;
 }
+.jump {
+  align-self: center;
+  flex: none;
+  margin: 8px 0;
+}
 .bubble {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   overflow-wrap: anywhere;
 }
