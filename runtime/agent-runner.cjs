@@ -11,7 +11,7 @@ const path = require('node:path')
 const readline = require('node:readline')
 const { randomUUID } = require('node:crypto')
 const tools = require('./agent-tools.cjs')
-const { scrubber, scrubFields, deepScrub, exposes } = require('./redact.cjs')
+const { scrubber, scrubFields, rowText, scrubLine, exposes } = require('./redact.cjs')
 const { assistantTurn } = require('./review.cjs')
 
 const [op, role] = process.argv.slice(2)
@@ -126,11 +126,15 @@ async function main() {
     if (!fresh.length) return
     known.push(...fresh)
     // 之前作为普通文字进了对话的，也在内存里遮住，后面的请求才能接着发。
-    for (const m of messages) Object.assign(m, scrubFields(m, hide))
+    for (const m of messages) {
+      const next = scrubFields(m, hide, rowText)
+      for (const k of Object.keys(m)) if (!(k in next)) delete m[k]
+      Object.assign(m, next)
+    }
   }
   const hide = (text) => scrubber(known)(text)
   const log = fs.openSync(path.join(runDir, 'agent.jsonl'), 'a', 0o600)
-  const record = (x) => fs.writeSync(log, hide(JSON.stringify(x)) + '\n')
+  const record = (x) => fs.writeSync(log, scrubLine(JSON.stringify(x), hide) + '\n')
   const sessionId = 'agent-' + randomUUID()
   const say = (type, text, extra = {}) => print({ event: { type, text: hide(text).slice(0, 2000), ...extra } })
   let lastMessage = ''
@@ -325,15 +329,15 @@ async function main() {
     }
     let body
     try {
-      // 先解析再遮蔽内容，字段名不动；原文不进日志，也不展示。
-      body = deepScrub(JSON.parse(text), hide)
+      body = JSON.parse(text)
     } catch {
       failure = '模型服务返回的不是 JSON'
       break
     }
     usage.input += body.usage?.prompt_tokens ?? 0
     usage.output += body.usage?.completion_tokens ?? 0
-    const msg = body.choices?.[0]?.message
+    // 先解析，再遮蔽正文；字段名和调用编号不动。原文不进日志，也不展示。
+    const msg = scrubFields(body.choices?.[0]?.message, hide, rowText)
     if (!msg) {
       failure = '模型服务返回里没有消息'
       break
@@ -454,11 +458,11 @@ async function main() {
       })
       const text = await res.text()
       if (!res.ok) return null
-      const json = deepScrub(JSON.parse(text), hide)
+      const json = JSON.parse(text)
       usage.input += json.usage?.prompt_tokens ?? 0
       usage.output += json.usage?.completion_tokens ?? 0
       const out = json.choices?.[0]?.message?.content
-      return typeof out === 'string' && out.trim() ? out.trim().slice(0, 12000) : null
+      return typeof out === 'string' && out.trim() ? hide(out.trim()).slice(0, 12000) : null
     } catch {
       record({ turn: turns, unconfirmed: true, summary: true })
       return null

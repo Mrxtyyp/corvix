@@ -83,11 +83,11 @@ test('只清理正文字段；编号、路径里的同样文字不改，但会�
     op: { id: 'o', generation: 3, queued: [{ id: 'q', text: key }], pending: { id: 'p', kind: 'patch', files: [{ path: key + '.txt', diff: '+' + key }] } },
     versions: [{ hash: 'h', diff: [{ layer: '未暂存', file: 'a', text: '+' + key }] }],
   }
-  const out = redact.scrubFields(task, redact.cleaner([key]))
-  assert.deepEqual(redact.skeleton(out), redact.skeleton(task))
+  const out = redact.scrubFields(task, redact.cleaner([key]), redact.taskText)
+  assert.deepEqual(redact.skeleton(out, redact.taskText), redact.skeleton(task, redact.taskText))
   assert.deepEqual([out.title, out.conditions[0].text, out.op.queued[0].text, out.op.pending.files[0].diff, out.versions[0].diff[0].text], ['标题 ***', '***', '***', '+***', '+***'])
   assert.deepEqual([out.id, out.repo.workspace, out.op.pending.files[0].path], [key, '/x/' + key, key + '.txt'])
-  assert.equal(redact.residue(out, [key]), 3)
+  assert.deepEqual(redact.residue(out, [key], redact.taskText), { text: 0, fixed: 3 })
 })
 
 test('R 复核反例：任务库没清成功，会提示；故障解除后重存同一个密钥就能清掉', async (t) => {
@@ -153,3 +153,105 @@ test('清理完成后记下钥匙串条目名，不记密钥；再启动不重�
   assert.ok(refs.every((r) => /^p-[0-9a-f]{8}-k-[0-9a-f]{8}$/.test(r)))
   assert.deepEqual(leaks(h.root, plain), [])
 })
+
+test('R 复核反例：正文是 JSON 时键名也算正文；带签名的思考记录整段移除；清完能接着聊，重启后也没有', async (t) => {
+  const word = 'abcdefghijklmnopqrst'
+  const plain = 'sk-later-' + randomUUID()
+  const { w, h, seen } = await openChat(t, (b, n) => {
+    const more = n === 1 ? { reasoning: '想到 ' + plain, reasoning_details: [{ type: 'reasoning.text', text: '想', signature: 'sig' }, { type: 'reasoning.encrypted', data: 'x' + plain }] } : {}
+    return { content: JSON.stringify({ [word]: 1, 说明: { [word]: '值' } }), ...more }
+  })
+  const put = (name, key, reason) => w.command('settings', { action: 'save-profile', profile: { name, baseUrl: 'http://127.0.0.1:9/v1', model: 'm' }, key }, reason)
+  await say(w, JSON.stringify({ [word]: '用户写的', 其他: plain }))
+  await put('乙', word)
+  await put('丙', plain, /已整段移除/)
+  for (const x of [word, plain]) {
+    assert.deepEqual(leaks(h.root, x), [], x)
+    assert.ok(!JSON.stringify(w.data).includes(x), x)
+  }
+  assert.match(items(w, 'user')[0].text, /^\{"\*\*\*":"用户写的"/)
+  await say(w, '继续')
+  assert.equal(seen.length, 2, '没有被出站检查拦住')
+  assert.equal(seen[1].messages[2].reasoning, '想到 ***')
+  assert.ok(!('reasoning_details' in seen[1].messages[2]))
+  await w.close()
+  const w2 = h.launch()
+  await w2.ready()
+  await say(w2, '再继续')
+  assert.equal(seen.length, 3)
+  for (const x of [word, plain]) assert.deepEqual(leaks(h.root, x), [], x)
+})
+
+test('没有命中的思考记录和 JSON 正文原样保留，不改格式', () => {
+  const row = { role: 'assistant', content: '{ "a" : 1 }', reasoning_details: [{ type: 'reasoning.text', text: 't', signature: 's' }], tool_calls: [{ id: 'c', type: 'function', function: { name: 'f', arguments: '{ "path" : "." }' } }] }
+  assert.deepEqual(redact.scrubFields(row, redact.cleaner(['sk-not-here-123456']), redact.rowText), row)
+})
+
+// 收集调度器发出的每一帧。
+const watch = (w) => {
+  const frames = []
+  w.child.on('message', (m) => frames.push(JSON.stringify(m)))
+  return frames
+}
+test('R 复核反例：启动时才认识的密钥，从第一帧起就看不到', async (t) => {
+  const plain = 'sk-env-' + randomUUID()
+  const env = {}
+  const { w, h } = await openChat(t, () => ({ content: '看到 ' + plain }), { env })
+  await say(w, '配置是 ' + plain)
+  await w.command('chat-conditions', { goal: '用 ' + plain, conditions: ['包含 ' + plain] })
+  await w.close()
+  Object.assign(env, { CORVIX_REVIEW_BASE_URL: 'http://127.0.0.1:9/v1', CORVIX_REVIEW_MODEL: 'm', CORVIX_REVIEW_API_KEY: plain })
+  const w2 = h.launch()
+  const frames = watch(w2)
+  await w2.ready()
+  await until(() => !leaks(h.root, plain).length)
+  await w2.command('refresh')
+  assert.ok(frames.length >= 2)
+  assert.ok(frames.every((f) => !f.includes(plain)))
+  assert.equal(w2.task().conditions[0].text, '包含 ***')
+})
+
+test('R 复核反例：任务库暂时写不进去时，界面从保存那一刻起也看不到', async (t) => {
+  const plain = 'sk-later-' + randomUUID()
+  const { w, h } = await openChat(t, () => ({ content: '好' }))
+  await w.command('chat-conditions', { goal: '用 ' + plain, conditions: ['包含 ' + plain] })
+  const run = (sql) => {
+    const db = new DatabaseSync(path.join(h.root, 'state.db'))
+    db.exec(sql)
+    db.close()
+  }
+  run("CREATE TRIGGER block BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT, 'blocked'); END")
+  const frames = watch(w)
+  await w.command('settings', { action: 'save-profile', profile: { name: '乙', baseUrl: 'http://127.0.0.1:9/v1', model: 'm' }, key: plain }, /还没能清理/)
+  run('DROP TRIGGER block')
+  await w.command('settings', { action: 'set-role', role: 'reviewer', value: null })
+  assert.ok(frames.length >= 2)
+  assert.ok(frames.every((f) => !f.includes(plain)))
+  assert.deepEqual(leaks(h.root, plain), [])
+})
+
+for (const how of ['换成新密钥', '解除绑定', '删除服务'])
+  test('R 复核反例：没清理完就' + how + '，旧密钥留到清理完才删；重启后也能接着清', async (t) => {
+    const k1 = 'sk-one-' + randomUUID()
+    const { w, h } = await openChat(t, () => ({ content: '看到 ' + k1 }))
+    await say(w, '配置是 ' + k1)
+    const dir = path.join(h.root, 'runs', fs.readdirSync(path.join(h.root, 'runs'))[0])
+    const vault = () => fs.readFileSync(path.join(h.dir, 'secrets.json'), 'utf8')
+    fs.chmodSync(dir, 0o500)
+    const failed = /还没能清理/
+    const base = { name: '乙', baseUrl: 'http://127.0.0.1:9/v1', model: 'm' }
+    await w.command('settings', { action: 'save-profile', profile: base, key: k1 }, failed)
+    const id = w.data.settings.profiles.find((p) => p.name === '乙').id
+    if (how === '换成新密钥') await w.command('settings', { action: 'save-profile', profile: { ...base, id }, key: 'sk-two-' + randomUUID() }, failed)
+    else await w.command('settings', { action: how === '解除绑定' ? 'unbind-key' : 'remove-profile', profile: id }, failed)
+    assert.ok(vault().includes(k1), '清理完之前还要靠它')
+    await w.command('settings', { action: 'purge-keys' }, /要等旧记录清理完才能删除/)
+    await w.close()
+    fs.chmodSync(dir, 0o700)
+    const w2 = h.launch()
+    await w2.ready()
+    await until(() => !leaks(h.root, k1).length)
+    await until(() => !vault().includes(k1))
+    await w2.command('settings', { action: 'set-role', role: 'reviewer', value: null })
+    assert.equal(w2.data.settings.pendingDelete, 0)
+  })

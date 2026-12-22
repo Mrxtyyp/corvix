@@ -97,47 +97,61 @@ function cleaner(keys) {
 
 // 看起来就是普通字段名的键（纯字母和下划线）不当成密钥：有人拿 generation 这样的词当密钥时，不能把结构改坏。
 const isField = (k) => /^[A-Za-z_]{1,32}$/.test(k)
-// 对解析出来的 JSON 结构逐个字符串遮蔽（含对象里不像字段名的键）。字符串本身若是一段 JSON，也解析进去处理后再编码回去。
-function deepScrub(value, scrub, depth = 0) {
+// 对解析出来的 JSON 结构逐个字符串遮蔽（含对象里不像字段名的键）。没有命中的字符串原样返回，不改格式。
+// 字符串本身若是一段 JSON，它的键也是正文，不是我们的字段：连键一起遮蔽后再编码回去。
+function deepScrub(value, scrub, depth = 0, content = false) {
   if (typeof value === 'string') {
-    if (depth < 4 && /^\s*[[{]/.test(value)) {
-      try {
-        return JSON.stringify(deepScrub(JSON.parse(value), scrub, depth + 1))
-      } catch {}
+    const flat = scrub(value)
+    if (flat === value || depth >= 4 || !/^\s*[[{]/.test(value)) return flat
+    try {
+      return scrub(JSON.stringify(deepScrub(JSON.parse(value), scrub, depth + 1, true)))
+    } catch {
+      return flat
     }
-    return scrub(value)
   }
-  if (Array.isArray(value)) return value.map((v) => deepScrub(v, scrub, depth))
+  if (Array.isArray(value)) return value.map((v) => deepScrub(v, scrub, depth, content))
   if (value && typeof value === 'object')
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [isField(k) ? k : scrub(k), deepScrub(v, scrub, depth)]))
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [!content && isField(k) ? k : scrub(k), deepScrub(v, scrub, depth, content)]))
   return value
 }
 
-// 我们自己的记录（任务正文、对话）只遮蔽放文字内容的字段。字段名、编号、版本、代次、状态、路径和协议关联信息一律不动，
+// 我们自己的记录里，哪些字段放的是正文。字段名、编号、版本、代次、状态、路径和协议关联信息一律不动，
 // 否则占用、版本和工具调用的配对会对不上。
-const TEXT_FIELDS = new Set(
-  ('title goal text issue detail raw error note reference actual expected prompt lastMessage body step summary reason purpose cmd args diff patch ' +
-    'content arguments reasoning reasoning_content refusal message').split(' '),
+// 任务正文结构复杂，只列出放文字的字段；对话记录来自用户和模型，反过来只列出属于结构的字段，其余都算正文。
+const TASK_TEXT = new Set(
+  ('title goal text issue detail raw error note reference actual expected prompt lastMessage body step summary reason purpose cmd args diff patch').split(' '),
 )
-function scrubFields(value, scrub, inText = false) {
+const ROW_STRUCT = new Set('role tool_call_id id type name before tone status exit action index'.split(' '))
+const taskText = (k) => TASK_TEXT.has(k)
+const rowText = (k) => !ROW_STRUCT.has(k)
+// 模型的思考记录带签名或加密内容，改动任何一个字都会对不上：里面有密钥就整段去掉。
+const OPAQUE = 'reasoning_details'
+function scrubFields(value, scrub, isText, inText = false) {
   if (typeof value === 'string') return inText ? deepScrub(value, scrub) : value
-  if (Array.isArray(value)) return value.map((v) => scrubFields(v, scrub, inText))
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubFields(v, scrub, TEXT_FIELDS.has(k))]))
-  return value
+  if (Array.isArray(value)) return value.map((v) => scrubFields(v, scrub, isText, inText))
+  if (!value || typeof value !== 'object') return value
+  const out = {}
+  for (const [k, v] of Object.entries(value)) {
+    if (k === OPAQUE) {
+      if (JSON.stringify(deepScrub(v, scrub, 0, true)) === JSON.stringify(v)) out[k] = v
+    } else out[k] = scrubFields(v, scrub, isText, isText(k))
+  }
+  return out
 }
-// 去掉文字内容之后的结构，用来核对清理前后没有动到别的东西。
-function skeleton(value, inText = false) {
+// 去掉正文之后的结构，用来核对清理前后没有动到别的东西。
+function skeleton(value, isText, inText = false) {
   if (typeof value === 'string') return inText ? '' : value
-  if (Array.isArray(value)) return value.map((v) => skeleton(v, inText))
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, skeleton(v, TEXT_FIELDS.has(k))]))
-  return value
+  if (Array.isArray(value)) return value.map((v) => skeleton(v, isText, inText))
+  if (!value || typeof value !== 'object') return value
+  return Object.fromEntries(Object.entries(value).filter(([k]) => k !== OPAQUE).map(([k, v]) => [k, skeleton(v, isText, isText(k))]))
 }
-// 不能改写的字段（路径、编号等）里还有几处能读出密钥。
-function residue(value, keys, inText = false) {
-  if (typeof value === 'string') return !inText && exposes(value, keys) ? 1 : 0
-  if (Array.isArray(value)) return value.reduce((n, v) => n + residue(v, keys, inText), 0)
-  if (value && typeof value === 'object') return Object.entries(value).reduce((n, [k, v]) => n + residue(v, keys, TEXT_FIELDS.has(k)), 0)
-  return 0
+// 还能读出密钥的字符串各有几处：text 是正文（清理后必须是 0），fixed 是不能改写的字段（路径、编号等）。
+function residue(value, keys, isText, inText = false, n = { text: 0, fixed: 0 }) {
+  if (typeof value === 'string') {
+    if (exposes(value, keys)) n[inText ? 'text' : 'fixed']++
+  } else if (Array.isArray(value)) for (const v of value) residue(v, keys, isText, inText, n)
+  else if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) residue(v, keys, isText, k === OPAQUE || isText(k), n)
+  return n
 }
 
 // 一行可能是 JSON 的文本：能解析就逐层遮蔽后重新编码，不能解析就按普通文本遮蔽。
@@ -149,4 +163,4 @@ function scrubLine(line, scrub) {
   }
 }
 
-module.exports = { unescapeAll, exposes, scrubber, traces, cleaner, deepScrub, scrubFields, skeleton, residue, scrubLine }
+module.exports = { unescapeAll, exposes, scrubber, traces, cleaner, deepScrub, scrubFields, skeleton, residue, taskText, rowText, scrubLine }

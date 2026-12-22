@@ -109,7 +109,7 @@ function open(root) {
       const next = (r, isTask) => {
         const before = JSON.parse(r.body)
         const after = clean(before, isTask)
-        requireThat(same(before, after), '清理会改动记录结构，已放弃')
+        requireThat(same(before, after, isTask), '清理会改动记录结构，已放弃')
         return JSON.stringify(after)
       }
       for (const r of tasks) db.prepare('UPDATE tasks SET body=? WHERE id=?').run(next(r, true), r.id)
@@ -134,6 +134,7 @@ function open(root) {
     // 已经清理完存量数据的密钥条目。只记钥匙串里的条目名，不记密钥。
     purged: () => db.prepare('SELECT ref FROM purged').all().map((r) => r.ref),
     markPurged: (ref) => db.prepare('INSERT OR IGNORE INTO purged VALUES (?)').run(ref),
+    forgetPurged: (ref) => db.prepare('DELETE FROM purged WHERE ref=?').run(ref),
     own,
     db,
     seen: (id) => db.prepare('SELECT digest FROM commands WHERE id=?').get(id)?.digest,
