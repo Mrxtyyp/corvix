@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import { AlertTriangle, Bot, FolderGit2, Menu, PanelRight, Plus, RefreshCw, ShieldCheck } from 'lucide-react'
+import { AlertTriangle, Bot, FolderGit2, Menu, PanelRight, Plus, RefreshCw, Settings as Gear, ShieldCheck } from 'lucide-react'
 import { Badge } from './views'
 import { NewTask, RepoApproval, RepoInspector, RepoTask, staleBanner } from './repo'
+import { SettingsPage } from './settings'
 import { type Data, type Model, type Command } from './model'
 import logo from './logo.svg'
 import './tokens.css'
@@ -19,6 +20,7 @@ function App() {
   const [side, show] = useState(true)
   const [tab, go] = useState(0)
   const [creating, create] = useState(false)
+  const [configuring, configure] = useState(false)
   const latest = useRef({ serial: 0, epoch: 0, request: '' })
   const tasks = data?.tasks.filter((r) => r.type === 'repo') ?? []
   const t = tasks.find((r) => r.id === data?.selected)
@@ -127,6 +129,10 @@ function App() {
             </button>
           ))}
         </div>
+        <button className="quiet" onClick={() => configure(true)}>
+          <Gear />
+          设置
+        </button>
         <footer>
           <ShieldCheck />
           本机工作台 Alpha <code className="end">{__CORVIX_VERSION__}</code>
@@ -231,6 +237,7 @@ function App() {
         )}
       </main>
       {creating && <NewTask data={data} send={send} close={() => create(false)} />}
+      {configuring && <SettingsPage data={data} send={send} error={error} close={() => configure(false)} />}
     </div>
   )
 }

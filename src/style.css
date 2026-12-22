@@ -740,3 +740,15 @@ table.files th {
 summary .small {
   margin-left: 10px;
 }
+
+/* 设置页 */
+label.radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 16px;
+}
+.field select,
+.form .row select {
+  min-width: 180px;
+}
