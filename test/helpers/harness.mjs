@@ -136,6 +136,8 @@ export function harness(t, { vars = {}, env = {} } = {}) {
         CORVIX_USER_HOME: dir,
         CORVIX_USER_PATH: process.env.PATH,
         CORVIX_CODEX_PATH: bin,
+        // 测试一律用临时文件代替钥匙串，绝不碰真实钥匙串。
+        CORVIX_SECRET_FILE: path.join(dir, 'secrets.json'),
         ...env,
       },
     })

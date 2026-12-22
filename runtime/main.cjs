@@ -119,6 +119,7 @@ async function start() {
     'criteria',
     'open-repo',
     'detect',
+    'settings',
     'pick-repo',
   ])
   ipcMain.on('command', async (event, req) => {
@@ -156,6 +157,7 @@ async function start() {
     'TMPDIR',
     'CODEX_HOME',
     'CORVIX_CODEX_PATH',
+    'CORVIX_CLAUDE_PATH',
     'CORVIX_REVIEW_BASE_URL',
     'CORVIX_REVIEW_API_KEY',
     'CORVIX_REVIEW_MODEL',

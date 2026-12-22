@@ -21,6 +21,10 @@ const { openRepo, createWorkspace, resolveWorkspace } = require('./repo.cjs')
 const snapshots = require('./snapshot.cjs')
 const codex = require('./codex.cjs')
 const review = require('./review.cjs')
+const settingsStore = require('./settings.cjs')
+const clis_ = require('./clis.cjs')
+const secretsStore = require('./secrets.cjs')
+const redaction = require('./redact.cjs')
 // 由 Codex 包装进程执行的操作类型。
 const CODEX_KINDS = ['implement', 'rework']
 const uuid = crypto.randomUUID
@@ -58,6 +62,169 @@ let selected = store.all()[0]?.id,
 // Codex 检测结果和最近打开的仓库，只用于展示。检测按需进行，启动时不调用外部程序。
 let tools = null,
   opened = null
+// 设置：执行者与复核者的接入方式、模型服务配置。密钥只在钥匙串，内存里缓存一份用于遮蔽。
+let settings = settingsStore.load(root)
+let vaultCache = null
+function vault() {
+  vaultCache ??= secretsStore.backend(process.env, path.basename(root).startsWith('test-'))
+  return vaultCache
+}
+// 钥匙串状态的缓存：启动后第一次用到时读取，设置变化后重读。界面刷新很频繁，不能每次都调 security。
+let secretCache = null
+let boundCache = {}
+function refreshSecrets() {
+  const list = [process.env.CORVIX_REVIEW_API_KEY]
+  const bound = {}
+  for (const p of settings.profiles) {
+    let key = null
+    try {
+      key = vault().get(p.id)
+    } catch {}
+    bound[p.id] = !!key
+    list.push(key)
+  }
+  secretCache = list.filter(Boolean)
+  boundCache = bound
+}
+// 所有已知密钥：环境变量里的复核密钥，加上每个模型服务绑定在钥匙串里的密钥。用于遮蔽，不对外展示。
+function knownSecrets() {
+  if (!secretCache) refreshSecrets()
+  return secretCache
+}
+const redactAll = () => redaction.scrubber(knownSecrets())
+const reviewFromEnv = () =>
+  !!(process.env.CORVIX_REVIEW_BASE_URL && process.env.CORVIX_REVIEW_MODEL && process.env.CORVIX_REVIEW_API_KEY)
+// 复核用的“环境变量形状”配置：环境变量齐全时用环境变量，否则用设置里选中的模型服务和钥匙串里的密钥。
+function reviewEnv() {
+  if (reviewFromEnv()) return process.env
+  const r = settings.reviewer
+  if (r?.kind !== 'api') return {}
+  const p = settings.profiles.find((x) => x.id === r.profile)
+  if (!p) return {}
+  let key = null
+  try {
+    key = vault().get(p.id)
+  } catch {}
+  return { CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: p.model, CORVIX_REVIEW_API_KEY: key || '' }
+}
+// 给界面的设置视图：不含任何密钥，只说明是否已绑定。
+function settingsView() {
+  if (!secretCache) refreshSecrets()
+  const bound = boundCache
+  return {
+    executor: settings.executor,
+    reviewer: reviewFromEnv()
+      ? { kind: 'api', origin: 'env', baseUrl: process.env.CORVIX_REVIEW_BASE_URL, model: process.env.CORVIX_REVIEW_MODEL }
+      : settings.reviewer && { ...settings.reviewer, origin: 'settings' },
+    profiles: settings.profiles.map((p) => ({ ...p, keySet: !!bound[p.id] })),
+    clis: clis,
+  }
+}
+let clis = null
+const PROFILE_PLACEHOLDER = 'placeholder-key-not-sent'
+function profileText(v, max, name) {
+  guard(typeof v === 'string' && v.trim().length > 0 && v.trim().length <= max, name + '不能为空，且不超过 ' + max + ' 字')
+  return v.trim()
+}
+// 设置请求：不进请求摘要、不写审计。密钥只在内存里经过一次，直接交给钥匙串。
+function settingsAction(req) {
+  const a = req.action
+  if (a === 'detect') {
+    clis = {}
+    for (const tool of settingsStore.TOOLS) {
+      const own = [settings.executor, settings.reviewer].find((r) => r?.kind === 'cli' && r.tool === tool && r.path)?.path
+      clis[tool] = clis_.detect(tool, process.env, own)
+    }
+    return
+  }
+  if (a === 'save-profile') {
+    const input = req.profile && typeof req.profile === 'object' ? req.profile : {}
+    const existing = settings.profiles.find((p) => p.id === input.id)
+    guard(!input.id || existing, '这个模型服务已不存在，请刷新')
+    guard(existing || settings.profiles.length < 20, '模型服务最多 20 个')
+    const name = profileText(input.name ?? '模型服务', 60, '服务名称')
+    const baseUrl = profileText(input.baseUrl, 500, 'baseUrl').replace(/\/+$/, '')
+    const model = profileText(input.model, 200, '模型 ID')
+    const key = typeof req.key === 'string' && req.key.length ? req.key : null
+    // 地址规则与复核发送时相同；“地址里不能含密钥”用真实密钥检查。
+    const cfg = review.config({
+      CORVIX_REVIEW_BASE_URL: baseUrl,
+      CORVIX_REVIEW_MODEL: model,
+      CORVIX_REVIEW_API_KEY: key || PROFILE_PLACEHOLDER,
+    })
+    guard(cfg.ok, cfg.reason)
+    if (existing && !key) guard(!redaction.exposes(baseUrl, knownSecrets()), '地址里不能包含密钥')
+    const id = existing?.id ?? settingsStore.newId()
+    const hostChanged = !!existing && existing.host !== cfg.host
+    if (key) vault().set(id, key)
+    // 主机变了：清除旧绑定，重新输入密钥前不会向新地址发送。
+    else if (hostChanged) vault().remove(id)
+    const keep = existing && !hostChanged && !key && existing.baseUrl === baseUrl && existing.model === model
+    const next = { id, name, baseUrl, model, host: cfg.host, check: keep ? existing.check : undefined }
+    settings.profiles = existing ? settings.profiles.map((p) => (p.id === id ? next : p)) : [...settings.profiles, next]
+    return commitSettings()
+  }
+  const profile = () => {
+    const p = settings.profiles.find((x) => x.id === req.profile)
+    guard(p, '这个模型服务已不存在，请刷新')
+    return p
+  }
+  if (a === 'unbind-key') {
+    const p = profile()
+    vault().remove(p.id)
+    p.check = undefined
+    return commitSettings()
+  }
+  if (a === 'remove-profile') {
+    const p = profile()
+    const used = [settings.executor, settings.reviewer]
+      .map((r, i) => (r?.kind === 'api' && r.profile === p.id ? ['开发执行者', '独立复核者'][i] : null))
+      .filter(Boolean)
+    guard(!used.length, '正在被' + used.join('、') + '使用，先改用别的配置再删除')
+    vault().remove(p.id)
+    settings.profiles = settings.profiles.filter((x) => x.id !== p.id)
+    return commitSettings()
+  }
+  if (a === 'set-role') {
+    guard(['executor', 'reviewer'].includes(req.role), '无效的角色')
+    const value = req.value == null ? null : settingsStore.role(req.value, settings.profiles)
+    guard(req.value == null || value, '无效的接入方式')
+    guard(req.role === 'reviewer' || value, '开发执行者必须选一种接入方式')
+    guard(!(req.role === 'reviewer' && reviewFromEnv()), '复核者由环境变量提供，要在设置里改，请先去掉 CORVIX_REVIEW_* 环境变量')
+    settings[req.role] = value
+    return commitSettings()
+  }
+  if (a === 'check-profile') {
+    const p = profile()
+    guard(req.confirm === true, '远程检测会向这个服务发送一条样例请求，可能产生少量费用，请先确认')
+    let key = null
+    try {
+      key = vault().get(p.id)
+    } catch {}
+    guard(key, '这个模型服务还没有绑定 API Key')
+    const cfg = review.config({ CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: p.model, CORVIX_REVIEW_API_KEY: key })
+    guard(cfg.ok, cfg.reason)
+    p.check = { ok: false, at: Date.now(), stage: '检测中', message: '已向 ' + cfg.host + ' 发送样例请求' }
+    commitSettings()
+    review.probe({ url: cfg.url, model: p.model, key }).then((r) => {
+      if (closing) return
+      wrap(() => {
+        const cur = settings.profiles.find((x) => x.id === p.id)
+        // 检测期间改过地址或模型的，结果作废。
+        if (!cur || cur.baseUrl !== p.baseUrl || cur.model !== p.model) return
+        cur.check = { ...r, at: Date.now() }
+        settingsStore.save(root, settings)
+      })
+    })
+    return
+  }
+  guard(false, '不支持的设置操作')
+}
+function commitSettings() {
+  settings = settingsStore.normalize(settings)
+  settingsStore.save(root, settings)
+  refreshSecrets()
+}
 const running = new Map()
 const log = (t, kind, extra = {}) =>
   audit(root, {
@@ -88,7 +255,7 @@ function send(id, error) {
   if (closing) return
   if (!process.connected) return closeIPC('before-send')
   const tasks = store.all().map((t) => view(t, t.id === selected ? history : 0))
-  const data = { tasks, selected, history, epoch, outage, serial: ++serial, tools, opened }
+  const data = { tasks, selected, history, epoch, outage, serial: ++serial, tools, opened, settings: settingsView() }
   try {
     process.send({ id, data, error }, (e) => {
       if (e) closeIPC('callback', e)
@@ -119,7 +286,7 @@ function scanRepo(t, force) {
     const snap = snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
     if (!force && !t.issue && !t.scanError && prev?.hash === snap.hash) return
     if (t.scanError || prev?.hash !== snap.hash) {
-      t.versions.push({ ...snapshots.version(snap, t.criteria, review.redactor(process.env)), time: Date.now() })
+      t.versions.push({ ...snapshots.version(snap, t.criteria, redactAll()), time: Date.now() })
       event(t, '记录版本 v1.' + t.versions.length)
       delete t.preview
     }
@@ -299,7 +466,7 @@ function reconcile(t, receipt, cmd) {
     if (receipt.done) {
       // Codex 自己的退出码与包装进程的退出码分开记录。
       op.toolExit = receipt.done.code
-      op.lastMessage = review.redactor(process.env)(receipt.done.lastMessage ?? '')
+      op.lastMessage = redactAll()(receipt.done.lastMessage ?? '')
       if (receipt.done.sessionId) op.session = receipt.done.sessionId
     }
     event(t, op.phase + ' · ' + (receipt.signal || receipt.code))
@@ -345,7 +512,7 @@ function handleRepoOutput(t, msg, receipt) {
         ? 'Codex 已结束 · 退出码 ' + (msg.done.code ?? '未知')
         : '')
   if (title)
-    event(t, review.redactor(process.env)(title), {
+    event(t, redactAll()(title), {
       output: true,
       kind: e?.type ?? (msg.error ? 'error' : 'status'),
       final: e?.final || undefined,
@@ -449,7 +616,7 @@ function dispatch(id, token) {
               runDir: path.join(root, 'runs', op.id),
               env: codex.env(process.env),
               // 只供包装进程在写日志前遮蔽，不会进入 Codex 的环境变量。
-              secrets: [process.env.CORVIX_REVIEW_API_KEY].filter(Boolean),
+              secrets: knownSecrets(),
             }
           : {
               root,
@@ -543,7 +710,7 @@ function previewCodex(t, req, basis, item) {
 }
 // 复核预览：按当前快照生成完整请求体，原样存进预览，供用户查看。
 function previewReview(t, req, basis) {
-  const cfg = review.config(process.env)
+  const cfg = review.config(reviewEnv())
   guard(cfg.ok, cfg.reason)
   guard(
     Array.isArray(req.files) &&
@@ -556,7 +723,7 @@ function previewReview(t, req, basis) {
   guard(snap.hash === basis.hash, '版本已变化，请刷新后重新选择')
   const built = review.build({ task: t, snap, files: req.files, model: cfg.model })
   guard(!built.missing.length, '所选文件不在当前差异里：' + built.missing.slice(0, 3).join('、'))
-  guard(!review.containsKey(built.body, process.env), '所选内容里出现了复核密钥，已停止。请取消选择相关文件')
+  guard(!redaction.exposes(built.body, knownSecrets()), '所选内容里出现了已保存的密钥，已停止。请取消选择相关文件')
   t.preview = {
     ...basis,
     id: uuid(),
@@ -576,14 +743,14 @@ function previewReview(t, req, basis) {
 }
 // 批准后重新生成请求体，与预览逐字节比对，一致才发送。复核不写工作树，所以不占用写入锁。
 function approveReview(t, p, cmd) {
-  const cfg = review.config(process.env)
+  const cfg = review.config(reviewEnv())
   guard(cfg.ok, cfg.reason)
   guard(cfg.url === p.url && cfg.model === p.model, '复核服务配置已变化，请重新预览')
   const snap = snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
   guard(snap.hash === p.hash, '许可已失效')
   const built = review.build({ task: t, snap, files: p.selected, model: p.model })
   guard(built.body === p.body && built.bodySha === p.bodySha, '请求内容与预览不一致，已停止发送')
-  guard(!review.containsKey(p.body, process.env), '待发正文里出现了复核密钥，已停止发送')
+  guard(!redaction.exposes(p.body, knownSecrets()), '待发正文里出现了已保存的密钥，已停止发送')
   const dir = path.join(root, 'runs', 'review-' + p.id)
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   fs.writeFileSync(path.join(dir, 'request.json'), p.body, { mode: 0o600, flag: 'wx' })
@@ -605,7 +772,7 @@ function approveReview(t, p, cmd) {
   event(t, '复核请求已发送 · ' + p.host + ' · ' + p.totalBytes + ' 字节')
   store.save(t, cmd)
   log(t, 'review-sent', { review: p.id, host: p.host, bytes: p.totalBytes, bodySha: p.bodySha })
-  review.send({ url: p.url, body: p.body, env: process.env }).then((result) => {
+  review.send({ url: p.url, body: p.body, env: reviewEnv() }).then((result) => {
     if (!closing) wrap(() => finishReview(t.id, p.id, result))
   })
 }
@@ -694,6 +861,8 @@ function action(req) {
   guard(!Object.hasOwn(req, 'fault'), '请求不能指定测试故障')
   const { type, item } = req
   if (type === 'read') return
+  // 设置请求在请求摘要之前处理：请求里可能带着刚输入的密钥，不能进摘要或审计。
+  if (type === 'settings') return settingsAction(req)
   const cmd = { id: req.id, digest: sha(JSON.stringify(req)) }
   const prior = store.seen(cmd.id)
   if (prior) {

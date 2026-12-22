@@ -412,7 +412,7 @@ test('工作树里出现复核密钥：快照正文、Codex 日志、事件和�
   const op = w.task().operations.at(-1)
   assert.equal(op.lastMessage, '最后一条 ***')
   assert.ok(!JSON.stringify(w.data).includes(KEY), 'IPC 投影')
-  await w.command('preview', { item: 'review', files: ['secret.txt'] }, /出现了复核密钥/)
+  await w.command('preview', { item: 'review', files: ['secret.txt'] }, /出现了已保存的密钥/)
   assert.equal(mock.requests.length, 0)
   const names = assertNoKey(h.root, KEY, [workspace])
   assert.ok(['state.db', 'stdout.jsonl', 'stderr.log'].every((n) => names.includes(n)), names.join(','))
