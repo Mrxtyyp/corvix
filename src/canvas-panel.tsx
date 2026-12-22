@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, Download, PanelRight, Play, RefreshCw, Settings as Gear, Square, Trash2, X } from 'lucide-react'
 import { Modal } from './views'
-import { askCanvas } from './canvas-api'
+import { askCanvas, sendAll, sendOne } from './canvas-api'
 import { Elapsed, Media } from './canvas-cards'
 import { busy, bytes, change, costText, filesOf, isGen, isPicture, link, long, NAMES, nowText, paramText, quoteKey, runsOf, shownFile, sourcesOf, spentText, totalText, whyNot } from './canvas-view'
 import { dollars } from './usage'
@@ -203,39 +203,49 @@ function Make({ id, doc, runs, c, mine, profiles, blocked, edit, flush, remove, 
   const kind = c.kind === 'gen-image' ? 'image' : 'video'
   const options = list.filter((m) => m.kind === kind)
   const model = options.find((m) => m.id === c.model)
-  const [quote, setQuote] = useState<CanvasQuote | null>(null)
+  const [got, setQuote] = useState<{ key: string; quote: CanvasQuote } | null>(null)
   const [error, warn] = useState('')
   const [sending, send] = useState(false)
+  const clicked = useRef(false)
   const set = (more: Partial<CanvasCard>) => {
     edit((d) => change(d, c.id, more))
     used({ ...c, ...more })
   }
   const param = (more: CanvasParams) => set({ params: { ...c.params, ...more } })
   // 内容、参数或素材一变，先存好，再重新核对要发什么、多少钱。核对完之前不能点生成。
-  const key = quoteKey(doc, runs, c.id)
+  // 报价记着它是按什么内容算的，和现在的对不上就不算数：晚到的旧报价不能让按钮重新能点。
+  const key = quoteKey(doc, runs, c.id) + JSON.stringify([profile?.keySet, profile?.baseUrl])
+  const now = useRef(key)
+  now.current = key
+  const quote = got?.key === key ? got.quote : null
   const turn = useRef(0)
   const check = useCallback(async () => {
     const mine = ++turn.current
+    const at = now.current
     setQuote(null)
     if (!(await flush())) return
     const r = await askCanvas('quote', { canvas: id, card: c.id })
-    if (mine === turn.current) setQuote(r.quote ?? { card: c.id, prompt: '', images: [], problem: r.error })
+    if (mine === turn.current && at === now.current) setQuote({ key: at, quote: r.quote ?? { card: c.id, prompt: '', images: [], problem: r.error } })
   }, [id, c.id, flush])
   useEffect(() => {
-    const wait = setTimeout(() => void check(), 250)
+    // 内容一变，正在路上的那次核对立刻作废，不等下一次开始。
+    turn.current++
     setQuote(null)
+    const wait = setTimeout(() => void check(), 250)
     return () => clearTimeout(wait)
-  }, [key, check, profile?.keySet, profile?.baseUrl])
+  }, [key, check])
   const doing = mine.find(busy)
   const last = mine.at(-1)
   const go = async () => {
-    if (!quote?.hash) return
+    if (!quote?.hash || clicked.current) return
+    const at = key
+    clicked.current = true
     send(true)
     warn('')
-    let r = quote.granted ? null : await askCanvas('grant', { canvas: id, card: c.id, bind: quote.bind })
-    if (!r?.error) r = await askCanvas('run', { canvas: id, card: c.id, hash: quote.hash })
+    const error = await sendOne(id, quote, askCanvas, flush, () => at === now.current)
+    clicked.current = false
     send(false)
-    if (r.error) warn(r.error)
+    if (error) warn(error)
     void check()
   }
   const from = sourcesOf(doc, c.id)
@@ -510,9 +520,20 @@ export function Batch({ id, doc, runs, cards, flush, close }: { id: string; doc:
   const [quotes, set] = useState(new Map<string, CanvasQuote>())
   const [off, skip] = useState<Set<string>>(new Set())
   const [failed, fail] = useState<string[]>([])
-  const [busyNow, work] = useState(false)
+  const [state, work] = useState<'ask' | 'sending' | 'stopping' | 'ended'>('ask')
+  const [sent, count] = useState(0)
+  // 取消要管到正在等待的那一步：每次等完、每次发之前都看它。
+  const halt = useRef(false)
+  useEffect(() => () => void (halt.current = true), [])
+  const busyNow = state === 'sending' || state === 'stopping'
+  const quit = () => {
+    halt.current = true
+    if (busyNow) work('stopping')
+    else close()
+  }
   useEffect(() => {
     let on = true
+    halt.current = false
     void (async () => {
       if (!(await flush())) return
       for (const c of list) {
@@ -531,21 +552,16 @@ export function Batch({ id, doc, runs, cards, flush, close }: { id: string; doc:
   })
   const hosts = [...new Set(ready.filter((q) => !q.granted).map((q) => q.host!))]
   const go = async () => {
-    work(true)
-    const lost: string[] = []
-    const asked = new Set<string>()
-    for (const q of ready) {
-      let r = q.granted || asked.has(q.bind!) ? null : await askCanvas('grant', { canvas: id, card: q.card, bind: q.bind })
-      if (!r?.error) asked.add(q.bind!)
-      if (!r?.error) r = await askCanvas('run', { canvas: id, card: q.card, hash: q.hash })
-      if (r.error) lost.push(r.error)
-    }
-    work(false)
-    if (lost.length) fail(lost)
-    else close()
+    if (state !== 'ask') return
+    work('sending')
+    const lost = await sendAll(id, ready, askCanvas, () => halt.current, count)
+    // 中途停下或有没发成的，留在这里说清楚；都顺利才自己关掉。
+    if (!lost.length && !halt.current) return close()
+    fail(lost)
+    work('ended')
   }
   return (
-    <Modal title="一次生成多张" close={close}>
+    <Modal title="一次生成多张" close={quit}>
       <p>同时最多生成 3 张，其余自动排队。要等上游图片的，这次先跳过，上游生成完再点一次。</p>
       <ul className="cv-batch">
         {list.map((c) => {
@@ -572,7 +588,12 @@ export function Batch({ id, doc, runs, cards, flush, close }: { id: string; doc:
                 <span className="mark">{!q ? '正在核对' : done && failed.length ? '已开始' : q.problem ? '' : costText(q.estimate)}</span>
               </label>
               {q?.problem && <p className="small">{q.problem}</p>}
-              {q?.model && !q.problem && <p className="small">{[q.model.name, paramText(q.params)].filter(Boolean).join(' · ')}</p>}
+              {q?.model && !q.problem && (
+                <details>
+                  <summary className="small">{[q.model.name, paramText(q.params), q.images.length && '用 ' + q.images.length + ' 张图', '发给 ' + q.host].filter(Boolean).join(' · ')}</summary>
+                  <p className="cv-quote">{q.prompt || '没有提示词'}</p>
+                </details>
+              )}
             </li>
           )
         })}
@@ -588,12 +609,32 @@ export function Batch({ id, doc, runs, cards, flush, close }: { id: string; doc:
         </p>
       ))}
       <div className="actions">
-        <span className="small grow">合计 {totalText(ready.map((q) => q.estimate))}，以实际扣费为准</span>
-        <button onClick={close}>取消</button>
-        <button className="primary" disabled={!ready.length || quotes.size < list.length || busyNow || !!failed.length} onClick={go}>
-          <Play />
-          {hosts.length ? '同意并生成' : '生成'} {ready.length} 张
-        </button>
+        <span className="small grow" role="status">
+          {state === 'ask'
+            ? `${ready.length} 张卡片，共 ${ready.reduce((n, q) => n + (q.params?.n ?? 1), 0)} 个结果，${totalText(ready.map((q) => q.estimate))}，以实际扣费为准`
+            : state === 'sending'
+              ? `已开始 ${sent} 张，还有 ${ready.length - sent} 张`
+              : state === 'stopping'
+                ? `正在停下，已开始 ${sent} 张`
+                : sent
+                  ? `已开始 ${sent} 张，其余没有发送。已开始的会照常生成和扣费，可以在卡片上停止`
+                  : '一张都没有发送，没有扣费'}
+        </span>
+        {state !== 'ended' && (
+          <button disabled={state === 'stopping'} onClick={quit}>
+            {state === 'ask' ? '取消' : state === 'stopping' ? '正在停下…' : '停止后面的'}
+          </button>
+        )}
+        {state === 'ended' ? (
+          <button className="primary" onClick={close}>
+            知道了
+          </button>
+        ) : (
+          <button className="primary" disabled={!ready.length || quotes.size < list.length || state !== 'ask'} onClick={go}>
+            <Play />
+            {hosts.length ? '同意并生成' : '生成'}
+          </button>
+        )}
       </div>
     </Modal>
   )

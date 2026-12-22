@@ -22,6 +22,9 @@ function root(baseUrl) {
   return u.origin + u.pathname.replace(/\/+$/, '')
 }
 
+// 价格和金额：只认数字，或写成数字的文字。空值、空白、别的东西都是“不知道”，不能变成零。
+const rate = (x) => (typeof x === 'number' ? (x >= 0 ? x : NaN) : typeof x === 'string' && /^\s*\d+(\.\d+)?(e-?\d+)?\s*$/i.test(x) ? Number(x) : NaN)
+
 // ---------- 能力表 ----------
 const text = (x, n) => (typeof x === 'string' ? x.slice(0, n) : '')
 const words = (x) => arr(x).filter((v) => typeof v === 'string' && v.length <= 32).slice(0, 60)
@@ -65,7 +68,7 @@ function videoModel(m) {
     audio: m.generate_audio === true,
     needs: need,
     fallback: text(m.default_resolution, 20),
-    skus: Object.fromEntries(Object.entries(m.pricing_skus ?? {}).filter(([k, v]) => k.length <= 80 && Number.isFinite(Number(v))).slice(0, 60)),
+    skus: Object.fromEntries(Object.entries(m.pricing_skus ?? {}).filter(([k]) => k.length <= 80).slice(0, 60).map(([k, v]) => [k, rate(v)])),
   }
 }
 
@@ -88,7 +91,7 @@ function imageCost(endpoints, params, refs) {
       const quality = (params.quality ?? '').toLowerCase()
       const names = [quality && size && quality + '_' + size, size, quality].filter(Boolean)
       const hit = names.map((n) => own.filter((x) => String(x.variant ?? '').toLowerCase() === n)).find((x) => x.length)
-      return money((hit ?? own).map((x) => Number(x.cost_usd)))
+      return money((hit ?? own).map((x) => rate(x.cost_usd)))
     }
     return plus(times(pick('output_image'), params.n ?? 1), times(pick('input_image'), refs))
   })
@@ -100,7 +103,7 @@ function videoCost(model, params, { refs = 0, frames = 0 }) {
   if (!params.duration || Object.keys(model.skus).some((k) => k.startsWith('video_tokens'))) return null
   const rates = Object.entries(model.skus).flatMap(([k, v]) => {
     const m = RATE.exec(k)
-    return m ? [{ ref: !!m[1], usd: Number(v) / (m[3] ? 100 : 1), audio: m[4], size: m[6]?.toLowerCase() }] : []
+    return m ? [{ ref: !!m[1], usd: rate(v) / (m[3] ? 100 : 1), audio: m[4], size: m[6]?.toLowerCase() }] : []
   })
   const size = (params.resolution || model.fallback || '').toLowerCase()
   let list = rates.filter((r) => !r.ref || refs)
@@ -110,11 +113,12 @@ function videoCost(model, params, { refs = 0, frames = 0 }) {
     list = own.length ? own : list.filter((r) => !r.size)
   }
   const base = times(money(list.map((r) => r.usd)), params.duration)
-  const per = (k, n, cents) => (model.skus[k] !== undefined ? (Number(model.skus[k]) / (cents ? 100 : 1)) * n : 0)
+  const per = (k, n, cents) => (model.skus[k] !== undefined ? (rate(model.skus[k]) / (cents ? 100 : 1)) * n : 0)
   const images = per('cents_per_image_input', refs + frames, true) + per('reference_images', refs) + per('reference_input_images', refs)
   const least = per('minimum_cents_per_generation', 1, true)
   const sum = plus(base, { min: images, max: images })
-  return sum && { min: Math.max(sum.min, least), max: Math.max(sum.max, least) }
+  const out = sum && { min: Math.max(sum.min, least), max: Math.max(sum.max, least) }
+  return out && Number.isFinite(out.min) && Number.isFinite(out.max) ? out : null
 }
 
 // ---------- 组请求 ----------
@@ -207,6 +211,47 @@ function sniff(b) {
 }
 const size = (type, w, h) => (w > 0 && h > 0 && w <= 20000 && h <= 20000 ? { type, kind: 'image', w, h } : null)
 
+// 文件是不是完整的一份：按各自的结构走一遍，截断的不认。返回类型信息或 null。
+function whole(b) {
+  const s = sniff(b)
+  if (!s) return null
+  if (s.type === 'png') {
+    for (let i = 8; i + 12 <= b.length; ) {
+      const next = i + 12 + b.readUInt32BE(i)
+      if (next > b.length) return null
+      if (b.toString('latin1', i + 4, i + 8) === 'IEND') return s
+      i = next
+    }
+    return null
+  }
+  if (s.type === 'jpeg') {
+    // 逐段走到画面数据，结束标记必须在它后面：照片里内嵌的缩略图也有自己的结束标记，不能算数。
+    for (let i = 2; i + 4 <= b.length && b[i] === 0xff; ) {
+      if (b[i + 1] === 0xff) i++
+      else if (b[i + 1] === 0xda) return b.indexOf(Buffer.from([0xff, 0xd9]), i + 4) > 0 ? s : null
+      else i += 2 + b.readUInt16BE(i + 2)
+    }
+    return null
+  }
+  if (s.type === 'webp') return b.readUInt32LE(4) + 8 <= b.length ? s : null
+  if (s.type === 'webm') return b.indexOf(Buffer.from([0x18, 0x53, 0x80, 0x67])) > 0 ? s : null
+  // MP4：逐个盒子走到底，要有画面数据和目录。
+  const seen = new Set()
+  for (let i = 0; i + 8 <= b.length; ) {
+    const kind = b.toString('latin1', i + 4, i + 8)
+    let n = b.readUInt32BE(i)
+    if (n === 1) {
+      if (i + 16 > b.length) return null
+      n = Number(b.readBigUInt64BE(i + 8))
+    }
+    if (n === 0) n = b.length - i
+    if (n < 8 || i + n > b.length) return null
+    seen.add(kind)
+    i += n
+  }
+  return seen.has('mdat') && (seen.has('moov') || seen.has('moof')) ? s : null
+}
+
 // ---------- 发请求 ----------
 // 出错时说清：sent 表示服务可能已经收到，再发一次可能重复扣费。
 async function send(url, { key, body, signal, timeout }) {
@@ -241,6 +286,8 @@ async function read(res, limit) {
   }
   return Buffer.concat(chunks)
 }
+// 服务看过请求、明确拒绝的。别的情况（超时、跳转、5xx、没见过的状态）都不能断定没有扣费。
+const REFUSED = new Set([400, 401, 402, 403, 404, 413, 422, 429])
 const REASON = { 400: '服务不接受这组参数', 401: 'API Key 无效或已失效', 402: '余额不足，请先充值', 403: '这个 Key 没有权限，或内容被服务拒绝', 404: '服务没有这个接口或模型', 413: '图片太大', 429: '请求太频繁，请稍后再试' }
 async function json(res, limit = LIMITS.response) {
   const raw = await read(res, limit)
@@ -248,11 +295,10 @@ async function json(res, limit = LIMITS.response) {
   try {
     data = JSON.parse(raw.toString('utf8'))
   } catch {}
-  if (res.status >= 300 && res.status < 400) fail('服务要求跳转到别的地址，已停止')
+  if (res.status >= 300 && res.status < 400) fail('服务要求跳转到别的地址，已停止', { sent: true })
   if (!res.ok) {
     const more = data?.error?.message ?? data?.error ?? ''
-    // 5xx 可能是供应商已经做了一半才出错，扣没扣费说不准。
-    fail((REASON[res.status] ?? '服务返回 HTTP ' + res.status) + (typeof more === 'string' && more ? ' · ' + more.slice(0, 300) : ''), { status: res.status, sent: res.status >= 500 })
+    fail((REASON[res.status] ?? '服务返回 HTTP ' + res.status) + (typeof more === 'string' && more ? ' · ' + more.slice(0, 300) : ''), { status: res.status, sent: !REFUSED.has(res.status) })
   }
   if (!data || typeof data !== 'object') fail('服务返回的不是有效的 JSON', { sent: true })
   return data
@@ -269,9 +315,9 @@ async function models(base, signal) {
 }
 async function prices(base, id, signal) {
   const res = await send(base + '/images/models/' + id.split('/').map(encodeURIComponent).join('/') + '/endpoints', { signal, timeout: 20000 })
-  return arr((await json(res, LIMITS.list)).endpoints).slice(0, 30).map((e) => ({ pricing: arr(e?.pricing).slice(0, 60).map((x) => ({ billable: text(x?.billable, 40), unit: text(x?.unit, 20), cost_usd: Number(x?.cost_usd), variant: text(x?.variant, 60) || undefined })) }))
+  return arr((await json(res, LIMITS.list)).endpoints).slice(0, 30).map((e) => ({ pricing: arr(e?.pricing).slice(0, 60).map((x) => ({ billable: text(x?.billable, 40), unit: text(x?.unit, 20), cost_usd: rate(x?.cost_usd), variant: text(x?.variant, 60) || undefined })) }))
 }
-const cost = (usage) => (Number.isFinite(usage?.cost) && usage.cost >= 0 ? usage.cost : null)
+const cost = (usage) => (Number.isFinite(rate(usage?.cost)) ? rate(usage.cost) : null)
 async function image(base, key, body, signal) {
   const data = await json(await send(base + '/images', { key, body, signal, timeout: 300000 }))
   const files = arr(data.data).slice(0, 10).map((x) => (typeof x?.b64_json === 'string' ? Buffer.from(x.b64_json, 'base64') : null))
@@ -296,4 +342,4 @@ async function content(base, key, id, signal) {
   return read(res, LIMITS.video)
 }
 
-module.exports = { LIMITS, root, imageModel, videoModel, imageCost, videoCost, settle, build, sniff, models, prices, image, submit, poll, content }
+module.exports = { LIMITS, root, imageModel, videoModel, imageCost, videoCost, settle, build, sniff, whole, models, prices, image, submit, poll, content }

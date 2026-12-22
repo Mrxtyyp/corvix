@@ -9,7 +9,7 @@ import { build } from 'esbuild'
 const require = createRequire(import.meta.url)
 const store = require('../runtime/canvas-store.cjs')
 const out = await build({
-  stdin: { contents: `export * from './canvas-view'\nexport { suited, Panel } from './canvas-panel'\nexport { Card } from './canvas-cards'\nexport { createElement } from 'react'\nexport { renderToStaticMarkup } from 'react-dom/server'`, resolveDir: path.resolve(import.meta.dirname, '../src'), loader: 'ts' },
+  stdin: { contents: `export * from './canvas-view'\nexport { suited, Panel } from './canvas-panel'\nexport { sendAll, sendOne } from './canvas-api'\nexport { Card } from './canvas-cards'\nexport { createElement } from 'react'\nexport { renderToStaticMarkup } from 'react-dom/server'`, resolveDir: path.resolve(import.meta.dirname, '../src'), loader: 'ts' },
   bundle: true, format: 'cjs', platform: 'node', jsx: 'automatic', write: false, loader: { '.svg': 'dataurl', '.css': 'empty' },
 })
 const mod = { exports: {} }
@@ -160,4 +160,49 @@ test('卡片和右栏：提示词里的标签只当文字；没有能用的服�
   assert.match(panel(p, [run('1', 'g', { ...lost, sent: true })]), /可能已经扣费，重新生成会再算一次钱/)
   assert.match(panel(p, [run('1', 'g', { ...lost, sent: false })]), /没有扣费/)
   assert.match(panel(p, [run('1', 'g', { ...lost, sent: true, resumable: true })]), /接着取不会再扣一次.*接着取/)
+})
+
+// ---------- 复核意见的反例：等待期间情况变了 ----------
+const later = () => {
+  let go
+  const wait = new Promise((r) => (go = r))
+  return { wait, go }
+}
+const quote = (card, more = {}) => ({ card, prompt: '画', images: [], hash: 'h-' + card, bind: 'b', granted: false, ...more })
+
+test('点了生成、还在等保存或等同意时内容变了：不发送', async () => {
+  for (const at of ['保存', '同意']) {
+    const sent = []
+    let same = true
+    const hold = later()
+    const ask = async (kind) => (sent.push(kind), kind === 'grant' && at === '同意' && (await hold.wait), {})
+    const going = v.sendOne('c', quote('g'), ask, async () => (at === '保存' && (await hold.wait), true), () => same)
+    same = false
+    hold.go()
+    assert.match(await going, /内容刚刚变了，没有发送/)
+    assert.ok(!sent.includes('run'), at)
+  }
+  assert.match(await v.sendOne('c', quote('g'), async () => ({}), async () => false, () => true), /还没有保存，没有发送/)
+  const sent = []
+  assert.equal(await v.sendOne('c', quote('g', { granted: true }), async (kind, x) => (sent.push([kind, x.hash]), {}), async () => true, () => true), '')
+  assert.deepEqual(sent, [['run', 'h-g']])
+})
+
+test('批量：等同意时取消，一张都不发；第一张开始后停下，后面的不发；一张不成不影响别的', async () => {
+  let halt = false
+  const hold = later()
+  let sent = []
+  const go = (list, ask) => v.sendAll('c', list, ask, () => halt, () => {})
+  let going = go([quote('a'), quote('b')], async (kind, x) => (sent.push(kind + ' ' + x.card), kind === 'grant' && (await hold.wait), {}))
+  halt = true
+  hold.go()
+  assert.deepEqual([await going, sent], [[], ['grant a']])
+  halt = false
+  sent = []
+  await go([quote('a'), quote('b'), quote('d')], async (kind, x) => (sent.push(kind + ' ' + x.card), kind === 'run' && (halt = true), {}))
+  assert.deepEqual(sent, ['grant a', 'run a'])
+  halt = false
+  sent = []
+  const lost = await go([quote('a'), quote('b'), quote('d', { bind: 'other' })], async (kind, x) => (sent.push(kind + ' ' + x.card), kind === 'run' && x.card === 'a' ? { error: '价格变了' } : {}))
+  assert.deepEqual([lost, sent], [['价格变了'], ['grant a', 'run a', 'run b', 'grant d', 'run d']])
 })

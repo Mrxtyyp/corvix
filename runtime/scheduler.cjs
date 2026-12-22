@@ -2375,6 +2375,7 @@ const boards = canvasRuns.create({
   exposes: (s) => redaction.exposes(s, knownSecrets()),
   clean: (s) => redaction.cleaner(knownSecrets())(String(s)),
   every: launch.profile ? Number(process.env.CORVIX_MEDIA_EVERY) || undefined : undefined,
+  log: (x) => audit(root, x),
   emit: (x) => sendCanvas({ event: 'run', canvas: x.id, run: x.run }),
   service(id) {
     const p = settings.profiles.find((x) => x.id === id)

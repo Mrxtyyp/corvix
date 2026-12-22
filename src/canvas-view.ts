@@ -157,7 +157,7 @@ export function spentText(runs: CanvasRun[]): string {
   const lost = runs.filter((r) => r.sent && r.cost == null && !busy(r)).length
   return !sum && !lost ? '' : (sum ? '已花 ' + dollars(sum) : '') + (lost ? (sum ? '，另有 ' : '有 ') + lost + ' 次未知' : '')
 }
-const NOW: Record<string, string> = { submitting: '正在提交', pending: '服务排队中', in_progress: '生成中', working: '生成中', downloading: '正在下载', completed: '正在下载', checking: '正在核对上次的结果' }
+const NOW: Record<string, string> = { submitting: '正在提交', pending: '服务排队中', in_progress: '生成中', working: '生成中', downloading: '正在下载', completed: '正在下载', checking: '正在核对上次的结果', saving: '正在保存' }
 export const nowText = (r: CanvasRun) => (r.status === 'queued' ? '排队中' : r.status === 'working' ? (NOW[r.now ?? ''] ?? '生成中') : r.status === 'done' ? '已完成' : r.status === 'stopped' ? '已停止' : '没有成功')
 export const clock = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000))

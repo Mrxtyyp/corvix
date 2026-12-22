@@ -20,10 +20,27 @@ const guard = (ok, m) => ok || fail(m)
 const busy = (r) => r.status === 'queued' || r.status === 'working'
 
 // service(id)：设置里的模型服务，{ ok, id, name, host, base, key, bind } 或 { ok: false, reason }
-function create({ root, store, service, secrets, exposes, clean, emit, every, env = {} }) {
+// log(event)：记一条审计，出错也不能影响调用方
+function create({ root, store, service, secrets, exposes, clean, emit, every, env = {}, log = () => {} }) {
   const live = new Map()
   const lists = new Map()
+  // 结果已经拿到、但记录写不进磁盘的：留在内存和临时目录里，定时再存，不当成丢了。
+  const unsaved = new Map()
+  // 写不进记录、所以没有开始的：不再自动开始，要用户重新点。
+  const refused = new Map()
+  // 视频任务已经提交过、这时写不进记录的：稍后再接着取，只查询，不会重新提交。
+  const later = new Map()
   let closed = false
+  // 后台回调里出的错只影响这一次生成，不能让整个调度器退出。
+  const safely = (fn) => {
+    try {
+      return fn()
+    } catch (e) {
+      try {
+        log({ event: 'canvas-error', code: e.code ?? 'ERROR' })
+      } catch {}
+    }
+  }
 
   // ---------- 模型列表和价格：公开内容，不带 Key，一小时内不重复取 ----------
   async function remember(key, get, fresh) {
@@ -48,7 +65,8 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
     const made = runs.filter((r) => r.card === card.id && r.status === 'done').flatMap((r) => r.files.map((f) => f.media))
     return made.includes(card.pick) ? card.pick : made.at(-1)
   }
-  async function quote(id, cardId) {
+  // 此刻的全部依据：卡片、素材、提示词、接收方。一次读完，中间不等待；stamp 相同才算没变过。
+  function inputs(id, cardId) {
     const doc = store.doc(id)
     const { runs, grants } = store.runs(id)
     const card = doc.cards.find((c) => c.id === cardId)
@@ -56,34 +74,55 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
     const by = new Map(doc.cards.map((c) => [c.id, c]))
     const from = doc.edges.filter((e) => e.to === cardId).map((e) => ({ card: by.get(e.from), role: e.role ?? 'ref' }))
     const prompt = [...from.filter((x) => x.card.kind === 'text').map((x) => x.card.text), card.text].map((s) => (s ?? '').trim()).filter(Boolean).join('\n\n')
-    const out = { card: cardId, prompt, images: [] }
+    const pictures = from.filter((x) => isPicture(x.card.kind)).map((x) => ({ media: pictureOf(x.card, runs), role: x.role }))
+    let s = null
+    let problem = ''
     try {
       guard(card.profile, '先选一个模型服务')
-      const s = connect(card.profile)
-      Object.assign(out, { host: s.host, service: s.name, granted: grants.includes(s.bind), bind: s.bind })
-      guard(card.model, '先选一个模型')
-      const kind = card.kind === 'gen-image' ? 'image' : 'video'
-      const model = (await models(s.base)).find((m) => m.id === card.model && m.kind === kind)
+      s = connect(card.profile)
+    } catch (e) {
+      problem = e.message
+    }
+    const kind = card.kind === 'gen-image' ? 'image' : 'video'
+    return { kind, prompt, pictures, model: card.model, params: card.params, s, problem, granted: !!s && grants.includes(s.bind), stamp: JSON.stringify([kind, prompt, pictures, card.model, card.params, s?.bind, s?.base, problem]) }
+  }
+  const mark = (bind, made, estimate) => createHash('sha256').update(JSON.stringify([bind, made.path, made.body, estimate])).digest('hex')
+  async function quote(id, cardId) {
+    const a = inputs(id, cardId)
+    const { s, kind, prompt, pictures } = a
+    const out = { card: cardId, prompt, images: [], stamp: a.stamp }
+    if (s) Object.assign(out, { host: s.host, service: s.name, granted: a.granted, bind: s.bind })
+    try {
+      guard(!a.problem, a.problem)
+      guard(a.model, '先选一个模型')
+      const model = (await models(s.base)).find((m) => m.id === a.model && m.kind === kind)
       guard(model, '这个服务现在没有这个模型，请重新选')
       out.model = { id: model.id, name: model.name }
-      const pictures = from.filter((x) => isPicture(x.card.kind)).map((x) => ({ media: pictureOf(x.card, runs), role: x.role }))
       guard(pictures.every((x) => x.media), '连进来的图片还没有生成，请先生成它')
       out.images = pictures
-      const made = api.build(model, card.params, prompt, pictures.map((x) => ({ role: x.role, url: x.media })))
+      const made = api.build(model, a.params, prompt, pictures.map((x) => ({ role: x.role, url: x.media })))
       out.params = made.params
       const count = { refs: pictures.filter((x) => x.role === 'ref').length, frames: pictures.filter((x) => x.role !== 'ref').length }
       out.estimate = kind === 'image' ? api.imageCost(await prices(s.base, model.id), made.params, count.refs) : api.videoCost(model, made.params, count)
       guard(!exposes(prompt), '提示词里出现了已保存的密钥，请删掉')
-      // 用户看到的就是会发出的：接收方、模型、参数、提示词或图片有任何变化，指纹都会变。
-      out.hash = createHash('sha256').update(JSON.stringify([s.bind, made.path, made.body])).digest('hex')
-      out.made = made
-      out.kind = kind
+      // 用户看到的就是会发出的：接收方、模型、参数、提示词、图片或预计金额有任何变化，指纹都会变。
+      out.hash = mark(s.bind, made, out.estimate)
+      // 以后只用这一份，不再回头读卡片和设置。
+      out.plan = { kind, profile: s.id, service: s.name, host: s.host, base: s.base, bind: s.bind, model: model.id, name: model.name, params: made.params, prompt, images: pictures, estimate: out.estimate }
     } catch (e) {
       out.problem = e.message
     }
     return out
   }
-  const show = ({ made, ...q }) => q
+  const show = ({ plan, stamp, ...q }) => q
+  // 等价格期间卡片或设置变了，就按新的重新算，不给出一份过时的。
+  async function current(id, cardId) {
+    for (let i = 0; ; i++) {
+      const q = await quote(id, cardId)
+      if (inputs(id, cardId).stamp === q.stamp) return q
+      guard(i < 5, '内容一直在变，请稍后再试')
+    }
+  }
 
   // ---------- 记录 ----------
   const change = (id, runId, fn) =>
@@ -92,8 +131,8 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
       if (run) fn(run)
       return run
     })
-  const view = ({ base, bind, ...r }) => ({ ...r, now: live.get(r.id)?.now })
-  const tell = (id, run) => run && !closed && emit({ id, run: view(run) })
+  const view = ({ base, bind, seen, intent, ...r }) => ({ ...r, ...(refused.get(r.id) ?? {}), now: live.get(r.id)?.now })
+  const tell = (id, run) => run && !closed && safely(() => emit({ id, run: view(run) }))
   const workOf = (id, runId) => store.at(id, 'work', runId)
   const drop = (dir) => {
     try {
@@ -101,81 +140,112 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
     } catch {}
   }
 
-  async function run(id, cardId, hash) {
-    const q = await quote(id, cardId)
+  // intent 是用户这一次点击的编号。同一次点击不管送来几遍、中间有没有重启，最多发出一次。
+  async function run(id, cardId, hash, intent) {
+    guard(typeof intent === 'string' && /^[a-f0-9-]{36}$/.test(intent), '无效请求')
+    const again = () => {
+      for (const c of store.list()) {
+        const had = c.error ? undefined : store.runs(c.id).runs.find((r) => r.intent === intent)
+        guard(!had || (c.id === id && had.card === cardId && had.seen === hash), '这个请求编号已经用过了')
+        if (had) return had
+      }
+    }
+    const had = again()
+    if (had) return { run: view(had) }
+    const q = await current(id, cardId)
     guard(!q.problem, q.problem)
-    guard(q.granted, '还没有同意把这张画布的内容发给 ' + q.host)
-    guard(hash === q.hash, '卡片、连线或设置刚刚变了，请看过再生成')
-    const s = connect(store.doc(id).cards.find((c) => c.id === cardId).profile)
-    const run = { id: randomUUID(), card: cardId, kind: q.kind, at: Date.now(), status: 'queued', profile: s.id, service: s.name, host: s.host, base: s.base, bind: s.bind, model: q.model.id, name: q.model.name, params: q.params, prompt: q.prompt, images: q.images, estimate: q.estimate }
+    guard(hash === q.hash, '卡片、连线、设置或价格刚刚变了，请看过再生成')
+    // 从这里到记录写好之间没有等待：同意、内容和接收方都是同一时刻的。
+    const twin = again()
+    if (twin) return { run: view(twin) }
+    guard(inputs(id, cardId).stamp === q.stamp, '卡片、连线或设置刚刚变了，请看过再生成')
+    const run = { id: randomUUID(), intent, seen: hash, card: cardId, at: Date.now(), status: 'queued', ...q.plan }
     store.change(id, (all) => {
-      guard(!all.runs.some((r) => r.card === cardId && busy(r)), '这张卡片正在生成')
+      guard(all.grants.includes(q.plan.bind), '还没有同意把这张画布的内容发给 ' + q.plan.host)
+      guard(!all.runs.some((r) => r.card === cardId && busy(r) && !refused.has(r.id)), '这张卡片正在生成')
       all.runs.push(run)
     })
     tell(id, run)
     pump()
     return { run: view(run) }
   }
-  // 按先后开始，同时最多三个。
+  // 按先后开始，同时最多三个。某张画布读不了，不影响别的。
   function pump() {
     if (closed) return
-    const waiting = store.list().flatMap((c) => (c.error ? [] : store.runs(c.id).runs.filter((r) => r.status === 'queued' && !live.has(r.id)).map((r) => ({ id: c.id, r })))).sort((a, b) => a.r.at - b.r.at)
+    const waiting = store.list().flatMap((c) => (c.error ? [] : (safely(() => store.runs(c.id).runs) ?? []).filter((r) => r.status === 'queued' && !live.has(r.id) && !refused.has(r.id)).map((r) => ({ id: c.id, r })))).sort((a, b) => a.r.at - b.r.at)
     for (const { id, r } of waiting) {
       if (live.size >= AT_ONCE) return
       begin(id, r)
     }
   }
-  // 发出之前先把状态写下来：之后不管断在哪里，都知道这条可能已经发出去了。
+  const DISK = (e) => (e.code && !/[\u4e00-\u9fff]/.test(e.message) ? '写不进磁盘（' + e.code + '）' : clean(e.message))
+  // 发出之前先把状态写下来：写不进去就不发。之后不管断在哪里，都知道这条可能已经发出去了。
   function begin(id, run) {
+    let started = false
     try {
       const s = connect(run.profile)
       guard(s.bind === run.bind, '模型服务的设置变了，没有发送，请重新生成')
+      guard(store.runs(id).grants.includes(run.bind), '还没有同意发给 ' + run.host + '，没有发送')
       guard(!exposes(run.prompt), '提示词里出现了已保存的密钥，没有发送')
       let body = null
       if (!run.job) {
         let total = 0
         const pictures = run.images.map((x) => {
-          const data = fs.readFileSync(store.mediaPath(id, x.media))
+          // 发出去的必须是确认时看到的那几张：按内容指纹重新核对，用的就是核对过的这份数据。
+          const data = store.readMedia(id, x.media, 'image')
           guard((total += data.length) <= api.LIMITS.refs, '连进来的图片合计超过 40 MB，没有发送')
           return { role: x.role, url: 'data:' + MIME[x.media.split('.')[1]] + ';base64,' + data.toString('base64') }
         })
         const model = lists.get(s.base)?.value.find((m) => m.id === run.model && m.kind === run.kind)
         guard(model, '模型列表过期了，没有发送，请重新生成')
+        // 排队期间模型列表可能刷新过：再对一次指纹，和确认时不一样就不发。
+        const names = run.images.map((x) => ({ role: x.role, url: x.media }))
+        guard(mark(run.bind, api.build(model, run.params, run.prompt, names), run.estimate) === run.seen, '模型的参数刚刚变了，没有发送，请看过再生成')
         body = api.build(model, run.params, run.prompt, pictures).body
       }
       const dir = workOf(id, run.id)
       drop(dir)
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-      tell(id, change(id, run.id, (r) => Object.assign(r, { status: 'working', began: Date.now() })))
+      const now = change(id, run.id, (r) => Object.assign(r, { status: 'working', began: Date.now(), sent: true }))
+      guard(now, '没有这次生成的记录，没有发送')
       const child = spawn(process.execPath, [path.join(__dirname, 'media-runner.cjs'), run.id], { detached: true, stdio: ['pipe', 'pipe', 'ignore'], cwd: dir, env: { HOME: root, TMPDIR: root, PATH: '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1', ...env } })
       const state = { child, now: '', result: null }
       live.set(run.id, state)
+      started = true
+      tell(id, now)
       child.on('error', () => {})
       child.stdin.on('error', () => {})
-      readline.createInterface({ input: child.stdout }).on('line', (l) => {
-        let m
-        try {
-          m = JSON.parse(l)
-        } catch {
-          return
-        }
-        if (m.done) state.result = m.done
-        if (m.job) return tell(id, change(id, run.id, (r) => (r.job = m.job)))
-        if (m.status) {
-          state.now = m.status
-          tell(id, store.runs(id).runs.find((r) => r.id === run.id))
-        }
-      })
+      readline.createInterface({ input: child.stdout }).on('line', (l) =>
+        safely(() => {
+          const m = JSON.parse(l)
+          if (m.done) state.result = m.done
+          // 编号先由生成进程写进自己的目录；这里存不下也不要紧，结束或重启时会再从那里取。
+          if (m.job && !exposes(m.job)) return tell(id, change(id, run.id, (r) => (r.job = m.job)))
+          if (m.status) {
+            state.now = m.status
+            tell(id, store.runs(id).runs.find((r) => r.id === run.id))
+          }
+        }),
+      )
       child.on('close', () => {
         live.delete(run.id)
         if (closed) return
-        settle(id, run.id, state.result ?? found(dir))
-        pump()
+        safely(() => settle(id, run.id, state.result ?? found(dir)))
+        safely(pump)
       })
       child.stdin.write(JSON.stringify({ kind: run.kind, base: s.base, key: s.key, body, dir, job: run.job, secrets: secrets(), ...(every ? { every } : {}) }) + '\n')
     } catch (e) {
+      if (started) return
       live.delete(run.id)
-      tell(id, change(id, run.id, (r) => Object.assign(r, { status: 'failed', error: clean(e.message), sent: !!r.job, ...(r.job ? { resumable: true } : {}) })))
+      const why = { status: run.job ? 'stopped' : 'failed', error: DISK(e) + (run.job || /没有发送/.test(e.message) ? '' : '，没有发送'), sent: !!run.job, ...(run.job ? { resumable: true } : {}) }
+      // 连这条说明都写不进去：记在内存里，不再自动开始，界面照样能看到原因。
+      if (!safely(() => tell(id, change(id, run.id, (r) => Object.assign(r, why))) ?? true)) {
+        if (run.job) {
+          live.set(run.id, { child: null, now: 'checking' })
+          later.set(run.id, { id, run })
+        } else refused.set(run.id, why)
+        tell(id, run)
+      }
     }
   }
   const readJson = (file) => {
@@ -185,9 +255,15 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
       return null
     }
   }
-  const found = (dir) => readJson(path.join(dir, 'result.json')) ?? { error: '生成进程中途断开了，结果未知，可能已经扣费', sent: true, job: readJson(path.join(dir, 'job.json'))?.job, ...(fs.existsSync(path.join(dir, 'job.json')) ? { resumable: true } : {}) }
+  const jobIn = (dir) => {
+    const job = readJson(path.join(dir, 'job.json'))?.job
+    return typeof job === 'string' && !exposes(job) ? job : undefined
+  }
+  const found = (dir) => readJson(path.join(dir, 'result.json')) ?? { error: '生成进程中途断开了，结果未知，可能已经扣费', sent: true, ...(jobIn(dir) ? { job: jobIn(dir), resumable: true } : {}) }
+  // 收下一次生成的结果。图片视频先存好，再写记录；记录写不进去就先留着，定时再写。
   function settle(id, runId, r) {
     const dir = workOf(id, runId)
+    const cost = (x) => r.cost ?? x.cost ?? null
     let out
     try {
       if (r.ok) {
@@ -196,22 +272,46 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
       } else out = { status: r.stopped ? 'stopped' : 'failed', sent: r.sent === true, ...(r.error ? { error: clean(r.error) } : {}), ...(r.resumable || (r.stopped && r.job) ? { resumable: true } : {}) }
     } catch (e) {
       // 已经生成好、只是存不下：临时目录留着，腾出空间后还能再收一次。
-      return tell(id, change(id, runId, (x) => Object.assign(x, { status: 'failed', sent: true, error: '已经生成，但没能存进画布（' + (e.code ?? clean(e.message)) + '）', cost: r.cost ?? x.cost ?? null, kept: true })))
+      out = { status: 'failed', sent: true, error: '已经生成，但没能存进画布（' + (e.code ?? clean(e.message)) + '）', kept: true }
     }
-    tell(id, change(id, runId, (x) => {
-      for (const k of ['error', 'resumable', 'kept', 'note']) delete x[k]
-      Object.assign(x, out, { cost: r.cost ?? x.cost ?? null, seconds: (x.seconds ?? 0) + (r.seconds ?? 0), ...(r.job ? { job: r.job } : {}) })
-    }))
-    drop(dir)
+    try {
+      const run = change(id, runId, (x) => {
+        for (const k of ['error', 'resumable', 'kept', 'note']) delete x[k]
+        Object.assign(x, out, { cost: cost(x), seconds: (x.seconds ?? 0) + (r.seconds ?? 0), ...(r.job && !exposes(r.job) ? { job: r.job } : {}) })
+      })
+      unsaved.delete(runId)
+      live.delete(runId)
+      tell(id, run)
+      if (!out.kept) drop(dir)
+      // 再收一次时要用。生成进程没写成的，这里补上。
+      else if (!readJson(path.join(dir, 'result.json'))) safely(() => fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify(r), { mode: 0o600 }))
+    } catch (e) {
+      // 这张卡片仍算“正在生成”，不能再点，免得为同一张图花两次钱。
+      if (!unsaved.has(runId)) safely(() => log({ event: 'canvas-unsaved', code: e.code ?? 'ERROR' }))
+      unsaved.set(runId, { id, r })
+      live.set(runId, { child: null, now: 'saving' })
+      safely(() => tell(id, store.runs(id).runs.find((x) => x.id === runId)))
+    }
   }
+  const saver = setInterval(() => {
+    for (const [runId, { id, r }] of [...unsaved]) safely(() => settle(id, runId, r))
+    for (const [runId, { id, run }] of [...later]) {
+      later.delete(runId)
+      live.delete(runId)
+      safely(() => begin(id, run))
+    }
+  }, every ? 200 : 5000)
+  saver.unref?.()
 
   function stop(id, runId) {
     const run = store.runs(id).runs.find((r) => r.id === runId)
     guard(run && busy(run), '这次生成已经结束了')
     const now = live.get(runId)
     if (now?.child) return void now.child.kill('SIGTERM')
-    guard(run.status === 'queued', '正在核对上次的结果，请稍等')
-    tell(id, change(id, runId, (r) => Object.assign(r, { status: 'stopped', sent: false })))
+    guard(run.status === 'queued', now?.now === 'saving' ? '已经生成好了，正在保存，请稍等' : '正在核对上次的结果，请稍等')
+    // 排队接着取的视频，任务早就提交过，停下来也不能说成没有发出。
+    tell(id, change(id, runId, (r) => Object.assign(r, { status: 'stopped', ...(r.job ? { sent: true, resumable: true } : { sent: false }) })))
+    refused.delete(runId)
   }
   // 视频任务还在服务那边：用编号接着取，不会再扣一次。存不下的：再收一次。
   function resume(id, runId) {
@@ -222,6 +322,7 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
     if (run.kept) return settle(id, runId, readJson(path.join(workOf(id, runId), 'result.json')) ?? fail('临时文件已经不在了'))
     tell(id, change(id, runId, (r) => {
       r.status = 'queued'
+      r.sent = true
       delete r.error
     }))
     pump()
@@ -231,10 +332,12 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
   function restore() {
     for (const c of store.list()) {
       if (c.error) continue
-      for (const r of store.runs(c.id).runs) {
-        if (r.status === 'queued') change(c.id, r.id, (x) => Object.assign(x, r.job ? { status: 'stopped', sent: true, resumable: true } : { status: 'stopped', sent: false, error: '关闭前还在排队，没有发送' }))
-        else if (r.status === 'working') check(c.id, r)
-      }
+      safely(() => {
+        for (const r of store.runs(c.id).runs) {
+          if (r.status === 'queued') safely(() => change(c.id, r.id, (x) => Object.assign(x, r.job ? { status: 'stopped', sent: true, resumable: true } : { status: 'stopped', sent: false, error: '关闭前还在排队，没有发送' })))
+          else if (r.status === 'working') check(c.id, r)
+        }
+      })
     }
   }
   // 上次的进程可能还在收图。心跳新鲜，或者进程还在，就继续等：电脑刚睡醒时心跳是旧的，但它还活着。
@@ -258,22 +361,23 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
   }
   function check(id, run) {
     const dir = workOf(id, run.id)
-    const state = { now: 'checking', child: null }
-    live.set(run.id, state)
-    const look = () => {
-      if (closed) return clearInterval(timer)
-      const done = readJson(path.join(dir, 'result.json'))
-      if (!done && alive(dir, run)) return
-      clearInterval(timer)
-      live.delete(run.id)
-      const job = run.job ?? readJson(path.join(dir, 'job.json'))?.job
-      if (!done && job) {
-        begin(id, change(id, run.id, (r) => (r.job = job)) ?? run)
-        return
-      }
-      settle(id, run.id, done ?? found(dir))
-      pump()
-    }
+    live.set(run.id, { now: 'checking', child: null })
+    const look = () =>
+      safely(() => {
+        if (closed) return clearInterval(timer)
+        const done = readJson(path.join(dir, 'result.json'))
+        if (!done && alive(dir, run)) return
+        clearInterval(timer)
+        const job = run.job ?? jobIn(dir)
+        if (!done && job) {
+          // 编号写不进记录时也照样接着取，它在临时目录里还有一份。
+          const now = safely(() => change(id, run.id, (r) => (r.job = job))) ?? { ...run, job }
+          live.delete(run.id)
+          return begin(id, now)
+        }
+        settle(id, run.id, done ?? found(dir))
+        pump()
+      })
     const timer = setInterval(look, 1000)
     look()
   }
@@ -319,7 +423,7 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
         return { profile: s.id, models: list.map(({ skus, needs, fallback, format, ...m }) => ({ ...m, picture: needs?.includes('image') || m.refs.min > 0 || undefined })) }
       }
       case 'quote':
-        return { canvas: id, quote: show(await quote(id, req.card)) }
+        return { canvas: id, quote: show(await current(id, req.card)) }
       case 'grant': {
         // 同意的是现在这个接收方：编号对不上说明设置刚变过，重新看一眼再点。
         const s = connect(store.doc(id).cards.find((c) => c.id === req.card)?.profile)
@@ -328,7 +432,7 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
         return { canvas: id }
       }
       case 'run':
-        return { canvas: id, ...(await run(id, req.card, req.hash)) }
+        return { canvas: id, ...(await run(id, req.card, req.hash, req.id)) }
       case 'stop':
         return stop(id, req.run), { canvas: id }
       case 'resume':
@@ -345,7 +449,7 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
     handle,
     models,
     connect,
-    quote: async (id, card) => show(await quote(id, card)),
+    quote: async (id, card) => show(await current(id, card)),
     run,
     stop,
     resume,
@@ -360,6 +464,7 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
     // 调度器要退出：不结束正在生成的进程，只放开它们，让它们自己收尾。
     close() {
       closed = true
+      clearInterval(saver)
       for (const { child } of live.values()) {
         if (!child) continue
         child.stdin.destroy()

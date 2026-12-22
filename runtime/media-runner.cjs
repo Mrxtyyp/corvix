@@ -8,7 +8,7 @@ const path = require('node:path')
 const readline = require('node:readline')
 const { randomUUID } = require('node:crypto')
 const api = require('./media-api.cjs')
-const { scrubber } = require('./redact.cjs')
+const { scrubber, exposes } = require('./redact.cjs')
 
 const print = (m) => {
   try {
@@ -22,7 +22,10 @@ async function main() {
   const cfg = JSON.parse((await lines.next()).value)
   const { kind, base, key, body, dir, secrets = [], every = 10000, patience = 60 * 60 * 1000 } = cfg
   let { job = '' } = cfg
-  const hide = scrubber([...secrets, key].filter(Boolean))
+  const known = [...secrets, key].filter(Boolean)
+  const hide = scrubber(known)
+  // 请求发出去以后就一直是 true。后面不管出什么错，都不能再说“没有扣费”。
+  let posted = !!job
   const put = (name, data) => {
     const temp = path.join(dir, '.' + randomUUID())
     fs.writeFileSync(temp, data, { flag: 'wx', mode: 0o600 })
@@ -68,7 +71,7 @@ async function main() {
     const files = []
     let bad = 0
     for (const b of buffers) {
-      const s = b && api.sniff(b)
+      const s = b && api.whole(b)
       if (s?.kind !== want) {
         bad++
         continue
@@ -80,10 +83,20 @@ async function main() {
     return { files, bad }
   }
   let cost = null
+  // 只有接口明确说“没连上”或“服务拒绝了”，才改回没有发出。
+  const post = async (send) => {
+    posted = true
+    try {
+      return await send()
+    } catch (e) {
+      if (e.sent === false) posted = false
+      throw e
+    }
+  }
   try {
     if (kind === 'image') {
       print({ status: 'working' })
-      const got = await api.image(base, key, body, abort.signal)
+      const got = await post(() => api.image(base, key, body, abort.signal))
       cost = got.cost
       const { files, bad } = keep(got.files, 'image')
       if (!files.length) return end({ error: got.files.length ? '服务返回的不是能识别的图片' : '服务没有返回图片', sent: true, cost })
@@ -91,7 +104,10 @@ async function main() {
     }
     if (!job) {
       print({ status: 'submitting' })
-      job = await api.submit(base, key, body, abort.signal)
+      const got = await post(() => api.submit(base, key, body, abort.signal))
+      // 任务编号要写进磁盘、拼进地址：里面混着密钥就不存、不查，也不重新提交。
+      if (exposes(got, known)) return end({ error: '服务返回的任务编号里出现了已保存的密钥，没有保存，也没有继续查询。提交结果未知', sent: true })
+      job = got
       put('job.json', JSON.stringify({ job, at: Date.now() }))
       print({ job })
     }
@@ -125,8 +141,10 @@ async function main() {
     if (!files.length) return end({ error: '服务返回的不是能识别的视频', sent: true, cost, resumable: true })
     return end({ ok: true, files, cost })
   } catch (e) {
-    if (stopped) return end({ stopped: true, sent: e.sent !== false, cost })
-    return end({ error: e.message, sent: !!(job || e.sent), cost, ...(job ? { resumable: true } : {}) })
+    if (stopped) return end({ stopped: true, sent: posted, cost })
+    // 写磁盘的错误里带着本机路径，只留错误代码。
+    const error = e.syscall ? (posted ? '服务已经返回，但没能写进磁盘' : '没能写进磁盘') + '（' + (e.code ?? '未知错误') + '）' : e.message
+    return end({ error, sent: posted, cost, ...(job ? { resumable: true } : {}) })
   }
 }
 main().catch((e) => {

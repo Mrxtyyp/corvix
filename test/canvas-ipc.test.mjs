@@ -88,7 +88,8 @@ test('视频生成中退出 Corvix 再打开：调度器能马上退出，重开
   await ask(w, 'grant', { canvas, card: 'v', bind: quote.bind })
   await ask(w, 'run', { canvas, card: 'v', hash: quote.hash })
   await until(() => posts().length === 1)
-  await until(async () => (await ask(w, 'open', { canvas })).runs[0].job)
+  // until 不等异步条件，这里自己循环，确认任务编号真的落盘了再退出。
+  while (!JSON.parse(fs.readFileSync(path.join(h.root, 'canvases', canvas, 'runs.json'), 'utf8')).runs[0].job) await new Promise((r) => setTimeout(r, 20))
   const from = Date.now()
   await w.close()
   assert.ok(Date.now() - from < 3000, '退出不等生成')

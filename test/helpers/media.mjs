@@ -20,8 +20,14 @@ export function png(w = 4, h = 3, rgb = [200, 40, 30]) {
   const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(w * 3, Buffer.from(rgb))])
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(Buffer.concat(Array(h).fill(row)))), chunk('IEND', Buffer.alloc(0))])
 }
-export const jpeg = (w, h) => Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 2, 0xff, 0xc0, 0, 11, 8, h >> 8, h & 255, w >> 8, w & 255, 1, 1, 0x11, 0])
-export const mp4 = (note = '') => Buffer.concat([Buffer.from([0, 0, 0, 20]), Buffer.from('ftypisom0000isom'), Buffer.from(note)])
+export const jpeg = (w, h) => Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 2, 0xff, 0xc0, 0, 11, 8, h >> 8, h & 255, w >> 8, w & 255, 1, 1, 0x11, 0, 0xff, 0xda, 0, 2, 7, 7, 7, 7, 0xff, 0xd9])
+const box = (kind, data = Buffer.alloc(0)) => {
+  const head = Buffer.alloc(8)
+  head.writeUInt32BE(8 + data.length, 0)
+  head.write(kind, 4, 'latin1')
+  return Buffer.concat([head, data])
+}
+export const mp4 = (note = '') => Buffer.concat([box('ftyp', Buffer.from('isom0000isom')), box('moov', Buffer.from('x')), box('mdat', Buffer.from(note))])
 
 export const IMAGE = { id: 'acme/paint', name: 'Acme Paint', supported_parameters: { resolution: { type: 'enum', values: ['1K', '2K'] }, aspect_ratio: { type: 'enum', values: ['1:1', '16:9'] }, n: { type: 'range', min: 1, max: 4 }, output_format: { type: 'enum', values: ['png'] }, input_references: { type: 'range', min: 0, max: 2 } } }
 export const VIDEO = { id: 'acme/film', name: 'Acme Film', supported_durations: [4, 6], supported_resolutions: ['720p', '1080p'], supported_aspect_ratios: ['16:9'], supported_frame_images: ['first_frame', 'last_frame'], generate_audio: true, required_input_modalities: ['text'], input_modalities: [{ type: 'text' }, { type: 'image', supported_inputs: { role: { type: 'enum', values: ['first_frame', 'last_frame'] } } }], pricing_skus: { duration_seconds_720p: '0.1', duration_seconds_1080p: '0.2' } }

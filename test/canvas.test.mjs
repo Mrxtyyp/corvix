@@ -1,5 +1,6 @@
 // 图像视频画布的底层（A10）：能力表、金额、请求、保存、生成。只用回环服务，不联网、不花钱。
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
@@ -20,7 +21,7 @@ async function bench(t, opts = {}) {
   const s = await studio(t, opts)
   const events = []
   const open = []
-  const service = (id) => (id === 'p1' ? { ok: true, id, name: '演示服务', host: '127.0.0.1', base: opts.base ?? s.base, key: KEY, bind: 'bind-1' } : { ok: false, reason: '没有这个模型服务' })
+  const service = (id) => (opts.more?.[id] ? { ok: true, id, host: id, key: KEY, ...opts.more[id], base: opts.more[id].base() } : id === 'p1' ? { ok: true, id, name: '演示服务', host: '127.0.0.1', base: opts.base ?? s.base, key: KEY, bind: 'bind-1' } : { ok: false, reason: '没有这个模型服务' })
   const exposes = (x) => String(x).includes(KEY)
   const make = () => {
     const store = canvas.create({ root, exposes })
@@ -38,7 +39,7 @@ async function bench(t, opts = {}) {
     const q = await now.runs.quote(id, c)
     assert.equal(q.problem, undefined)
     if (!q.granted) now.runs.grant(id, q.bind)
-    return now.runs.run(id, c, q.hash)
+    return now.runs.run(id, c, q.hash, randomUUID())
   }
   return {
     ...s, root, id, events, put, last, ended, go,
@@ -178,9 +179,9 @@ test('生成图片：点之前看得到要发什么；请求和看到的一致�
   assert.ok(Math.abs(q.estimate.max - 0.11) < 1e-9, JSON.stringify(q.estimate))
   assert.equal(b.posts().length, 0, '看价格不会发出生成请求')
   assert.ok(b.seen.every((x) => x.auth === undefined), '读公开列表不带 Key')
-  await assert.rejects(b.runs.run(b.id, 'g', q.hash), /还没有同意/)
+  await assert.rejects(b.runs.run(b.id, 'g', q.hash, randomUUID()), /还没有同意/)
   b.runs.grant(b.id, q.bind)
-  await b.runs.run(b.id, 'g', q.hash)
+  await b.runs.run(b.id, 'g', q.hash, randomUUID())
   const r = await b.ended()
   assert.deepEqual([r.status, r.files.length, r.cost, r.files[0].w], ['done', 2, 0.06, 8])
   const [post] = b.posts()
@@ -201,7 +202,7 @@ test('看过之后改了内容、换了图，原来的确认作废；没生成�
   const q = await b.runs.quote(b.id, 'g')
   b.runs.grant(b.id, q.bind)
   b.put([paint({ text: '两只乌鸦' })])
-  await assert.rejects(b.runs.run(b.id, 'g', q.hash), /刚刚变了/)
+  await assert.rejects(b.runs.run(b.id, 'g', q.hash, randomUUID()), /刚刚变了/)
   b.put([paint(), paint({ id: 'h' })], [{ from: 'g', to: 'h' }])
   assert.match((await b.runs.quote(b.id, 'h')).problem, /还没有生成/)
   assert.equal(b.posts().length, 0)
@@ -214,7 +215,9 @@ for (const [name, reply, want, sent] of [
   ['服务出错', (end) => end(502, { error: { message: 'x' } }), /HTTP 502/, true],
   ['返回的不是图片', (end) => end(200, { data: [{ b64_json: Buffer.from('<svg/>').toString('base64') }], usage: { cost: 0.04 } }), /不是能识别的图片/, true],
   ['没有图片', (end) => end(200, { data: [] }), /没有返回图片/, true],
-  ['要求跳转', (end) => end(302, '', { location: 'https://evil.example/' }), /跳转到别的地址/, false],
+  ['要求跳转', (end) => end(302, '', { location: 'https://evil.example/' }), /跳转到别的地址/, true],
+  ['408 超时', (end) => end(408, { error: { message: 'timeout' } }), /HTTP 408/, true],
+  ['504 超时', (end) => end(504, {}), /HTTP 504/, true],
   ['不是 JSON', (end) => end(200, '<html>'), /不是有效的 JSON/, true],
   ['错误里带着 Key', (end) => end(400, { error: { message: 'bad key ' + KEY } }), /bad key \*\*\*/, false],
 ]) {
@@ -365,4 +368,219 @@ test('已经生成却存不下：不说成失败白花钱，腾出空间后能�
   b.runs.resume(b.id, r.id)
   assert.equal(b.last().status, 'done')
   assert.equal(b.posts().length, 1)
+})
+
+// ---------- 复核意见的反例 ----------
+test('核价还没回来时换了接收方和内容：两边都不发；回来的报价是新内容的，并且没有同意过', async (t) => {
+  let hold = null
+  const other = await studio(t)
+  const b = await bench(t, { more: { p2: { name: 'B', bind: 'bind-2', base: () => other.base } }, hook: ({ at }, end) => (/endpoints$/.test(at) && hold ? (hold.push(end), true) : false) })
+  b.put([paint()])
+  const q = await b.runs.quote(b.id, 'g')
+  b.runs.grant(b.id, q.bind)
+  b.again()
+  hold = []
+  const sending = b.runs.run(b.id, 'g', q.hash, randomUUID())
+  const asking = b.runs.quote(b.id, 'g')
+  await until(() => hold.length)
+  b.put([paint({ profile: 'p2', text: '新的提示词' })])
+  hold.splice(0).forEach((end) => end(200, { endpoints: [{ pricing: [{ billable: 'output_image', unit: 'image', cost_usd: 0.03 }] }] }))
+  await assert.rejects(sending, /刚刚变了|还没有同意/)
+  const now = await asking
+  assert.deepEqual([now.prompt, now.bind, now.granted], ['新的提示词', 'bind-2', false])
+  assert.deepEqual([b.posts().length, other.posts().length, b.runs.runs(b.id).length], [0, 0, 0])
+})
+
+test('同一次点击送来几遍都只发一次：运行中、完成后、重启后；编号挪作他用就拒绝', async (t) => {
+  const b = await bench(t)
+  b.put([paint(), paint({ id: 'h', text: '另一张' })])
+  const [q, other] = [await b.runs.quote(b.id, 'g'), await b.runs.quote(b.id, 'h')]
+  b.runs.grant(b.id, q.bind)
+  const intent = randomUUID()
+  const all = await Promise.all([1, 2, 3].map(() => b.runs.run(b.id, 'g', q.hash, intent)))
+  assert.equal(new Set(all.map((x) => x.run.id)).size, 1)
+  await b.ended()
+  assert.equal((await b.runs.run(b.id, 'g', q.hash, intent)).run.status, 'done')
+  b.again()
+  assert.equal((await b.runs.run(b.id, 'g', q.hash, intent)).run.id, all[0].run.id)
+  await assert.rejects(b.runs.run(b.id, 'h', other.hash, intent), /已经用过/)
+  await assert.rejects(b.runs.run(b.id, 'g', q.hash, undefined), /无效请求/)
+  assert.equal(b.posts().length, 1)
+  // 用户自己再点一次，是新的编号。
+  await b.runs.run(b.id, 'g', (await b.runs.quote(b.id, 'g')).hash, randomUUID())
+  await b.ended(2)
+  assert.equal(b.posts().length, 2)
+})
+
+test('服务已经返回、写磁盘失败：仍说可能已扣费，错误里不带本机路径', async (t) => {
+  let locked = ''
+  const b = await bench(t, { hook: ({ method, at }, end) => {
+    if (method !== 'POST' || at !== '/images') return false
+    const dir = b.store.at(b.id, 'work', b.runs.runs(b.id)[0].id)
+    fs.chmodSync(dir, 0o555)
+    locked = dir
+    return end(200, { data: [{ b64_json: png().toString('base64') }] })
+  } })
+  b.put([paint()])
+  await b.go('g')
+  const r = await b.ended()
+  fs.chmodSync(locked, 0o755)
+  assert.deepEqual([r.status, r.sent, r.cost], ['failed', true, null])
+  assert.match(r.error, /服务已经返回，但没能写进磁盘（EACCES）/)
+  assert.ok(!JSON.stringify(r).includes(b.root))
+})
+
+test('接着取的视频在排队时停下：任务早就提交过，仍算已发出，还能再取', async (t) => {
+  const held = []
+  let down = true
+  const b = await bench(t, { hook: ({ method, at }, end) => (down && at === '/videos/job-1' ? end(401, {}) : method === 'POST' && at === '/images' ? !!held.push(end) : false) })
+  b.put([film(), ...['a', 'b', 'c'].map((id) => paint({ id }))])
+  await b.go('v')
+  await b.ended()
+  const video = b.runs.runs(b.id)[0]
+  for (const id of ['a', 'b', 'c']) await b.go(id)
+  await until(() => held.length === 3)
+  b.runs.resume(b.id, video.id)
+  assert.deepEqual([b.runs.runs(b.id)[0].status, b.runs.runs(b.id)[0].sent], ['queued', true])
+  b.runs.stop(b.id, video.id)
+  const now = b.runs.runs(b.id)[0]
+  assert.deepEqual([now.status, now.sent, now.resumable, now.job], ['stopped', true, true, 'job-1'])
+  held.splice(0).forEach((end) => end(200, { data: [{ b64_json: png().toString('base64') }] }))
+  await b.ended(4)
+  down = false
+  b.runs.resume(b.id, video.id)
+  await until(() => b.runs.runs(b.id)[0].status === 'done')
+  assert.equal(b.posts().filter((x) => x.at === '/videos').length, 1)
+})
+
+test('任务编号里混着密钥：不写磁盘、不拿去查询、不重新提交，说明结果未知', async (t) => {
+  const b = await bench(t, { hook: ({ method, at }, end) => method === 'POST' && at === '/videos' && end(202, { id: 'job-' + KEY, status: 'pending' }) })
+  b.put([film()])
+  await b.go('v')
+  const r = await b.ended()
+  assert.deepEqual([r.status, r.sent, r.job, r.resumable], ['failed', true, undefined, undefined])
+  assert.match(r.error, /任务编号里出现了已保存的密钥.*提交结果未知/)
+  const all = fs.readdirSync(b.root, { recursive: true, withFileTypes: true }).filter((d) => d.isFile()).map((d) => fs.readFileSync(path.join(d.parentPath, d.name), 'latin1')).join('')
+  assert.ok(!all.includes(KEY))
+  assert.ok(!b.seen.some((x) => x.at.includes(KEY)))
+  assert.equal(b.posts().length, 1)
+})
+
+for (const kind of ['图片', '视频']) {
+  test('生成到一半，这张画布的记录写不进去（' + kind + '）：后台不退出，别的画布照常；能写了自己补存，不重发', async (t) => {
+    const post = kind === '图片' ? '/images' : '/videos'
+    let locked = false
+    const b = await bench(t, { hook: ({ method, at }) => {
+      if (method === 'POST' && at === post && !locked) {
+        locked = true
+        fs.chmodSync(b.store.at(b.id), 0o555)
+      }
+      return false
+    } })
+    t.after(() => fs.existsSync(b.store.at(b.id)) && fs.chmodSync(b.store.at(b.id), 0o755))
+    b.put([kind === '图片' ? paint() : film()])
+    const card = kind === '图片' ? 'g' : 'v'
+    await b.go(card)
+    await until(() => b.last().now === 'saving')
+    assert.equal(b.last().status, 'working', '仍算正在生成，不能再点一次')
+    const q = await b.runs.quote(b.id, card)
+    await assert.rejects(b.runs.run(b.id, card, q.hash, randomUUID()))
+    // 另一张画布不受影响。
+    const two = b.store.make('另一张')
+    b.store.save(two, 1, { title: '另一张', cards: [paint()], edges: [] })
+    const q2 = await b.runs.quote(two, 'g')
+    b.runs.grant(two, q2.bind)
+    await b.runs.run(two, 'g', q2.hash, randomUUID())
+    await until(() => b.runs.runs(two)[0]?.status === 'done')
+    fs.chmodSync(b.store.at(b.id), 0o755)
+    const r = await b.ended()
+    assert.deepEqual([r.status, r.files.length, r.cost != null], ['done', 1, true])
+    assert.equal(b.posts().filter((x) => x.at === post).length, kind === '图片' ? 2 : 1)
+  })
+}
+
+test('开始前就写不进记录：不发送；之后能写了也不会自己开始', async (t) => {
+  const b = await bench(t)
+  b.put([paint()])
+  const q = await b.runs.quote(b.id, 'g')
+  b.runs.grant(b.id, q.bind)
+  // 排队的记录写进去了，开始时才写不进。
+  const real = b.store.change
+  let n = 0
+  b.store.change = (id, fn) => {
+    if (id === b.id && ++n > 1) throw Object.assign(Error('EACCES: permission denied, open'), { code: 'EACCES' })
+    return real(id, fn)
+  }
+  await b.runs.run(b.id, 'g', q.hash, randomUUID())
+  assert.match(b.last().error, /写不进磁盘（EACCES），没有发送/)
+  assert.deepEqual([b.last().status, b.last().sent], ['failed', false])
+  b.store.change = real
+  await new Promise((r) => setTimeout(r, 500))
+  assert.equal(b.posts().length, 0)
+  await b.runs.run(b.id, 'g', (await b.runs.quote(b.id, 'g')).hash, randomUUID())
+  await until(() => b.last().status === 'done')
+  assert.equal(b.posts().length, 1)
+})
+
+test('确认之后图片文件被换掉或截断：不发送；另存也拒绝；截断的图片导入不进来', async (t) => {
+  const b = await bench(t)
+  const file = path.join(b.root, 'a.png')
+  fs.writeFileSync(file, png(5, 4))
+  const pic = b.store.importPicture(b.id, file)
+  b.put([card('i', 'image', { media: pic.media }), paint()], [{ from: 'i', to: 'g' }])
+  for (const bad of [png(7, 7), png(5, 4).subarray(0, 40)]) {
+    const q = await b.runs.quote(b.id, 'g')
+    b.runs.grant(b.id, q.bind)
+    fs.writeFileSync(b.store.at(b.id, 'media', pic.media), bad)
+    await b.runs.run(b.id, 'g', q.hash, randomUUID())
+    assert.match(b.last().error, /被改过或损坏了/)
+    assert.equal(b.last().sent, false)
+    assert.throws(() => b.store.saveAs(b.id, pic.media, path.join(b.root, 'out.png')), /被改过或损坏了/)
+  }
+  assert.equal(b.posts().length, 0)
+  fs.writeFileSync(b.store.at(b.id, 'media', pic.media), png(5, 4))
+  await b.go('g')
+  assert.equal((await b.ended(3)).status, 'done')
+  for (const [name, whole] of [['png', png(30, 30)], ['jpeg', jpeg(30, 30)], ['mp4', mp4('正文')]]) {
+    assert.ok(api.whole(whole), name)
+    for (const cut of [whole.length - 1, whole.length - 5]) assert.equal(api.whole(whole.subarray(0, cut)), null, name + ' ' + cut)
+  }
+  // 内嵌缩略图的照片：缩略图自己有结束标记，正文截断了仍要认出来。
+  const small = jpeg(4, 4)
+  const photo = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0, small.length + 2]), small, jpeg(30, 30).subarray(2)])
+  assert.ok(api.whole(photo))
+  assert.equal(api.whole(photo.subarray(0, photo.length - 2)), null)
+})
+
+test('没给价格不写成零；明确写零才是零；看过之后价格变了，要重新确认', async (t) => {
+  for (const bad of [null, '', ' ', 'free', undefined, -1, [], {}, true, '0x10']) assert.equal(api.imageCost([{ pricing: [{ billable: 'output_image', unit: 'image', cost_usd: bad }] }], {}, 0), null, JSON.stringify(bad))
+  for (const zero of [0, '0', '0.0']) assert.deepEqual(api.imageCost([{ pricing: [{ billable: 'output_image', unit: 'image', cost_usd: zero }] }], {}, 0), { min: 0, max: 0 })
+  assert.equal(api.videoCost(api.videoModel({ ...VIDEO, pricing_skus: { duration_seconds_720p: null } }), { duration: 4, resolution: '720p' }, {}), null)
+  let price = 503
+  const b = await bench(t, { hook: ({ at }, end) => /endpoints$/.test(at) && (price === 503 ? end(503, {}) : end(200, { endpoints: [{ pricing: [{ billable: 'output_image', unit: 'image', cost_usd: price }] }] })) })
+  b.put([paint()])
+  const q = await b.runs.quote(b.id, 'g')
+  assert.equal(q.estimate, null)
+  b.runs.grant(b.id, q.bind)
+  price = 2
+  await assert.rejects(b.runs.run(b.id, 'g', q.hash, randomUUID()), /价格刚刚变了/)
+  assert.equal(b.posts().length, 0)
+  assert.equal((await b.runs.quote(b.id, 'g')).estimate.max, 2)
+})
+
+test('排队期间模型的能力变了，拼出来的请求和确认时不同：不发送', async (t) => {
+  const held = []
+  let now = IMAGE
+  const b = await bench(t, { hook: ({ method, at }, end) => (method === 'POST' && at === '/images' ? !!held.push(end) : at === '/images/models' ? end(200, { data: [now] }) : false) })
+  b.put(['a', 'b', 'c', 'g'].map((id) => paint({ id, params: { resolution: '2K' } })))
+  for (const id of ['a', 'b', 'c', 'g']) await b.go(id)
+  await until(() => held.length === 3)
+  now = { ...IMAGE, supported_parameters: { ...IMAGE.supported_parameters, resolution: { type: 'enum', values: ['1K'] } } }
+  await b.runs.models(b.base, true)
+  held.splice(0).forEach((end) => end(200, { data: [{ b64_json: png().toString('base64') }] }))
+  await b.ended(4)
+  const last = b.runs.runs(b.id).find((r) => r.card === 'g')
+  assert.deepEqual([last.status, last.sent], ['failed', false])
+  assert.match(last.error, /没有发送/)
+  assert.equal(b.posts().length, 3)
 })

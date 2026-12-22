@@ -521,6 +521,12 @@ video.cv-media {
 .cv-batch .small {
   margin: 2px 0 0 26px;
 }
+.cv-batch summary.small {
+  color: var(--cx-text-secondary);
+}
+.cv-batch .cv-quote {
+  margin-left: 26px;
+}
 .cv-batch .radio {
   display: flex;
   width: 100%;

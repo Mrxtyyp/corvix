@@ -6,7 +6,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { createHash, randomUUID } = require('node:crypto')
-const { sniff } = require('./media-api.cjs')
+const { whole } = require('./media-api.cjs')
 
 const MAX = { cards: 500, edges: 2000, text: 20000, title: 80, doc: 4 * 1024 * 1024, picture: 25 * 1024 * 1024 }
 const KINDS = ['text', 'image', 'gen-image', 'gen-video']
@@ -126,9 +126,16 @@ function create({ root, exposes }) {
     guard(st?.isFile(), '这个文件不在了')
     return file
   }
+  // 取出一个文件的内容，并确认还是登记时的那一份：名字就是内容的指纹，被换过、截断过的都不给。
+  function readMedia(id, name, want) {
+    const data = fs.readFileSync(mediaPath(id, name))
+    const s = whole(data)
+    guard(same(data) === name.split('.')[0] && s && s.type === name.split('.')[1] && (!want || s.kind === want), '画布里的文件被改过或损坏了，请重新导入')
+    return data
+  }
   function addMedia(id, data, want) {
-    const s = sniff(data)
-    guard(s && (!want || s.kind === want), want === 'video' ? '不是能识别的视频' : '只支持 PNG、JPEG 和 WebP 图片')
+    const s = whole(data)
+    guard(s && (!want || s.kind === want), want === 'video' ? '不是能识别的视频，或者不完整' : '只支持完整的 PNG、JPEG 和 WebP 图片')
     const name = same(data) + '.' + s.type
     const file = at(id, 'media', name)
     if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
@@ -143,6 +150,7 @@ function create({ root, exposes }) {
     base,
     at,
     mediaPath,
+    readMedia,
     addMedia,
     runs: log,
     doc,
@@ -206,11 +214,10 @@ function create({ root, exposes }) {
       return { ...addMedia(id, fs.readFileSync(file), 'image'), name: line(path.basename(file), 120) }
     },
     saveAs(id, name, to) {
-      const from = mediaPath(id, name)
+      const data = readMedia(id, name)
       guard(typeof to === 'string' && path.isAbsolute(to), '没有选保存位置')
       const temp = to + '.' + randomUUID()
-      fs.copyFileSync(from, temp, fs.constants.COPYFILE_EXCL)
-      fs.chmodSync(temp, 0o644)
+      fs.writeFileSync(temp, data, { flag: 'wx', mode: 0o644 })
       fs.renameSync(temp, to)
     },
     // 生成记录只在这里改。change 直接改传进去的记录。
