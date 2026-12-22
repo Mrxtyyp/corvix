@@ -1,6 +1,6 @@
 const fs = require('node:fs')
 const path = require('node:path')
-const { identity, requireThat: guard } = require('./repository.cjs')
+const { identity, stableId, requireThat: guard } = require('./repository.cjs')
 
 const faults = [
   'approved',
@@ -50,7 +50,7 @@ function checkDir(dir) {
   const id = identity(dir)
   const marker = path.join(dir, '.corvix-local')
   const stat = fs.lstatSync(marker)
-  guard(stat.isFile() && stat.nlink === 1 && fs.readFileSync(marker, 'utf8') === id)
+  guard(stat.isFile() && stat.nlink === 1 && stableId(fs.readFileSync(marker, 'utf8')) === id)
 }
 
 function checkRoot(profile, root, creating = false) {

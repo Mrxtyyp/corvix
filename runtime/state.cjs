@@ -1,6 +1,6 @@
 const { DatabaseSync } = require('node:sqlite')
 const fs = require('node:fs')
-const { requireThat } = require('./repository.cjs')
+const { requireThat, stableId } = require('./repository.cjs')
 function open(root) {
   const file = root + '/state.db'
   for (const suffix of ['', '-shm', '-wal', '-journal']) {
@@ -20,6 +20,7 @@ function open(root) {
     CREATE TABLE IF NOT EXISTS leases(workspace TEXT PRIMARY KEY REFERENCES tasks(workspace),generation INTEGER NOT NULL,owner TEXT UNIQUE);
   `)
   requireThat(db.prepare('PRAGMA quick_check').get().quick_check === 'ok')
+  migrateIdentity(db)
   function all() {
     return db
       .prepare('SELECT body FROM tasks ORDER BY rowid DESC')
@@ -80,6 +81,25 @@ function open(root) {
     own,
     db,
     seen: (id) => db.prepare('SELECT digest FROM commands WHERE id=?').get(id)?.digest,
+  }
+}
+// 旧任务库里的目录身份带设备号，重启电脑后会失效：一次性换成不带设备号的格式。占用关系和代次不变。
+function migrateIdentity(db) {
+  const old = db.prepare('SELECT id, workspace, body FROM tasks').all().filter((r) => stableId(r.workspace) !== r.workspace)
+  if (!old.length) return
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    db.exec('PRAGMA defer_foreign_keys=ON')
+    for (const r of old) {
+      const t = JSON.parse(r.body)
+      for (const k of ['dir', 'git', 'sourceId']) if (t.repo?.[k]) t.repo[k] = stableId(t.repo[k])
+      db.prepare('UPDATE tasks SET workspace=?, body=? WHERE id=?').run(stableId(r.workspace), JSON.stringify(t), r.id)
+      db.prepare('UPDATE leases SET workspace=? WHERE workspace=?').run(stableId(r.workspace), r.workspace)
+    }
+    db.exec('COMMIT')
+  } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK')
+    throw error
   }
 }
 function event(t, title, extra = {}) {
