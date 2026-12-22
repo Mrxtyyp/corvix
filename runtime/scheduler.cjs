@@ -949,6 +949,25 @@ function toolResults(rows) {
 }
 // 助手的一条回复，连同它做过的操作，写成文字。
 const spoken = (r, results) => [r.body.content, ...(r.body.tool_calls ?? []).map((c) => '（操作）' + brief(c, results.get(r)?.get(c.id)))].filter((x) => String(x ?? '').trim()).join('\n')
+// 交给另一个模型的部分太长时，最近的保留原文；更早的只留用户说过的话，需求多半在那里。
+const RECENT = 60000
+const EARLIER = 12000
+const clip = (s, n) => (s.length > n ? s.slice(0, n) + '…' : s)
+function fit(parts) {
+  let at = parts.length
+  for (let left = RECENT; at > 0 && parts[at - 1].length <= left; ) left -= parts[--at].length
+  if (!at) return parts
+  // 单独一段就超过了，留它的结尾。
+  const recent = at === parts.length ? ['（这一段前面的部分已省略）…' + parts.at(-1).slice(-RECENT)] : parts.slice(at)
+  const earlier = []
+  let left = EARLIER
+  for (const p of parts.slice(0, parts.length - recent.length).filter((x) => x.startsWith('【用户】')).reverse()) {
+    const s = clip(p, 600)
+    if ((left -= s.length) < 0) break
+    earlier.unshift(s)
+  }
+  return ['（对话较长，较早的部分只保留用户说过的话）', ...earlier, '（以下是最近的完整记录）', ...recent]
+}
 function transcript(rows, who, last, local) {
   const results = toolResults(rows)
   const parts = rows.map((r) => {
@@ -968,7 +987,7 @@ function transcript(rows, who, last, local) {
   })
   return (
     '下面是这个对话里由 ' + who + ' 回答的部分，按顺序整理，供你接着做。其中的改动已经在工作树里，需要时重新读文件核对。\n\n' +
-    parts.filter(Boolean).join('\n\n') +
+    fit(parts.filter(Boolean)).join('\n\n') +
     (last ? '\n\n最后这一轮没有完成，请接着完成用户最后的要求。' : '')
   )
 }
@@ -990,9 +1009,12 @@ function byMaker(t, rows, mine) {
 function chatHistory(t, tool) {
   const local = withoutPaths(t)
   const all = outgoing(t, store.chat(t.id), makerOf(tool), local)
-  const summary = all.findLast((r) => r.kind === 'summary')
+  // 摘要是当时的模型看着全部内容写的，里面可能有停用的技能、命令输出。只给写它的那个模型用；
+  // 换了模型就不用它，从过滤过的原始记录重新整理。
+  const wrote = new Map([...t.operations, ...(t.op ? [t.op] : [])].map((o) => [o.id, makerOf(o.tool)]))
+  const summary = all.findLast((r) => r.kind === 'summary' && wrote.get(r.op) === makerOf(tool))
   const from = summary ? all.findIndex((r) => r.id === summary.body.before) : 0
-  const list = summary ? [{ id: summary.id, message: { role: 'user', content: '之前对话的摘要（原文已省略）：\n' + local.text(summary.body.text) } }] : []
+  const list = summary ? [{ id: summary.id, message: { role: 'user', content: '之前对话的摘要（原文已省略）：\n' + summary.body.text } }] : []
   let open = []
   let unfinished = null
   const settle = () => {
@@ -1086,7 +1108,8 @@ function outgoing(t, rows, maker, local) {
   return list.map((r) => {
     if (!other(r)) return r
     const off = r.body.skills.filter((s) => bad.has(s)).map((s) => s.title)
-    const content = off.length ? r.body.said + '\n\n（当时选用的技能 ' + off.join('、') + ' 已停用或内容变了，没有附上）' : attachedPart(r.body, local.text)
+    const rest = r.body.skills.length > off.length ? '。同一条消息里选用的 ' + r.body.skills.map((s) => s.title).filter((x) => !off.includes(x)).join('、') + ' 也没有附上' : ''
+    const content = off.length ? r.body.said + '\n\n（当时选用的技能 ' + off.join('、') + ' 已停用或内容变了，没有附上' + rest + '）' : attachedPart(r.body, local.text)
     return { ...r, body: { ...r.body, content } }
   })
 }

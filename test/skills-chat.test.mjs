@@ -240,3 +240,111 @@ test('已移除的技能正文：换模型、切回来、重启、换到 Codex �
   }
   assert.ok(seen.slice(from).every((x) => !toolNames(x).includes('read_skill_file')), '附件也不能再读')
 })
+
+// 对话很长、触发了摘要之后再换模型。摘要替身：看到什么标记就原样抄进摘要。
+async function longChat(t, marks, first) {
+  const asked = { summary: [], chat: [] }
+  const answer = (b) => {
+    const all = JSON.stringify(b.messages)
+    if (!b.tools) {
+      asked.summary.push(all)
+      return { content: '摘要：' + marks.filter((m) => all.includes(m)).join('；') }
+    }
+    asked.chat.push({ model: b.model, all })
+    return first?.(b) ?? { content: '好。' + '说明'.repeat(400) }
+  }
+  const x = await openChat(t, answer, { env: { CORVIX_AGENT_LIMITS: JSON.stringify({ context: 3500 }) } })
+  await x.save('另一个', 'm2')
+  const other = x.w.data.settings.profiles.find((p) => p.id !== x.profile).id
+  await x.check(other)
+  const to = async (w, profile, model) => {
+    await w.command('chat-executor', { value: { kind: 'api', profile, model } })
+    if (!w.data.chatTarget.granted) await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  }
+  // 一直聊到出现摘要
+  const fill = async (w) => {
+    for (let i = 0; i < 12 && !asked.summary.length; i++) await say(w, '第 ' + i + ' 问')
+    assert.ok(asked.summary.length, '没有触发摘要')
+  }
+  return { ...x, asked, toA: (w) => to(w, x.profile, 'chat-m'), toB: (w) => to(w, other, 'm2'), fill, sentToB: () => asked.chat.filter((c) => c.model === 'm2').map((c) => c.all) }
+}
+
+test('摘要只给写它的模型用：形成摘要后停用技能，换模型、重启再换都收不到正文；换回来原来的照旧', async (t) => {
+  const mark = '技能里的独特一句'
+  const { h, w, asked, toA, toB, fill, sentToB } = await longChat(t, [mark])
+  put(mineOf(h), 'long', { 'SKILL.md': md('long', { body: mark }) })
+  const skill = (await find(w, 'long')).id
+  await say(w, '最早的需求：导出要能选列', { skills: [skill] })
+  await fill(w)
+  assert.ok(asked.summary[0].includes(mark))
+  await say(w, '摘要之后')
+  assert.match(asked.chat.at(-1).all, /之前对话的摘要[^"]*技能里的独特一句/)
+  await ask(w, 'toggle', { skill, on: false })
+  const before = asked.summary.length
+  await toB(w)
+  await say(w, '换一个')
+  await w.close()
+  const w2 = h.launch()
+  await w2.ready()
+  await say(w2, '重启后')
+  assert.equal(sentToB().length, 2)
+  for (const x of [...sentToB(), ...asked.summary.slice(before)]) {
+    assert.ok(!x.includes(mark), '正文没有随摘要带过去')
+    assert.match(x, /最早的需求：导出要能选列/)
+  }
+  await toA(w2)
+  await say(w2, '换回来')
+  assert.equal(asked.chat.at(-1).model, 'chat-m')
+  assert.match(asked.chat.at(-1).all, /之前对话的摘要[^"]*技能里的独特一句/)
+})
+
+test('摘要里抄了命令输出：换模型后也收不到', async (t) => {
+  const mark = '1001-样例数据-88'
+  let ran = false
+  const { w, asked, toB, fill, sentToB } = await longChat(t, [mark], () => (ran ? null : ((ran = true), call('run_command', { cmd: 'node', args: ['-e', "console.log(['1001','样例数据','88'].join('-'))"], purpose: '看数据' }))))
+  await w.command('chat-access', { access: 'write' })
+  await w.command('chat-send', { text: '看看数据' })
+  await waitPending(w, 'command')
+  await w.command('agent-decide', { pending: w.task().op.pending.id, decision: 'approve' })
+  await idle(w)
+  await fill(w)
+  assert.ok(asked.summary[0].includes(mark))
+  await toB(w)
+  await say(w, '换一个')
+  assert.ok(sentToB().length)
+  for (const x of sentToB()) assert.ok(!x.includes(mark))
+})
+
+test('换模型时对话很长：最近的保留原文，更早的只留用户说过的话，总长有上限', async (t) => {
+  const big = '长回复'.repeat(6000)
+  const { w, seen, save, check, profile } = await openChat(t, (b, n) => ({ content: n + big }))
+  await save('另一个', 'm2')
+  const other = w.data.settings.profiles.find((p) => p.id !== profile).id
+  await check(other)
+  for (let i = 1; i <= 6; i++) await say(w, '第 ' + i + ' 个要求')
+  await w.command('chat-executor', { value: { kind: 'api', profile: other, model: 'm2' } })
+  if (!w.data.chatTarget.granted) await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  await say(w, '接着做')
+  const [handed] = seen.at(-1).messages.filter((m) => m.role === 'user').map((m) => m.content)
+  assert.ok(handed.length < 75000, String(handed.length))
+  for (let i = 1; i <= 6; i++) assert.ok(handed.includes('第 ' + i + ' 个要求'))
+  assert.match(handed, /较早的部分只保留用户说过的话[\s\S]*以下是最近的完整记录/)
+  assert.ok(handed.includes('6' + big) && !handed.includes('1' + big))
+})
+
+test('一条消息选了两个技能、停用其中一个：换模型时两个都不带，并且说清楚', async (t) => {
+  const { h, w, seen, save, check, profile } = await openChat(t, () => ({ content: '好' }))
+  await save('另一个', 'm2')
+  const other = w.data.settings.profiles.find((p) => p.id !== profile).id
+  await check(other)
+  for (const n of ['one', 'two']) put(mineOf(h), n, { 'SKILL.md': md(n, { body: n + ' 的正文' }) })
+  const ids = [(await find(w, 'one')).id, (await find(w, 'two')).id]
+  await say(w, '都用', { skills: ids })
+  await ask(w, 'toggle', { skill: ids[0], on: false })
+  await w.command('chat-executor', { value: { kind: 'api', profile: other, model: 'm2' } })
+  if (!w.data.chatTarget.granted) await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  await say(w, '接着')
+  const all = JSON.stringify(seen.at(-1).messages)
+  assert.doesNotMatch(all, /的正文/)
+  assert.match(all, /技能 one 已停用或内容变了，没有附上。同一条消息里选用的 two 也没有附上/)
+})
