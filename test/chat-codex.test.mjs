@@ -134,7 +134,7 @@ test('这一轮失败：原因显示在对话里；会话接不上时新开会�
   // 会话记录丢了。
   fs.writeFileSync(path.join(h.dir, 'threads.json'), '{}')
   await say(w, '接着说')
-  assert.match(items(w, 'note').map((x) => x.text).join('|'), /原来的 Codex 会话接不上了，已新开会话/)
+  assert.match(items(w, 'note').map((x) => x.text).join('|'), /原来的 Codex 会话接不上了 · .*已新开会话，并带上之前的对话/)
   const text = rpc('turn/start').at(-1).input[0].text
   assert.match(text, /【用户】记住青柠[\s\S]*【助手】好了[\s\S]*用户现在说：\n\n失败\n\n接着说$/, '没有答复的那句也带上')
   assert.equal(rpc('thread/start').length, 2)
@@ -142,7 +142,7 @@ test('这一轮失败：原因显示在对话里；会话接不上时新开会�
   assert.equal(rpc('turn/start').at(-1).input[0].text, '再说', '新会话之后照常接续')
 })
 
-for (const [mode, reason] of [['reviewer', /没有接受“由用户审批”/], ['wide', /沙箱与要求不符/]])
+for (const [mode, reason] of [['reviewer', /没有接受“由用户审批”/], ['wide', /沙箱与要求不符/], ['net', /沙箱与要求不符（readOnly，可联网或未说明）/]])
   test('Codex 没按要求设置（' + mode + '）：不发送消息', async (t) => {
     const { w, rpc } = await open(t, { FAKE_CODEX_APP: mode })
     await say(w, '你好')
@@ -231,4 +231,132 @@ test('等待批准时保存了命令里的密钥：只能拒绝，沙箱外的�
   await decideOn(w, 'reject')
   await idle(w)
   assert.ok(!fs.existsSync(path.join(h.dir, 'outside.txt')))
+})
+
+const mode = (h, m) => fs.writeFileSync(path.join(h.dir, 'app-mode'), m)
+const notes = (w) => items(w, 'note').map((x) => x.text).join('|')
+
+test('R 复核反例：返回的可写目录超出工作树，不发送消息', async (t) => {
+  const { h, w, rpc } = await open(t)
+  await w.command('chat-access', { access: 'write' })
+  mode(h, 'roots')
+  await say(w, '你好')
+  assert.match(notes(w), /沙箱与要求不符（workspaceWrite，\/Users\/other）/)
+  assert.equal(rpc('turn/start').length, 0)
+  mode(h, '')
+  await say(w, undefined, { retry: true })
+  assert.deepEqual(rpc('turn/start').map((p) => p.input[0].text), ['你好'], '没送达的那条照样补上')
+})
+
+test('R 复核反例：接续时返回另一个会话，不向它发任何消息', async (t) => {
+  const { h, w, rpc } = await open(t)
+  await say(w, '记住青柠')
+  mode(h, 'swap')
+  await say(w, '暗号是什么')
+  assert.match(notes(w), /返回了另一个会话，已停止，没有发送消息/)
+  assert.equal(rpc('turn/start').length, 1)
+  assert.ok(!JSON.stringify(w.data).includes('别人的秘密'))
+  mode(h, '')
+  await say(w, undefined, { retry: true })
+  assert.equal(last(w), '你让我记住的是 青柠')
+})
+
+for (const [m, what] of [['thread-ask', '会话'], ['turn-ask', '轮次'], ['item-ask', '步骤']])
+  test('R 复核反例：审批请求的' + what + '对不上，自动拒绝，不拿给用户', async (t) => {
+    const { h, w } = await open(t)
+    await w.command('chat-access', { access: 'write' })
+    mode(h, m)
+    await say(w, '越界')
+    assert.match(notes(w), /不属于当前这一轮的审批请求，已自动拒绝/)
+    assert.equal(items(w, 'step').at(-1).status, 'declined')
+    assert.ok(!fs.existsSync(path.join(h.dir, 'outside.txt')))
+    assert.equal(w.task().operations.at(-1).decisions, undefined)
+  })
+
+test('R 复核反例：旧轮次的回复不混进来；旧轮次的结束通知不会提前结束本轮', async (t) => {
+  const { h, w, rpc } = await open(t)
+  mode(h, 'old-item')
+  await say(w, '你好')
+  assert.deepEqual(items(w, 'assistant').map((x) => x.text), ['好了'])
+  mode(h, 'old-done')
+  await w.command('chat-send', { text: '慢' })
+  await until(() => w.task().op?.step?.includes('sleep'))
+  await new Promise((r) => setTimeout(r, 300))
+  assert.ok(w.task().op, '还在运行')
+  await w.command('stop')
+  await idle(w)
+  assert.equal(rpc('turn/interrupt').length, 1)
+})
+
+test('R 复核反例：受理后、存盘前崩溃：重试时补上原消息，不丢', async (t) => {
+  const { h, w, rpc } = await open(t)
+  await say(w, '第一句')
+  mode(h, 'crash')
+  await say(w, '记住青柠')
+  assert.equal(w.data.chat.retry, true)
+  mode(h, '')
+  await say(w, undefined, { retry: true })
+  assert.match(notes(w), /上一条消息没有存进 Codex 会话，这次一起补上/)
+  const text = rpc('turn/start').at(-1).input[0].text
+  assert.match(text, /^记住青柠\n\n（上一轮中途断开了/)
+  assert.ok(!text.includes('第一句'), '看过的不重复')
+  await say(w, '暗号是什么')
+  assert.equal(last(w), '你让我记住的是 青柠')
+  assert.equal(rpc('turn/start').at(-1).input[0].text, '暗号是什么')
+  assert.equal(rpc('thread/start').length, 1)
+})
+
+test('R 复核反例：存盘后崩溃：核实过就不重复发原消息，已有的回复也不当成没看过', async (t) => {
+  const { h, w, rpc } = await open(t)
+  mode(h, 'crash-saved')
+  await say(w, '记住青柠')
+  assert.equal(last(w), '已经记下了')
+  mode(h, '')
+  await say(w, undefined, { retry: true })
+  assert.match(rpc('turn/start').at(-1).input[0].text, /^请继续刚才没有完成的部分。\n\n（上一轮中途断开了/)
+  // 连着断两次，也只补真正缺的。
+  mode(h, 'crash')
+  await say(w, '第二句')
+  mode(h, 'crash')
+  await say(w, '第三句')
+  mode(h, '')
+  await say(w, '暗号是什么')
+  const text = rpc('turn/start').at(-1).input[0].text
+  assert.match(text, /^第二句\n\n第三句\n\n暗号是什么/)
+  assert.equal(last(w), '你让我记住的是 青柠')
+})
+
+test('R 复核反例：没法核实上一条有没有存进去：新开会话并带上全部对话，写明原因', async (t) => {
+  const { h, w, rpc } = await open(t)
+  await say(w, '第一句')
+  mode(h, 'crash')
+  await say(w, '记住青柠')
+  mode(h, 'nolist')
+  await say(w, '暗号是什么')
+  assert.match(notes(w), /没法确认上一条消息有没有存进原来的 Codex 会话。已新开会话，并带上之前的对话/)
+  assert.equal(rpc('thread/start').length, 2)
+  assert.match(rpc('turn/start').at(-1).input[0].text, /【用户】第一句\n\n【助手】好了[\s\S]*记住青柠\n\n暗号是什么/)
+  assert.equal(last(w), '你让我记住的是 青柠')
+})
+
+test('R 复核反例：崩溃后中间换成模型服务聊过，再换回来，两边都不缺', async (t) => {
+  const { w, h, seen, profile } = await openChat(t, () => ({ content: '模型服务的回答' }))
+  const use = async (value) => {
+    await w.command('settings', { action: 'set-role', role: 'executor', value })
+    await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  }
+  const codex = { kind: 'cli', tool: 'codex' }
+  await use(codex)
+  await say(w, '第一句')
+  mode(h, 'crash')
+  await say(w, '第二句')
+  await use({ kind: 'api', profile })
+  await say(w, '第三句')
+  assert.deepEqual(seen.at(-1).messages.slice(1).map((m) => m.content), ['第一句', '好了', '第二句', '第三句'])
+  mode(h, '')
+  await use(codex)
+  await say(w, '第四句')
+  const text = h.calls().filter((c) => c.rpc === 'turn/start').at(-1).params.input[0].text
+  assert.match(text, /【用户】第二句\n\n【用户】第三句\n\n【助手】模型服务的回答[\s\S]*用户现在说：\n\n第四句/)
+  assert.ok(!text.includes('第一句'))
 })

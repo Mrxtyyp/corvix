@@ -108,6 +108,18 @@ function chatInstructions(access) {
   ].join('\n')
 }
 
+// 交给 Codex 会话的文字，由它还没看过的对话记录拼成：末尾连续的用户消息是这次要说的，再之前的（例如中间换成模型服务聊过）作为背景。
+// broken：上一轮中途断开过，提醒它先看现状，避免把做过的事再做一遍。
+const CONTEXT_MAX = 60000
+function conversationText(rows, broken = false) {
+  let i = rows.length
+  while (i > 0 && rows[i - 1].kind === 'user') i--
+  const say = (rows.slice(i).map((r) => r.text).join('\n\n') || '请继续刚才没有完成的部分。') + (broken ? '\n\n（上一轮中途断开了，可能已经做过一部分。请先核对工作树现状，不要重复做过的事。）' : '')
+  if (!i) return say
+  const before = rows.slice(0, i).map((r) => (r.kind === 'user' ? '【用户】' : '【助手】') + r.text).join('\n\n')
+  return '下面是这个对话里你还没看到的部分，供你了解背景：\n\n' + (before.length > CONTEXT_MAX ? '（更早的部分已省略）…' + before.slice(-CONTEXT_MAX) : before) + '\n\n以上是背景。用户现在说：\n\n' + say
+}
+
 // 复核问题的文字清单，返工提示词和项目对话共用。
 function listFindings(findings) {
   return findings
@@ -206,4 +218,4 @@ function normalize(line) {
   }
 }
 
-module.exports = { BUNDLED, FORBIDDEN, locate, env, detect, execArgs, prompt, reworkPrompt, chatInstructions, findingsText, normalize }
+module.exports = { BUNDLED, FORBIDDEN, locate, env, detect, execArgs, prompt, reworkPrompt, chatInstructions, conversationText, findingsText, normalize }

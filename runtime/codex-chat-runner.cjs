@@ -1,6 +1,8 @@
 // Codex 的多轮对话（A8b）。由调度器以独立进程组启动，每轮一个进程：启动 codex app-server，接上或新建会话，发一条消息，等这一轮结束。
 // 标准输入：第一行是配置；之后每行是用户的决定、插话或新保存的密钥。标准输入关闭等于调度器断开，按停止处理。
-// 标准输出：逐行 JSON —— started / event / turn（对话记录）/ delivered（消息已送达）/ pending（等待决定）/ checkpoint / done。
+// 标准输出：逐行 JSON —— started / event / turn（对话记录）/ seen（核实过上一轮在会话里）/ delivered（这一轮已受理）/
+//   settled（Codex 报告这一轮结束，会话已保存）/ pending（等待决定）/ checkpoint / done。
+// 收到的每条消息都核对属于哪个会话、哪一轮：不是当前这一轮的，通知忽略，审批拒绝。
 // 权限按每一轮指定：只读讨论用只读沙箱、从不升级；允许改代码用工作树可写沙箱、断网，要越出沙箱时才来问用户。
 // 审批一律由用户本人决定：协议的默认值可能是“自动审查”，所以每次都显式指定 user，并核对返回值。
 // 接口在 2026-12-22 用 codex-cli 0.179.0 实测过；它标着“实验性”，升级 Codex 后要重新核对。
@@ -10,6 +12,7 @@ const readline = require('node:readline')
 const { randomUUID } = require('node:crypto')
 const { spawn } = require('node:child_process')
 const { scrubber, scrubLine, intact } = require('./redact.cjs')
+const { conversationText } = require('./codex.cjs')
 
 const [op, role] = process.argv.slice(2)
 const print = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -45,7 +48,7 @@ async function main() {
   if (role !== 'worker' || !/^[a-f0-9-]{36}$/.test(op ?? '')) throw Error('启动参数无效')
   const lines = readline.createInterface({ input: process.stdin })[Symbol.asyncIterator]()
   const cfg = JSON.parse((await lines.next()).value)
-  const { workspace, bin, env, runDir, access, thread, text, full, instructions, model = '', secrets = [] } = cfg
+  const { workspace, bin, env, runDir, access, thread, rows, all, unsure, echo, instructions, model = '', secrets = [] } = cfg
   if (fs.realpathSync.native(process.cwd()) !== workspace) throw Error('工作目录与任务工作树不符')
   const known = [...secrets]
   const hide = (s) => scrubber(known)(s)
@@ -97,15 +100,23 @@ async function main() {
     } catch {
       return say('error', '收到无法识别的输出 · ' + line.slice(0, 200))
     }
-    if (m.id != null && m.method) return void onRequest(m)
+    if (m.method) {
+      // 开始一轮的回执还没到，就收到了某一轮的消息：先存着，知道本轮编号后再核对。
+      if (starting && !turnId && turnOf(m)) return void held.push(m)
+      return receive(m)
+    }
     if (m.id != null) {
       const w = waiting.get(m.id)
       waiting.delete(m.id)
       if (!m.error) w?.now?.(m.result)
       return m.error ? w?.no(Error(String(m.error.message ?? JSON.stringify(m.error)))) : w?.ok(m.result)
     }
-    onNotice(m)
   })
+  let starting = false
+  const held = []
+  const turnOf = (m) => m.params?.turnId ?? m.params?.turn?.id
+  const mine = (p) => !!threadId && !!turnId && p.threadId === threadId && (p.turnId ?? p.turn?.id) === turnId
+  const receive = (m) => (m.id != null ? void onRequest(m) : onNotice(m))
 
   // ---- 停止：先请 Codex 中断这一轮，等不到再结束进程，最后才动整个进程组 ----
   const cancel = (why) => {
@@ -165,6 +176,12 @@ async function main() {
   async function onRequest(m) {
     const p = m.params ?? {}
     const reply = (result) => send({ id: m.id, result })
+    // 审批必须属于当前会话、当前这一轮，并且对应一个正在进行的步骤。
+    const approvals = { 'item/commandExecution/requestApproval': 'commandExecution', 'item/fileChange/requestApproval': 'fileChange' }
+    if (approvals[m.method] && !(mine(p) && items.get(p.itemId)?.type === approvals[m.method])) {
+      say('error', '收到一个不属于当前这一轮的审批请求，已自动拒绝')
+      return reply({ decision: 'decline' })
+    }
     if (m.method === 'item/commandExecution/requestApproval') {
       // 审批时显示 Codex 给出的原文，不做任何改写。界面必须能完整显示要执行的命令，显示不全或含密钥就不让批准。
       const cmd = String(p.command ?? '')
@@ -193,13 +210,18 @@ async function main() {
 
   function onNotice(m) {
     const p = m.params ?? {}
-    if (threadId && p.threadId && p.threadId !== threadId) return
     if (m.method === 'thread/tokenUsage/updated') {
+      if (p.threadId !== threadId) return
       const { total, last } = p.tokenUsage
       // 接续会话时先收到一次历史累计；那是之前几轮的，不算进这一轮。
-      if (!usage.from) usage.from = turnId ? minus(total, last) : total
-      usage.now = total
+      if (!turnId) usage.from = total
+      else if (p.turnId === turnId) {
+        usage.from ??= minus(total, last)
+        usage.now = total
+      }
+      return
     }
+    if (!mine(p)) return
     if (m.method === 'item/started') {
       items.set(p.item.id, p.item)
       if (p.item.type === 'commandExecution') say('command', '执行命令 · ' + plain(p.item.command))
@@ -214,7 +236,10 @@ async function main() {
       lastError = String(p.error?.message ?? '')
       if (p.willRetry) say('command', 'Codex 正在重试 · ' + lastError)
     }
-    if (m.method === 'turn/completed' && (!turnId || p.turn.id === turnId)) finishTurn(p.turn)
+    if (m.method === 'turn/completed') {
+      print({ settled: true })
+      finishTurn(p.turn)
+    }
   }
   function complete(i, status = i.status) {
     if (i.type === 'agentMessage' && i.text?.trim()) row('assistant', { role: 'assistant', content: hide(i.text) })
@@ -234,43 +259,91 @@ async function main() {
   const input = (s) => [{ type: 'text', text: s, text_elements: [] }]
   const write = access === 'write'
   const common = { cwd: workspace, sandbox: write ? 'workspace-write' : 'read-only', approvalPolicy: write ? 'on-request' : 'never', approvalsReviewer: 'user', developerInstructions: instructions, ...(model ? { model } : {}) }
+  // 管理策略可能改写我们的要求。审批人不是用户，或返回的范围比要求的宽（联网、工作树以外可写），就不发消息。
+  const inside = (p) => typeof p === 'string' && (p === workspace || p.startsWith(workspace + path.sep))
+  const check = (o) => {
+    if (o.approvalsReviewer !== 'user') throw Error('Codex 没有接受“由用户审批”，已停止，没有发送消息')
+    const box = o.sandbox ?? {}
+    const ok = box.networkAccess === false && (box.type === 'readOnly' || (write && box.type === 'workspaceWrite' && Array.isArray(box.writableRoots) && box.writableRoots.every(inside)))
+    if (!ok) throw Error('Codex 返回的沙箱与要求不符（' + [box.type, box.networkAccess === false ? '' : '可联网或未说明', ...(box.writableRoots ?? []).filter((p) => !inside(p))].filter(Boolean).join('，') + '），已停止，没有发送消息')
+  }
+  // 某一轮有没有存进会话。查不了时返回 null，由调用方按“无法核实”处理。
+  const persisted = async (id) => {
+    if (!id) return null
+    try {
+      const l = await ask('thread/turns/list', { threadId, limit: 50 })
+      if (!Array.isArray(l.data)) return null
+      const t = l.data.find((x) => x.id === id)
+      if (t) return (t.items ?? []).some((i) => i.type === 'userMessage')
+      return l.nextCursor ? null : false
+    } catch (e) {
+      if (gone || stopping) throw e
+      return null
+    }
+  }
   let result = null
   let failure = ''
   try {
     await ask('initialize', { clientInfo: { name: 'corvix', title: 'Corvix', version: '0.1' }, capabilities: { experimentalApi: false, requestAttestation: false, optOutNotificationMethods: QUIET } })
     send({ method: 'initialized' })
     let opened = null
-    const opening = (r) => (threadId = r.thread.id)
-    let message = text
-    if (thread)
+    let message = null
+    let reason = ''
+    if (thread) {
       try {
-        opened = await ask('thread/resume', { threadId: thread, excludeTurns: true, ...common }, opening)
+        // 接上的必须就是原来那个会话，返回别的编号时不向它发任何消息。
+        opened = await ask('thread/resume', { threadId: thread, excludeTurns: true, ...common }, (r) => (threadId = r.thread?.id === thread ? thread : ''))
       } catch (e) {
         if (gone || stopping) throw e
-        say('session', '原来的 Codex 会话接不上了，已新开会话，并带上之前的对话 · ' + e.message)
+        reason = '原来的 Codex 会话接不上了 · ' + e.message
       }
-    if (!opened) {
-      opened = await ask('thread/start', common, opening)
-      message = full
+      if (opened) {
+        if (!threadId) throw Error('Codex 返回了另一个会话，已停止，没有发送消息')
+        check(opened)
+        // 上一轮中途断开，不知道那条消息有没有存进会话：按轮次编号查一下，只补确实缺的。
+        const had = unsure ? await persisted(unsure.turn) : false
+        if (unsure && had === null) {
+          opened = null
+          reason = '没法确认上一条消息有没有存进原来的 Codex 会话'
+        } else {
+          let left = rows
+          if (had) {
+            print({ seen: true })
+            left = rows.filter((r) => r.seq > unsure.seq && !(r.kind === 'assistant' && r.op === unsure.op))
+          } else if (unsure) say('session', '上一条消息没有存进 Codex 会话，这次一起补上')
+          message = conversationText(left.filter((r) => !(r.kind === 'assistant' && r.op === echo)), !!unsure)
+        }
+      }
     }
-    // 管理策略可能改写我们的要求。审批人不是用户，或沙箱比要求的宽，就不开始。
-    const box = opened.sandbox?.type
-    if (opened.approvalsReviewer !== 'user') throw Error('Codex 没有接受“由用户审批”，已停止，没有发送消息')
-    if (box !== (write ? 'workspaceWrite' : 'readOnly') && box !== 'readOnly') throw Error('Codex 返回的沙箱与要求不符（' + box + '），已停止，没有发送消息')
+    if (!opened) {
+      if (reason) say('session', reason + '。已新开会话，并带上之前的对话')
+      threadId = ''
+      usage.from = usage.now = null
+      opened = await ask('thread/start', common, (r) => (threadId = r.thread?.id ?? ''))
+      if (!threadId) throw Error('Codex 没有返回会话编号，没有发送消息')
+      check(opened)
+      message = conversationText(all, !!unsure)
+    }
     say('session', 'Codex 会话 ' + threadId, { sessionId: threadId })
     if (stopping) throw Error('已停止，没有发送消息')
-    await ask('turn/start', {
-      threadId,
-      input: input(message),
-      cwd: workspace,
-      approvalPolicy: common.approvalPolicy,
-      approvalsReviewer: 'user',
-      sandboxPolicy: write ? { type: 'workspaceWrite', writableRoots: [workspace], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true } : { type: 'readOnly', networkAccess: false },
-      ...(model ? { model } : {}),
-    }, (r) => {
-      turnId = r.turn.id
-      print({ delivered: true })
-    })
+    starting = true
+    await ask(
+      'turn/start',
+      {
+        threadId,
+        input: input(message),
+        cwd: workspace,
+        approvalPolicy: common.approvalPolicy,
+        approvalsReviewer: 'user',
+        sandboxPolicy: write ? { type: 'workspaceWrite', writableRoots: [workspace], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true } : { type: 'readOnly', networkAccess: false },
+        ...(model ? { model } : {}),
+      },
+      (r) => {
+        turnId = r.turn.id
+        print({ delivered: true, turnId })
+        for (const m of held.splice(0)) receive(m)
+      },
+    )
     if (stopping) ask('turn/interrupt', { threadId, turnId }).catch(() => {})
     for (const u of early.splice(0)) steer(u)
     result = await Promise.race([finished, closed.then((x) => Promise.reject(Error(x.error)))])

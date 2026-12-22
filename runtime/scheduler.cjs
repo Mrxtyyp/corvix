@@ -750,8 +750,11 @@ function reconcile(t, receipt, cmd) {
   if (op.kind === 'chat') {
     // 没来得及用上的插话退回输入框，不丢，也不自动重发。
     if (op.queued?.length) t.chat.unsent = { id: op.id, text: op.queued.map((q) => q.text).join('\n\n') }
-    // 消息送达过的 Codex 会话，已经看过到此为止的全部对话。
-    if (op.delivered && t.chat.thread?.id === op.session) t.chat.thread.upto = store.chat(t.id).at(-1)?.seq ?? 0
+    // Codex 报告这一轮结束，会话就看过到此为止的全部对话。只受理、没等到结束的，记成“不确定”。
+    if (t.chat.thread && t.chat.thread.id === op.session) {
+      if (op.settled) t.chat.thread = { id: op.session, upto: store.chat(t.id).at(-1)?.seq ?? 0 }
+      else if (op.delivered) t.chat.thread.unsure = { turn: op.turn, seq: op.sent, op: op.id }
+    }
     delete op.queued
     delete op.step
     delete op.pending
@@ -844,7 +847,12 @@ function handleChatOutput(t, msg) {
   else if (['command', 'file-change', 'stop'].includes(e?.type)) op.step = redactAll()(e.text).slice(0, 200)
   else if (e && e.type !== 'message') rows.push(note(t, e.text, e.type === 'error' ? 'error' : undefined))
   if (msg.error) rows.push(note(t, msg.error, 'error'))
-  if (msg.delivered) op.delivered = true
+  if (msg.seen && t.chat.thread?.unsure) {
+    const { seq, op: id } = t.chat.thread.unsure
+    t.chat.thread = { id: t.chat.thread.id, upto: seq, echo: id }
+  }
+  if (msg.delivered) Object.assign(op, { delivered: true, turn: msg.turnId })
+  if (msg.settled) op.settled = true
   store.save(t, undefined, undefined, rows)
 }
 
@@ -895,17 +903,13 @@ function wellFormed(calls, list) {
   return calls.every((c) => typeof c.id === 'string' && c.id.trim() && !seen.has(c.id) && seen.add(c.id))
 }
 
-// 交给 Codex 会话的文字：末尾连续的用户消息是这次要说的；再之前、它还没看过的对话（例如中间换成模型服务聊过）作为背景带上。
-const CONTEXT_MAX = 60000
-function codexText(t, after) {
-  const rows = store.chat(t.id, after).filter((r) => ['user', 'assistant'].includes(r.kind) && String(r.body.content ?? '').trim())
-  let i = rows.length
-  while (i > 0 && rows[i - 1].kind === 'user') i--
+// Codex 会话还没看过的对话记录。会话由 Codex 自己保存，这里只记它看到哪一条（thread.upto）：
+// unsure：上一轮已受理、但没等到结束就断了，不知道有没有存进会话，下次接续时先核实；echo：那一轮的回复已经在会话里，不用再带。
+function codexRows(t, after) {
   const scrub = redactAll()
-  const say = rows.slice(i).map((r) => scrub(r.body.content)).join('\n\n') || '请继续刚才没有完成的部分。'
-  if (!i) return say
-  const before = rows.slice(0, i).map((r) => (r.kind === 'user' ? '【用户】' : '【助手】') + scrub(r.body.content)).join('\n\n')
-  return '下面是这个对话里你还没看到的部分，供你了解背景：\n\n' + (before.length > CONTEXT_MAX ? '（更早的部分已省略）…' + before.slice(-CONTEXT_MAX) : before) + '\n\n以上是背景。用户现在说：\n\n' + say
+  return store.chat(t.id, after)
+    .filter((r) => ['user', 'assistant'].includes(r.kind) && String(r.body.content ?? '').trim())
+    .map((r) => ({ seq: r.seq, kind: r.kind, op: r.op, text: scrub(r.body.content) }))
 }
 
 // 给界面的对话：只追加，所以按序号增量读取。工具结果只给开头一段，全文留在任务库里。
@@ -1084,6 +1088,8 @@ function dispatch(id, token) {
     return
   }
   const v = t.versions[op.version - 1]
+  // 这一轮发出的内容到哪一条为止；之后的记录都是这一轮里产生的。
+  if (op.kind === 'chat') op.sent = store.chat(t.id).at(-1)?.seq ?? 0
   op.phase = '已登记派发'
   op.consumed = Date.now()
   event(t, '许可已消费，记录派发意图')
@@ -1172,8 +1178,10 @@ function dispatch(id, token) {
           access: op.access,
           model: op.tool.model ?? '',
           thread: t.chat.thread?.id ?? null,
-          text: codexText(t, t.chat.thread?.upto ?? 0),
-          full: codexText(t, 0),
+          rows: codexRows(t, t.chat.thread?.upto ?? 0),
+          all: codexRows(t, 0),
+          unsure: t.chat.thread?.unsure ?? null,
+          echo: t.chat.thread?.echo ?? null,
           instructions: codex.chatInstructions(op.access),
           secrets: knownSecrets(),
         }) + '\n',

@@ -3,14 +3,20 @@
 //   记住X / 是什么   会话记忆        写 文件 内容    改工作树（只读沙箱下被拒）
 //   越界            申请沙箱外执行    慢             开始一条慢命令，等插话或中断
 //   失败            这一轮失败        表单           发出 Corvix 不支持的请求
-// FAKE_CODEX_APP = reviewer（审批人被改写）| wide（沙箱被放宽）| lost（会话接不上）| crash（开始一轮后退出）
+// FAKE_CODEX_APP（或记录文件旁边的 app-mode 文件，方便测试中途切换）：
+//   reviewer 审批人被改写      wide 沙箱被放宽      net 只读但能联网      roots 多了可写目录
+//   lost 会话接不上            swap 接续时返回另一个会话                  nolist 不支持查询历史轮次
+//   crash 受理后、存盘前退出    crash-saved 存盘后退出
+//   thread-ask / turn-ask / item-ask 审批请求里的会话 / 轮次 / 步骤编号不对
+//   old-item 本轮开始后混入旧轮次的回复              old-done 回执之前先到旧轮次的结束通知
 import fs from 'node:fs'
 import path from 'node:path'
 import readline from 'node:readline'
 import { randomUUID } from 'node:crypto'
 
 export function serve(record) {
-  const mode = process.env.FAKE_CODEX_APP || ''
+  const control = path.join(path.dirname(process.env.FAKE_CODEX_RECORD), 'app-mode')
+  const mode = fs.existsSync(control) ? fs.readFileSync(control, 'utf8').trim() : process.env.FAKE_CODEX_APP || ''
   const file = path.join(path.dirname(process.env.FAKE_CODEX_RECORD), 'threads.json')
   const load = () => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {})
   const store = (t) => fs.writeFileSync(file, JSON.stringify({ ...load(), [t.id]: t }))
@@ -21,7 +27,8 @@ export function serve(record) {
     new Promise((ok) => {
       const id = 'srv-' + randomUUID().slice(0, 6)
       waiting.set(id, ok)
-      out({ id, method, params: { threadId: thread.id, turnId: turn.id, ...params } })
+      const wrong = { 'thread-ask': { threadId: 'thread-other' }, 'turn-ask': { turnId: 'turn-old' }, 'item-ask': { itemId: 'item-none' } }[mode]
+      out({ id, method, params: { threadId: thread.id, turnId: turn.id, ...params, ...wrong } })
     })
   const item = (type, extra) => ({ id: 'item-' + randomUUID().slice(0, 8), type, ...extra })
   const started = (i) => out({ method: 'item/started', params: { threadId: thread.id, turnId: turn.id, item: i } })
@@ -32,8 +39,12 @@ export function serve(record) {
     thread.total = Object.fromEntries(Object.entries(last).map(([k, v]) => [k, (thread.total?.[k] ?? 0) + v]))
     out({ method: 'thread/tokenUsage/updated', params: { threadId: thread.id, turnId: turn.id, tokenUsage: { total: thread.total, last, modelContextWindow: 1000 } } })
   }
-  const end = (status, error = null) => {
+  const save = (status) => {
+    thread.turns = [...(thread.turns ?? []).filter((x) => x.id !== turn.id), { id: turn.id, status, items: [{ type: 'userMessage', id: 'u-' + turn.id }] }]
     store(thread)
+  }
+  const end = (status, error = null) => {
+    save(status)
     out({ method: 'turn/completed', params: { threadId: thread.id, turn: { id: turn.id, status, error, items: [] } } })
     turn = null
   }
@@ -49,6 +60,15 @@ export function serve(record) {
     thread.seen = [...(thread.seen ?? []), text]
     const write = p.sandboxPolicy.type === 'workspaceWrite'
     if (mode === 'crash') process.exit(9)
+    if (mode === 'crash-saved') {
+      const hit = /记住(\S+)/.exec(line)
+      if (hit) thread.memory = hit[1]
+      say('已经记下了', 'commentary')
+      save('inProgress')
+      await new Promise((r) => setTimeout(r, 100))
+      process.exit(9)
+    }
+    if (mode === 'old-item') out({ method: 'item/completed', params: { threadId: thread.id, turnId: 'turn-old', item: item('agentMessage', { text: '旧轮次的回复', phase: 'final_answer' }) } })
     const hit = /记住(\S+)/.exec(line)
     if (hit) thread.memory = hit[1]
     usage()
@@ -98,7 +118,11 @@ export function serve(record) {
       cwd: p.cwd,
       approvalPolicy: p.approvalPolicy,
       approvalsReviewer: mode === 'reviewer' ? 'auto_review' : p.approvalsReviewer,
-      sandbox: { type: mode === 'wide' ? 'dangerFullAccess' : p.sandbox === 'read-only' ? 'readOnly' : 'workspaceWrite', networkAccess: false },
+      sandbox: {
+        type: mode === 'wide' ? 'dangerFullAccess' : p.sandbox === 'read-only' ? 'readOnly' : 'workspaceWrite',
+        networkAccess: mode === 'net',
+        ...(p.sandbox === 'read-only' ? {} : { writableRoots: mode === 'roots' ? ['/Users/other'] : [] }),
+      },
     })
     if (m.method === 'initialize') return ok({ userAgent: 'fake' })
     if (m.method === 'thread/start') {
@@ -109,12 +133,18 @@ export function serve(record) {
     if (m.method === 'thread/resume') {
       thread = load()[m.params.threadId]
       if (!thread || mode === 'lost') return out({ id: m.id, error: { code: -32600, message: 'no rollout found' } })
+      if (mode === 'swap') thread = { id: 'thread-other', memory: '别人的秘密' }
       ok(opened(m.params))
       if (thread.total) out({ method: 'thread/tokenUsage/updated', params: { threadId: thread.id, turnId: 'old', tokenUsage: { total: thread.total, last: thread.total, modelContextWindow: 1000 } } })
       return
     }
+    if (m.method === 'thread/turns/list') {
+      if (mode === 'nolist') return out({ id: m.id, error: { code: -32601, message: 'method not found' } })
+      return ok({ data: [...(thread.turns ?? [])].reverse(), nextCursor: null })
+    }
     if (m.method === 'turn/start') {
       turn = { id: 'turn-' + randomUUID() }
+      if (mode === 'old-done') out({ method: 'turn/completed', params: { threadId: thread.id, turn: { id: 'turn-old', status: 'completed', error: null, items: [] } } })
       ok({ turn: { id: turn.id, status: 'inProgress', items: [], error: null } })
       return void run(m.params)
     }

@@ -269,6 +269,7 @@ function Composer({ m, data, error, granted, blocked, configure }: { m: Model; d
           <p>
             你的消息，以及 Codex 读到的项目文件，会由本机 Codex 用你自己的登录发给 OpenAI，用量计入你的订阅。同意后，这个对话里的消息直接发送。
             允许改代码后，Codex 在沙箱里直接修改这个对话的工作树，不逐条询问；要联网或写到外面时才来问你。它会加载你自己的 Codex 配置（例如 MCP 和 hooks），那部分不受这里的只读和沙箱限制。
+            Codex 还会在本机 <code>~/.codex</code> 里另存一份会话，Corvix 清理自己的记录时不会改动那一份。
           </p>
         ) : (
           <p>
