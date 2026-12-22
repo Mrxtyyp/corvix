@@ -90,7 +90,8 @@ export type Op = {
   // 内置智能体等待批准的补丁或命令
   pending?: {
     id: string
-    kind: 'patch' | 'command' | 'conflict' | 'limit'
+    // escalate：Codex 申请越出沙箱
+    kind: 'patch' | 'command' | 'conflict' | 'limit' | 'escalate'
     at: number
     results?: { path?: string; status?: string; reason?: string }[]
     reason?: string
@@ -111,14 +112,20 @@ export type Op = {
 // 项目对话里的一条记录。tool 的 call 对应 assistant 里 calls 的 id。
 export type ChatItem = {
   id: string
-  kind: 'user' | 'assistant' | 'tool' | 'note' | 'summary'
+  kind: 'user' | 'assistant' | 'tool' | 'note' | 'summary' | 'step'
   at: number
   text: string
   tone?: string
   call?: string
   calls?: { id: string; name: string; args: string }[]
+  // step：Codex 执行过的命令、文件改动等
+  name?: string
+  title?: string
+  status?: string
+  exit?: number | null
+  files?: { path: string; action: string }[]
 }
-export type ChatTarget = { ok: true; name: string; host: string; model: string; bind: string } | { ok: false; reason: string }
+export type ChatTarget = { ok: true; kind: 'api' | 'codex'; name: string; host: string; model: string; bind: string } | { ok: false; reason: string }
 export type Task = {
   id: string
   // 项目对话；没有这个字段的是先定目标的单个任务

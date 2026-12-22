@@ -1,4 +1,4 @@
-// 测试用 Codex 替身，只模拟 Corvix 用到的三条命令：--version、login status、exec。
+// 测试用 Codex 替身，模拟 Corvix 用到的命令：--version、login status、exec，以及 app-server（见 fake-app-server.mjs）。
 // 输出格式照抄 codex-real-events.jsonl（2026-12-21 真实运行录制）。
 // 场景由环境变量决定，测试会生成一个 shell 包装脚本把变量写进去：
 //   FAKE_CODEX_SCENARIO = write（默认）| fail | slow
@@ -28,6 +28,11 @@ if (args[0] === '--version') {
   process.exit(0)
 }
 if (args[0] === 'login' && args[1] === 'status') process.exit(process.env.FAKE_CODEX_LOGIN === 'out' ? 1 : 0)
+if (args[0] === 'app-server') {
+  const { serve } = await import('./fake-app-server.mjs')
+  serve(record)
+  await new Promise(() => {})
+}
 if (args[0] !== 'exec') process.exit(2)
 
 const dir = args[args.indexOf('-C') + 1]

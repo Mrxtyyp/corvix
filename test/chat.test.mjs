@@ -107,7 +107,9 @@ test('授权：没同意不发请求；换了服务、模型或 Key 都要重新
   await w.command('chat-send', { text: '三' }, /还没有同意/)
   // 换成 Codex
   await w.command('settings', { action: 'set-role', role: 'executor', value: { kind: 'cli', tool: 'codex' } })
-  await w.command('chat-send', { text: '四' }, /只支持模型服务/)
+  await w.command('chat-send', { text: '四' }, /还没有同意/)
+  await w.command('settings', { action: 'set-role', role: 'executor', value: { kind: 'cli', tool: 'claude' } })
+  await w.command('chat-send', { text: '五' }, /暂不支持 Claude Code/)
   assert.equal(seen.length, 2)
   assert.deepEqual(items(w, 'user').map((x) => x.text), ['你好', '再来'], '没发出去的消息不进历史')
 })
