@@ -143,6 +143,7 @@ async function start() {
     'chat-plan',
     'pick-repo',
     'files',
+    'skills',
   ])
   ipcMain.on('command', async (event, req) => {
     if (
@@ -152,7 +153,7 @@ async function start() {
     )
       return
     // 真实任务要带目标和验收条件，上限 8 KB；对话消息最长 2 万字，单独放宽。
-    if (!req || !allowed.has(req.type) || JSON.stringify(req).length > (['chat-send', 'chat-plan'].includes(req.type) ? 65536 : 8192)) return
+    if (!req || !allowed.has(req.type) || JSON.stringify(req).length > (req.type === 'skills' ? 600000 : ['chat-send', 'chat-plan'].includes(req.type) ? 65536 : 8192)) return
     if (lost) return post({ lost })
     if (req.type === 'read' && latest) return post({ data: latest })
     if (!isolated) delete req.alias
@@ -161,6 +162,24 @@ async function start() {
       const picked = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: req.plain ? '选择项目文件夹' : '选择本地 Git 仓库' })
       if (picked.canceled || !picked.filePaths[0]) return
       req = { ...req, type: 'open-repo', path: picked.filePaths[0] }
+    }
+    // 技能的导入和导出：路径只能来自系统对话框，页面给的一律不用。
+    if (req.type === 'skills') {
+      const { path: asked, to, ...rest } = req
+      req = req.kind === 'read' ? { ...rest, path: asked } : rest
+      if (req.kind === 'open') return
+      const canceled = () => post({ skills: { id: req.id, kind: req.kind, canceled: true } })
+      if (req.kind === 'pick') {
+        // macOS 的对话框能同时选文件夹和文件；别的系统只能二选一，先支持压缩包。
+        const picked = await dialog.showOpenDialog(win, { properties: process.platform === 'darwin' ? ['openFile', 'openDirectory'] : ['openFile'], title: '导入技能', message: '选技能文件夹，或 ZIP 压缩包', filters: [{ name: 'ZIP 压缩包', extensions: ['zip', 'skill'] }] })
+        if (picked.canceled || !picked.filePaths[0]) return canceled()
+        req = { ...req, kind: 'open', path: picked.filePaths[0] }
+      } else if (req.kind === 'export') {
+        const name = /^[a-z0-9-]{1,64}$/.test(req.name) ? req.name : 'skill'
+        const picked = await dialog.showSaveDialog(win, { title: '导出技能', defaultPath: name + '.zip', filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }] })
+        if (picked.canceled || !picked.filePath) return canceled()
+        req = { ...req, to: picked.filePath }
+      }
     }
     worker.send(req)
   })
@@ -200,7 +219,7 @@ async function start() {
   })
   worker.on('message', (msg) => {
     // 逐字显示的片段、目录和文件内容不是完整投影，直接转给界面。
-    if (msg.live || msg.files) return post(msg)
+    if (msg.live || msg.files || msg.skills) return post(msg)
     latest = msg.data
     const next = msg.data?.settings?.theme
     if (next && next !== theme) paint(next)

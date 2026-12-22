@@ -10,7 +10,7 @@
 //   crash 受理后、存盘前退出    crash-saved 存盘后退出
 //   thread-ask / turn-ask / item-ask 审批请求里的会话 / 轮次 / 步骤编号不对
 //   second-done 并发两个审批时，第二个步骤随即结束  shown-done 审批展示后步骤才结束
-//   model:<名字> 会话返回的模型名
+//   model:<名字> 会话返回的模型名                    skills-off 技能都没有启用
 //   old-item 本轮开始后混入旧轮次的回复              old-done 回执之前先到旧轮次的结束通知
 import fs from 'node:fs'
 import path from 'node:path'
@@ -185,6 +185,12 @@ export function serve(record) {
       // 和真实的一样：历史累计带的是上一轮的编号。
       if (thread.total && !thread.late) history()
       return
+    }
+    // 和真实的一样：只认自己加载过的技能，用户目录和项目目录各扫一层。
+    if (m.method === 'skills/list') {
+      const roots = [path.join(process.env.HOME, '.agents/skills'), ...m.params.cwds.map((d) => path.join(d, '.agents/skills'))]
+      const skills = roots.flatMap((r) => (fs.existsSync(r) ? fs.readdirSync(r) : []).map((n) => ({ name: n, description: '', path: path.join(r, n, 'SKILL.md'), scope: 'user', enabled: mode !== 'skills-off' })))
+      return ok({ data: [{ cwd: m.params.cwds[0], skills, errors: [] }] })
     }
     if (m.method === 'thread/turns/list') {
       if (mode === 'nolist') return out({ id: m.id, error: { code: -32601, message: 'method not found' } })

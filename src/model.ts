@@ -132,6 +132,8 @@ export type ChatItem = {
   calls?: { id: string; name: string; args: string }[]
   // assistant：回复里带的分步计划
   plan?: { steps?: PlanStep[]; error?: string }
+  // user：这条消息选用的技能名称
+  skills?: string[]
   // step：Codex 执行过的命令、文件改动等
   name?: string
   title?: string
@@ -145,6 +147,55 @@ export type Live = { task: string; id: string; text: string; thinking: boolean }
 export type FileMark = '新增' | '修改' | '删除'
 export type FileEntry = { name: string; type: 'dir' | 'file' | 'link' | 'hidden' | 'gone'; mark?: FileMark; touched?: boolean }
 export type FileReply = { id: string; kind: 'list' | 'read'; error?: string; entries?: FileEntry[]; more?: number; skipped?: number; content?: string; lines?: number; masked?: boolean }
+// 技能。hash 是整个文件夹内容的指纹；changed 表示启用之后内容变过
+export type SkillFile = { path: string; bytes: number; exec?: boolean; script?: boolean }
+export type Skill = {
+  id: string
+  name: string
+  description: string
+  origin: 'mine' | 'project'
+  enabled: boolean
+  changed?: boolean
+  linked?: boolean
+  error?: string
+  warnings: string[]
+  license?: string
+  compatibility?: string
+  tools?: string
+  place: string
+  files: SkillFile[]
+  hash: string
+  from?: { repo: string; path: string; sha: string; at: number; touched: boolean }
+}
+// 看过、还没装的一个技能
+export type SkillItem = { path: string; name: string; description: string; files: SkillFile[]; text: string; tools?: string; license?: string; warnings: string[]; problem?: string }
+// 技能请求的回复，按 kind 带不同的字段
+export type SkillReply = {
+  id: string
+  kind: string
+  error?: string
+  canceled?: boolean
+  list?: Skill[]
+  project?: string
+  path?: string
+  text?: string
+  body?: string
+  masked?: boolean
+  hash?: string
+  made?: string
+  token?: string
+  source?: { repo: string; sha: string }
+  items?: SkillItem[]
+  done?: { name: string; id?: string; error?: string }[]
+  same?: boolean
+  sha?: string
+  touched?: boolean
+  changes?: { path: string; action: 'create' | 'modify' | 'delete'; diff: string; cut?: boolean; script?: boolean }[]
+  kept?: string
+  to?: string
+  blocked?: string[]
+  personal?: string[]
+}
 export type ChatTarget = { ok: true; kind: 'api' | 'codex'; name: string; host: string; model: string; bind: string; granted: boolean } | { ok: false; reason: string }
 export type Task = {
   id: string
@@ -256,7 +307,7 @@ declare global {
       theme?: string
       command: (msg: object) => void
       subscribe: (
-        cb: (msg: { id?: string; data?: Data; error?: string; lost?: boolean; live?: Live; files?: FileReply }) => void,
+        cb: (msg: { id?: string; data?: Data; error?: string; lost?: boolean; live?: Live; files?: FileReply; skills?: SkillReply }) => void,
       ) => () => void
     }
   }

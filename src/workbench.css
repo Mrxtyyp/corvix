@@ -935,6 +935,286 @@ ol.steps li button {
   padding: 10px 8px;
 }
 
+/* ---------- Skills ---------- */
+.skills-entry {
+  flex: none;
+  margin-top: 2px;
+}
+.center.skills {
+  gap: 12px;
+}
+.center.skills .row {
+  flex-wrap: wrap;
+}
+.searchbox {
+  position: relative;
+  flex: 1 1 220px;
+  display: flex;
+  align-items: center;
+}
+.searchbox svg {
+  position: absolute;
+  left: 10px;
+  width: 14px;
+  height: 14px;
+  color: var(--cx-text-muted);
+  pointer-events: none;
+}
+.searchbox input[type='text'] {
+  width: 100%;
+  min-height: 32px;
+  padding-left: 32px;
+}
+.skill-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.skill-list li {
+  display: flex;
+  align-items: center;
+  border-radius: var(--cx-radius-md);
+  background: var(--soft);
+}
+.skill-list li:hover {
+  background: var(--soft-hover);
+}
+.skill-list li.chosen {
+  background: var(--soft-hover);
+  box-shadow: inset 0 0 0 1px var(--cx-border-strong);
+}
+.skill-list .line,
+.skill-list .line:hover:not(:disabled) {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(120px, 190px) minmax(0, 1fr) auto;
+  gap: 14px;
+  height: 42px;
+  padding: 0 0 0 14px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-weight: 400;
+}
+.skill-list .line > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skill-list code {
+  padding: 0;
+  background: none;
+  color: var(--cx-text-primary);
+  font-weight: 600;
+}
+.skill-list .use {
+  color: var(--muted);
+}
+.skill-list .mark {
+  max-width: 180px;
+}
+.switch,
+.switch:hover:not(:disabled) {
+  flex: none;
+  width: 50px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.switch i {
+  position: relative;
+  width: 30px;
+  height: 18px;
+  border-radius: 9px;
+  background: var(--soft-hover);
+  box-shadow: inset 0 0 0 1px var(--cx-text-disabled);
+  transition: background var(--cx-dur-fast);
+}
+.switch i::before {
+  content: '';
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: 12px;
+  border-radius: 6px;
+  background: var(--cx-text-muted);
+  transition: translate var(--cx-dur-fast);
+}
+.switch[aria-checked='true'] i {
+  background: var(--face-on);
+  box-shadow: none;
+}
+.switch[aria-checked='true'] i::before {
+  translate: 12px;
+  background: var(--text-on);
+}
+.block .title h3.mono {
+  overflow: hidden;
+  font-family: var(--cx-font-mono);
+  text-overflow: ellipsis;
+}
+.block .tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.block .tools button {
+  padding: 3px 10px;
+  font-size: 12.5px;
+}
+.block > button.quiet {
+  margin-left: -6px;
+}
+pre.skill-text {
+  max-height: 46vh;
+  margin: 4px 0 6px;
+  padding: 10px 12px;
+  overflow: auto;
+  background: var(--cx-bg-canvas);
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+textarea.mono,
+input.mono {
+  font-family: var(--cx-font-mono);
+  font-size: 12.5px;
+}
+dialog textarea.tall {
+  min-height: 260px;
+  line-height: 1.6;
+}
+.picks {
+  display: grid;
+  gap: 8px;
+  max-height: 52vh;
+  overflow: auto;
+}
+.picks article {
+  margin: 0;
+  padding: 8px 12px;
+}
+.picks article.off {
+  opacity: 0.75;
+}
+.picks article p {
+  margin: 4px 0;
+}
+.picks pre.diff {
+  max-height: 260px;
+  margin: 6px 0 0;
+}
+.picks .filetext {
+  max-height: 240px;
+}
+.plain {
+  margin: 0;
+  padding-left: 18px;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.composer > .chips {
+  padding: 8px 12px 0;
+}
+.bubble .chips {
+  margin: 1px 0 4px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--soft-line);
+  border-radius: var(--cx-radius-sm);
+  background: var(--soft);
+}
+.chip code {
+  padding: 0;
+  background: none;
+  color: var(--cx-text-primary);
+  font-size: 12px;
+}
+.chip button {
+  min-height: 0;
+  width: 18px;
+  height: 18px;
+  margin-right: -5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.chip svg {
+  width: 12px;
+  height: 12px;
+}
+/* “/”菜单：贴在输入框上方，不把输入框顶走 */
+.composer {
+  position: relative;
+}
+.skill-menu {
+  position: absolute;
+  z-index: 2;
+  inset: auto 0 calc(100% + 6px);
+  padding: 6px;
+  border: 1px solid var(--cx-border-strong);
+  border-radius: var(--cx-radius-lg);
+  background: var(--cx-bg-elevated);
+  box-shadow: var(--cx-shadow-elevated);
+}
+.skill-menu > p {
+  margin: 0;
+  padding: 6px 10px;
+}
+.skill-menu [role='listbox'] {
+  max-height: 264px;
+  overflow: auto;
+}
+.skill-menu [role='option'],
+.skill-menu [role='option']:hover:not(:disabled) {
+  display: grid;
+  grid-template-columns: minmax(110px, 180px) minmax(0, 1fr) auto;
+  gap: 12px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-weight: 400;
+}
+.skill-menu [role='option'][aria-selected='true'],
+.skill-menu [role='option'][aria-selected='true']:hover:not(:disabled) {
+  background: var(--soft-hover);
+}
+.skill-menu [role='option'] > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skill-menu [role='option'] code {
+  padding: 0;
+  background: none;
+  color: var(--cx-text-primary);
+}
+.skill-menu [role='option'] > span:not(.mark) {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.skill-menu > .quiet {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
 /* ---------- 窄窗口 ---------- */
 @media (max-width: 1160px) {
   .shell,

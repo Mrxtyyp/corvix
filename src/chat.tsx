@@ -8,16 +8,18 @@ import { Modal } from './views'
 import { AgentPending, PickRepo, RunActions } from './repo'
 import { modelsOf, time, type ChatItem, type Command, type Data, type Live, type Model, type Op, type PlanStep, type Task } from './model'
 import * as pick from './open-request'
+import { menuId, picked, SkillChips, SkillMenu, type Library } from './skills'
+import { cutSlash, matchSkills, slashAt } from './skill-view'
 
 // ---------- 打开项目 ----------
 
-export function NewChat({ data, from, send, close }: { data: Data; from?: string; send: Command; close: () => void }) {
+export function NewChat({ data, from, send, close }: { data: Data; from?: string; send: Command; close: (started?: boolean) => void }) {
   const [sel, setSel] = useState(() => pick.initial(from || (data.opened?.path ?? '')))
   const [ack, setAck] = useState<string | null>(null)
   const opened = pick.current(sel, data.opened)
   const ready = pick.canChat(sel, data.opened, ack)
   return (
-    <Modal title="打开项目，开始对话" close={close}>
+    <Modal title="打开项目，开始对话" close={() => close()}>
       <p className="muted">适合较大或还没想清楚的任务：先一起看代码、理清需求、定下步骤，再动手。目标和验收条件可以在对话中补写。</p>
       <PickRepo data={data} send={send} sel={sel} setSel={setSel} title="选择项目文件夹" plain>
         {opened?.plain && <p className="conflict">{opened.plain}：可以对话，不能改代码。要改代码，先建仓库并提交一次，再重新打开。</p>}
@@ -29,13 +31,13 @@ export function NewChat({ data, from, send, close }: { data: Data; from?: string
         )}
       </PickRepo>
       <div className="actions">
-        <button onClick={close}>取消</button>
+        <button onClick={() => close()}>取消</button>
         <button
           className="primary"
           disabled={!ready}
           onClick={() => {
             send('new', { item: 'chat', path: opened!.path, openReq: opened!.req, withoutChanges: opened!.dirty })
-            close()
+            close(true)
           }}
         >
           <MessageSquare />
@@ -58,7 +60,7 @@ export function mentionFile(task: string, path: string) {
 }
 const returned = new Map<string, string>()
 
-export function ChatTab({ m, data, live, error, mentioned, configure }: { m: Model; data: Data; live?: Live; error: string; mentioned: number; configure: () => void }) {
+export function ChatTab({ m, data, live, error, mentioned, configure, skills, manage }: { m: Model; data: Data; live?: Live; error: string; mentioned: number; configure: () => void; skills: Library; manage: () => void }) {
   const { t, send, history, failure } = m
   const chat = data.chat?.task === t.id ? data.chat : null
   const items = chat?.items ?? []
@@ -168,7 +170,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure }: { m: Mod
       {history ? (
         <p className="muted middle">正在查看历史版本。切回当前版本后才能继续对话。</p>
       ) : (
-        <Composer key={t.id} m={m} data={data} error={error} mentioned={mentioned} granted={granted} blocked={!!failure || unknown || t.readOnly === true} configure={configure} />
+        <Composer key={t.id} m={m} data={data} error={error} mentioned={mentioned} granted={granted} blocked={!!failure || unknown || t.readOnly === true} configure={configure} skills={skills} manage={manage} />
       )}
     </>
   )
@@ -217,7 +219,10 @@ function Item({ x, results, live, m, latest }: { x: ChatItem; results: Map<strin
   if (x.kind === 'user')
     return (
       <div className="bubble mine">
-        <p>{x.text}</p>
+        <div className="grow">
+          <SkillChips list={(x.skills ?? []).map((name) => ({ id: name, name }))} />
+          <p>{x.text}</p>
+        </div>
         <time>{time(x.at)}</time>
       </div>
     )
@@ -379,7 +384,7 @@ function Switcher({ m, data, disabled }: { m: Model; data: Data; disabled: boole
   )
 }
 
-function Composer({ m, data, error, mentioned, granted, blocked, configure }: { m: Model; data: Data; error: string; mentioned: number; granted: boolean; blocked: boolean; configure: () => void }) {
+function Composer({ m, data, error, mentioned, granted, blocked, configure, skills, manage }: { m: Model; data: Data; error: string; mentioned: number; granted: boolean; blocked: boolean; configure: () => void; skills: Library; manage: () => void }) {
   const { t, send } = m
   const target = data.chatTarget
   const op = t.op
@@ -390,18 +395,55 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
     setText(s)
   }
   const box = useRef<HTMLTextAreaElement>(null)
+  // 选用的技能。“/”菜单按光标位置打开；at 是菜单里选中的第几个。
+  const [picks, setPicks] = useState(() => picked.get(t.id) ?? [])
+  const keep = (list: typeof picks) => {
+    picked.set(t.id, list)
+    setPicks(list)
+  }
+  const [slash, setSlash] = useState<ReturnType<typeof slashAt>>(null)
+  const [at, setAt] = useState(0)
+  const usable = skills.list.filter((s) => s.enabled && !s.error && !picks.some((p) => p.id === s.id))
+  const options = slash ? matchSkills(usable, slash.query) : []
+  const full = picks.length >= 3
+  // 打的字对不上任何技能时不挡着，照常当普通文字。
+  const menu = !!slash && !op && (options.length > 0 || !slash.query)
+  const follow = (el: HTMLTextAreaElement) => {
+    const next = el.selectionStart === el.selectionEnd ? slashAt(el.value, el.selectionStart) : null
+    if (next && !slash) void skills.reload()
+    if (next?.query !== slash?.query || next?.from !== slash?.from) setAt(0)
+    setSlash(next)
+  }
+  const add = (s: { id: string; name: string }) => {
+    const el = box.current!
+    if (full) return
+    if (slash) {
+      const from = slash.from
+      setDraft(cutSlash(draft, slash, el.selectionStart))
+      requestAnimationFrame(() => el.setSelectionRange(from, from))
+    }
+    keep([...picks, { id: s.id, name: s.name }])
+    setSlash(null)
+    el.focus()
+  }
   const seen = useRef(mentioned)
   useEffect(() => {
     if (seen.current === mentioned) return
     seen.current = mentioned
     setText(drafts.get(t.id) ?? '')
+    setPicks(picked.get(t.id) ?? [])
     box.current?.focus()
   }, [mentioned])
+  // 从 Skills 页面带着技能过来时，直接就能接着打字。
+  useEffect(() => {
+    if (picks.length) box.current?.focus()
+  }, [granted])
   // 消息真正进了对话（或排上队）才清空输入框；没发成功就留着。
   const landed = !!sent && (data.chat?.items.some((x) => x.id === sent) || op?.queued?.some((q) => q.id === sent))
   useEffect(() => {
     if (!landed) return
     setDraft('')
+    keep([])
     setSent('')
   }, [landed])
   useEffect(() => {
@@ -461,25 +503,54 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
       </div>
     )
   const access = t.chat?.access ?? 'read'
-  const can = !blocked && !sent && !!draft.trim() && draft.length <= 20000 && !op?.stopping
+  const can = !blocked && !sent && !!draft.trim() && draft.length <= 20000 && !op?.stopping && !(op && picks.length)
   const submit = () => {
     if (!can) return
     const id = crypto.randomUUID()
     setSent(id)
-    send('chat-send', { id, text: draft.trim() })
+    send('chat-send', { id, text: draft.trim(), ...(picks.length ? { skills: picks.map((s) => s.id) } : {}) })
   }
   return (
     <div className="composer">
+      {menu && <SkillMenu list={options} at={at} move={setAt} pick={add} full={full} empty={!usable.length} manage={manage} />}
+      <SkillChips list={picks} drop={(id) => keep(picks.filter((s) => s.id !== id))} />
       <textarea
         ref={box}
+        role="combobox"
+        aria-expanded={menu}
+        aria-controls="skill-options"
+        aria-activedescendant={menu && options.length && !full ? menuId(at) : undefined}
         aria-label="消息"
         value={draft}
         maxLength={20000}
-        placeholder={op ? '它正在工作，可以随时补充或纠正' : '说说想做什么，或者先问问代码'}
-        onChange={(e) => setDraft(e.target.value)}
+        placeholder={op ? '它正在工作，可以随时补充或纠正' : '说说想做什么，或者先问问代码。输入 / 选用技能'}
+        onChange={(e) => {
+          setDraft(e.target.value)
+          follow(e.target)
+        }}
+        onSelect={(e) => follow(e.currentTarget)}
+        onBlur={() => setSlash(null)}
         onKeyDown={(e) => {
-          // 输入法选词时的回车不发送。
-          if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return
+          // 输入法选词时的按键都不处理。
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return
+          if (menu) {
+            if (e.key === 'Escape') {
+              e.preventDefault()
+              return setSlash(null)
+            }
+            if (options.length && !full) {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault()
+                return setAt((at + (e.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length)
+              }
+              if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+                e.preventDefault()
+                return add(options[at])
+              }
+            }
+          }
+          if (e.key === 'Backspace' && !draft && picks.length) return keep(picks.slice(0, -1))
+          if (e.key !== 'Enter' || e.shiftKey) return
           e.preventDefault()
           submit()
         }}
@@ -516,7 +587,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
             <span title={cost.title}>{cost.text}</span>
           </>
         )}
-        {op && ' · 这一轮结束后可以换模型'}
+        {op && (picks.length ? ' · 技能要等这一轮结束再用，可以先去掉它' : ' · 这一轮结束后可以换模型')}
       </p>
     </div>
   )

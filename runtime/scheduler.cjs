@@ -30,6 +30,8 @@ const cliReview = require('./cli-review.cjs')
 const secretsStore = require('./secrets.cjs')
 const { purgeRun } = require('./purge.cjs')
 const { settle } = require('./usage.cjs')
+const skillKit = require('./skills.cjs')
+const skillStore = require('./skill-store.cjs')
 const redaction = require('./redact.cjs')
 // 由 Codex 包装进程执行的操作类型。
 const CODEX_KINDS = ['implement', 'rework', 'chat']
@@ -920,6 +922,7 @@ function brief(call, result) {
   if (name === 'read_file') s = '读取 ' + a.path + failed
   else if (name === 'list_dir') s = '查看目录 ' + (a.path || '.') + failed
   else if (name === 'search') s = '搜索“' + a.query + '”' + failed
+  else if (name === 'read_skill_file') s = '读取技能 ' + a.skill + ' 的 ' + a.path + failed
   else if (name === 'propose_patch') s = '补丁“' + (a.summary ?? '') + '”' + (failed || '：' + (r.results ?? []).map((x) => x.path + (x.status === 'written' ? ' 已写入' : ' ' + x.status)).join('、'))
   else if (name === 'run_command') s = '运行 ' + [a.cmd, ...(Array.isArray(a.args) ? a.args : [])].join(' ') + (failed || '，退出码 ' + r.code + '\n' + [r.stdout, r.stderr].filter(Boolean).join('\n').trim().slice(-600))
   else s = name + failed
@@ -1014,7 +1017,7 @@ function chatHistory(t, tool) {
       const prev = list.at(-1)
       if (r.kind === 'assistant' && !open.length && prev?.message.role === 'assistant' && !prev.message.tool_calls)
         prev.message = { ...prev.message, content: [prev.message.content, r.body.content].filter(Boolean).join('\n\n') }
-      else list.push({ id: r.id, message: r.body })
+      else list.push({ id: r.id, message: r.kind === 'user' ? { role: 'user', content: r.body.content } : r.body })
     }
   }
   settle()
@@ -1040,7 +1043,7 @@ function codexRows(t, after) {
   const results = toolResults(rows)
   return rows
     .filter((r) => ['user', 'assistant'].includes(r.kind))
-    .map((r) => ({ seq: r.seq, kind: r.kind, op: r.op, text: scrub(r.kind === 'user' ? String(r.body.content ?? '') : spoken(r, results)) }))
+    .map((r) => ({ seq: r.seq, kind: r.kind, op: r.op, text: scrub(r.kind === 'user' ? String(r.body.content ?? '') : spoken(r, results)), ...(r.body.skills ? { said: scrub(String(r.body.said ?? '')), skills: r.body.skills.map((s) => ({ name: s.name, path: path.join(s.at, 'SKILL.md') })) } : {}) }))
     .filter((r) => r.text.trim())
 }
 
@@ -1064,7 +1067,7 @@ function chatView(t) {
         ...planItem(String(b.content ?? ''), cut),
         calls: (b.tool_calls ?? []).map((c) => ({ id: c.id, name: String(c.function?.name ?? ''), args: cut(String(c.function?.arguments ?? ''), 400) })),
       })
-    else if (r.kind === 'user') chatCache.items.push({ ...base, text: cut(String(b.content ?? ''), 40000) })
+    else if (r.kind === 'user') chatCache.items.push({ ...base, text: cut(String(b.said ?? b.content ?? ''), 40000), ...(b.skills ? { skills: b.skills.map((s) => s.name) } : {}) })
     else if (r.kind === 'step') chatCache.items.push({ ...base, name: b.name, title: b.title, status: b.status, exit: b.exit, files: b.files, text: cut(String(b.text ?? ''), 2000) })
     else if (r.kind === 'partial') chatCache.items.push({ ...base, kind: 'assistant', tone: 'partial', text: cut(String(b.content ?? ''), 40000) })
     else chatCache.items.push({ ...base, text: b.text, tone: b.tone, setup: b.setup === true || undefined })
@@ -1117,6 +1120,8 @@ function chatSteer(t, req, cmd) {
   const op = t.op
   guard(op.kind === 'chat' && op.id === req.op && op.generation === req.generation, '占用已改变')
   guard(!op.stopping, '正在停止，请等这一轮结束后再发')
+  // 插话只能带文字。不能悄悄丢掉选好的技能。
+  guard(!req.skills?.length, '它正在工作，技能要等这一轮结束再用')
   const child = running.get(op.id)?.child
   guard(child?.stdin?.writable, '这一轮还没开始或已经结束，请稍后再发')
   guard((op.queued ?? []).length < 10, '排队的消息太多，请等它们处理完')
@@ -1133,6 +1138,9 @@ function chatSend(t, req, cmd) {
   const target = chatTarget(t)
   guard(target.ok, target.reason)
   guard(target.granted, '还没有同意把这个对话发给 ' + target.host + '，请先确认')
+  // 技能只跟着用户自己写的话走；返工、开始一步和重试不带。要在动任务之前判断。
+  guard(!req.skills?.length || (!req.retry && !req.review && !req.step), '技能要和你写的消息一起发')
+  const picked = skills.choose(projectOf(t), req.skills)
   const rows = []
   let value
   if (req.retry === true) guard(chatView(t).retry, '上一轮已经正常结束，没有可以重试的内容')
@@ -1145,7 +1153,8 @@ function chatSend(t, req, cmd) {
   else value = chatText(req.text)
   const tool = ensureExecutor(chatRole(t))
   if (value) {
-    rows.push(row(t, 'user', { role: 'user', content: value }, req.id))
+    // content 是发给模型的全文；said 是用户写的原话，用来显示。
+    rows.push(row(t, 'user', { role: 'user', content: skillKit.attach(value, picked), ...(picked.length ? { said: value, skills: picked.map((s) => ({ id: s.id, name: s.name, at: s.at, hash: s.hash })) } : {}) }, req.id))
     if (!t.chat.titled) {
       t.title = value.split('\n')[0].slice(0, 40)
       t.chat.titled = true
@@ -1441,6 +1450,8 @@ function dispatch(id, token) {
         JSON.stringify({
           workspace: t.repo.workspace,
           prompt: op.prompt,
+          // 这个对话里用过的技能，附带的文件可以继续读
+          skills: op.kind === 'chat' ? skills.readable(projectOf(t), store.chat(t.id).flatMap((r) => r.body.skills ?? [])) : [],
           chat: op.kind === 'chat' ? { access: op.access, history: chatHistory(t, op.tool), plain: !!t.repo.plain, stream: !plainFor(t).includes(makerOf(op.tool)) } : undefined,
           refuse: a.ok ? undefined : a.reason,
           url: a.ok ? a.url : '',
@@ -2137,7 +2148,35 @@ function viewFiles(req) {
     closeIPC('throw', e)
   }
 }
-process.on('message', (req) => (req?.type === 'files' ? viewFiles(req) : wrap(() => action(req), req.id)))
+// 技能的查看和管理。不进任务投影，单独回复；联网和选文件都要等，所以是异步的。
+const skills = skillStore.create({
+  root,
+  home: process.env.CORVIX_USER_HOME || root,
+  exposes: (s) => redaction.exposes(s, knownSecrets()),
+  clean: (s) => redaction.cleaner(knownSecrets())(String(s)),
+})
+const projectOf = (t) => (t?.repo?.workspace ? { source: t.repo.source ?? t.repo.workspace, dir: t.repo.workspace } : null)
+async function viewSkills(req) {
+  if (closing || !process.connected) return
+  let out = { id: String(req.id).slice(0, 64), kind: String(req.kind).slice(0, 20) }
+  try {
+    guard(req.protocol === 1, '无效请求')
+    guard((req.task ?? null) === (selected ?? null), '任务已切换')
+    // 请求编号以我们自己的为准，不能被结果里的同名字段盖掉。
+    out = { ...(await skills.handle(req, selected ? projectOf(store.get(selected)) : null)), ...out }
+  } catch (e) {
+    out.error = e.code && !/[\u4e00-\u9fff]/.test(e.message) ? '操作失败 · ' + e.code : redaction.cleaner(knownSecrets())(e.message)
+  }
+  if (closing || !process.connected) return
+  try {
+    process.send({ skills: out }, (e) => {
+      if (e) closeIPC('callback', e)
+    })
+  } catch (e) {
+    closeIPC('throw', e)
+  }
+}
+process.on('message', (req) => (req?.type === 'files' ? viewFiles(req) : req?.type === 'skills' ? void viewSkills(req) : wrap(() => action(req), req.id)))
 process.once('disconnect', () => closeIPC())
 // 停止超时：仍在运行、已请求停止、超过期限的真实仓库任务，标为状态未知并保留占用。
 function stopTimeouts() {

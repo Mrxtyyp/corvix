@@ -1,6 +1,6 @@
 // 左栏：按项目分组，一行一条对话或任务。状态需要你处理时直接写在右边，否则显示最近活动时间。
 import { useState } from 'react'
-import { ChevronRight, FolderOpen, MessageSquare, Plus, Settings as Gear } from 'lucide-react'
+import { ChevronRight, FolderOpen, MessageSquare, Plus, Settings as Gear, Sparkles } from 'lucide-react'
 import { tone } from './views'
 import type { Command, Task, Theme } from './model'
 import logo from './logo.svg'
@@ -40,7 +40,7 @@ function grouped(tasks: Task[]): Group[] {
   return [...map.values()].sort((a, b) => b.at - a.at)
 }
 
-export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, select, open, configure, send }: { tasks: Task[]; chosen?: Task; state: string; lost: boolean; failure: string; theme: Theme; opened: boolean; select: (id: string) => void; open: (kind: 'task' | 'chat', path?: string) => void; configure: () => void; send: Command }) {
+export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, skills, select, open, configure, send }: { tasks: Task[]; chosen?: Task; state: string; lost: boolean; failure: string; theme: Theme; opened: boolean; skills: { count: number; on: boolean; show: () => void }; select: (id: string) => void; open: (kind: 'task' | 'chat', path?: string) => void; configure: () => void; send: Command }) {
   const [folded, fold] = useState<Set<string>>(new Set())
   const flip = (key: string) => {
     const next = new Set(folded)
@@ -63,6 +63,11 @@ export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, se
           新建任务
         </button>
       </div>
+      <button className={'item skills-entry ' + (skills.on ? 'chosen' : '')} aria-current={skills.on || undefined} title="把常用的做法写成技能，在对话里选用，也能分享给别人" onClick={skills.show}>
+        <Sparkles />
+        <span className="name">Skills</span>
+        <span className="mark">{skills.count || ''}</span>
+      </button>
       <nav className="tasks" aria-label="对话与任务">
         {!tasks.length && <p className="muted">还没有对话和任务</p>}
         {grouped(tasks).map((g) => (
@@ -81,7 +86,7 @@ export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, se
                 const on = t === chosen
                 const m = failure ? { text: '失联', tone: 'red' } : mark(t, on ? state : t.state)
                 return (
-                  <button key={t.id} className={'item ' + (on ? 'chosen' : '')} aria-current={on || undefined} disabled={lost} title={t.title + ' · ' + (on ? state : t.state)} onClick={() => select(t.id)}>
+                  <button key={t.id} className={'item ' + (on && !skills.on ? 'chosen' : '')} aria-current={(on && !skills.on) || undefined} disabled={lost} title={t.title + ' · ' + (on ? state : t.state)} onClick={() => select(t.id)}>
                     {t.repo.plain && <FolderOpen />}
                     <span className="name">{t.title}</span>
                     <span className={'mark ' + m.tone}>{m.text}</span>

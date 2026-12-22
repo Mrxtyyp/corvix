@@ -284,7 +284,28 @@ async function main() {
   }
 
   // ---- 这一轮 ----
-  const input = (s) => [{ type: 'text', text: s, text_elements: [] }]
+  const input = (s, more = []) => [{ type: 'text', text: s, text_elements: [] }, ...more]
+  // 用户给这一轮选的技能。Codex 按路径匹配它自己加载过的技能，匹配不上会悄悄忽略，所以先核对：
+  // 都对得上就走它自己的接口，有一个对不上就把正文直接写进消息。
+  const asked = all.slice(all.findLastIndex((r) => r.kind !== 'user') + 1).flatMap((r) => r.skills ?? [])
+  const realPath = (p) => {
+    try {
+      return fs.realpathSync.native(p)
+    } catch {
+      return p
+    }
+  }
+  const attached = async () => {
+    if (!asked.length) return null
+    try {
+      const { data } = await ask('skills/list', { cwds: [workspace], forceReload: true })
+      const have = data.flatMap((d) => d.skills).filter((s) => s.enabled)
+      const list = asked.map((w) => have.find((s) => realPath(s.path) === realPath(w.path)))
+      if (list.every(Boolean)) return list.map((s) => ({ type: 'skill', name: s.name, path: s.path }))
+    } catch {}
+    say('session', 'Codex 没有加载选用的技能，已把正文直接发给它')
+    return null
+  }
   const write = access === 'write'
   const common = { cwd: workspace, sandbox: write ? 'workspace-write' : 'read-only', approvalPolicy: write ? 'on-request' : 'never', approvalsReviewer: 'user', developerInstructions: instructions, ...(model ? { model } : {}) }
   // 管理策略可能改写我们的要求。审批人不是用户，或返回的范围比要求的宽（联网、工作树以外可写），就不发消息。
@@ -324,6 +345,7 @@ async function main() {
   try {
     await ask('initialize', { clientInfo: { name: 'corvix', title: 'Corvix', version: '0.1' }, capabilities: { experimentalApi: false, requestAttestation: false, optOutNotificationMethods: QUIET } })
     send({ method: 'initialized' })
+    const extra = await attached()
     let opened = null
     let message = null
     let reason = ''
@@ -349,7 +371,7 @@ async function main() {
             print({ seen: true })
             left = rows.filter((r) => r.seq > unsure.seq && !(r.kind === 'assistant' && r.op === unsure.op))
           } else if (unsure) say('session', '上一条消息没有存进 Codex 会话，这次一起补上。中途断开时插过的话也可能会再带一次')
-          message = conversationText(left.filter((r) => !(r.kind === 'assistant' && r.op === echo)), !!unsure)
+          message = conversationText(left.filter((r) => !(r.kind === 'assistant' && r.op === echo)), !!unsure, !!extra)
         }
       }
     }
@@ -360,7 +382,7 @@ async function main() {
       opened = await ask('thread/start', common, (r) => (threadId = r.thread?.id ?? ''))
       if (!threadId) throw Error('Codex 没有返回会话编号，没有发送消息')
       check(opened)
-      message = conversationText(all, !!unsure)
+      message = conversationText(all, !!unsure, !!extra)
     }
     say('session', 'Codex 会话 ' + threadId, { sessionId: threadId })
     if (stopping) throw Error('已停止，没有发送消息')
@@ -369,7 +391,7 @@ async function main() {
       'turn/start',
       {
         threadId,
-        input: input(message),
+        input: input(message, extra ?? []),
         cwd: workspace,
         approvalPolicy: common.approvalPolicy,
         approvalsReviewer: 'user',
