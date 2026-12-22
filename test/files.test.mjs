@@ -20,6 +20,7 @@ async function setup(t, opts) {
     const hit = got.filter((m) => m.files.id === id)
     assert.equal(hit.length, 1)
     assert.deepEqual(Object.keys(hit[0]), ['files'], '不带投影')
+    assert.ok(!('path' in hit[0].files), '不带回路径')
     return hit[0].files
   }
   return { ...ctx, ask, wt: w.task().repo.workspace }
@@ -59,10 +60,13 @@ test('越界、版本库内部、凭据、指向外面的链接、二进制和�
   fs.symlinkSync('.env', path.join(wt, 'alias'))
   fs.writeFileSync(path.join(wt, 'bin'), Buffer.from([1, 0, 2]))
   fs.writeFileSync(path.join(wt, 'big.txt'), 'x'.repeat(300 * 1024))
-  for (const p of ['../outside.txt', outside, 'out', '.git', '.git/config', '.GIT/config', 'meta', '.env', 'alias', 'bin', 'big.txt', 'no-such', '', 'a'.repeat(1025), 7, null]) {
+  // 硬链接：普通名称指向受保护的文件，或指向工作树外的文件。
+  fs.linkSync(path.join(wt, '.env'), path.join(wt, 'hard1'))
+  fs.linkSync(outside, path.join(wt, 'hard2'))
+  for (const p of ['../outside.txt', outside, 'out', '.git', '.git/config', '.GIT/config', 'meta', '.env', 'alias', 'hard1', 'hard2', 'bin', 'big.txt', 'no-such', '', 'a'.repeat(1025), 7, null]) {
     const r = await ask('read', p)
     assert.ok(r.error && r.content === undefined, String(p).slice(0, 40))
-    assert.ok(!JSON.stringify(r).includes('外面的内容'))
+    assert.ok(!/外面的内容|A=1/.test(JSON.stringify(r)))
   }
   for (const p of ['..', '/', '.git', 'meta', 'out', 'node_modules', 'big.txt']) assert.ok((await ask('list', p)).error, p)
   for (const extra of [{ kind: 'write' }, { task: randomUUID() }, { task: undefined }, { protocol: 2 }]) assert.ok((await ask('list', '', extra)).error)
@@ -83,6 +87,53 @@ test('内容和文件名里有已保存的密钥：内容显示成 ***，文件�
   const root = await ask('list', '')
   assert.ok(!JSON.stringify(root).includes(key))
   assert.deepEqual(root.entries.filter((e) => e.type === 'hidden'), [{ name: 'd-***', type: 'hidden' }])
+  // 知道原名也打不开：直接读、列目录、经普通名称的链接、不存在的路径；出错时不带回原名。
+  fs.writeFileSync(path.join(wt, 'f-' + key), '正文')
+  fs.writeFileSync(path.join(wt, 'd-' + key, 'in.txt'), '正文')
+  fs.symlinkSync('f-' + key, path.join(wt, 'plain-link'))
+  fs.symlinkSync('d-' + key, path.join(wt, 'plain-dir'))
+  for (const [kind, p] of [['read', 'f-' + key], ['list', 'd-' + key], ['read', 'd-' + key + '/in.txt'], ['read', 'plain-link'], ['list', 'plain-dir'], ['read', 'plain-dir/in.txt'], ['read', 'no-' + key]]) {
+    const x = await ask(kind, p)
+    assert.match(x.error, /名称里有已保存的密钥/, p)
+    assert.ok(!JSON.stringify(x).includes(key) && !JSON.stringify(x).includes('正文'))
+  }
+})
+
+test('R 复核反例：标记和删除的文件由调度器给出，同样遮住密钥、不显示凭据类文件；事后保存密钥会通知界面重读', async (t) => {
+  const { w, mock, ask, wt } = await setup(t)
+  const later = 'sk-later-' + randomUUID()
+  const git = (...a) => execFileSync('git', ['-C', wt, ...a], { encoding: 'utf8' })
+  fs.mkdirSync(path.join(wt, 'src', 'deep'), { recursive: true })
+  for (const f of ['src/deep/new.js', 'gone-' + later, '.env.backup', 'gone.txt']) fs.writeFileSync(path.join(wt, f), 'x\n')
+  git('add', '-f', '.')
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'x')
+  for (const f of ['gone-' + later, '.env.backup', 'gone.txt']) fs.rmSync(path.join(wt, f))
+  fs.appendFileSync(path.join(wt, 'orders.csv'), 'A002,2\n')
+  const by = async () => Object.fromEntries((await ask('list', '')).entries.map((e) => [e.name, [e.type, e.mark, e.touched]]))
+  await until(() => w.task().versions.at(-1).diff.some((d) => d.file === 'orders.csv'))
+  assert.deepEqual(await by(), {
+    src: ['dir', undefined, true],
+    'orders.csv': ['file', '修改', undefined],
+    ['gone-' + later]: ['gone', '删除', undefined],
+    'gone.txt': ['gone', '删除', undefined],
+  })
+  assert.deepEqual((await ask('list', 'src/deep')).entries, [{ name: 'new.js', type: 'file', mark: '新增' }])
+  const masks = w.data.masks
+  // 路径不改写，保存时会如实说明；密钥本身已经生效。
+  await w.command('settings', { action: 'save-profile', profile: { name: '后加的', baseUrl: mock.base, model: 'm2' }, key: later }, /处路径或编号里也有和密钥相同的文字/)
+  assert.ok(w.data.masks > masks)
+  const after = await by()
+  assert.ok(!JSON.stringify(after).includes(later))
+  assert.deepEqual(after['gone-***'], ['hidden', undefined, undefined])
+})
+
+test('只能看当前选中的项目对话', async (t) => {
+  const { w, repo, ask } = await setup(t)
+  const first = w.task().id
+  assert.ok((await ask('list', '')).entries)
+  await w.command('new', { item: 'repo', path: repo, title: '小任务', goal: '写说明', conditions: ['有说明'] })
+  assert.match((await ask('list', '')).error, /不是项目对话/)
+  assert.match((await ask('list', '', { task: first })).error, /任务已切换/)
 })
 
 test('普通文件夹也能看；仓库的源目录有没提交的改动时，看到的是工作树里的版本', async (t) => {

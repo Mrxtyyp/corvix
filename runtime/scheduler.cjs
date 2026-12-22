@@ -20,7 +20,7 @@ const { parse, argsFor, checkRoot } = require('./faults.cjs')
 const { openRepo, createWorkspace, resolveWorkspace } = require('./repo.cjs')
 const checkpoint = require('./repo.cjs')
 const plans = require('./plan.cjs')
-const { excludedFile, browse, readFile } = require('./agent-tools.cjs')
+const { excludedFile, excludedDir, resolveIn, browse, readFile } = require('./agent-tools.cjs')
 const snapshots = require('./snapshot.cjs')
 const codex = require('./codex.cjs')
 const review = require('./review.cjs')
@@ -512,7 +512,8 @@ function send(id, error) {
   if (!process.connected) return closeIPC('before-send')
   const all = store.all()
   const tasks = all.map(projection)
-  const data = { tasks, selected, history, epoch, outage, serial: ++serial, tools, opened, settings: settingsView(), ...chatData(all) }
+  // masks：已知密钥的个数。变多了，界面手里旧的文件名和内容就可能不该再显示。
+  const data = { tasks, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
   try {
     process.send({ id, data, error }, (e) => {
       if (e) closeIPC('callback', e)
@@ -1929,32 +1930,64 @@ function action(req) {
   store.save(t, cmd)
 }
 recover()
-// 界面看目录和文件：只读，不改任务、不写库、不记日志，结果单独发回，不进投影。
-// 范围和模型的读取工具一致；文件名或内容里有已保存的密钥时遮住。
+// 当前版本里每个文件是新增、修改还是删除。后面的层说了算：暂存后又删掉的算删除。
+function fileMarks(v) {
+  const out = new Map()
+  for (const layer of ['已提交', '已暂存', '未暂存'])
+    for (const d of v.diff.filter((x) => x.layer === layer)) {
+      const head = d.text.slice(0, d.text.includes('\n@@') ? d.text.indexOf('\n@@') : 2000)
+      if (/^deleted file mode/m.test(head)) out.set(d.file, '删除')
+      else if (/^new file mode/m.test(head)) out.set(d.file, '新增')
+      else if (out.get(d.file) !== '新增') out.set(d.file, '修改')
+    }
+  for (const u of v.untracked) out.set(u.file, '新增')
+  return out
+}
+// 界面看目录和文件：只读，不改任务、不写库、不记日志，结果单独发回，不进投影。只能看当前选中的项目对话。
+// 能不能显示、能不能打开都在这里判断：排除规则和模型的读取工具一致；路径（含经链接解析后的）里有已保存的密钥就不打开，
+// 名称遮住。回复里不带路径，界面按请求编号对应，出错时也不会把路径带回去。
 function viewFiles(req) {
   if (closing || !process.connected) return
-  const out = { id: String(req.id).slice(0, 64), task: String(req.task).slice(0, 64), kind: req.kind, path: req.path }
+  const out = { id: String(req.id).slice(0, 64), kind: req.kind === 'list' ? 'list' : 'read' }
+  const clean = redaction.cleaner(knownSecrets())
+  const hidden = (p) => clean(p) !== p
   try {
     guard(req.protocol === 1 && ['list', 'read'].includes(req.kind) && typeof req.path === 'string' && req.path.length <= 1024, '无效请求')
-    const t = store.get(req.task)
-    guard(t?.type === 'repo', '无效请求')
+    guard(req.task === selected, '任务已切换')
+    const t = store.get(selected)
+    guard(t?.mode === 'chat', '这不是项目对话')
+    guard(!hidden(req.path), '名称里有已保存的密钥，不能打开')
     resolveWorkspace(t.repo)
-    const clean = redaction.cleaner(knownSecrets())
-    const found = req.kind === 'list' ? browse(t.repo.workspace, req.path || '.') : readFile(t.repo.workspace, req.path)
-    guard(!found.error, found.error)
-    if (req.kind === 'list')
+    const at = resolveIn(t.repo.workspace, req.path || '.')
+    guard(at.ok, at.reason)
+    guard(!hidden(at.rel), '名称里有已保存的密钥，不能打开')
+    if (req.kind === 'list') {
+      const found = browse(t.repo.workspace, req.path || '.')
+      guard(!found.error, found.error)
+      const marks = t.repo.plain ? new Map() : fileMarks(t.versions.at(-1))
+      const dir = req.path && req.path !== '.' ? req.path + '/' : ''
+      const names = new Set(found.entries.map((e) => e.name))
+      // 删除的文件目录里没有了，从版本里补上；和现存的文件用同一套排除规则。
+      const gone = [...marks]
+        .filter(([p, k]) => k === '删除' && p.startsWith(dir) && !p.slice(dir.length).includes('/') && !names.has(p.slice(dir.length)))
+        .map(([p]) => ({ name: p.slice(dir.length), type: 'gone' }))
+        .filter((e) => !excludedFile(e.name) && !excludedDir(e.name))
+      const changed = [...marks.keys()]
       Object.assign(out, found, {
-        entries: found.entries.map((e) => {
-          const name = clean(e.name)
-          return name === e.name ? e : { name, type: 'hidden' }
+        entries: [...found.entries, ...gone].map((e) => {
+          if (hidden(e.name) || hidden(dir + e.name)) return { name: clean(e.name), type: 'hidden' }
+          const mark = marks.get(dir + e.name)
+          return { ...e, ...(mark ? { mark } : {}), ...(e.type === 'dir' && changed.some((p) => p.startsWith(dir + e.name + '/')) ? { touched: true } : {}) }
         }),
       })
-    else {
+    } else {
+      const found = readFile(t.repo.workspace, req.path)
+      guard(!found.error, found.error)
       const content = clean(found.content)
       Object.assign(out, { content, lines: found.totalLines, masked: content !== found.content })
     }
   } catch (e) {
-    out.error = e.code ? '读取失败 · ' + e.code : redaction.cleaner(knownSecrets())(e.message)
+    out.error = e.code ? '读取失败 · ' + e.code : clean(e.message)
   }
   try {
     process.send({ files: out }, (e) => {

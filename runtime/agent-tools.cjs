@@ -97,6 +97,8 @@ function browse(workspace, rel = '.') {
 function readText(abs) {
   const st = fs.statSync(abs)
   if (!st.isFile()) return { error: '不是普通文件' }
+  // 硬链接的几个名字是同一个文件，其中可能有 .env 这样受保护的名字，或在工作树外面，从这个名字看不出来。
+  if (st.nlink > 1) return { error: '这个文件有多个硬链接，没法确认是不是受保护的文件，不读取' }
   if (st.size > LIMITS.file) return { error: `文件过大（${st.size} 字节，上限 ${LIMITS.file}）` }
   const buf = fs.readFileSync(abs)
   if (buf.includes(0)) return { error: '二进制文件，跳过' }
@@ -389,4 +391,4 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
   })
 }
 
-module.exports = { LIMITS, excludedFile, resolveIn, listDir, browse, readFile, search, planPatch, applyPatch, runCommand, killGroup, groupAlive, lineDiff, sha }
+module.exports = { LIMITS, excludedFile, excludedDir, resolveIn, listDir, browse, readFile, search, planPatch, applyPatch, runCommand, killGroup, groupAlive, lineDiff, sha }

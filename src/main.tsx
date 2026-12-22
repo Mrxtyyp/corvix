@@ -275,6 +275,7 @@ function App() {
                     <Files
                       key={t?.id}
                       m={m}
+                      masks={data.masks}
                       go={go}
                       mention={(path) => {
                         mentionFile(m.t.id, path)
