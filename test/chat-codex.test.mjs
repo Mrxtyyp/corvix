@@ -189,13 +189,9 @@ test('模型服务和 Codex 中途互换：各自补上没看过的部分，历�
   await w.command('settings', { action: 'set-role', role: 'executor', value: { kind: 'api', profile } })
   await grant()
   await say(w, '第三问')
-  assert.deepEqual(seen.at(-1).messages.slice(1).map((m) => [m.role, m.content]), [
-    ['user', '第一问'],
-    ['assistant', '模型服务的回答'],
-    ['user', '第二问'],
-    ['assistant', '好了'],
-    ['user', '第三问'],
-  ])
+  const sent = seen.at(-1).messages.slice(1)
+  assert.deepEqual([...sent.slice(0, 2), sent[3]].map((m) => [m.role, m.content]), [['user', '第一问'], ['assistant', '模型服务的回答'], ['user', '第三问']])
+  assert.match(sent[2].content, /由 Codex 回答的部分[\s\S]*【用户】第二问\n\n【助手】好了$/)
   await codex()
   await grant()
   await say(w, '第四问')
@@ -405,7 +401,9 @@ test('R 复核反例：崩溃后中间换成模型服务聊过，再换回来，
   await say(w, '第二句')
   await use({ kind: 'api', profile })
   await say(w, '第三句')
-  assert.deepEqual(seen.at(-1).messages.slice(1).map((m) => m.content), ['第一句', '好了', '第二句', '第三句'])
+  const sent = seen.at(-1).messages.slice(1).map((m) => m.content)
+  assert.match(sent[0], /由 Codex 回答的部分[\s\S]*【用户】第一句\n\n【助手】好了$/)
+  assert.deepEqual(sent.slice(1), ['第二句', '第三句'])
   mode(h, '')
   await use(codex)
   await say(w, '第四句')

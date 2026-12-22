@@ -1,0 +1,246 @@
+// 对话中途换模型：同一服务的多个模型、不同服务、Codex 之间互换，上下文不断；每个对话各记各的。
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import test from 'node:test'
+import { decideOn, waitPending } from './helpers/agent.mjs'
+import { call, idle, items, openChat, say } from './helpers/chat.mjs'
+import { until } from './helpers/harness.mjs'
+
+const settings = (w, action, extra, expected) => w.command('settings', { action, ...extra }, expected)
+const pick = (w, value, expected) => w.command('chat-executor', { value }, expected)
+const CODEX = { kind: 'cli', tool: 'codex' }
+const roles = (b) => b.messages.slice(1).map((m) => m.role)
+// 给默认服务配两个模型，都检测通过。
+async function setup(t, answer = () => ({ content: '好' }), models = ['chat-m', 'other-m']) {
+  const ctx = await openChat(t, answer)
+  const { w, mock, profile } = ctx
+  const p = () => w.data.settings.profiles.find((x) => x.id === profile)
+  await settings(w, 'save-profile', { profile: { id: profile, name: '模拟服务', baseUrl: mock.base, models } })
+  const check = async (model) => {
+    await settings(w, 'check-profile', { profile, model, confirm: true })
+    const c = () => [{ model: p().model, check: p().check }, ...p().extra].find((x) => x.model === model).check
+    await until(() => c() && c().stage !== '检测中')
+    return c()
+  }
+  for (const m of models.slice(1)) await check(m)
+  return { ...ctx, p, checkModel: check, api: (model, id = profile) => ({ kind: 'api', profile: id, model }) }
+}
+
+test('同一服务里换模型：不用重新同意，请求用新模型，前面的对话整理成文字交给它', async (t) => {
+  const { w, seen, api } = await setup(t, (b, n) =>
+    n === 1 ? { ...call('read_file', { path: 'orders.csv' }), reasoning_content: '甲的思考', reasoning_details: [{ type: 'reasoning.encrypted', data: 'x' }] } : { content: b.model + ' 的回答', reasoning_content: b.model + ' 的思考' },
+  )
+  await say(w, '第一问')
+  await pick(w, api('other-m'))
+  assert.equal(items(w, 'note').at(-1).text, '已换成 模拟服务 · other-m，前面的对话会一起交给它')
+  assert.deepEqual([w.data.chatTarget.model, w.data.chatTarget.granted], ['other-m', true])
+  await say(w, '第二问')
+  const b = seen.at(-1)
+  assert.equal(b.model, 'other-m')
+  assert.deepEqual(roles(b), ['user', 'user'])
+  assert.match(b.messages[1].content, /由 chat-m 回答的部分[\s\S]*【用户】第一问\n\n【助手】（操作）读取 orders\.csv\n\n【助手】chat-m 的回答$/)
+  assert.match(b.messages[2].content, /第二问/)
+  assert.ok(!JSON.stringify(b).includes('思考'), '别的模型的思考记录不带')
+  // 换回来：自己的部分原样带回（含思考记录），对方的部分整理成文字，顺序不变。
+  await pick(w, api('chat-m'))
+  await say(w, '第三问')
+  const c = seen.at(-1)
+  assert.equal(c.model, 'chat-m')
+  assert.deepEqual(roles(c), ['user', 'assistant', 'tool', 'assistant', 'user', 'user'])
+  assert.deepEqual([c.messages[2].reasoning_content, c.messages[4].reasoning_content], ['甲的思考', 'chat-m 的思考'])
+  assert.match(c.messages[5].content, /由 other-m 回答的部分[\s\S]*【用户】第二问[\s\S]*other-m 的回答$/)
+  assert.ok(!JSON.stringify(c).includes('other-m 的思考'))
+  assert.deepEqual(items(w, 'user').map((x) => x.text), ['第一问', '第二问', '第三问'])
+})
+
+test('模型服务和 Codex 互换：各同意一次，换回来不再问；做过的操作也说清楚', async (t) => {
+  const { w, h, seen, api } = await setup(t, (b, n) =>
+    n === 1 ? call('propose_patch', { summary: '加说明', files: [{ path: 'a.txt', action: 'create', content: 'a\n' }] }) : n === 2 ? call('run_command', { cmd: 'cat', args: ['a.txt'], purpose: '看结果' }) : { content: '模型服务的回答' },
+  )
+  await w.command('chat-access', { access: 'write' })
+  await w.command('chat-send', { text: '第一问' })
+  for (const kind of ['patch', 'command']) {
+    await waitPending(w, kind)
+    await decideOn(w, 'approve')
+  }
+  await idle(w)
+  await pick(w, CODEX)
+  assert.deepEqual([w.data.chatTarget.kind, w.data.chatTarget.granted], ['codex', false])
+  await w.command('chat-send', { text: '第二问' }, /还没有同意/)
+  await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  await say(w, '第二问')
+  const starts = () => h.calls().filter((c) => c.rpc === 'turn/start').map((c) => c.params.input[0].text)
+  assert.match(starts()[0], /【用户】第一问[\s\S]*（操作）补丁“加说明”：a\.txt 已写入[\s\S]*（操作）运行 cat a\.txt，退出码 0\na\n[\s\S]*【助手】模型服务的回答[\s\S]*第二问$/)
+  await pick(w, api('other-m'))
+  assert.equal(w.data.chatTarget.granted, true, '这个服务同意过')
+  await say(w, '第三问')
+  assert.match(seen.at(-1).messages[1].content, /由 chat-m 回答的部分/)
+  assert.match(seen.at(-1).messages[2].content, /由 Codex 回答的部分[\s\S]*【用户】第二问[\s\S]*【助手】好了/)
+  await pick(w, CODEX)
+  assert.equal(w.data.chatTarget.granted, true)
+  await say(w, '第四问')
+  assert.match(starts()[1], /【用户】第三问\n\n【助手】模型服务的回答[\s\S]*第四问$/)
+  assert.ok(!starts()[1].includes('第一问'), 'Codex 看过的不重复带')
+  assert.deepEqual(w.data.settings.executor, { kind: 'api', profile: w.data.settings.profiles[0].id }, '设置里的开发执行者没有变')
+})
+
+test('每个对话各记各的；没选过的跟着设置；重启后还在', async (t) => {
+  const { w, h, repo, api } = await setup(t)
+  const first = w.task().id
+  await pick(w, api('other-m'))
+  await w.command('new', { item: 'chat', path: repo })
+  assert.equal(w.data.chatTarget.model, 'chat-m', '新对话用设置里的')
+  await settings(w, 'set-role', { role: 'executor', value: api('other-m') })
+  assert.equal(w.data.chatTarget.model, 'other-m', '没选过的跟着设置')
+  await settings(w, 'set-role', { role: 'executor', value: CODEX })
+  assert.equal(w.data.chatTarget.kind, 'codex')
+  await w.command('select', { task: first, history: 0 })
+  assert.equal(w.data.chatTarget.model, 'other-m')
+  await w.close()
+  const w2 = h.launch()
+  await w2.ready()
+  await w2.command('select', { task: first, history: 0 })
+  assert.deepEqual([w2.data.chatTarget.model, w2.data.chatTarget.granted], ['other-m', true])
+  await say(w2, '还在吗')
+})
+
+test('不能换成没检测、不支持工具、已移除的模型；运行中不能换；换了 Key 要重新同意', async (t) => {
+  let release
+  const gate = new Promise((r) => (release = r))
+  const { w, mock, seen, profile, api } = await setup(t, async (b, n) => {
+    if (n === 1) await gate
+    return { content: '好' }
+  })
+  await settings(w, 'save-profile', { profile: { id: profile, name: '模拟服务', baseUrl: mock.base, models: ['chat-m', 'other-m', 'fresh-m'] } })
+  await pick(w, api('fresh-m'), /远程检测/)
+  for (const bad of [api('no-such'), api('chat-m', 'p-00000000'), { kind: 'api', profile }, { kind: 'cli', tool: 'claude' }, { kind: 'cli', tool: 'x' }, null, 'codex']) await pick(w, bad, /已不在设置里/)
+  assert.equal(w.task().chat.executor, undefined, '换失败不留痕迹')
+  await pick(w, { ...CODEX, path: '/tmp/evil', model: 'x' })
+  assert.deepEqual(w.task().chat.executor, CODEX, '路径只认设置里的')
+  await pick(w, api('other-m'))
+  await w.command('chat-send', { text: '一' })
+  await until(() => seen.length === 1)
+  await pick(w, api('chat-m'), /对话正在运行/)
+  // 自己选过模型的对话在运行时，设置里的开发执行者照常能改；它用的服务不能改。
+  await settings(w, 'set-role', { role: 'executor', value: CODEX })
+  await settings(w, 'save-profile', { profile: { id: profile, name: '模拟服务', baseUrl: mock.base, models: ['chat-m'] } }, /有对话正在使用/)
+  release()
+  await idle(w)
+  assert.equal(seen[0].model, 'other-m')
+  // 移除正在用的模型：不悄悄换成别的。
+  await settings(w, 'save-profile', { profile: { id: profile, name: '模拟服务', baseUrl: mock.base, models: ['chat-m'] } })
+  assert.match(w.data.chatTarget.reason, /已不在设置里，请改选/)
+  await w.command('chat-send', { text: '二' }, /已不在设置里/)
+  await pick(w, api('chat-m'))
+  assert.equal(w.data.chatTarget.granted, true)
+  await settings(w, 'save-profile', { profile: { id: profile, name: '模拟服务', baseUrl: mock.base, models: ['chat-m'] }, key: 'sk-new-' + randomUUID() })
+  await settings(w, 'check-profile', { profile, confirm: true })
+  await until(() => w.data.chatTarget.ok)
+  assert.equal(w.data.chatTarget.granted, false)
+  assert.equal(seen.length, 1)
+})
+
+test('没有完成的一轮换个模型重试：新模型知道最后要做什么', async (t) => {
+  const { w, seen, api } = await setup(t, (b, n) => (n === 1 ? call('list_dir', { path: '.' }) : n === 2 ? { status: 500, text: 'boom' } : { content: '接着做完了' }))
+  await say(w, '帮我看看')
+  assert.equal(w.data.chat.retry, true)
+  await pick(w, api('other-m'))
+  await say(w, undefined, { retry: true })
+  assert.equal(seen.at(-1).model, 'other-m')
+  assert.match(seen.at(-1).messages.at(-1).content, /【用户】帮我看看\n\n【助手】（操作）查看目录 \.\n\n最后这一轮没有完成，请接着完成用户最后的要求。/)
+  assert.equal(items(w, 'assistant').at(-1).text, '接着做完了')
+})
+
+test('服务的多个模型：检测分开、改列表不丢检测结果；正被设置使用的模型不能移除；复核者用指定的模型', async (t) => {
+  const { w, h, mock, profile, p, checkModel, api } = await setup(t, undefined, ['chat-m', 'other-m', 'third-m'])
+  assert.deepEqual([p().model, p().extra.map((x) => x.model), p().check.tools, p().extra.map((x) => x.check.tools)], ['chat-m', ['other-m', 'third-m'], true, [true, true]])
+  const save = (models, expected) => settings(w, 'save-profile', { profile: { id: profile, name: '模拟服务', baseUrl: mock.base, models } }, expected)
+  await settings(w, 'set-role', { role: 'reviewer', value: api('other-m') })
+  await save(['chat-m'], /other-m 正在被独立复核者使用/)
+  await save(['third-m', 'other-m', 'other-m', 'new-m'])
+  assert.deepEqual([p().model, p().check.ok, p().extra.map((x) => [x.model, !!x.check?.ok])], ['third-m', true, [['other-m', true], ['new-m', false]]])
+  await checkModel('new-m')
+  await save([], /1 到 20 个模型/)
+  await save(Array.from({ length: 21 }, (_, i) => 'm' + i), /1 到 20 个模型/)
+  await save(['a', ' '], /模型 ID不能为空/)
+  await settings(w, 'check-profile', { profile, model: 'gone', confirm: true }, /已不在列表里/)
+  await settings(w, 'set-role', { role: 'executor', value: api('gone') }, /无效的接入方式/)
+  // 手改文件把正在用的模型删掉：算失效，不换成默认的。
+  await w.close()
+  const file = path.join(h.root, 'settings.json')
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+  raw.profiles[0].extra = []
+  fs.writeFileSync(file, JSON.stringify(raw))
+  const w2 = h.launch()
+  await w2.ready()
+  assert.equal(w2.data.settings.reviewer.kind, 'invalid')
+})
+
+test('以前只有一个模型的设置文件照常能用', async (t) => {
+  const { w, h } = await openChat(t, () => ({ content: '好' }))
+  await w.close()
+  const file = path.join(h.root, 'settings.json')
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+  delete raw.profiles[0].extra
+  fs.writeFileSync(file, JSON.stringify(raw))
+  const w2 = h.launch()
+  await w2.ready()
+  assert.deepEqual(w2.data.settings.profiles[0].extra, [])
+  assert.equal(w2.data.chatTarget.granted, true)
+  await say(w2, '你好')
+})
+
+// 编号固定的工具调用：不同模型、不同轮次都用 call_1。
+const fixed = (name, args) => ({ content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name, arguments: JSON.stringify(args) } }] })
+
+test('R 复核反例：两个模型用同一个工具编号，结果各归各的', async (t) => {
+  const { w, seen, api } = await setup(t, (b, n) => (n === 1 ? fixed('read_file', { path: 'orders.csv' }) : n === 3 ? fixed('read_file', { path: 'no-such.txt' }) : { content: '好了' }))
+  await say(w, '第一问')
+  await pick(w, api('other-m'))
+  await say(w, '第二问')
+  await w.command('new', { item: 'chat', path: w.task().repo.source })
+  const second = w.task().id
+  await w.command('select', { task: w.data.tasks.find((x) => x.id !== second).id, history: 0 })
+  await pick(w, CODEX)
+  await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  await pick(w, api('chat-m'))
+  await say(w, '第三问')
+  // chat-m 自己的调用原样带回，other-m 的写成文字。
+  const m = seen.at(-1).messages
+  assert.match(m.find((x) => x.role === 'tool').content, /A001/)
+  assert.match(m.find((x) => /由 other-m 回答/.test(String(x.content))).content, /读取 no-such\.txt，没有成功/)
+  await pick(w, api('other-m'))
+  await say(w, '第四问')
+  assert.match(seen.at(-1).messages.find((x) => /由 chat-m 回答/.test(String(x.content))).content, /（操作）读取 orders\.csv\n/)
+})
+
+test('R 复核反例：两份配置的地址和模型相同、账号不同，思考记录不互带', async (t) => {
+  const { w, mock, seen, api, profile } = await setup(t, () => ({ content: '答', reasoning_content: '甲账号的思考' }))
+  await say(w, '第一问')
+  await settings(w, 'save-profile', { profile: { name: '乙账号', baseUrl: mock.base, models: ['chat-m'] }, key: 'sk-b-' + randomUUID() })
+  const other = w.data.settings.profiles.find((p) => p.id !== profile).id
+  await settings(w, 'check-profile', { profile: other, confirm: true })
+  await until(() => w.data.settings.profiles.find((p) => p.id === other).check?.tools)
+  await pick(w, api('chat-m', other))
+  assert.equal(w.data.chatTarget.granted, false, '换了账号要同意')
+  await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  await say(w, '第二问')
+  assert.ok(!JSON.stringify(seen.at(-1)).includes('甲账号的思考'))
+  assert.match(seen.at(-1).messages[1].content, /【用户】第一问\n\n【助手】答$/)
+})
+
+test('没说完的回复：换走再换回来，已有的部分还在', async (t) => {
+  const { w, seen, api } = await setup(t, (b, n) => (n === 1 ? { text: JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: '说到一半' }, finish_reason: 'length' }], usage: { prompt_tokens: 1, completion_tokens: 1 } }) } : { content: '好了' }))
+  await say(w, '第一问')
+  assert.equal(items(w, 'assistant').at(-1).tone, 'partial')
+  await pick(w, api('other-m'))
+  await say(w, '第二问')
+  assert.match(seen.at(-1).messages[1].content, /【助手】说到一半（没有说完就中断了）/)
+  await pick(w, api('chat-m'))
+  await say(w, '第三问')
+  const m = seen.at(-1).messages.slice(1)
+  assert.deepEqual(m.slice(0, 2).map((x) => [x.role, x.content]), [['user', '第一问'], ['assistant', '说到一半\n\n（这条回复没有说完就中断了）']])
+  assert.match(m[2].content, /由 other-m 回答/)
+})

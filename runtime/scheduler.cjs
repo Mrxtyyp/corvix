@@ -235,9 +235,9 @@ function reviewEnv() {
   if (reviewFromEnv()) return process.env
   const r = settings.reviewer
   if (r?.kind !== 'api') return {}
-  const p = settings.profiles.find((x) => x.id === r.profile)
-  if (!p) return {}
-  return { CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: p.model, CORVIX_REVIEW_API_KEY: profileKey(p) || '' }
+  const x = settingsStore.resolve(settings, r)
+  if (!x) return {}
+  return { CORVIX_REVIEW_BASE_URL: x.p.baseUrl, CORVIX_REVIEW_MODEL: x.model, CORVIX_REVIEW_API_KEY: profileKey(x.p) || '' }
 }
 // 给界面的设置视图：不含任何密钥，只说明是否已绑定。
 function settingsView() {
@@ -289,10 +289,13 @@ function settingsAction(req) {
 function applySettings(req) {
   const a = req.action
   // 对话运行时，它正在用的执行者和服务不能改：否则这一轮剩下的请求仍会发给原来的接收方。
-  if (chatBusy()) {
-    const e = settings.executor
+  const busy = busyChats()
+  if (busy.length) {
     const target = a === 'save-profile' ? req.profile?.id : req.profile
-    const inUse = (a === 'set-role' && req.role === 'executor') || (['save-profile', 'unbind-key', 'remove-profile'].includes(a) && e?.kind === 'api' && target === e.profile)
+    // 自己选过模型的对话不受“开发执行者”影响。
+    const inUse =
+      (a === 'set-role' && req.role === 'executor' && busy.some((t) => !t.chat.executor)) ||
+      (['save-profile', 'unbind-key', 'remove-profile'].includes(a) && !!target && busy.some((t) => t.op.tool?.profile === target))
     guard(!inUse, '有对话正在使用这个配置，请先停止它，或等这一轮结束再改')
   }
   if (a === 'detect') {
@@ -310,7 +313,10 @@ function applySettings(req) {
     guard(existing || settings.profiles.length < 20, '模型服务最多 20 个')
     const name = profileText(input.name ?? '模型服务', 60, '服务名称')
     const baseUrl = profileText(input.baseUrl, 500, 'baseUrl').replace(/\/+$/, '')
-    const model = profileText(input.model, 200, '模型 ID')
+    // models：第一个是默认模型。只给 model 的是单个模型。
+    const models = [...new Set((Array.isArray(input.models) ? input.models : [input.model]).map((x) => profileText(x, 200, '模型 ID')))]
+    guard(models.length && models.length <= settingsStore.MAX_MODELS, '一个服务要配 1 到 ' + settingsStore.MAX_MODELS + ' 个模型')
+    const model = models[0]
     const key = typeof req.key === 'string' && req.key.length ? req.key : null
     // 地址规则与复核发送时相同；“地址里不能含密钥”用真实密钥检查。
     const cfg = review.config({
@@ -321,12 +327,19 @@ function applySettings(req) {
     guard(cfg.ok, cfg.reason)
     // 名称、地址、模型里都不能出现任何已知密钥（已存的、环境变量里的、本次输入的）。
     const secrets = [...knownSecrets(), key].filter(Boolean)
-    for (const [field, value] of [['服务名称', name], ['地址', baseUrl], ['模型 ID', model]])
+    for (const [field, value] of [['服务名称', name], ['地址', baseUrl], ...models.map((x) => ['模型 ID', x])])
       guard(!redaction.exposes(value, secrets), field + '里不能包含密钥')
     const id = existing?.id ?? settingsStore.newId()
     const hostChanged = !!existing && existing.host !== cfg.host
-    const keep = existing && !hostChanged && !key && existing.baseUrl === baseUrl && existing.model === model
-    const next = { id, name, baseUrl, model, host: cfg.host, keyRef: existing?.keyRef, keyHost: existing?.keyHost, check: keep ? existing.check : undefined }
+    if (existing)
+      for (const [k, label] of [['executor', '开发执行者'], ['reviewer', '独立复核者']]) {
+        const r = settings[k]
+        guard(!(r?.kind === 'api' && r.profile === id && r.model && !models.includes(r.model)), r?.model + ' 正在被' + label + '使用，先改用别的模型再移除')
+      }
+    // 地址和密钥都没变时，留下的模型保留原来的检测结果。
+    const keep = existing && !hostChanged && !key && existing.baseUrl === baseUrl ? settingsStore.modelsOf(existing) : []
+    const checked = (m) => keep.find((x) => x.model === m)?.check
+    const next = { id, name, baseUrl, model, host: cfg.host, keyRef: existing?.keyRef, keyHost: existing?.keyHost, check: checked(model), extra: models.slice(1).map((m) => ({ model: m, check: checked(m) })) }
     let fresh = null
     if (key) {
       // 新密钥放进新条目，不覆盖旧条目；配置写盘成功后才切换。
@@ -356,6 +369,7 @@ function applySettings(req) {
     p.keyRef = undefined
     p.keyHost = undefined
     p.check = undefined
+    p.extra = (p.extra ?? []).map((x) => ({ model: x.model }))
     commitSettings()
     if (old) settleDrops(dropKey(old))
     return
@@ -394,21 +408,25 @@ function applySettings(req) {
     guard(req.confirm === true, '远程检测会向这个服务发送一条样例请求，可能产生少量费用，请先确认')
     const key = profileKey(p)
     guard(key, '这个模型服务还没有绑定 API Key，或绑定时的主机与现在的地址不一致')
-    const cfg = review.config({ CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: p.model, CORVIX_REVIEW_API_KEY: key })
+    // 每个模型分开检测，不指定就检测默认模型。
+    const model = req.model ?? p.model
+    const slot = (x) => (x.model === model ? x : (x.extra ?? []).find((y) => y.model === model))
+    guard(slot(p), '这个模型已不在列表里，请刷新')
+    const cfg = review.config({ CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: model, CORVIX_REVIEW_API_KEY: key })
     guard(cfg.ok, cfg.reason)
-    p.check = { ok: false, at: Date.now(), stage: '检测中', message: '已向 ' + cfg.host + ' 发送样例请求' }
+    slot(p).check = { ok: false, at: Date.now(), stage: '检测中', message: '已向 ' + cfg.host + ' 发送样例请求' }
     commitSettings()
     review
-      .probe({ url: cfg.url, model: p.model, key, known: knownSecrets })
-      .then(async (r) => (r.ok ? { ...r, ...(await review.probeTools({ url: cfg.url, model: p.model, key, known: knownSecrets })), text: r.message } : r))
+      .probe({ url: cfg.url, model, key, known: knownSecrets })
+      .then(async (r) => (r.ok ? { ...r, ...(await review.probeTools({ url: cfg.url, model, key, known: knownSecrets })), text: r.message } : r))
       .then((r) => {
       if (closing) return
       wrap(() => {
         const cur = settings.profiles.find((x) => x.id === p.id)
         // 检测期间改过地址、模型或换过密钥的，结果作废。
-        if (!cur || cur.baseUrl !== p.baseUrl || cur.model !== p.model || cur.keyRef !== p.keyRef) return
+        if (!cur || cur.baseUrl !== p.baseUrl || !slot(cur) || cur.keyRef !== p.keyRef) return
         // 检测结果要落盘和展示：先用全部已知密钥遮蔽（服务可能回显别的密钥）。
-        cur.check = redaction.deepScrub({ ...r, at: Date.now() }, redactAll())
+        slot(cur).check = redaction.deepScrub({ ...r, at: Date.now() }, redactAll())
         settingsStore.save(root, settings)
       })
     })
@@ -863,13 +881,83 @@ function handleChatOutput(t, msg) {
   if (msg.delivered) Object.assign(op, { delivered: true, turn: msg.turnId })
   if (msg.settled) op.settled = true
   // 这个服务不支持流式：之后都用普通方式，直到换了接收方。
-  if (msg.plain) t.chat.plain = t.chat.grant?.bind
+  if (msg.plain) t.chat.plain = [...new Set([...plainFor(t), makerOf(op.tool)])].slice(-20)
   store.save(t, undefined, undefined, rows)
 }
 
 // 发给模型的历史：从最近一次摘要指定的位置开始。所有内容用当前已知的密钥再遮蔽一遍，事后才保存的密钥也不会随历史发出。
 // 中断留下的半截工具调用补上“结果未知”，否则服务会拒绝后面的每一次请求。
-function chatHistory(t) {
+//
+// 对话中途可以换模型。别的模型产生的部分整理成一段文字交给当前模型，不原样转发：思考记录只对产生它的模型有效，
+// 带错或缺少都会被一些服务直接拒绝（依据 2026-12-22 查到的 DeepSeek 和 OpenRouter 官方文档），工具调用的格式各家也不同。
+// 账号也算：两份配置的地址和模型相同、Key 不同时，思考记录同样不能互带。
+const makerOf = (tool) => (!tool ? '' : tool.name === 'agent' ? [tool.baseUrl, tool.model, tool.profile, tool.keyRef].join(' ') : tool.name)
+const plainFor = (t) => (Array.isArray(t.chat.plain) ? t.chat.plain : [])
+// 一次工具调用用一两句话说清做了什么、结果如何。文件内容不带，需要时重新读。
+function brief(call, result) {
+  const parse = (x) => {
+    try {
+      return JSON.parse(x) ?? {}
+    } catch {
+      return {}
+    }
+  }
+  const name = call.function?.name
+  const a = parse(call.function?.arguments)
+  const r = parse(result)
+  const failed = result === undefined ? '，结果未知' : r.error ? '，没有成功：' + r.error : r.rejected ? '，用户拒绝了' : r.interrupted || r.halted ? '，没有完成' : ''
+  let s
+  if (name === 'read_file') s = '读取 ' + a.path + failed
+  else if (name === 'list_dir') s = '查看目录 ' + (a.path || '.') + failed
+  else if (name === 'search') s = '搜索“' + a.query + '”' + failed
+  else if (name === 'propose_patch') s = '补丁“' + (a.summary ?? '') + '”' + (failed || '：' + (r.results ?? []).map((x) => x.path + (x.status === 'written' ? ' 已写入' : ' ' + x.status)).join('、'))
+  else if (name === 'run_command') s = '运行 ' + [a.cmd, ...(Array.isArray(a.args) ? a.args : [])].join(' ') + (failed || '，退出码 ' + r.code + '\n' + [r.stdout, r.stderr].filter(Boolean).join('\n').trim().slice(-600))
+  else s = name + failed
+  return s.trim().slice(0, 1000)
+}
+// 每条助手回复各自的工具结果。按位置配对：编号只在一条回复里唯一，不同模型、不同轮次可能用同一个编号。
+function toolResults(rows) {
+  const out = new Map()
+  let mine
+  for (const r of rows) {
+    if (r.kind === 'assistant') out.set(r, (mine = new Map()))
+    else if (r.kind === 'tool' && mine && !mine.has(r.body.tool_call_id)) mine.set(r.body.tool_call_id, r.body.content)
+  }
+  return out
+}
+// 助手的一条回复，连同它做过的操作，写成文字。
+const spoken = (r, results) => [r.body.content, ...(r.body.tool_calls ?? []).map((c) => '（操作）' + brief(c, results.get(r)?.get(c.id)))].filter((x) => String(x ?? '').trim()).join('\n')
+function transcript(rows, who, last) {
+  const results = toolResults(rows)
+  const parts = rows.map((r) => {
+    if (r.kind === 'user') return '【用户】' + r.body.content
+    if (r.kind === 'assistant') return spoken(r, results) && '【助手】' + spoken(r, results)
+    if (r.kind === 'partial') return '【助手】' + r.body.content + '（没有说完就中断了）'
+    if (r.kind === 'step') return '（操作）' + (r.body.name === 'command' ? '运行 ' + r.body.title + (r.body.exit != null ? '，退出码 ' + r.body.exit : '') : '修改 ' + (r.body.files ?? []).map((f) => f.path).join('、')) + (r.body.status && r.body.status !== 'completed' ? '，没有完成' : '')
+    return ''
+  })
+  return (
+    '下面是这个对话里由 ' + who + ' 回答的部分，按顺序整理，供你接着做。其中的改动已经在工作树里，需要时重新读文件核对。\n\n' +
+    parts.filter(Boolean).join('\n\n') +
+    (last ? '\n\n最后这一轮没有完成，请接着完成用户最后的要求。' : '')
+  )
+}
+// 按“谁回答的”分段。用户的话算在回答它的那一段里；还没人回答的，由当前模型来答。
+function byMaker(t, rows, mine) {
+  const ops = new Map([...t.operations, ...(t.op ? [t.op] : [])].map((o) => [o.id, o.tool]))
+  const groups = []
+  let next = null
+  for (const r of rows.toReversed()) {
+    const own = r.kind === 'user' && !ops.has(r.op) ? null : (ops.get(r.op) ?? mine)
+    if (own) next = own
+    const tool = own ?? next ?? mine
+    const g = groups.at(-1)
+    if (g && makerOf(g.tool) === makerOf(tool)) g.rows.push(r)
+    else groups.push({ tool, rows: [r] })
+  }
+  return groups.toReversed().map((g) => ({ ...g, rows: g.rows.toReversed() }))
+}
+function chatHistory(t, tool) {
   const all = store.chat(t.id)
   const summary = all.findLast((r) => r.kind === 'summary')
   const from = summary ? all.findIndex((r) => r.id === summary.body.before) : 0
@@ -880,30 +968,44 @@ function chatHistory(t) {
     for (const id of open) list.push({ id: uuid(), message: { role: 'tool', tool_call_id: id, content: '{"interrupted":true,"note":"运行中断，这一步的结果未知，请先核对现状"}' } })
     open = []
   }
-  for (const r of all.slice(Math.max(0, from))) {
-    if (r.kind === 'partial') unfinished = r
-    if (!MODEL_ROWS.includes(r.kind)) continue
-    if (r.kind === 'user' && unfinished) {
-      settle()
-      list.push({ id: unfinished.id, message: { role: 'assistant', content: unfinished.body.content + '\n\n（这条回复没有说完就中断了）' } })
-    }
+  // 没说完的回复：后面还有内容时，把已有的部分放回去。
+  const keepUnfinished = () => {
+    if (!unfinished) return
+    settle()
+    list.push({ id: unfinished.id, message: { role: 'assistant', content: unfinished.body.content + '\n\n（这条回复没有说完就中断了）' } })
     unfinished = null
-    // 早先版本可能存下缺编号的工具调用：去掉调用只留正文，没有正文就整条略过。
-    if (r.kind === 'assistant' && r.body.tool_calls?.length && !wellFormed(r.body.tool_calls, list)) {
+  }
+  const groups = byMaker(t, all.slice(Math.max(0, from)).filter((r) => [...MODEL_ROWS, 'partial', 'step'].includes(r.kind)), tool)
+  for (const g of groups) {
+    if (makerOf(g.tool) !== makerOf(tool)) {
+      keepUnfinished()
       settle()
-      if (r.body.content) list.push({ id: r.id, message: { role: 'assistant', content: r.body.content } })
+      const who = g.tool.name === 'agent' ? g.tool.model : executorName(g.tool)
+      list.push({ id: g.rows[0].id, message: { role: 'user', content: transcript(g.rows, who, g === groups.at(-1)) } })
       continue
     }
-    if (r.kind === 'tool') {
-      if (!open.includes(r.body.tool_call_id)) continue
-      open = open.filter((id) => id !== r.body.tool_call_id)
-    } else settle()
-    if (r.kind === 'assistant') open = (r.body.tool_calls ?? []).map((c) => c.id)
-    // Codex 一轮里会连着说几段；合成一条，避免有的服务不接受连续的助手消息。
-    const prev = list.at(-1)
-    if (r.kind === 'assistant' && !open.length && prev?.message.role === 'assistant' && !prev.message.tool_calls)
-      prev.message = { ...prev.message, content: [prev.message.content, r.body.content].filter(Boolean).join('\n\n') }
-    else list.push({ id: r.id, message: r.body })
+    for (const r of g.rows) {
+      if (r.kind === 'partial') unfinished = r
+      if (!MODEL_ROWS.includes(r.kind)) continue
+      if (r.kind === 'user') keepUnfinished()
+      unfinished = null
+      // 早先版本可能存下缺编号的工具调用：去掉调用只留正文，没有正文就整条略过。
+      if (r.kind === 'assistant' && r.body.tool_calls?.length && !wellFormed(r.body.tool_calls, list)) {
+        settle()
+        if (r.body.content) list.push({ id: r.id, message: { role: 'assistant', content: r.body.content } })
+        continue
+      }
+      if (r.kind === 'tool') {
+        if (!open.includes(r.body.tool_call_id)) continue
+        open = open.filter((id) => id !== r.body.tool_call_id)
+      } else settle()
+      if (r.kind === 'assistant') open = (r.body.tool_calls ?? []).map((c) => c.id)
+      // Codex 一轮里会连着说几段；合成一条，避免有的服务不接受连续的助手消息。
+      const prev = list.at(-1)
+      if (r.kind === 'assistant' && !open.length && prev?.message.role === 'assistant' && !prev.message.tool_calls)
+        prev.message = { ...prev.message, content: [prev.message.content, r.body.content].filter(Boolean).join('\n\n') }
+      else list.push({ id: r.id, message: r.body })
+    }
   }
   settle()
   const clean = redaction.cleaner(knownSecrets())
@@ -924,9 +1026,12 @@ function wellFormed(calls, list) {
 // unsure：上一轮已受理、但没等到结束就断了，不知道有没有存进会话，下次接续时先核实；echo：那一轮的回复已经在会话里，不用再带。
 function codexRows(t, after) {
   const scrub = redactAll()
-  return store.chat(t.id, after)
-    .filter((r) => ['user', 'assistant'].includes(r.kind) && String(r.body.content ?? '').trim())
-    .map((r) => ({ seq: r.seq, kind: r.kind, op: r.op, text: scrub(r.body.content) }))
+  const rows = store.chat(t.id, after)
+  const results = toolResults(rows)
+  return rows
+    .filter((r) => ['user', 'assistant'].includes(r.kind))
+    .map((r) => ({ seq: r.seq, kind: r.kind, op: r.op, text: scrub(r.kind === 'user' ? String(r.body.content ?? '') : spoken(r, results)) }))
+    .filter((r) => r.text.trim())
 }
 
 // 给界面的对话：只追加，所以按序号增量读取。工具结果只给开头一段，全文留在任务库里。
@@ -961,29 +1066,36 @@ function chatView(t) {
   const broken = last?.tool?.name === 'codex' && last.phase !== '正常退出'
   return { task: t.id, items, earlier: total - items.length, retry: !t.op && !!tail && (tail.kind !== 'assistant' || tail.calls || broken) }
 }
-// 对话的接收方：按当前设置里的开发执行者。bind 变了（换了服务、模型、Key 或执行者）就要重新同意。
-function chatTarget() {
-  const e = settings.executor
+// 这个对话用谁来做：自己选过就用选的，没选过跟着设置里的开发执行者。
+const chatRole = (t) => t?.chat?.executor ?? settings.executor
+// 对话的接收方。bind 标明内容会交给谁：换了服务、地址、Key 或执行者就要同意一次，同一个服务里换模型不用。
+// 每个对话记住同意过谁，换回来不用再问。
+function chatTarget(t, e = chatRole(t)) {
+  const as = (who) => {
+    const bind = sha(JSON.stringify(who)).slice(0, 24)
+    return { bind, granted: !!t?.chat && (t.chat.grants ?? []).includes(bind) }
+  }
   if (e?.kind === 'cli' && e.tool === 'codex') {
     // 用最近一次的检测结果；没检测过就先放行，发送前一定会重新检测。
     if (tools?.status === 'missing') return { ok: false, reason: '未找到 Codex。请安装 Codex，或在设置里手选路径' }
     if (tools?.status === 'login-unknown') return { ok: false, reason: 'Codex 尚未登录，请先在终端运行 codex login，再到设置里重新检测' }
-    return { ok: true, kind: 'codex', name: 'Codex', host: 'OpenAI', model: 'Codex · ' + (e.model || '默认模型'), bind: sha(executorBind()).slice(0, 24) }
+    return { ok: true, kind: 'codex', name: 'Codex', host: 'OpenAI', model: 'Codex · ' + (e.model || '默认模型'), ...as(['codex', e.path ?? '']) }
   }
-  if (e?.kind !== 'api') return { ok: false, reason: e?.kind === 'cli' ? '项目对话支持 Codex 和模型服务，暂不支持 Claude Code。请在设置里改选开发执行者' : '请先在设置里选择开发执行者' }
-  const p = settings.profiles.find((x) => x.id === e.profile)
-  if (!p) return { ok: false, reason: '设置里选的模型服务已不存在，请重新选择开发执行者' }
+  if (e?.kind !== 'api') return { ok: false, reason: e?.kind === 'cli' ? '项目对话支持 Codex 和模型服务，暂不支持 Claude Code。请改选别的模型，或在设置里改选开发执行者' : '请先在设置里选择开发执行者' }
+  const x = settingsStore.resolve(settings, e)
+  if (!x) return { ok: false, reason: t?.chat?.executor ? '这个对话选的模型已不在设置里，请改选一个' : '设置里选的模型服务已不存在，请重新选择开发执行者' }
+  const { p, model, check } = x
   if (!secretCache) refreshSecrets()
   if (!boundCache[p.id]) return { ok: false, reason: '“' + p.name + '”还没有绑定 API Key，请在设置里输入' }
-  if (!p.check?.ok || !p.check?.tools) return { ok: false, reason: '先在设置里对“' + p.name + '”做远程检测，确认它支持工具调用' }
-  return { ok: true, kind: 'api', name: p.name, host: p.host, model: p.model, bind: sha(executorBind()).slice(0, 24) }
+  if (!check?.ok || !check?.tools) return { ok: false, reason: '先在设置里对“' + p.name + ' · ' + model + '”做远程检测，确认它支持工具调用' }
+  return { ok: true, kind: 'api', name: p.name, host: p.host, model, ...as(['api', p.id, p.baseUrl, p.keyRef, p.keyHost]) }
 }
 function chatData(all) {
   const t = all.find((x) => x.id === selected && x.mode === 'chat')
-  return { chatTarget: redaction.deepScrub(chatTarget(), redactAll()), chat: t ? chatView(t) : null }
+  return { chatTarget: redaction.deepScrub(chatTarget(t), redactAll()), chat: t ? chatView(t) : null }
 }
 // 有对话正在运行，或已经受理、马上要派发。
-const chatBusy = () => store.all().some((t) => t.mode === 'chat' && t.op && (running.has(t.op.id) || !t.op.consumed))
+const busyChats = () => store.all().filter((t) => t.mode === 'chat' && t.op && (running.has(t.op.id) || !t.op.consumed))
 function chatText(value) {
   const s = text(value, 20000, '消息')
   guard(!redaction.exposes(s, knownSecrets()), '消息里出现了已保存的密钥，请删掉后再发')
@@ -1007,9 +1119,9 @@ function chatSend(t, req, cmd) {
   guard(!t.preview, '还有一个待确认的请求，请先处理')
   refresh(t)
   guard(!view(t).readOnly, t.issue || '任务当前只读')
-  const target = chatTarget()
+  const target = chatTarget(t)
   guard(target.ok, target.reason)
-  guard(t.chat.grant?.bind === target.bind, '还没有同意把这个对话发给 ' + target.host + '，请先确认')
+  guard(target.granted, '还没有同意把这个对话发给 ' + target.host + '，请先确认')
   const rows = []
   let value
   if (req.retry === true) guard(chatView(t).retry, '上一轮已经正常结束，没有可以重试的内容')
@@ -1020,7 +1132,7 @@ function chatSend(t, req, cmd) {
     rows.push(note(t, '交回复核问题 · 来自 ' + r.model + ' 对 v1.' + r.version + ' 的复核'))
   } else if (req.step) value = startStep(t, req.step)
   else value = chatText(req.text)
-  const tool = ensureExecutor()
+  const tool = ensureExecutor(chatRole(t))
   if (value) {
     rows.push(row(t, 'user', { role: 'user', content: value }, req.id))
     if (!t.chat.titled) {
@@ -1153,17 +1265,31 @@ function finishStep(t, { step, commit }) {
 function chatConfigure(t, req, cmd) {
   const rows = []
   if (req.type === 'chat-grant') {
-    const target = chatTarget()
+    const target = chatTarget(t)
     guard(target.ok, target.reason)
     guard(req.bind === target.bind, '接收方刚刚变了，请重新核对后再同意')
+    t.chat.grants = [...new Set([...(t.chat.grants ?? []), target.bind])].slice(-50)
     t.chat.grant = { bind: target.bind, host: target.host, model: target.model, at: Date.now() }
     rows.push(note(t, '已同意把这个对话的消息和读到的文件发给 ' + target.host + ' · ' + target.model))
+  } else if (req.type === 'chat-executor') {
+    // 只换这个对话的，不动设置。Codex 沿用设置里的路径和模型（如果设置里选的就是它）。
+    const v = req.value
+    const own = settings.executor?.kind === 'cli' && settings.executor.tool === 'codex' ? settings.executor : { kind: 'cli', tool: 'codex' }
+    const role = v?.kind === 'cli' && v.tool === 'codex' ? own : v?.kind === 'api' && typeof v.model === 'string' ? settingsStore.role(v, settings.profiles) : null
+    guard(role, '这个模型已不在设置里，请刷新后重新选择')
+    const target = chatTarget(t, role)
+    guard(target.ok, target.reason)
+    if (JSON.stringify(role) === JSON.stringify(t.chat.executor)) return
+    const from = settingsStore.resolve(settings, chatRole(t))
+    const same = role.kind === 'api' ? from?.p.id === role.profile && from.model === role.model : chatRole(t)?.kind === 'cli' && chatRole(t).tool === 'codex'
+    t.chat.executor = role
+    if (!same) rows.push(note(t, '已换成 ' + (target.kind === 'codex' ? target.model : target.name + ' · ' + target.model) + (store.chat(t.id).some((r) => r.kind === 'user') ? '，前面的对话会一起交给它' : '')))
   } else if (req.type === 'chat-access') {
     guard(['read', 'write'].includes(req.access), '无效的权限')
     guard(req.access === 'read' || !t.repo.plain, NO_GIT)
     if (t.chat.access === req.access) return
     t.chat.access = req.access
-    const direct = settings.executor?.kind === 'cli'
+    const direct = chatRole(t)?.kind === 'cli'
     rows.push(note(t, req.access === 'read' ? '已切回只读讨论' : direct ? '已允许改代码：Codex 在沙箱里直接改工作树，要联网或写到外面时会来问你' : '已允许改代码：每个补丁、每条命令仍要逐次批准'))
   } else if (t.repo.plain) guard(false, NO_GIT)
   else if (req.type === 'chat-plan') {
@@ -1198,7 +1324,7 @@ function chatConfigure(t, req, cmd) {
   store.save(t, cmd, undefined, rows)
 }
 const NO_GIT = '这个文件夹不是 Git 仓库，只能对话。要改代码，先建仓库并提交一次，再重新打开'
-const CHAT_CONFIG = ['chat-grant', 'chat-access', 'chat-conditions', 'chat-plan']
+const CHAT_CONFIG = ['chat-executor', 'chat-grant', 'chat-access', 'chat-conditions', 'chat-plan']
 
 function handleOutput(taskId, token, line, receipt) {
   const t = current(taskId, token)
@@ -1304,7 +1430,7 @@ function dispatch(id, token) {
         JSON.stringify({
           workspace: t.repo.workspace,
           prompt: op.prompt,
-          chat: op.kind === 'chat' ? { access: op.access, history: chatHistory(t), plain: !!t.repo.plain, stream: t.chat.plain !== t.chat.grant?.bind } : undefined,
+          chat: op.kind === 'chat' ? { access: op.access, history: chatHistory(t, op.tool), plain: !!t.repo.plain, stream: !plainFor(t).includes(makerOf(op.tool)) } : undefined,
           refuse: a.ok ? undefined : a.reason,
           url: a.ok ? a.url : '',
           model: op.tool.model,
@@ -1404,11 +1530,12 @@ function recover() {
 function agentTarget(tool) {
   const p = settings.profiles.find((x) => x.id === tool?.profile)
   if (!p) return { ok: false, reason: '模型服务已被删除，请重新预览' }
-  if (p.baseUrl !== tool.baseUrl || p.model !== tool.model || p.keyRef !== tool.keyRef || p.check?.at !== tool.checkedAt || !p.check?.tools)
+  const check = settingsStore.modelsOf(p).find((x) => x.model === tool.model)?.check
+  if (p.baseUrl !== tool.baseUrl || p.keyRef !== tool.keyRef || !check?.tools || check.at !== tool.checkedAt)
     return { ok: false, reason: '模型服务的地址、模型、密钥或检测结果在预览后变了，请重新检测并预览' }
   const key = profileKey(p)
   if (!key) return { ok: false, reason: '模型服务的密钥不可用（未绑定或绑定主机不符）' }
-  const cfg = review.config({ CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: p.model, CORVIX_REVIEW_API_KEY: key })
+  const cfg = review.config({ CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: tool.model, CORVIX_REVIEW_API_KEY: key })
   if (!cfg.ok) return { ok: false, reason: cfg.reason }
   return { ok: true, url: cfg.url, model: tool.model, key }
 }
@@ -1416,26 +1543,26 @@ function agentTarget(tool) {
 const roleBind = (k) => (settings.rev[k] ?? '-') + ' ' + settingsStore.signature(settings, k)
 const executorBind = () => roleBind('executor')
 // 按设置确认开发执行者可用。预览前重新检测，避免沿用过期的登录状态。
-function ensureExecutor() {
-  const e = settings.executor
+function ensureExecutor(e = settings.executor) {
   // 执行者配置会进任务记录和子进程参数：出现已保存的密钥就拒绝（防止旧配置或手改文件绕过设置页的检查）。
   for (const v of [e?.model, e?.path]) guard(!v || !redaction.exposes(v, knownSecrets()), '执行者配置里出现了已保存的密钥，请在设置里改掉')
   if (e?.kind === 'api') {
-    const p = settings.profiles.find((x) => x.id === e.profile)
-    guard(p, '设置里选的模型服务已不存在，请重新选择开发执行者')
+    const x = settingsStore.resolve(settings, e)
+    guard(x, '设置里选的模型服务已不存在，请重新选择开发执行者')
+    const { p, model, check } = x
     guard(profileKey(p), '这个模型服务还没有绑定 API Key，或绑定时的主机与现在的地址不一致，请在设置里重新输入')
-    guard(p.check?.ok && p.check?.tools, '先在设置里对“' + p.name + '”做远程检测，确认它支持工具调用后才能用内置智能体')
+    guard(check?.ok && check?.tools, '先在设置里对“' + p.name + ' · ' + model + '”做远程检测，确认它支持工具调用后才能用内置智能体')
     // 冻结本次的接收目标：地址、模型、密钥绑定条目、检测时间。批准和派发时都要与当前设置一致。
     return {
       name: 'agent',
       path: '内置智能体',
-      version: p.name + ' · ' + p.model,
-      model: p.model,
+      version: p.name + ' · ' + model,
+      model,
       profile: p.id,
       baseUrl: p.baseUrl,
       host: p.host,
       keyRef: p.keyRef,
-      checkedAt: p.check.at,
+      checkedAt: check.at,
     }
   }
   guard(e?.kind !== 'invalid', '设置里原来选的开发执行者已失效，请在设置里重新选择')

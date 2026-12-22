@@ -8,6 +8,8 @@ const { randomBytes } = require('node:crypto')
 
 const FILE = 'settings.json'
 const TOOLS = ['codex', 'claude']
+// 一个服务最多配多少个模型。
+const MAX_MODELS = 20
 const DEFAULTS = { version: 1, executor: { kind: 'cli', tool: 'codex' }, reviewer: null, profiles: [], trash: [], rev: { executor: null, reviewer: null } }
 
 const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
@@ -74,6 +76,11 @@ function normalize(raw) {
       keyRef: /^p-[a-f0-9]{8}-k-[a-f0-9]{8}$/.test(p.keyRef) && p.keyRef.startsWith(p.id + '-k-') ? p.keyRef : undefined,
       keyHost: text(p.keyHost, 255) || undefined,
       check: p.check && typeof p.check === 'object' ? pickCheck(p.check) : undefined,
+      // 同一个服务的其他模型，各有各的检测结果。model 是默认的那个。
+      extra: (Array.isArray(p.extra) ? p.extra : [])
+        .map((x) => ({ model: text(x?.model, 200), check: x?.check && typeof x.check === 'object' ? pickCheck(x.check) : undefined }))
+        .filter((x, i, all) => x.model && x.model !== text(p.model, 200) && all.findIndex((y) => y.model === x.model) === i)
+        .slice(0, MAX_MODELS - 1),
     }))
   // 删除失败、等待重试的旧密钥条目名（非敏感）。
   s.trash = [...new Set((Array.isArray(raw?.trash) ? raw.trash : []).filter((r) => /^p-[a-f0-9]{8}-k-[a-f0-9]{8}$/.test(r)))].slice(0, 100)
@@ -92,8 +99,21 @@ function role(v, profiles) {
     if (text(v.model, 200)) out.model = text(v.model, 200)
     return out
   }
-  if (v.kind === 'api' && profiles.some((p) => p.id === v.profile)) return { kind: 'api', profile: v.profile }
+  if (v.kind === 'api') {
+    const p = profiles.find((x) => x.id === v.profile)
+    // 没写模型就用这个服务的默认模型；写了但已经不在列表里，算失效，不悄悄换成别的。
+    if (p && v.model === undefined) return { kind: 'api', profile: p.id }
+    if (p && modelsOf(p).some((x) => x.model === v.model)) return { kind: 'api', profile: p.id, model: v.model }
+  }
   return null
+}
+
+const modelsOf = (p) => [{ model: p.model, check: p.check }, ...(p.extra ?? [])]
+// 所选的模型服务、模型和它的检测结果。
+function resolve(s, r) {
+  const p = r?.kind === 'api' ? s.profiles.find((x) => x.id === r.profile) : null
+  const hit = p && modelsOf(p).find((x) => x.model === (r.model ?? p.model))
+  return hit ? { p, model: hit.model, check: hit.check } : null
 }
 
 function pickCheck(c) {
@@ -109,11 +129,11 @@ function pickCheck(c) {
 // 某个角色实际生效的配置：选了什么，以及所选服务的地址、模型和密钥条目名（都不是密钥）。
 function signature(s, k) {
   const r = s[k]
-  const p = r?.kind === 'api' ? s.profiles.find((x) => x.id === r.profile) : null
-  return JSON.stringify([r ?? null, p ? [p.baseUrl, p.model, p.keyRef ?? null, p.keyHost ?? null] : null])
+  const x = resolve(s, r)
+  return JSON.stringify([r ?? null, x ? [x.p.baseUrl, x.model, x.p.keyRef ?? null, x.p.keyHost ?? null] : null])
 }
 const newRev = () => randomBytes(8).toString('hex')
 const newId = () => 'p-' + randomBytes(4).toString('hex')
 const newKeyRef = (id) => id + '-k-' + randomBytes(4).toString('hex')
 
-module.exports = { FILE, TOOLS, DEFAULTS, load, save, normalize, role, signature, newRev, newId, newKeyRef }
+module.exports = { FILE, TOOLS, MAX_MODELS, modelsOf, resolve, DEFAULTS, load, save, normalize, role, signature, newRev, newId, newKeyRef }

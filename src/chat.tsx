@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { ArrowDown, ArrowUp, Check, ChevronRight, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
 import { Modal } from './views'
 import { AgentPending, PickRepo, RunActions } from './repo'
-import { time, type ChatItem, type Command, type Data, type Live, type Model, type PlanStep, type Task } from './model'
+import { modelsOf, time, type ChatItem, type Command, type Data, type Live, type Model, type PlanStep, type Task } from './model'
 import * as pick from './open-request'
 
 // ---------- 打开项目 ----------
@@ -63,7 +63,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure }: { m: Mod
   const target = data.chatTarget
   const op = t.op
   const unknown = !!op && /状态未知|失联|待核实/.test(op.phase)
-  const granted = !!target?.ok && t.chat?.grant?.bind === target.bind
+  const granted = !!target?.ok && target.granted
   // 正在输出的回复；正式的那条到了就让位。
   const typing = live && op && !op.pending && live.task === t.id && !items.some((x) => x.id === live.id) ? live : null
   const list = useRef<HTMLDivElement>(null)
@@ -85,7 +85,16 @@ export function ChatTab({ m, data, live, error, mentioned, configure }: { m: Mod
   }, [tail])
   // 只有最近一份计划可以采用，旧的只供查看。
   const lastPlan = items.filter((x) => x.plan).at(-1)?.id
-  const results = useMemo(() => new Map(items.filter((x) => x.kind === 'tool').map((x) => [x.call, x.text])), [items])
+  // 工具结果按位置配给前面那条回复：不同模型可能用同一个编号。
+  const results = useMemo(() => {
+    const out = new Map<string, string | undefined>()
+    let owner = ''
+    for (const x of items) {
+      if (x.kind === 'assistant') owner = x.id
+      else if (x.kind === 'tool' && owner && !out.has(owner + ' ' + x.call)) out.set(owner + ' ' + x.call, x.text)
+    }
+    return out
+  }, [items])
   return (
     <>
       <div
@@ -160,7 +169,7 @@ function Welcome({ t }: { t: Task }) {
   )
 }
 
-function Item({ x, results, live, m, latest }: { x: ChatItem; results: Map<string | undefined, string>; live: boolean; m: Model; latest: boolean }) {
+function Item({ x, results, live, m, latest }: { x: ChatItem; results: Map<string, string | undefined>; live: boolean; m: Model; latest: boolean }) {
   if (x.kind === 'tool') return null
   if (x.kind === 'user')
     return (
@@ -184,7 +193,7 @@ function Item({ x, results, live, m, latest }: { x: ChatItem; results: Map<strin
       {x.plan && <PlanCard plan={x.plan} from={x.id} m={m} latest={latest} />}
       {x.tone === 'partial' && <span className="small warn">这条回复没有说完</span>}
       {x.calls?.map((c) => (
-        <Step key={c.id} name={c.name} args={c.args} result={results.get(c.id)} live={live} />
+        <Step key={c.id} name={c.name} args={c.args} result={results.get(x.id + ' ' + c.id)} live={live} />
       ))}
     </div>
   )
@@ -263,6 +272,43 @@ function Working({ op, thinking }: { op: NonNullable<Task['op']>; thinking: bool
   )
 }
 
+// 换这个对话用的模型或工具。只影响这个对话，前面的内容会一起交给新的接收方。
+function Switcher({ m, data, disabled }: { m: Model; data: Data; disabled: boolean }) {
+  const s = data.settings
+  if (!s) return null
+  const now = m.t.chat?.executor ?? s.executor
+  const codex = JSON.stringify({ kind: 'cli', tool: 'codex' })
+  const api = (profile: string, model: string) => JSON.stringify({ kind: 'api', profile, model })
+  const groups = s.profiles.map((p) => ({
+    p,
+    options: modelsOf(p).map(({ model, check }) => ({ model, value: api(p.id, model), why: !p.keySet ? '未设置 API Key' : !check ? '未检测' : check.stage === '检测中' ? '检测中' : !check.ok ? '检测未通过' : !check.tools ? '不支持工具调用' : '' })),
+  }))
+  const profile = now.kind === 'api' ? s.profiles.find((p) => p.id === now.profile) : undefined
+  const value = now.kind === 'cli' && now.tool === 'codex' ? codex : now.kind === 'api' && profile ? api(profile.id, now.model ?? profile.model) : ''
+  const known = value === codex || groups.some((g) => g.options.some((o) => o.value === value))
+  const off = data.tools?.status === 'missing' ? '未安装' : data.tools?.status === 'login-unknown' ? '未登录' : ''
+  return (
+    <select className="switcher" aria-label="这个对话用的模型" title={disabled ? '这一轮结束后可以换' : '只换这个对话的，前面的内容不会丢'} disabled={disabled} value={known ? value : ''} onChange={(e) => e.target.value && m.send('chat-executor', { value: JSON.parse(e.target.value) })}>
+      {!known && <option value="">选择模型…</option>}
+      <optgroup label="本机 CLI">
+        <option value={codex} disabled={!!off && value !== codex}>
+          Codex{now.kind === 'cli' && now.model ? ' · ' + now.model : ''}{off && '（' + off + '）'}
+        </option>
+      </optgroup>
+      {groups.map(({ p, options }) => (
+        <optgroup key={p.id} label={p.name}>
+          {options.map((o) => (
+            <option key={o.model} value={o.value} disabled={!!o.why && o.value !== value}>
+              {o.model}
+              {o.why && '（' + o.why + '）'}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </select>
+  )
+}
+
 function Composer({ m, data, error, mentioned, granted, blocked, configure }: { m: Model; data: Data; error: string; mentioned: number; granted: boolean; blocked: boolean; configure: () => void }) {
   const { t, send } = m
   const target = data.chatTarget
@@ -299,11 +345,13 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
     setDraft(draft ? unsent.text + '\n\n' + draft : unsent.text)
   }, [unsent?.id])
   const used = [...t.operations, ...(op ? [op] : [])].reduce((n, o) => ({ input: n.input + (o.usage?.input ?? 0), output: n.output + (o.usage?.output ?? 0) }), { input: 0, output: 0 })
+  const switcher = <Switcher m={m} data={data} disabled={blocked || !!op} />
   if (!target?.ok)
     return (
       <div className="composer">
         <p className="conflict">{target?.reason ?? '正在读取设置'}</p>
         <div className="actions inline">
+          {switcher}
           <button className="primary" onClick={configure}>
             <Gear />
             打开设置
@@ -315,7 +363,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
     return (
       <div className="composer">
         <p>
-          <strong>{t.chat?.grant ? '接收方变了，请重新确认' : '开始前请确认'}</strong>
+          <strong>{t.chat?.grant ? '换了接收方，请确认一次' : '开始前请确认'}</strong>
         </p>
         {target.kind === 'codex' ? (
           <p>
@@ -328,9 +376,12 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
           <p>
             你的消息，以及模型读到的项目文件，会发给 <code>{target.host}</code> 的 <code>{target.model}</code>，按服务计费。
             同意后，这个对话里的消息直接发送；每个补丁、每条命令仍要你逐次批准。
+            之后换成这个服务的其他模型，不再另外询问。
           </p>
         )}
+        {!!data.chat?.items.some((x) => x.kind === 'user') && <p>前面的对话会一起交给它。</p>}
         <div className="actions inline">
+          {switcher}
           <button className="primary" disabled={blocked || !!op} onClick={() => send('chat-grant', { bind: target.bind })}>
             <ShieldCheck />
             同意，继续
@@ -370,10 +421,11 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
             </button>
           ))}
         </div>}
-        <span className="small grow">
-          {access === 'read' ? '只能看代码' : target.kind === 'codex' ? '在沙箱里直接改，越界时来问你' : '补丁和命令仍逐次批准'} · 发给 {target.host} · {target.model}
-          {used.input > 0 && ` · 已用 ${used.input.toLocaleString()} / ${used.output.toLocaleString()} tokens`}
-        </span>
+        {switcher}
+        <button className="quiet" aria-label="打开设置" title="在设置里增加或检测模型" onClick={configure}>
+          <Gear />
+        </button>
+        <span className="grow" />
         {op && !op.stopping && op.pid && (
           <button className="red" onClick={() => send('stop')}>
             <Square />
@@ -385,6 +437,11 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
           {op ? '插话' : '发送'}
         </button>
       </div>
+      <p className="small">
+        {access === 'read' ? '只能看代码' : target.kind === 'codex' ? '在沙箱里直接改，越界时来问你' : '补丁和命令仍逐次批准'} · 发给 {target.host}
+        {used.input > 0 && ` · 已用 ${used.input.toLocaleString()} / ${used.output.toLocaleString()} tokens`}
+        {op && ' · 这一轮结束后可以换模型'}
+      </p>
     </div>
   )
 }
@@ -509,7 +566,7 @@ export function PlanPanel({ m, data, go }: { m: Model; data: Data; go: (i: numbe
   const plan = t.plan ?? []
   const next = plan.find((s) => s.status === 'todo')
   const doing = plan.some((s) => s.status === 'doing')
-  const granted = data.chatTarget?.ok && t.chat?.grant?.bind === data.chatTarget.bind
+  const granted = data.chatTarget?.ok && data.chatTarget.granted
   const off = !!t.op || !!m.failure || t.readOnly === true
   const commits = plan.filter((s) => s.commit).length
   return (
