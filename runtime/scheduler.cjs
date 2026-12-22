@@ -681,8 +681,8 @@ function handleChatOutput(t, msg) {
   const e = msg.event
   if (e?.sessionId) op.session = e.sessionId
   else if (e?.usage) op.usage = e.usage
-  // 查看、搜索、提出补丁这些步骤，正文里已有对应的工具记录；这里只留最近一步，用来显示进度。
-  else if (e?.type === 'command') op.step = redactAll()(e.text).slice(0, 200)
+  // 查看、搜索、补丁、命令这些步骤，正文里已有对应的工具记录和结果；这里只留最近一步，用来显示进度。
+  else if (['command', 'file-change', 'stop'].includes(e?.type)) op.step = redactAll()(e.text).slice(0, 200)
   else if (e && e.type !== 'message') rows.push(note(t, e.text, e.type === 'error' ? 'error' : undefined))
   if (msg.error) rows.push(note(t, msg.error, 'error'))
   store.save(t, undefined, undefined, rows)

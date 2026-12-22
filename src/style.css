@@ -779,3 +779,205 @@ pre.diff .del {
 pre.diff .hunk {
   color: var(--muted, #8a8f98);
 }
+
+/* 项目对话 */
+.sidebar .entry {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.sidebar .entry button {
+  padding: 6px 4px;
+}
+.center.chat {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.talk {
+  flex: 1 1 0 !important;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px max(20px, calc((100% - 780px) / 2));
+}
+.talk > * {
+  flex: none;
+}
+.welcome {
+  margin: auto;
+  max-width: 460px;
+  text-align: center;
+}
+.middle {
+  align-self: center;
+  text-align: center;
+}
+.bubble {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.bubble.mine {
+  align-self: flex-end;
+  max-width: 82%;
+  padding: 10px 14px;
+  border: 1px solid var(--cx-accent-border);
+  background: var(--cx-accent-subtle);
+  border-radius: 10px;
+}
+.bubble.mine p {
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: 1.7;
+}
+.bubble.mine time {
+  justify-self: end;
+  font-size: 11px;
+}
+.bubble.waiting {
+  opacity: 0.7;
+  border-style: dashed;
+}
+.bubble .text {
+  line-height: 1.8;
+}
+.line {
+  display: block;
+}
+.line.head {
+  margin-top: 4px;
+}
+.line.li {
+  display: flex;
+  gap: 8px;
+}
+.line.li i {
+  flex: none;
+  min-width: 1em;
+  font-style: normal;
+  color: var(--muted);
+}
+.step {
+  font-size: 12.5px;
+}
+.step summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--muted);
+  list-style: none;
+}
+.step summary::-webkit-details-marker {
+  display: none;
+}
+.step summary svg {
+  margin: 0;
+  width: 14px;
+  height: 14px;
+  transition: transform 0.15s;
+}
+.step[open] summary svg {
+  transform: rotate(90deg);
+}
+.step .what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.step .small {
+  flex: none;
+  margin-left: 4px;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.step .warn {
+  color: var(--cx-warning-text);
+}
+.step pre {
+  margin: 6px 0 0 20px;
+}
+.note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.note.error {
+  color: var(--cx-danger-text);
+}
+.note.working {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.note.working svg {
+  animation: turn 1.6s linear infinite;
+}
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .note.working svg {
+    animation: none;
+  }
+}
+.composer {
+  flex: none;
+  padding: 12px max(20px, calc((100% - 780px) / 2)) 16px;
+  border-top: var(--line);
+  background: var(--card);
+}
+.composer p {
+  margin: 4px 0;
+}
+.composer textarea {
+  min-height: 64px;
+  max-height: 220px;
+  field-sizing: content;
+  resize: none;
+}
+.composer .row {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.composer .actions.inline {
+  position: static;
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.segment {
+  display: inline-flex;
+  border: var(--line);
+  border-radius: var(--cx-radius-sm);
+  overflow: hidden;
+}
+.segment button {
+  border: 0;
+  border-radius: 0;
+  font-size: 12px;
+  padding: 5px 10px;
+  color: var(--muted);
+}
+.segment button.active {
+  background: var(--cx-accent-subtle);
+  color: var(--violet);
+}
+.segment button.active:disabled {
+  opacity: 0.8;
+}
+/* 窄窗口里检视栏排在对话下面，对话区自己占满一屏，不被压扁。 */
+@media (max-width: 959px) {
+  .center.chat {
+    height: calc(100vh - 150px);
+    min-height: 360px;
+  }
+}

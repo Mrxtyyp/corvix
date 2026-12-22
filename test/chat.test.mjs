@@ -42,6 +42,7 @@ test('完整流程：讨论两轮 → 允许改代码 → 批准补丁和命令 
   await decideOn(w, 'approve')
   await idle(w)
   assert.equal(fs.readFileSync(path.join(w.task().repo.workspace, 'notes.txt'), 'utf8'), 'hello\n')
+  assert.ok(!items(w, 'note').some((x) => /补丁|命令 /.test(x.text) && !/已允许改代码/.test(x.text)), '补丁和命令不在提示行里重复')
   assert.equal(w.task().state, '有改动')
   assert.equal(execFileSync('git', ['-C', repo, 'status', '--porcelain'], { encoding: 'utf8' }), '', '源仓库不变')
 

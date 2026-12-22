@@ -1,6 +1,6 @@
 // 真实仓库任务的界面：选仓库建任务 → Codex 实施 → 选文件外发复核 → 勾选问题返工 → 过期提示 → 逐条人工验收。
 // 所有写操作都先生成预览，用户在弹窗里看清楚“发给谁、发什么、在哪里改”后，单次批准才执行。
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import {
   Bot,
   Check,
@@ -36,15 +36,10 @@ const REVIEW_STATUS: Record<ReviewRecord['status'], string> = {
 const kb = (n: number) => (n < 1024 ? n + ' B' : (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB（' + n + ' 字节）')
 const conditionText = (t: Task, id: string) => t.conditions?.find((c) => c.id === id)?.text ?? ''
 
-// ---------- 新建任务 ----------
+// ---------- 选仓库 ----------
 
-export function NewTask({ data, send, close }: { data: Data; send: Command; close: () => void }) {
-  // 路径输入和打开请求的规则见 open-request.ts：手动编辑会作废正在等待或已返回的打开结果。
-  const [sel, setSel] = useState(() => pick.initial(data.opened?.path ?? ''))
-  const [title, setTitle] = useState('')
-  const [goal, setGoal] = useState('')
-  const [conditions, setConditions] = useState<string[]>([''])
-  const tools = data.tools
+// 选择并打开一个本地仓库，新建任务和项目对话共用。
+export function PickRepo({ data, send, sel, setSel, title, children }: { data: Data; send: Command; sel: pick.Selection; setSel: Dispatch<SetStateAction<pick.Selection>>; title: string; children?: ReactNode }) {
   const path = sel.path
   const opened = pick.current(sel, data.opened)
   // 这次请求的结果回来时，把输入框规范成仓库的真实路径。
@@ -56,57 +51,72 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
     setSel((s) => pick.ask(s, id))
     send(type, { id, ...extra })
   }
+  return (
+    <section className="form">
+      <h3>
+        <FolderOpen />
+        {title}
+      </h3>
+      <div className="row">
+        <button onClick={() => ask('pick-repo')}>
+          <FolderOpen />
+          选择仓库…
+        </button>
+        <input
+          className="grow"
+          aria-label="仓库路径"
+          placeholder="或者粘贴仓库根目录的绝对路径"
+          value={path}
+          onChange={(e) => setSel((s) => pick.edit(s, e.target.value))}
+        />
+        <button disabled={!path.trim()} onClick={() => ask('open-repo', { path: path.trim() })}>
+          打开
+        </button>
+      </div>
+      {sel.asked && !opened && <p className="muted">等待打开结果。取消了选择或打开失败时（原因显示在页面顶部），请重新选择或粘贴路径后打开。</p>}
+      {!sel.asked && !!path.trim() && <p className="conflict">请点“打开”核对这个仓库后再继续。</p>}
+      {opened && (
+        <dl>
+          <dt>仓库</dt>
+          <dd>
+            <code>{opened.path}</code>
+          </dd>
+          <dt>分支</dt>
+          <dd>
+            {opened.branch ?? '分离 HEAD'} @ <code>{opened.head.slice(0, 7)}</code>
+          </dd>
+          <dt>工作区</dt>
+          <dd>{opened.dirty ? <Badge text={'有 ' + opened.dirtyCount + ' 处未提交改动'} /> : <Badge text="干净" />}</dd>
+        </dl>
+      )}
+      {children}
+    </section>
+  )
+}
+
+// ---------- 新建任务 ----------
+
+export function NewTask({ data, send, close }: { data: Data; send: Command; close: () => void }) {
+  // 路径输入和打开请求的规则见 open-request.ts：手动编辑会作废正在等待或已返回的打开结果。
+  const [sel, setSel] = useState(() => pick.initial(data.opened?.path ?? ''))
+  const [title, setTitle] = useState('')
+  const [goal, setGoal] = useState('')
+  const [conditions, setConditions] = useState<string[]>([''])
+  const tools = data.tools
+  const opened = pick.current(sel, data.opened)
   const filled = conditions.map((c) => c.trim()).filter(Boolean)
   const ready =
     pick.canCreate(sel, data.opened) && !!title.trim() && title.length <= 80 && !!goal.trim() && goal.length <= 2000 &&
     filled.length >= 1 && filled.length <= 10 && conditions.every((c) => c.length <= 300)
   return (
     <Modal title="新建任务" close={close}>
-      <section className="form">
-        <h3>
-          <FolderOpen />
-          1 · 选择本地 Git 仓库
-        </h3>
-        <div className="row">
-          <button onClick={() => ask('pick-repo')}>
-            <FolderOpen />
-            选择仓库…
-          </button>
-          <input
-            className="grow"
-            aria-label="仓库路径"
-            placeholder="或者粘贴仓库根目录的绝对路径"
-            value={path}
-            onChange={(e) => setSel((s) => pick.edit(s, e.target.value))}
-          />
-          <button disabled={!path.trim()} onClick={() => ask('open-repo', { path: path.trim() })}>
-            打开
-          </button>
-        </div>
-        {sel.asked && !opened && <p className="muted">等待打开结果。取消了选择或打开失败时（原因显示在页面顶部），请重新选择或粘贴路径后打开。</p>}
-        {!sel.asked && !!path.trim() && <p className="conflict">请点“打开”核对这个仓库后再建任务。</p>}
-        {opened && (
-          <dl>
-            <dt>仓库</dt>
-            <dd>
-              <code>{opened.path}</code>
-            </dd>
-            <dt>分支</dt>
-            <dd>
-              {opened.branch ?? '分离 HEAD'} @ <code>{opened.head.slice(0, 7)}</code>
-            </dd>
-            <dt>工作区</dt>
-            <dd>
-              {opened.dirty ? <Badge text={'有 ' + opened.dirtyCount + ' 处未提交改动 · 只读'} /> : <Badge text="干净" />}
-            </dd>
-          </dl>
-        )}
+      <PickRepo data={data} send={send} sel={sel} setSel={setSel} title="1 · 选择本地 Git 仓库">
         {opened?.dirty && (
           <p className="conflict">
             Corvix 只基于已提交的代码建任务工作树。请先在源仓库提交这些改动，或用 git stash 等方式移走，让工作区恢复干净，再重新打开。建好之后，你在源仓库继续改代码不影响任务。
           </p>
         )}
-      </section>
+      </PickRepo>
       <section className="form">
         <h3>
           <Bot />
@@ -293,7 +303,7 @@ function lastRun(t: Task) {
   return [...t.operations].reverse().find((o) => (o.kind === 'implement' || o.kind === 'rework') && o.ended)
 }
 
-function RunActions({ m }: { m: Model }) {
+export function RunActions({ m }: { m: Model }) {
   const { t, history, locked, send, failure } = m
   if (history || failure.startsWith('调度失联')) return null
   const op = t.op
@@ -474,7 +484,8 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
 // 复核记录是否属于正在查看的版本（当前版本或所选历史版本）。
 const ofVersion = (r: ReviewRecord, v: { hash: string }) => r.hash === v.hash
 
-function ReviewCard({ m, r }: { m: Model; r: ReviewRecord }) {
+function ReviewCard({ m, r, go }: { m: Model; r: ReviewRecord; go: (i: number) => void }) {
+  const chat = m.t.mode === 'chat'
   const [picked, setPicked] = useState<string[]>([])
   const usable = r.status === 'done' && !r.stale && !m.locked && !m.history && !!r.findings?.length
   const own = ofVersion(r, m.v)
@@ -530,10 +541,14 @@ function ReviewCard({ m, r }: { m: Model; r: ReviewRecord }) {
           <button
             className="primary"
             disabled={!picked.length}
-            onClick={() => m.send('preview', { item: 'rework', review: r.id, findings: picked })}
+            onClick={() => {
+              if (!chat) return m.send('preview', { item: 'rework', review: r.id, findings: picked })
+              m.send('chat-send', { review: r.id, findings: picked })
+              go(0)
+            }}
           >
             <RotateCcw />
-            发回 {m.executor} 返工（已选 {picked.length} 个）
+            {chat ? '交回对话修改' : '发回 ' + m.executor + ' 返工'}（已选 {picked.length} 个）
           </button>
         </div>
       )}
@@ -542,7 +557,7 @@ function ReviewCard({ m, r }: { m: Model; r: ReviewRecord }) {
   )
 }
 
-function ReviewTab({ m }: { m: Model }) {
+function ReviewTab({ m, go }: { m: Model; go: (i: number) => void }) {
   const { t, v } = m
   // 默认勾选已跟踪文件的改动，新文件默认不选。版本一变就重置。
   const initial = useMemo(() => new Set(v.diff.map((d) => d.file)), [v.hash])
@@ -559,7 +574,8 @@ function ReviewTab({ m }: { m: Model }) {
   // 差异、意见按所看的版本对齐。其他版本的复核单独分区，只在当前版本页列出，历史页不混入。
   const own = reviews.filter((r) => ofVersion(r, v))
   const others = m.history ? [] : reviews.filter((r) => !ofVersion(r, v))
-  const canReview = !m.history && !m.locked && !m.unverified && !sending
+  const ready = !!t.conditions?.length
+  const canReview = !m.history && !m.locked && !m.unverified && !sending && ready
   return (
     <>
       <div className="row">
@@ -579,6 +595,7 @@ function ReviewTab({ m }: { m: Model }) {
       ) : (
         <Changes m={m} selected={selected} toggle={toggle} />
       )}
+      {!ready && !m.history && <p className="conflict">还没有验收条件。先在右侧检视栏写好目标和验收条件，再申请复核。</p>}
       {canReview && (
         <div className="actions inline">
           <button
@@ -592,7 +609,7 @@ function ReviewTab({ m }: { m: Model }) {
         </div>
       )}
       {own.map((r) => (
-        <ReviewCard m={m} r={r} key={r.id} />
+        <ReviewCard m={m} r={r} go={go} key={r.id} />
       ))}
       {!own.length && (
         <p className="muted">
@@ -605,7 +622,7 @@ function ReviewTab({ m }: { m: Model }) {
         <>
           <h3 className="muted">其他版本的复核（只能查看，不计入当前版本）</h3>
           {others.map((r) => (
-            <ReviewCard m={m} r={r} key={r.id} />
+            <ReviewCard m={m} r={r} go={go} key={r.id} />
           ))}
         </>
       )}
@@ -911,7 +928,7 @@ export function RepoApproval({ m }: { m: Model }) {
 // ---------- 页面与检视栏 ----------
 
 export function RepoTask({ m, tab, go }: { m: Model; tab: number; go: (i: number) => void }) {
-  if (tab === 1) return <ReviewTab m={m} />
+  if (tab === 1) return <ReviewTab m={m} go={go} />
   if (tab === 2) return <RepoAcceptance m={m} go={go} />
   return (
     <>
@@ -924,7 +941,7 @@ export function RepoTask({ m, tab, go }: { m: Model; tab: number; go: (i: number
   )
 }
 
-export function RepoInspector({ m, go, data }: { m: Model; go: (i: number) => void; data: Data }) {
+export function RepoInspector({ m, go, data, children }: { m: Model; go: (i: number) => void; data: Data; children?: ReactNode }) {
   const { t, v, n, history, state, results } = m
   const count = results.filter((e) => e.status === '通过').length
   const total = results.length || 1
@@ -948,6 +965,7 @@ export function RepoInspector({ m, go, data }: { m: Model; go: (i: number) => vo
             <Badge text={c.status} />
           </button>
         ))}
+        {children}
       </section>
       <section>
         <h3>
@@ -1013,7 +1031,7 @@ function executorLabel(data: Data): string {
 
 // 内置智能体提出的补丁或命令：逐次批准，批准只对这一个请求有效。
 const ACTION: Record<string, string> = { create: '新增', modify: '修改', delete: '删除' }
-function AgentPending({ m }: { m: Model }) {
+export function AgentPending({ m }: { m: Model }) {
   const p = m.t.op?.pending
   if (!p || m.history) return null
   const decide = (decision: 'approve' | 'reject') => m.send('agent-decide', { pending: p.id, decision })
