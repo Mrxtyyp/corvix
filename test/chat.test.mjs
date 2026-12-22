@@ -448,3 +448,14 @@ test('R 复核反例：被截断的回复标为不完整，可以重试，重试
   assert.equal(roles(seen[2]), 'suau')
   assert.ok(!JSON.stringify(seen[2]).includes('先说一半'))
 })
+
+test('界面合并提示时只合并设置变更：换接收方、切权限有标记，工作树范围提醒没有', async (t) => {
+  const { w } = await openChat(t, () => ({ content: '好' }))
+  await w.command('chat-access', { access: 'write' })
+  await w.command('chat-access', { access: 'read' })
+  const notes = items(w, 'note')
+  const by = (re) => notes.filter((x) => re.test(x.text))
+  assert.ok(by(/^已同意把/).length && by(/^已允许改代码|^已切回只读/).length === 2)
+  for (const x of by(/^已同意把|^已允许改代码|^已切回只读/)) assert.equal(x.setup, true, x.text)
+  for (const x of notes.filter((n) => !/^已同意把|^已允许改代码|^已切回只读|^已换成/.test(n.text))) assert.equal(x.setup, undefined, x.text)
+})

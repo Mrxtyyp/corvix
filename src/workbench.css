@@ -38,6 +38,102 @@ main > header select,
   -webkit-app-region: no-drag;
 }
 
+/* ---------- 按钮和控件 ---------- */
+/* 三种轻重：主按钮实底，普通按钮浅底，次要操作没有底。批准另有一种，见下面。 */
+button {
+  min-height: 30px;
+  padding: 3px 12px;
+  border-color: var(--soft-line);
+  background: var(--soft);
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    transform 0.08s;
+}
+button:hover:not(:disabled) {
+  background: var(--soft-hover);
+}
+select {
+  min-height: 30px;
+  padding-block: 3px;
+  border-color: var(--soft-line);
+  --face: var(--field);
+}
+select:hover:not(:disabled),
+select:open {
+  --face: var(--field-hover);
+}
+button:active:not(:disabled) {
+  transform: scale(0.98);
+}
+button:disabled {
+  opacity: 0.42;
+}
+input:not([type]),
+input[type='text'],
+input[type='password'],
+textarea {
+  background: var(--cx-bg-canvas);
+  border-color: var(--cx-border-default);
+}
+input:not([type]):hover,
+input[type='text']:hover,
+input[type='password']:hover,
+textarea:hover {
+  border-color: var(--cx-border-strong);
+}
+:focus-visible {
+  outline-offset: 1px;
+}
+/* 展开收起的箭头，代替系统的实心三角 */
+summary {
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+details:not(.step) > summary::before {
+  content: '';
+  flex: none;
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 8px 2px 2px;
+  border: solid var(--cx-text-muted);
+  border-width: 0 1.5px 1.5px 0;
+  rotate: -45deg;
+  transition: rotate var(--cx-dur-fast);
+}
+details[open]:not(.step) > summary::before {
+  rotate: 45deg;
+}
+/* 滚动条细一些，不占地方 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 6px;
+  background: var(--thumb) content-box;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+article,
+.layer,
+pre {
+  border-radius: var(--cx-radius-md);
+}
+dialog {
+  border-color: var(--cx-border-default);
+  border-radius: var(--cx-radius-lg);
+}
+.badge,
+.count {
+  border-radius: var(--cx-radius-xs);
+}
+
 /* 通用的小件 */
 .mark,
 .mark.yellow,
@@ -64,6 +160,7 @@ main > header select,
 }
 .quiet,
 .link {
+  min-height: 28px;
   background: transparent;
   border: 0;
   color: var(--muted);
@@ -86,38 +183,47 @@ button.primary:hover:not(:disabled) {
 /* 批准写入、发送、提交：全界面只有这类按钮用强调色。 */
 button.approve,
 button.approve:hover:not(:disabled) {
-  padding: 8px 24px 8px 20px;
+  min-height: 32px;
+  padding: 4px 18px 4px 14px;
   border: 0;
   background: var(--cx-accent-500);
   color: #fff;
-  font-weight: 700;
-  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 button.approve:hover:not(:disabled) {
   background: var(--cx-accent-600);
 }
 [data-theme='ink'] button.approve,
 [data-theme='ink'] button.approve:hover:not(:disabled) {
-  clip-path: none;
+  padding: 6px 22px 6px 18px;
+  border-radius: 0;
+  box-shadow: none;
   background: url('./ink/seal.svg') center / 100% 100% no-repeat;
   color: #fbf7f2;
 }
 .segment {
   display: inline-flex;
-  border: 1px solid var(--cx-border-strong);
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--cx-radius-sm);
+  background: var(--soft);
 }
 .segment button {
+  min-height: 24px;
   border: 0;
+  border-radius: calc(var(--cx-radius-sm) - 2px);
   background: transparent;
   color: var(--muted);
   font-size: 12px;
   line-height: 18px;
-  padding: 3px 10px;
+  padding: 2px 10px;
 }
-.segment button.active {
-  background: var(--face-on);
-  color: var(--text-on);
-  font-weight: 700;
+.segment button.active,
+.segment button.active:hover:not(:disabled) {
+  background: var(--seg-on);
+  color: var(--seg-text);
+  font-weight: 600;
 }
 .segment button.active:disabled {
   opacity: 0.7;
@@ -168,12 +274,6 @@ button.approve:hover:not(:disabled) {
 .entry button {
   height: 32px;
   padding: 0 4px;
-  border-color: var(--cx-border-strong);
-  background: transparent;
-  font-weight: var(--title-weight);
-}
-.entry button:hover:not(:disabled) {
-  background: var(--cx-bg-hover);
 }
 .entry svg {
   width: 14px;
@@ -193,8 +293,8 @@ button.approve:hover:not(:disabled) {
   display: flex;
   align-items: center;
   height: 26px;
-  margin-top: 8px;
-  padding-right: 8px;
+  margin-top: 10px;
+  padding: 0 8px;
 }
 .group button {
   border: 0;
@@ -203,6 +303,7 @@ button.approve:hover:not(:disabled) {
   font-size: 12px;
   font-weight: 600;
   height: 24px;
+  min-height: 0;
 }
 .group .fold {
   flex: 1;
@@ -225,20 +326,28 @@ button.approve:hover:not(:disabled) {
 .group .fold[aria-expanded='true'] svg {
   rotate: 90deg;
 }
+/* 平时不显示，指到这个项目或用键盘选中时才出现 */
 .group .quiet {
   padding: 0 5px;
+  opacity: 0;
+}
+.tasks section:hover .group .quiet,
+.group .quiet:focus-visible {
+  opacity: 1;
 }
 .item {
   position: relative;
   display: flex;
   justify-content: flex-start;
   gap: 8px;
-  width: 100%;
-  height: 28px;
-  padding: 0 14px;
+  width: calc(100% - 16px);
+  min-height: 0;
+  height: 30px;
+  margin: 1px 8px;
+  padding: 0 8px;
   border: 0;
   background: transparent;
-  font-weight: 500;
+  font-weight: 450;
 }
 .item svg {
   width: 13px;
@@ -254,20 +363,23 @@ button.approve:hover:not(:disabled) {
 }
 .item.chosen,
 .item.chosen:hover:not(:disabled) {
-  height: 32px;
-  background: var(--face-on);
-  color: var(--text-on);
-  font-weight: 700;
-  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 0 100%);
+  background: var(--pick);
+  color: var(--pick-text);
+  font-weight: 600;
 }
-.item.chosen .mark,
-.item.chosen svg {
+/* 锋刃底色浅，状态仍用自己的颜色；水墨是墨底，状态用纸色。 */
+.item.chosen .mark:not(.yellow, .red, .green, .run),
+.item.chosen svg,
+[data-theme='ink'] .item.chosen .mark {
   color: var(--mark-on);
 }
 [data-theme='ink'] .item.chosen,
 [data-theme='ink'] .item.chosen:hover:not(:disabled) {
-  clip-path: none;
-  padding-right: 50px;
+  width: 100%;
+  height: 32px;
+  margin: 0;
+  padding: 0 50px 0 16px;
+  border-radius: 0;
   background: url('./ink/brush.svg') center / 100% 100% no-repeat;
 }
 .foot {
@@ -279,7 +391,9 @@ button.approve:hover:not(:disabled) {
 }
 .foot .segment {
   flex: 1;
-  background: var(--card);
+}
+[data-theme='ink'] .foot .segment {
+  background: rgba(241, 241, 236, 0.82);
 }
 .foot .segment button {
   flex: 1;
@@ -357,9 +471,10 @@ header select {
   align-items: baseline;
   gap: 12px;
   margin: 10px 0 4px;
-  padding: 8px 12px;
-  border: var(--line);
-  background: var(--cx-bg-surface);
+  padding: 9px 14px;
+  border: 0;
+  border-radius: var(--cx-radius-md);
+  background: var(--soft);
 }
 .bubble.mine::before {
   content: '你';
@@ -430,6 +545,18 @@ header select {
 .usage span {
   white-space: nowrap;
 }
+/* 连着几条设置变更合成一行，点开看全部 */
+.notes {
+  margin: 0;
+}
+.notes summary {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 22px;
+}
+.notes p {
+  margin-left: 16px;
+}
 .note.working {
   display: flex;
   align-items: center;
@@ -438,8 +565,10 @@ header select {
 .composer {
   flex: none;
   margin: 8px max(20px, calc((100% - 760px) / 2)) 12px;
-  border: 1px solid var(--cx-border-strong);
+  border: 1px solid var(--cx-border-default);
+  border-radius: var(--cx-radius-lg);
   background: var(--cx-bg-surface);
+  transition: border-color 0.12s;
 }
 .composer > p {
   margin: 0;
@@ -463,13 +592,16 @@ header select {
 .composer textarea:focus-visible {
   outline: none;
 }
-.composer:has(textarea:focus-visible) {
-  outline: 1px solid var(--cx-text-primary);
+.composer:has(textarea:focus) {
+  border-color: var(--cx-border-strong);
+}
+.composer textarea:hover {
+  border-color: transparent;
 }
 .composer .row {
   flex-wrap: wrap;
   gap: 6px;
-  padding: 0 6px 6px;
+  padding: 2px 8px 6px;
 }
 .composer .row button,
 .composer .row select {
@@ -477,11 +609,22 @@ header select {
   padding-block: 2px;
   font-size: 12.5px;
 }
-.composer .row .segment {
-  border-color: var(--cx-border-default);
-}
 .composer .row .segment button {
-  min-height: 26px;
+  min-height: 24px;
+}
+.composer .row > select {
+  border-color: transparent;
+  --face: var(--cx-bg-surface);
+}
+.composer .row > select:hover:not(:disabled),
+.composer .row > select:open {
+  --face: var(--field-hover);
+}
+/* 发送只留箭头，悬停有说明 */
+.composer .row .send {
+  width: 30px;
+  height: 30px;
+  padding: 0;
 }
 .composer .actions.inline {
   position: static;
@@ -495,6 +638,7 @@ header select {
 article.pending {
   margin-top: 6px;
   padding: 0 12px;
+  overflow: hidden;
   border: 1px solid var(--cx-border-strong);
   background: var(--cx-bg-surface);
 }
@@ -539,20 +683,8 @@ article.pending pre.diff {
 }
 article.pending > .actions {
   margin: 0 -12px;
-  padding: 0 0 0 12px;
-  border-top: 1px solid var(--cx-border-strong);
-  gap: 0;
-}
-article.pending > .actions button {
-  min-height: 38px;
-}
-article.pending > .actions button:not(.primary) {
-  border: 0;
-  background: transparent;
-  padding: 0 20px;
-}
-[data-theme='ink'] article.pending > .actions {
-  padding: 4px 6px 4px 12px;
+  padding: 9px 12px;
+  border-top: var(--line);
 }
 pre.diff span {
   display: block;
@@ -583,6 +715,7 @@ pre.diff .add {
   gap: 5px;
   padding: 0 10px;
   border: 0;
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
 }
@@ -754,6 +887,7 @@ ol.steps li button {
 }
 .pane-body .layer {
   padding: 0;
+  overflow: hidden;
 }
 .pane-body .layer > h3 {
   min-height: 32px;
@@ -781,6 +915,7 @@ ol.steps li button {
 .pane-body .layer pre.diff {
   margin: 0;
   border: 0;
+  border-radius: 0;
   border-top: 1px solid var(--cx-border-subtle);
 }
 .pane-body .layer > p,

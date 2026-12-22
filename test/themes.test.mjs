@@ -76,9 +76,17 @@ for (const theme of store.THEMES)
         const c = contrast(v[fg], v[bg])
         if (!(c >= 4.5)) low.push(`${fg} / ${bg} = ${c.toFixed(2)}`)
       }
-    // 选中的任务：底色是正文色，右侧的状态另有一种颜色。
-    const c = contrast(v['--mark-on'], v['--cx-text-primary'])
-    if (!(c >= 4.5)) low.push('--mark-on = ' + c.toFixed(2))
+    // 选中的对话、分段开关里选中的一项、主按钮：各有自己的底色和文字。
+    const read = (k) => (v[k].startsWith('var(') ? v[v[k].slice(4, -1)] : v[k])
+    for (const [fg, bg] of [['--pick-text', '--pick'], ['--mark-on', '--pick'], ['--seg-text', '--seg-on'], ['--text-on', '--face-on']]) {
+      const c = contrast(read(fg), read(bg))
+      if (!(c >= 4.5)) low.push(`${fg} / ${bg} = ${c.toFixed(2)}`)
+    }
+    // 批准按钮的常态和悬停。水墨用朱印底图，按底图的颜色算。
+    for (const bg of theme === 'ink' ? ['#b0261c'] : [v['--cx-accent-500'], v['--cx-accent-600']]) {
+      const c = contrast(theme === 'ink' ? '#fbf7f2' : '#ffffff', bg)
+      if (!(c >= 4.5)) low.push(`批准按钮 / ${bg} = ${c.toFixed(2)}`)
+    }
     assert.deepEqual(low, [])
   })
 

@@ -113,7 +113,7 @@ export function Overview({ m, data, reviewer, go, plan, goal }: { m: Model; data
             <Row name="复核" value={reviewer} />
             {used[0] + used[1] > 0 && <Row name="累计用量" value={'输入 ' + tokens(used[0], rough) + '，输出 ' + tokens(used[1], rough)} />}
             {hit && <Row name="缓存命中" value={hit} title="累计输入里命中缓存的比例，不含没报缓存的轮次" />}
-            {cost && <Row name="金额" value={cost.text} title={cost.title} />}
+            {cost && <Row name="金额" value={cost.text.replace(/^金额/, '')} title={cost.title} />}
           </>
         )}
         {!history && t.op && (

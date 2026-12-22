@@ -17,7 +17,7 @@ import {
   Terminal,
   Trash2,
 } from 'lucide-react'
-import { diffLines, lineCount, openFirst } from './diff'
+import { diffLines, lineCount, openFirst, shown } from './diff'
 import { hitRate, money, tokens } from './usage'
 import { reviewOf } from './panes'
 import { Badge, Modal } from './views'
@@ -421,7 +421,7 @@ function RunSummary({ t }: { t: Task }) {
 function DiffBlock({ text }: { text: string }) {
   return (
     <pre className="diff">
-      {diffLines(text).map(([line, kind], i) => (
+      {shown(diffLines(text)).map(([line, kind], i) => (
         <div className={kind} key={i}>
           {line || ' '}
         </div>

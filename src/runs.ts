@@ -69,3 +69,17 @@ export function unwrap(command: string): string {
   const m = /^\/bin\/(?:zsh|bash|sh) -lc (?:'([^']*)'|"((?:[^"\\]|\\.)*)")$/s.exec(command)
   return m ? (m[1] ?? m[2].replace(/\\(["\\$`])/g, '$1')) : command
 }
+// 连着三条以上的设置变更（换模型、同意接收方、切权限）合成一组。只认明确标记过的：别的提醒、报错和没有标记的旧记录都单独显示。
+// keep 的那条后面还要跟别的内容，也单独留着。
+export function foldNotes(items: ChatItem[], keep: (x: ChatItem) => boolean = () => false): ChatItem[][] {
+  const out: ChatItem[][] = []
+  const plain = (x: ChatItem) => x.kind === 'note' && !!x.setup && !x.tone && !keep(x)
+  for (let i = 0; i < items.length; ) {
+    let j = i
+    while (j < items.length && plain(items[j])) j++
+    if (j - i >= 3) out.push(items.slice(i, j))
+    else for (const x of items.slice(i, Math.max(j, i + 1))) out.push([x])
+    i = Math.max(j, i + 1)
+  }
+  return out
+}

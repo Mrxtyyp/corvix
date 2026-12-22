@@ -11,6 +11,8 @@ export function diffLines(text = ''): DiffLine[] {
     return [line, head ? 'meta' : line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : '']
   })
 }
+// 显示时去掉每个文件开头重复的几行：文件名上面已经写了。新增、删除、改名、改权限的说明留着。
+export const shown = (lines: DiffLine[]): DiffLine[] => lines.filter(([line, kind]) => kind !== 'meta' || !/^(diff --git |index |--- |\+\+\+ )/.test(line))
 // 加了几行、删了几行。
 export function lineCount(text?: string): string {
   const kinds = diffLines(text).map(([, kind]) => kind)
