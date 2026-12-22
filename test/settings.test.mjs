@@ -174,3 +174,77 @@ test('检测本机 CLI：Codex 用替身；Claude Code 用替身区分已登录�
   await settings(w, 'detect')
   assert.equal(w.data.settings.clis.claude.status, 'login-unknown')
 })
+
+test('R 复核反例：换主机并输入新密钥时配置写盘失败：新密钥条目被撤销；重启后旧地址只收到旧密钥', async (t) => {
+  const keyA = newKey()
+  const keyB = newKey()
+  const mockA = await mockReview(t, () => ({ text: chatReply('OK') }))
+  const mockB = await mockReview(t, () => ({ text: chatReply('OK') }))
+  const h = harness(t)
+  let w = h.launch()
+  await w.ready()
+  await settings(w, 'save-profile', { profile: { baseUrl: mockA.base, model: 'm' }, key: keyA })
+  const id = w.data.settings.profiles[0].id
+  // 让配置文件的临时写入路径不可写，模拟写盘失败。
+  const block = path.join(h.root, 'settings.json.' + w.child.pid + '.tmp')
+  fs.mkdirSync(block)
+  await settings(w, 'save-profile', { profile: { id, baseUrl: mockB.base, model: 'm' }, key: keyB }, /没能保存/)
+  assert.equal(w.data.settings.profiles[0].baseUrl, mockA.base, '内存里的配置已恢复')
+  assert.ok(!fs.readFileSync(secretFile(h), 'utf8').includes(keyB), '新密钥条目已撤销')
+  fs.rmdirSync(block)
+  await w.close()
+  w = h.launch()
+  await w.ready()
+  assert.equal(w.data.settings.profiles[0].keySet, true)
+  await settings(w, 'check-profile', { profile: id, confirm: true })
+  await until(() => w.data.settings.profiles[0].check && w.data.settings.profiles[0].check.stage !== '检测中')
+  assert.ok(mockA.requests.length >= 1)
+  for (const r of mockA.requests) assert.equal(r.headers.authorization, 'Bearer ' + keyA)
+  assert.equal(mockB.requests.length, 0)
+})
+
+test('配置文件被手改成别的主机：绑定主机不符，密钥不再可用，不会发到新主机', async (t) => {
+  const key = newKey()
+  const mockA = await mockReview(t, () => ({ text: chatReply('OK') }))
+  const mockB = await mockReview(t, () => ({ text: chatReply('OK') }))
+  const h = harness(t)
+  let w = h.launch()
+  await w.ready()
+  await settings(w, 'save-profile', { profile: { baseUrl: mockA.base, model: 'm' }, key })
+  const id = w.data.settings.profiles[0].id
+  await w.close()
+  const file = path.join(h.root, 'settings.json')
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+  raw.profiles[0].baseUrl = mockB.base
+  raw.profiles[0].host = new URL(mockA.base).host
+  fs.writeFileSync(file, JSON.stringify(raw))
+  w = h.launch()
+  await w.ready()
+  assert.equal(w.data.settings.profiles[0].keySet, false)
+  await settings(w, 'check-profile', { profile: id, confirm: true }, /没有绑定 API Key|主机与现在的地址不一致/)
+  assert.equal(mockB.requests.length, 0)
+})
+
+test('R 复核反例：别的服务的密钥出现在名称、地址、模型里一律拒绝；检测回复回显别的密钥会被遮蔽', async (t) => {
+  const keyA = newKey()
+  const keyB = newKey()
+  const mockB = await mockReview(t, () => ({ text: chatReply('回显 ' + keyA) }))
+  const h = harness(t)
+  const w = h.launch()
+  await w.ready()
+  await settings(w, 'save-profile', { profile: { name: 'A', baseUrl: 'https://a.example.invalid/v1', model: 'm' }, key: keyA })
+  await settings(w, 'save-profile', { profile: { name: 'B', baseUrl: mockB.base + '/' + keyA, model: 'm' }, key: keyB }, /地址里不能包含密钥/)
+  await settings(w, 'save-profile', { profile: { name: 'B' + keyA, baseUrl: mockB.base, model: 'm' }, key: keyB }, /服务名称里不能包含密钥/)
+  await settings(w, 'save-profile', { profile: { name: 'B', baseUrl: mockB.base, model: keyA }, key: keyB }, /模型 ID里不能包含密钥/)
+  assert.equal(mockB.requests.length, 0)
+  await settings(w, 'save-profile', { profile: { name: 'B', baseUrl: mockB.base, model: 'm' }, key: keyB })
+  const b = w.data.settings.profiles.find((p) => p.name === 'B').id
+  await settings(w, 'check-profile', { profile: b, confirm: true })
+  await until(() => {
+    const c = w.data.settings.profiles.find((p) => p.id === b).check
+    return c && c.stage !== '检测中'
+  })
+  assert.ok(!JSON.stringify(w.data).includes(keyA))
+  assert.ok(!fs.readFileSync(path.join(h.root, 'settings.json'), 'utf8').includes(keyA))
+  for (const r of mockB.requests) assert.ok(!r.url.includes(keyA) && !r.body.includes(keyA))
+})

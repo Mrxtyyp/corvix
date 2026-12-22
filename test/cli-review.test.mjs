@@ -36,7 +36,7 @@ test('Claude Code 只读复核：预览写明范围；发出的提示词与预�
   const p = w.task().preview
   assert.equal(p.host, 'Claude Code（本机 CLI）')
   assert.equal(p.model, '工具默认')
-  assert.match(p.cli.disclosure, /禁用全部工具/)
+  assert.match(p.cli.disclosure, /禁用全部内置工具/)
   assert.ok(p.body.includes('notes.txt') && p.body.includes('独立的代码复核者'))
   await w.command('approve')
   await until(() => w.task().reviews?.[0]?.status === 'done')

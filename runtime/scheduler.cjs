@@ -79,13 +79,23 @@ function refreshSecrets() {
   for (const p of settings.profiles) {
     let key = null
     try {
-      key = vault().get(p.id)
+      key = p.keyRef ? vault().get(p.keyRef) : null
     } catch {}
-    bound[p.id] = !!key
+    // 只有绑定时的主机与当前地址主机一致，才算“已设置”。遮蔽则不论主机，凡已存的密钥都遮。
+    bound[p.id] = !!key && p.keyHost === p.host
     list.push(key)
   }
   secretCache = list.filter(Boolean)
   boundCache = bound
+}
+// 取某个模型服务的密钥：必须有绑定条目，且绑定时的主机就是当前地址的主机；否则不给，调用方停止。
+function profileKey(p) {
+  if (!p?.keyRef || !p.keyHost || p.keyHost !== p.host) return null
+  try {
+    return vault().get(p.keyRef)
+  } catch {
+    return null
+  }
 }
 // 所有已知密钥：环境变量里的复核密钥，加上每个模型服务绑定在钥匙串里的密钥。用于遮蔽，不对外展示。
 function knownSecrets() {
@@ -102,22 +112,22 @@ function reviewEnv() {
   if (r?.kind !== 'api') return {}
   const p = settings.profiles.find((x) => x.id === r.profile)
   if (!p) return {}
-  let key = null
-  try {
-    key = vault().get(p.id)
-  } catch {}
-  return { CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: p.model, CORVIX_REVIEW_API_KEY: key || '' }
+  return { CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: p.model, CORVIX_REVIEW_API_KEY: profileKey(p) || '' }
 }
 // 给界面的设置视图：不含任何密钥，只说明是否已绑定。
 function settingsView() {
   if (!secretCache) refreshSecrets()
   const bound = boundCache
+  // 投影里的文字字段一律再用全部已知密钥遮蔽一遍（例如环境变量里的地址、检测结果）。
+  return redaction.deepScrub(settingsShape(bound), redactAll())
+}
+function settingsShape(bound) {
   return {
     executor: settings.executor,
     reviewer: reviewFromEnv()
       ? { kind: 'api', origin: 'env', baseUrl: process.env.CORVIX_REVIEW_BASE_URL, model: process.env.CORVIX_REVIEW_MODEL }
       : settings.reviewer && { ...settings.reviewer, origin: 'settings' },
-    profiles: settings.profiles.map((p) => ({ ...p, keySet: !!bound[p.id] })),
+    profiles: settings.profiles.map(({ keyRef, keyHost, ...p }) => ({ ...p, keySet: !!bound[p.id] })),
     clis: clis,
   }
 }
@@ -154,16 +164,31 @@ function settingsAction(req) {
       CORVIX_REVIEW_API_KEY: key || PROFILE_PLACEHOLDER,
     })
     guard(cfg.ok, cfg.reason)
-    if (existing && !key) guard(!redaction.exposes(baseUrl, knownSecrets()), '地址里不能包含密钥')
+    // 名称、地址、模型里都不能出现任何已知密钥（已存的、环境变量里的、本次输入的）。
+    const secrets = [...knownSecrets(), key].filter(Boolean)
+    for (const [field, value] of [['服务名称', name], ['地址', baseUrl], ['模型 ID', model]])
+      guard(!redaction.exposes(value, secrets), field + '里不能包含密钥')
     const id = existing?.id ?? settingsStore.newId()
     const hostChanged = !!existing && existing.host !== cfg.host
-    if (key) vault().set(id, key)
-    // 主机变了：清除旧绑定，重新输入密钥前不会向新地址发送。
-    else if (hostChanged) vault().remove(id)
     const keep = existing && !hostChanged && !key && existing.baseUrl === baseUrl && existing.model === model
-    const next = { id, name, baseUrl, model, host: cfg.host, check: keep ? existing.check : undefined }
+    const next = { id, name, baseUrl, model, host: cfg.host, keyRef: existing?.keyRef, keyHost: existing?.keyHost, check: keep ? existing.check : undefined }
+    let fresh = null
+    if (key) {
+      // 新密钥放进新条目，不覆盖旧条目；配置写盘成功后才切换。
+      fresh = settingsStore.newKeyRef(id)
+      vault().set(fresh, key)
+      next.keyRef = fresh
+      next.keyHost = cfg.host
+    } else if (hostChanged) {
+      // 主机变了：解除绑定，重新输入密钥前不会向新地址发送。
+      next.keyRef = undefined
+      next.keyHost = undefined
+    }
+    const old = existing?.keyRef
     settings.profiles = existing ? settings.profiles.map((p) => (p.id === id ? next : p)) : [...settings.profiles, next]
-    return commitSettings()
+    commitSettings(fresh)
+    if (old && old !== next.keyRef) dropKey(old)
+    return
   }
   const profile = () => {
     const p = settings.profiles.find((x) => x.id === req.profile)
@@ -172,9 +197,13 @@ function settingsAction(req) {
   }
   if (a === 'unbind-key') {
     const p = profile()
-    vault().remove(p.id)
+    const old = p.keyRef
+    p.keyRef = undefined
+    p.keyHost = undefined
     p.check = undefined
-    return commitSettings()
+    commitSettings()
+    if (old) dropKey(old)
+    return
   }
   if (a === 'remove-profile') {
     const p = profile()
@@ -182,9 +211,10 @@ function settingsAction(req) {
       .map((r, i) => (r?.kind === 'api' && r.profile === p.id ? ['开发执行者', '独立复核者'][i] : null))
       .filter(Boolean)
     guard(!used.length, '正在被' + used.join('、') + '使用，先改用别的配置再删除')
-    vault().remove(p.id)
     settings.profiles = settings.profiles.filter((x) => x.id !== p.id)
-    return commitSettings()
+    commitSettings()
+    if (p.keyRef) dropKey(p.keyRef)
+    return
   }
   if (a === 'set-role') {
     guard(['executor', 'reviewer'].includes(req.role), '无效的角色')
@@ -198,11 +228,8 @@ function settingsAction(req) {
   if (a === 'check-profile') {
     const p = profile()
     guard(req.confirm === true, '远程检测会向这个服务发送一条样例请求，可能产生少量费用，请先确认')
-    let key = null
-    try {
-      key = vault().get(p.id)
-    } catch {}
-    guard(key, '这个模型服务还没有绑定 API Key')
+    const key = profileKey(p)
+    guard(key, '这个模型服务还没有绑定 API Key，或绑定时的主机与现在的地址不一致')
     const cfg = review.config({ CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: p.model, CORVIX_REVIEW_API_KEY: key })
     guard(cfg.ok, cfg.reason)
     p.check = { ok: false, at: Date.now(), stage: '检测中', message: '已向 ' + cfg.host + ' 发送样例请求' }
@@ -211,9 +238,10 @@ function settingsAction(req) {
       if (closing) return
       wrap(() => {
         const cur = settings.profiles.find((x) => x.id === p.id)
-        // 检测期间改过地址或模型的，结果作废。
-        if (!cur || cur.baseUrl !== p.baseUrl || cur.model !== p.model) return
-        cur.check = { ...r, at: Date.now() }
+        // 检测期间改过地址、模型或换过密钥的，结果作废。
+        if (!cur || cur.baseUrl !== p.baseUrl || cur.model !== p.model || cur.keyRef !== p.keyRef) return
+        // 检测结果要落盘和展示：先用全部已知密钥遮蔽（服务可能回显别的密钥）。
+        cur.check = redaction.deepScrub({ ...r, at: Date.now() }, redactAll())
         settingsStore.save(root, settings)
       })
     })
@@ -221,10 +249,24 @@ function settingsAction(req) {
   }
   guard(false, '不支持的设置操作')
 }
-function commitSettings() {
-  settings = settingsStore.normalize(settings)
-  settingsStore.save(root, settings)
+// 写盘失败：撤销本次新建的密钥条目，并从磁盘恢复配置，内存里不留下半成品。
+function commitSettings(fresh) {
+  try {
+    settings = settingsStore.normalize(settings)
+    settingsStore.save(root, settings)
+  } catch (e) {
+    if (fresh) dropKey(fresh)
+    settings = settingsStore.load(root)
+    refreshSecrets()
+    throw Error('设置没能保存，请重试。原来的配置保持不变')
+  }
   refreshSecrets()
+}
+// 删除不再引用的密钥条目。失败只会留下一个没人引用的条目，不影响正确性。
+function dropKey(ref) {
+  try {
+    vault().remove(ref)
+  } catch {}
 }
 const running = new Map()
 const log = (t, kind, extra = {}) =>
@@ -680,6 +722,7 @@ function ensureExecutor() {
     const d = clis_.detect('claude', process.env, e.path)
     guard(d.status !== 'missing', '未找到 Claude Code。请在设置里重新检测或手选路径')
     guard(d.status === 'runnable', 'Claude Code 尚未登录，请先在终端运行 claude auth login')
+    guard(clis_.versionAtLeast(d.version, clis_.CLAUDE_MIN), 'Claude Code 版本过旧（' + d.version + '），需要 ' + clis_.CLAUDE_MIN + ' 及以上才能保证需要审批的调用被直接拒绝，请先升级')
     return { name: 'claude', path: d.path, version: d.version, model: e.model || '' }
   }
   tools = codex.detect(e.path ? { ...process.env, CORVIX_CODEX_PATH: e.path } : process.env)
@@ -777,7 +820,7 @@ function previewReview(t, req, basis) {
     body,
     cost: '未知',
   }
-  event(t, '申请独立复核 · ' + cfg.host + ' · ' + built.files.length + ' 个文件 · ' + built.totalBytes + ' 字节')
+  event(t, '申请独立复核 · ' + cfg.host + ' · ' + built.files.length + ' 个文件 · ' + t.preview.totalBytes + ' 字节')
 }
 // 批准后重新生成请求体，与预览逐字节比对，一致才发送。复核不写工作树，所以不占用写入锁。
 function approveReview(t, p, cmd) {
@@ -833,7 +876,8 @@ function finishReview(taskId, reviewId, result) {
   const t = store.get(taskId)
   const r = (t.reviews ?? []).find((x) => x.id === reviewId)
   if (!r || r.status !== 'sending') return
-  const { responseText, ...rest } = result
+  // 复核回复可能回显任何一个已保存的密钥，不只是本次服务的：入库、留档前统一遮蔽。
+  const { responseText, ...rest } = redaction.deepScrub(result, redactAll())
   Object.assign(r, rest, { ended: Date.now() })
   fs.writeFileSync(path.join(root, 'runs', 'review-' + reviewId, 'response.json'), responseText ?? '', { mode: 0o600 })
   const detail =

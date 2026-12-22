@@ -62,6 +62,11 @@ test('Claude Code 未登录：拒绝实施预览并说明怎么登录', async (t
   await w.command('preview', { item: 'implement' }, /claude auth login/)
 })
 
+test('Claude Code 版本过旧：拒绝实施并说明需要的版本', async (t) => {
+  const { w } = await setup(t, { FAKE_CLAUDE_VERSION: '2.1.100' })
+  await w.command('preview', { item: 'implement' }, /2\.1\.259 及以上/)
+})
+
 test('Claude Code 执行中停止：转发停止信号，进程退出后记为已停止', async (t) => {
   const { w } = await setup(t, { FAKE_CLAUDE_SLOW: '1' })
   await w.command('preview', { item: 'implement' })

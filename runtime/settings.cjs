@@ -1,5 +1,6 @@
 // 设置：开发执行者和独立复核者各自的接入方式，以及模型服务配置。
-// 只保存非敏感字段（settings.json，0600）。API Key 只在钥匙串里，这里只记“绑定在哪个条目”。
+// 只保存非敏感字段（settings.json，0600）。API Key 只在钥匙串里，这里只记“绑定在哪个条目、绑定时的主机”。
+// 每次输入新密钥都用一个新条目（keyRef），配置写盘成功后才切换并删除旧条目；读取时主机对不上就不给密钥。
 // 环境变量 CORVIX_REVIEW_* 齐全时优先，设置页把复核者显示为“由环境变量提供”。
 const fs = require('node:fs')
 const path = require('node:path')
@@ -10,6 +11,13 @@ const TOOLS = ['codex', 'claude']
 const DEFAULTS = { version: 1, executor: { kind: 'cli', tool: 'codex' }, reviewer: null, profiles: [] }
 
 const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+const hostOf = (u) => {
+  try {
+    return new URL(String(u)).host
+  } catch {
+    return ''
+  }
+}
 
 function load(root) {
   try {
@@ -38,7 +46,10 @@ function normalize(raw) {
       name: text(p.name, 60) || '模型服务',
       baseUrl: text(p.baseUrl, 500),
       model: text(p.model, 200),
-      host: text(p.host, 255),
+      // 主机一律由地址推出，不信任文件里记的 host（防止手改文件绕过绑定主机核对）。
+      host: hostOf(p.baseUrl),
+      keyRef: /^p-[a-f0-9]{8}-k-[a-f0-9]{8}$/.test(p.keyRef) && p.keyRef.startsWith(p.id + '-k-') ? p.keyRef : undefined,
+      keyHost: text(p.keyHost, 255) || undefined,
       check: p.check && typeof p.check === 'object' ? pickCheck(p.check) : undefined,
     }))
   s.executor = role(raw?.executor, s.profiles) ?? structuredClone(DEFAULTS.executor)
@@ -68,5 +79,6 @@ function pickCheck(c) {
 }
 
 const newId = () => 'p-' + randomBytes(4).toString('hex')
+const newKeyRef = (id) => id + '-k-' + randomBytes(4).toString('hex')
 
-module.exports = { FILE, TOOLS, DEFAULTS, load, save, normalize, role, newId }
+module.exports = { FILE, TOOLS, DEFAULTS, load, save, normalize, role, newId, newKeyRef }

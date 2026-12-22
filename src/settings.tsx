@@ -96,7 +96,7 @@ function RoleCard({ data, send, role }: { data: Data; send: Command; role: 'exec
               </div>
               {status?.path && <p className="muted">路径 <code>{status.path}</code></p>}
               {tool === 'claude' && status?.status === 'login-unknown' && <p className="muted">Claude Code 尚未登录：在终端运行 claude auth login 后重新检测。</p>}
-              {role === 'reviewer' && <p className="muted">{tool === 'claude' ? '只读复核：禁用全部工具，发出的内容就是预览里的内容。' : '只读复核：Codex 在只读沙箱里运行，可以读取任务工作树里的文件。'}</p>}
+              {role === 'reviewer' && <p className="muted">{tool === 'claude' ? '只读复核：禁用全部内置工具、不加载 MCP；交给它的提示词就是预览内容，但你的 CLAUDE.md 等上下文可能仍被附带。' : '只读复核：Codex 在只读沙箱里运行，可以读取任务工作树里的文件。'}</p>}
               <label className="field">
                 手动指定路径（可选）
                 <input value={cliPath} placeholder="留空则自动查找" onChange={(e) => setCliPath(e.target.value)} />

@@ -46,4 +46,16 @@ function detect(tool, env = process.env, explicit) {
   return { tool: 'codex', ...r }
 }
 
-module.exports = { NAMES, detect, locateClaude }
+// 版本比较：从 “claude 2.1.351 (Claude Code)” 这类文字里取 x.y.z。取不到按不满足处理。
+function versionAtLeast(text, min) {
+  const m = String(text ?? '').match(/(\d+)\.(\d+)\.(\d+)/)
+  if (!m) return false
+  const a = m.slice(1).map(Number)
+  const b = min.split('.').map(Number)
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i]
+  return true
+}
+// Claude Code 执行者用到的 --permission-prompts 需要 2.1.259 及以上（官方 CLI 参考）。
+const CLAUDE_MIN = '2.1.259'
+
+module.exports = { NAMES, CLAUDE_MIN, detect, locateClaude, versionAtLeast }

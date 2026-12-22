@@ -73,7 +73,7 @@ function command({ tool, model, workspace, scratch }) {
 // 预览里展示的说明：用哪个工具、在哪里运行、能看到什么。
 function disclosure(tool) {
   return tool === 'claude'
-    ? 'Claude Code 以非交互方式运行，禁用全部工具，不加载 MCP、设置文件和技能；工作目录是空目录。发出的就是下方提示词。你的用户级 CLAUDE.md 可能被一并附带。'
+    ? 'Claude Code 以非交互方式运行：禁用全部内置工具（--tools ""），不加载 MCP、设置文件和技能，显式关闭 hooks（组织托管的 hooks 除外）；工作目录是空目录。交给它的提示词就是下方内容，但你的用户级 CLAUDE.md 等上下文可能被一并附带。'
     : 'Codex 在只读沙箱里运行，工作目录是任务工作树：除了下方提示词，它还可以读取工作树里的文件（包括 AGENTS.md），不能修改。'
 }
 

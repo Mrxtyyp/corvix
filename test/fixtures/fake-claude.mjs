@@ -5,7 +5,7 @@
 import fs from 'node:fs'
 const args = process.argv.slice(2)
 if (args[0] === '--version') {
-  console.log('9.9.9 (Claude Code)')
+  console.log((process.env.FAKE_CLAUDE_VERSION || '9.9.9') + ' (Claude Code)')
   process.exit(0)
 }
 if (args[0] === 'auth') {
