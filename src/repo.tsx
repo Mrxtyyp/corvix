@@ -39,7 +39,7 @@ const conditionText = (t: Task, id: string) => t.conditions?.find((c) => c.id ==
 // ---------- 选仓库 ----------
 
 // 选择并打开一个本地仓库，新建任务和项目对话共用。
-export function PickRepo({ data, send, sel, setSel, title, children }: { data: Data; send: Command; sel: pick.Selection; setSel: Dispatch<SetStateAction<pick.Selection>>; title: string; children?: ReactNode }) {
+export function PickRepo({ data, send, sel, setSel, title, plain, children }: { data: Data; send: Command; sel: pick.Selection; setSel: Dispatch<SetStateAction<pick.Selection>>; title: string; plain?: boolean; children?: ReactNode }) {
   const path = sel.path
   const opened = pick.current(sel, data.opened)
   // 这次请求的结果回来时，把输入框规范成仓库的真实路径。
@@ -49,7 +49,8 @@ export function PickRepo({ data, send, sel, setSel, title, children }: { data: D
   const ask = (type: string, extra: Record<string, unknown> = {}) => {
     const id = crypto.randomUUID()
     setSel((s) => pick.ask(s, id))
-    send(type, { id, ...extra })
+    // plain：允许打开不是 Git 仓库的文件夹（只用于项目对话）。
+    send(type, { id, ...extra, ...(plain ? { plain: true } : {}) })
   }
   return (
     <section className="form">
@@ -60,12 +61,12 @@ export function PickRepo({ data, send, sel, setSel, title, children }: { data: D
       <div className="row">
         <button onClick={() => ask('pick-repo')}>
           <FolderOpen />
-          选择仓库…
+          {plain ? '选择文件夹…' : '选择仓库…'}
         </button>
         <input
           className="grow"
-          aria-label="仓库路径"
-          placeholder="或者粘贴仓库根目录的绝对路径"
+          aria-label={plain ? '文件夹路径' : '仓库路径'}
+          placeholder={plain ? '或者粘贴文件夹的绝对路径' : '或者粘贴仓库根目录的绝对路径'}
           value={path}
           onChange={(e) => setSel((s) => pick.edit(s, e.target.value))}
         />
@@ -77,16 +78,27 @@ export function PickRepo({ data, send, sel, setSel, title, children }: { data: D
       {!sel.asked && !!path.trim() && <p className="conflict">请点“打开”核对这个仓库后再继续。</p>}
       {opened && (
         <dl>
-          <dt>仓库</dt>
+          <dt>{opened.plain ? '文件夹' : '仓库'}</dt>
           <dd>
             <code>{opened.path}</code>
           </dd>
-          <dt>分支</dt>
-          <dd>
-            {opened.branch ?? '分离 HEAD'} @ <code>{opened.head.slice(0, 7)}</code>
-          </dd>
-          <dt>工作区</dt>
-          <dd>{opened.dirty ? <Badge text={'有 ' + opened.dirtyCount + ' 处未提交改动'} /> : <Badge text="干净" />}</dd>
+          {opened.plain ? (
+            <>
+              <dt>类型</dt>
+              <dd>
+                <Badge text="普通文件夹 · 只能对话" />
+              </dd>
+            </>
+          ) : (
+            <>
+              <dt>分支</dt>
+              <dd>
+                {opened.branch ?? '分离 HEAD'} @ <code>{opened.head.slice(0, 7)}</code>
+              </dd>
+            </>
+          )}
+          {!opened.plain && <dt>工作区</dt>}
+          {!opened.plain && <dd>{opened.dirty ? <Badge text={'有 ' + opened.dirtyCount + ' 处未提交改动'} /> : <Badge text="干净" />}</dd>}
         </dl>
       )}
       {children}
@@ -975,26 +987,28 @@ export function RepoInspector({ m, go, data, top, children }: { m: Model; go: (i
   return (
     <aside className="inspector">
       {top}
-      <section>
-        <h3>
-          <ClipboardCheck />
-          验收条件 <span className="end small">{count} / {results.length}</span>
-        </h3>
-        <div className="meter">
-          <div style={{ width: (count / total) * 100 + '%' }} />
-        </div>
-        {results.map((c) => (
-          <button className="criterion" onClick={() => go(2)} key={c.item}>
-            <div className="row">
-              <code className="accent">{c.item}</code>
-              <ChevronRight className="end" />
-            </div>
-            <p>{conditionText(t, c.item)}</p>
-            <Badge text={c.status} />
-          </button>
-        ))}
-        {children}
-      </section>
+      {!t.repo.plain && (
+        <section>
+          <h3>
+            <ClipboardCheck />
+            验收条件 <span className="end small">{count} / {results.length}</span>
+          </h3>
+          <div className="meter">
+            <div style={{ width: (count / total) * 100 + '%' }} />
+          </div>
+          {results.map((c) => (
+            <button className="criterion" onClick={() => go(2)} key={c.item}>
+              <div className="row">
+                <code className="accent">{c.item}</code>
+                <ChevronRight className="end" />
+              </div>
+              <p>{conditionText(t, c.item)}</p>
+              <Badge text={c.status} />
+            </button>
+          ))}
+          {children}
+        </section>
+      )}
       <section>
         <h3>
           <GitBranch />
@@ -1003,22 +1017,26 @@ export function RepoInspector({ m, go, data, top, children }: { m: Model; go: (i
         <dl>
           <dt>状态</dt>
           <dd>{state}</dd>
-          <dt>源仓库</dt>
+          <dt>{t.repo.plain ? '文件夹' : '源仓库'}</dt>
           <dd>
             <code>{t.repo.source}</code>
           </dd>
-          <dt>工作树</dt>
-          <dd>
-            <code>{t.repo.workspace}</code>
-          </dd>
-          <dt>分支</dt>
-          <dd>
-            {t.repo.branch} · 基线 {t.repo.baseline.slice(0, 7)}
-          </dd>
-          <dt>HEAD</dt>
-          <dd>{m.unverified ? '待核实' : (v.ref || '分离 HEAD') + ' @ ' + v.head.slice(0, 7)}</dd>
-          <dt>快照</dt>
-          <dd>{m.unverified ? '待核实' : 'v1.' + n + ' · ' + v.hash.slice(0, 10)}</dd>
+          {!t.repo.plain && (
+            <>
+              <dt>工作树</dt>
+              <dd>
+                <code>{t.repo.workspace}</code>
+              </dd>
+              <dt>分支</dt>
+              <dd>
+                {t.repo.branch} · 基线 {t.repo.baseline.slice(0, 7)}
+              </dd>
+              <dt>HEAD</dt>
+              <dd>{m.unverified ? '待核实' : (v.ref || '分离 HEAD') + ' @ ' + v.head.slice(0, 7)}</dd>
+              <dt>快照</dt>
+              <dd>{m.unverified ? '待核实' : 'v1.' + n + ' · ' + v.hash.slice(0, 10)}</dd>
+            </>
+          )}
           <dt>执行者</dt>
           <dd>{executorLabel(data)}</dd>
           {!history && t.op && (

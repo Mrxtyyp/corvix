@@ -17,7 +17,8 @@ export function NewChat({ data, send, close }: { data: Data; send: Command; clos
   return (
     <Modal title="打开项目，开始对话" close={close}>
       <p className="muted">适合较大或还没想清楚的任务：先一起看代码、理清需求、定下步骤，再动手。目标和验收条件可以在对话中补写。</p>
-      <PickRepo data={data} send={send} sel={sel} setSel={setSel} title="选择本地 Git 仓库">
+      <PickRepo data={data} send={send} sel={sel} setSel={setSel} title="选择项目文件夹" plain>
+        {opened?.plain && <p className="conflict">{opened.plain}：可以对话，不能改代码。要改代码，先建仓库并提交一次，再重新打开。</p>}
         {opened?.dirty && (
           <label className="radio">
             <input type="checkbox" checked={ack === opened.req} onChange={(e) => setAck(e.target.checked ? (opened.req ?? null) : null)} />
@@ -39,7 +40,7 @@ export function NewChat({ data, send, close }: { data: Data; send: Command; clos
           开始对话
         </button>
       </div>
-      <p className="muted">会在仓库里登记一个 corvix/ 开头的分支和一个独立工作树，不改动你工作区里的任何文件。</p>
+      {!opened?.plain && <p className="muted">会在仓库里登记一个 corvix/ 开头的分支和一个独立工作树，不改动你工作区里的任何文件。</p>}
     </Modal>
   )
 }
@@ -94,7 +95,7 @@ export function ChatTab({ m, data, live, error, configure }: { m: Model; data: D
         ))}
         {typing?.text && (
           <div className="bubble typing">
-            <Rich text={typing.text} />
+            <Rich text={unfinished(typing.text)} />
           </div>
         )}
         {op && !op.pending && !unknown && !typing?.text && <Working op={op} thinking={!!typing?.thinking} />}
@@ -115,6 +116,15 @@ export function ChatTab({ m, data, live, error, configure }: { m: Model; data: D
       )}
     </>
   )
+}
+
+// 计划代码块还没写完时是半截 JSON，不直接显示，写完后会变成计划卡片。
+function unfinished(text: string): string {
+  for (const m of text.matchAll(/^```([a-z-]*)/gm)) {
+    const rest = text.slice(m.index + m[0].length)
+    if (m[1] === 'corvix-plan' || (!rest && m[1] && 'corvix-plan'.startsWith(m[1]))) return text.slice(0, m.index) + '正在写分步计划…'
+  }
+  return text
 }
 
 function Welcome({ t }: { t: Task }) {
@@ -319,13 +329,13 @@ function Composer({ m, data, error, granted, blocked, configure }: { m: Model; d
         }}
       />
       <div className="row">
-        <div className="segment" role="group" aria-label="权限">
+        {!t.repo.plain && <div className="segment" role="group" aria-label="权限">
           {(['read', 'write'] as const).map((k) => (
             <button key={k} className={access === k ? 'active' : ''} aria-pressed={access === k} disabled={!!op || blocked} onClick={() => access !== k && send('chat-access', { access: k })}>
               {k === 'read' ? '只读讨论' : '允许改代码'}
             </button>
           ))}
-        </div>
+        </div>}
         <span className="small grow">
           {access === 'read' ? '只能看代码' : target.kind === 'codex' ? '在沙箱里直接改，越界时来问你' : '补丁和命令仍逐次批准'} · 发给 {target.host} · {target.model}
           {used.input > 0 && ` · 已用 ${used.input.toLocaleString()} / ${used.output.toLocaleString()} tokens`}
@@ -373,7 +383,9 @@ function PlanCard({ plan, from, m, latest }: { plan: NonNullable<ChatItem['plan'
           </li>
         ))}
       </ol>
-      {t.chat?.planFrom === from ? (
+      {t.repo.plain ? (
+        <p className="muted">普通文件夹只能对话，不能按计划改代码。</p>
+      ) : t.chat?.planFrom === from ? (
         <p className="muted">已按这份计划确认，在右侧逐步进行。</p>
       ) : latest ? (
         <div className="actions inline">

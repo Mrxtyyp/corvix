@@ -37,7 +37,7 @@ export type ReviewRecord = {
   stale: boolean
 }
 export type Tools = { status: 'missing' | 'login-unknown' | 'runnable'; path?: string; version?: string; reason?: string }
-export type Opened = { path: string; branch: string | null; head: string; dirty: boolean; dirtyCount: number; req?: string | null }
+export type Opened = { path: string; branch: string | null; head: string; dirty: boolean; dirtyCount: number; req?: string | null; plain?: string }
 export type Evidence = {
   item: string
   passed: boolean
@@ -146,7 +146,8 @@ export type Task = {
   goal?: string
   conditions?: { id: string; text: string }[]
   reviews?: ReviewRecord[]
-  repo: { baseline: string; source?: string; workspace?: string; branch?: string }
+  // plain：不是 Git 仓库的普通文件夹，只能对话
+  repo: { plain?: boolean; baseline: string; source?: string; workspace?: string; branch?: string }
   rev: number
   versions: Version[]
   events: { seq: number; title: string; version: number; at: number; output?: boolean; op?: string; kind?: string; final?: boolean }[]

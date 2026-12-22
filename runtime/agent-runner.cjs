@@ -30,18 +30,20 @@ const SYSTEM = [
 ].join('\n')
 
 // 项目对话的系统提示。只读讨论时不提供补丁和命令工具。
-const chatSystem = (access) =>
+const chatSystem = (access, plain) =>
   [
-    '你在和用户就一个本地 Git 项目对话，帮用户弄清需求、定下计划、一步步完成较大的改动。你在 Corvix 建的独立工作树里工作，不影响用户自己的工作区。',
+    plain
+      ? '你在和用户就一个本地文件夹对话，帮用户看懂内容、理清思路。它不是 Git 仓库，这个对话只能看，不能修改任何文件。'
+      : '你在和用户就一个本地 Git 项目对话，帮用户弄清需求、定下计划、一步步完成较大的改动。你在 Corvix 建的独立工作树里工作，不影响用户自己的工作区。',
     '- 先看代码再下结论。需求不清楚就直接提问，不要猜。',
-    PLAN_PROMPT,
+    ...(plain ? [] : [PLAN_PROMPT]),
     '- list_dir、read_file、search 只读，用来了解代码。较早的工具结果可能已省略，需要时重新读取。',
     ...(access === 'write'
       ? [
           '- propose_patch 提出文件改动（给出每个文件的完整新内容），用户批准后才会写入，拒绝时先问清原因，不要重复提交同样的改动。',
           '- run_command 提出要运行的检查命令（argv 形式，不经过 shell），用户批准后才会运行。',
         ]
-      : ['- 现在是只读讨论，不能改文件，也不能运行命令。需要动手时，请用户在输入框旁边切换到“允许改代码”。']),
+      : [plain ? '- 需要改文件时，告诉用户先在这个文件夹里建 Git 仓库并提交一次，再重新打开。' : '- 现在是只读讨论，不能改文件，也不能运行命令。需要动手时，请用户在输入框旁边切换到“允许改代码”。']),
     '- 不需要再调用工具时，直接回复用户，这一轮就结束了。',
     '不要提交、推送或切换分支。不要读取或输出任何密钥。用中文回复。',
   ].join('\n')
@@ -243,7 +245,7 @@ async function main() {
   }
   say('session', '内置智能体会话 ' + sessionId + ' · ' + model, { sessionId })
   messages = chat
-    ? [{ role: 'system', content: chatSystem(chat.access) }, ...chat.history.map((h) => h.message)]
+    ? [{ role: 'system', content: chatSystem(chat.access, chat.plain) }, ...chat.history.map((h) => h.message)]
     : [
         { role: 'system', content: SYSTEM },
         { role: 'user', content: prompt },

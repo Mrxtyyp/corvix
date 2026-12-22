@@ -540,7 +540,7 @@ function scanRepo(t, force) {
     guard(identity(root) === rootId)
     resolveWorkspace(t.repo)
     const prev = t.versions.at(-1)
-    const snap = snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
+    const snap = t.repo.plain ? snapshots.plain(t.criteria) : snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
     if (!force && !t.issue && !t.scanError && prev?.hash === snap.hash) return
     if (t.scanError || prev?.hash !== snap.hash) {
       t.versions.push({ ...snapshots.version(snap, t.criteria, redactAll()), time: Date.now() })
@@ -1130,11 +1130,13 @@ function chatConfigure(t, req, cmd) {
     rows.push(note(t, '已同意把这个对话的消息和读到的文件发给 ' + target.host + ' · ' + target.model))
   } else if (req.type === 'chat-access') {
     guard(['read', 'write'].includes(req.access), '无效的权限')
+    guard(req.access === 'read' || !t.repo.plain, NO_GIT)
     if (t.chat.access === req.access) return
     t.chat.access = req.access
     const direct = settings.executor?.kind === 'cli'
     rows.push(note(t, req.access === 'read' ? '已切回只读讨论' : direct ? '已允许改代码：Codex 在沙箱里直接改工作树，要联网或写到外面时会来问你' : '已允许改代码：每个补丁、每条命令仍要逐次批准'))
-  } else if (req.type === 'chat-plan') {
+  } else if (t.repo.plain) guard(false, NO_GIT)
+  else if (req.type === 'chat-plan') {
     // 只替换还没开始的步骤；做完的和正在做的保持不变。
     const kept = (t.plan ?? []).filter((s) => s.status !== 'todo')
     const next = Array.isArray(req.steps) && !req.steps.length && kept.length ? { steps: [] } : plans.normalize(req.steps)
@@ -1165,6 +1167,7 @@ function chatConfigure(t, req, cmd) {
   }
   store.save(t, cmd, undefined, rows)
 }
+const NO_GIT = '这个文件夹不是 Git 仓库，只能对话。要改代码，先建仓库并提交一次，再重新打开'
 const CHAT_CONFIG = ['chat-grant', 'chat-access', 'chat-conditions', 'chat-plan']
 
 function handleOutput(taskId, token, line, receipt) {
@@ -1271,7 +1274,7 @@ function dispatch(id, token) {
         JSON.stringify({
           workspace: t.repo.workspace,
           prompt: op.prompt,
-          chat: op.kind === 'chat' ? { access: op.access, history: chatHistory(t), stream: t.chat.plain !== t.chat.grant?.bind } : undefined,
+          chat: op.kind === 'chat' ? { access: op.access, history: chatHistory(t), plain: !!t.repo.plain, stream: t.chat.plain !== t.chat.grant?.bind } : undefined,
           refuse: a.ok ? undefined : a.reason,
           url: a.ok ? a.url : '',
           model: op.tool.model,
@@ -1297,7 +1300,7 @@ function dispatch(id, token) {
           all: codexRows(t, 0),
           unsure: t.chat.thread?.unsure ?? null,
           echo: t.chat.thread?.echo ?? null,
-          instructions: codex.chatInstructions(op.access),
+          instructions: codex.chatInstructions(op.access, !!t.repo.plain),
           secrets: knownSecrets(),
         }) + '\n',
       )
@@ -1622,7 +1625,8 @@ function text(value, max, name) {
 }
 // 只基于已提交的代码建工作树。源仓库有未提交改动时拒绝建任务，避免用户以为这些改动也在任务里。
 function createRepoTask(req, cmd) {
-  const source = openRepo(req.path)
+  const plain = req.item === 'chat' && !!opened?.plain
+  const source = plain ? openPlain(req.path) : openRepo(req.path)
   // 只能给界面上最近一次成功打开的那个仓库建任务；界面带了打开请求的编号时，编号也要对得上。
   guard(
     opened && opened.path === source.path && (req.openReq == null || req.openReq === opened.req),
@@ -1642,7 +1646,10 @@ function createRepoTask(req, cmd) {
   guard(!redaction.exposes([title, goal, ...conditions.map((c) => c.text)].join('\n'), knownSecrets()), '任务标题、目标或验收条件里出现了已保存的密钥，请删掉后再建任务')
   guard(identity(root) === rootId, '数据目录身份已改变')
   const id = uuid()
-  const repo = createWorkspace(source, root, id, req.baseRef ?? 'HEAD')
+  // 普通文件夹直接在原处只读，不建工作树；占用按对话区分，同一个文件夹可以开多个对话。
+  const repo = plain
+    ? { plain: true, source: source.path, sourceId: source.id, workspace: source.path, dir: 'plain-' + id, branch: null, baseline: '' }
+    : createWorkspace(source, root, id, req.baseRef ?? 'HEAD')
   const t = {
     id,
     type: 'repo',
@@ -1663,11 +1670,12 @@ function createRepoTask(req, cmd) {
   }
   scan(t)
   guard(!t.issue, '工作树初始化失败 · ' + t.issue)
-  event(t, '创建工作树 · 分支 ' + repo.branch + ' · 基线 ' + repo.baseline.slice(0, 7))
-  store.save(t, cmd, undefined, chat && source.dirty ? [note(t, '源仓库有 ' + source.dirtyCount + ' 处未提交改动，不在这个对话里。对话从提交 ' + repo.baseline.slice(0, 7) + ' 开始')] : [])
+  event(t, plain ? '打开文件夹 · 只对话' : '创建工作树 · 分支 ' + repo.branch + ' · 基线 ' + repo.baseline.slice(0, 7))
+  store.save(t, cmd, undefined, plain ? [note(t, source.plain + '，只能对话，不能改代码。要改代码，先建仓库并提交一次，再重新打开')] : chat && source.dirty ? [note(t, '源仓库有 ' + source.dirtyCount + ' 处未提交改动，不在这个对话里。对话从提交 ' + repo.baseline.slice(0, 7) + ' 开始')] : [])
   selected = id
   epoch++
 }
+const openPlain = (p) => checkpoint.openFolder(p, process.env.CORVIX_USER_HOME, root)
 function readConditions(list) {
   guard(Array.isArray(list) && list.length >= 1 && list.length <= 10, '验收条件需要 1 到 10 条')
   return list.map((c, i) => ({ id: 'C' + (i + 1), text: text(c, 300, '验收条件') }))
@@ -1699,7 +1707,15 @@ function action(req) {
   if (type === 'open-repo') {
     // 先作废上一次的结果：这次打开失败时，界面上不会留下一个仍可用来建任务的旧仓库。
     opened = null
-    opened = { ...openRepo(req.path), req: typeof req.id === 'string' ? req.id : null }
+    let found
+    try {
+      found = openRepo(req.path)
+    } catch (e) {
+      // 项目对话也能打开普通文件夹；建任务必须是 Git 仓库。
+      if (req.plain !== true || !/不是 Git 仓库|还没有任何提交/.test(e.message)) throw e
+      found = openPlain(req.path)
+    }
+    opened = { ...found, req: typeof req.id === 'string' ? req.id : null }
     tools = codex.detect(process.env)
     return
   }

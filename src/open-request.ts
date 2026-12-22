@@ -39,5 +39,5 @@ export const canChat = (s: Selection, opened: Opened | null | undefined, ack: st
 // 能否用这个结果建任务：是这次请求的成功结果、工作区干净、输入框和结果是同一个路径。
 export const canCreate = (s: Selection, opened?: Opened | null): boolean => {
   const o = current(s, opened)
-  return !!o && !o.dirty && s.path.trim() === o.path
+  return !!o && !o.dirty && !o.plain && s.path.trim() === o.path
 }

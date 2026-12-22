@@ -141,7 +141,7 @@ function App() {
               </div>
               <div className="row">
                 <Badge text={r === t ? state : failure ? '失联 · 只读' : r.state} />
-                <code className="end">{r.repo.branch}</code>
+                <code className="end">{r.repo.plain ? '只对话' : r.repo.branch}</code>
               </div>
             </button>
           ))}
@@ -185,7 +185,7 @@ function App() {
           {t && (
             <span className="end repo">
               <FolderGit2 />
-              {unverified ? 'Git 待核实' : v && (v.ref || '分离 HEAD') + ' @ ' + v.head.slice(0, 7)}
+              {t.repo.plain ? '普通文件夹 · 只对话' : unverified ? 'Git 待核实' : v && (v.ref || '分离 HEAD') + ' @ ' + v.head.slice(0, 7)}
             </span>
           )}
           <span className={'source' + (t ? '' : ' end')}>
@@ -195,7 +195,7 @@ function App() {
         </header>
         {t && (
           <nav>
-            {[chat ? '对话' : '执行', '变更与复核', '验收'].map((label, i) => (
+            {(t.repo.plain ? ['对话'] : [chat ? '对话' : '执行', '变更与复核', '验收']).map((label, i) => (
               <button key={label} className={tab === i ? 'active' : ''} onClick={() => go(i)}>
                 {label}
                 {i === 1 && <span className="count">{unverified ? '待核实' : reviewCount}</span>}
@@ -263,8 +263,8 @@ function App() {
               </div>
             )}
             {side && (
-              <RepoInspector m={m} go={go} data={data} top={chat && <PlanPanel m={m} data={data} go={go} key={t?.id} />}>
-                {chat && <ChatGoal m={m} key={t?.id} />}
+              <RepoInspector m={m} go={go} data={data} top={chat && !t?.repo.plain && <PlanPanel m={m} data={data} go={go} key={t?.id} />}>
+                {chat && !t?.repo.plain && <ChatGoal m={m} key={t?.id} />}
               </RepoInspector>
             )}
             {m.t.preview && !m.locked && <RepoApproval m={m} />}

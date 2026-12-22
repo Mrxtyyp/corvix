@@ -142,7 +142,7 @@ async function start() {
     if (!isolated) delete req.alias
     // 选目录只在主进程弹系统对话框，拿到路径后按 open-repo 转给调度器。页面本身拿不到文件系统。
     if (req.type === 'pick-repo') {
-      const picked = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: '选择本地 Git 仓库' })
+      const picked = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: req.plain ? '选择项目文件夹' : '选择本地 Git 仓库' })
       if (picked.canceled || !picked.filePaths[0]) return
       req = { ...req, type: 'open-repo', path: picked.filePaths[0] }
     }

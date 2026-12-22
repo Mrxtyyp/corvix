@@ -94,4 +94,7 @@ function version(snap, criteria, redact = (s) => s) {
   }
 }
 
-module.exports = { snapshot, version, sha }
+// 不是 Git 仓库的文件夹没有版本可言，只对话不改动：用一个固定的空快照占位。
+const plain = (criteria) => ({ hash: sha(JSON.stringify(['plain', criteria])), head: '', ref: '', index: '', layers: [], untracked: [] })
+
+module.exports = { snapshot, plain, version, sha }

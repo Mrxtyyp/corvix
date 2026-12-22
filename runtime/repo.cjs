@@ -72,6 +72,36 @@ function openRepo(input) {
   return { path: real, id: identity(real), branch, head, dirty: status.length > 0, dirtyCount: countStatus(status) }
 }
 
+// 打开一个不是 Git 仓库（或还没有任何提交）的文件夹：只能对话，不能改代码。对它不做任何写操作。
+// 模型会自动读取里面的文件，所以范围太大或属于 Corvix 自己的目录一律不开：根目录、用户主目录及其上级、数据目录。
+function openFolder(input, home, dataRoot) {
+  guard(typeof input === 'string' && path.isAbsolute(input) && input.length <= 1024, '请提供文件夹的绝对路径')
+  let real
+  try {
+    real = fs.realpathSync.native(input)
+  } catch {
+    throw new GuardError('目录不存在或无法访问')
+  }
+  guard(fs.statSync(real).isDirectory(), '请选择一个目录')
+  const within = (inner, outer) => inner === outer || inner.startsWith(outer === '/' ? '/' : outer + path.sep)
+  const mine = (() => {
+    try {
+      return fs.realpathSync.native(home)
+    } catch {
+      return home
+    }
+  })()
+  guard(!within(mine, real), '不能打开整个用户主目录或它的上级目录，范围太大。请选择具体的项目文件夹')
+  guard(!within(real, dataRoot) && !within(dataRoot, real), '不能打开 Corvix 自己的数据目录')
+  const top = run(real, ['rev-parse', '--show-toplevel'], 15000)
+  if (top.status === 0) {
+    const root = fs.realpathSync.native(top.stdout.trim())
+    guard(root === real, '这个文件夹在一个 Git 仓库里，请选择仓库的根目录：' + root)
+    guard(!git(real, ['rev-parse', '--verify', '-q', 'HEAD'], { ok: [0, 1] }).trim(), '这是一个 Git 仓库，请直接打开')
+  }
+  return { path: real, id: identity(real), plain: top.status === 0 ? '这个仓库还没有任何提交' : '这个文件夹不是 Git 仓库', branch: null, head: '', dirty: false, dirtyCount: 0 }
+}
+
 // 按 NUL 分隔的记录计数。重命名和复制（R、C）后面还跟一条原路径记录，要跳过。
 function countStatus(raw) {
   const records = raw.split('\0')
@@ -149,6 +179,16 @@ function commitTree(repo, tree, who, message) {
 
 // 每次批准和派发前核对：工作树仍在原位置、没有被换成链接或另一个目录。
 function resolveWorkspace(repo) {
+  if (repo.plain) {
+    let real
+    try {
+      real = fs.realpathSync.native(repo.workspace)
+    } catch {
+      throw new GuardError('文件夹不在原来的位置：' + repo.workspace)
+    }
+    guard(real === repo.workspace && identity(real) === repo.sourceId, '文件夹已经换成了另一个，不能继续')
+    return real
+  }
   let real
   try {
     real = fs.realpathSync.native(repo.workspace)
@@ -161,4 +201,4 @@ function resolveWorkspace(repo) {
   return real
 }
 
-module.exports = { git, author, worktreeTree, commitTree, openRepo, createWorkspace, resolveWorkspace, countStatus, gitEnv }
+module.exports = { git, author, worktreeTree, commitTree, openRepo, openFolder, createWorkspace, resolveWorkspace, countStatus, gitEnv }
