@@ -5,6 +5,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { call, idle, items, openChat, say } from './helpers/chat.mjs'
+import { waitPending } from './helpers/agent.mjs'
 import { harness, makeRepo, until } from './helpers/harness.mjs'
 import { ask, find, md, put } from './helpers/skills.mjs'
 
@@ -112,7 +113,8 @@ test('Codex 没加载技能时改发正文：不带本机路径和内部字段�
   assert.doesNotMatch(one, /附带的文件/)
   assert.ok(items(w, 'note').some((x) => /已把正文直接发给它$/.test(x.text)), said)
   const [two] = await send('no-roots', ['files'])
-  assert.match(two, /技能附带的文件这次没有提供/)
+  assert.match(two, /技能 files 附带的文件没有提供，不要去找。/)
+  assert.doesNotMatch(two, /需要时再读/)
   assert.ok(!two.includes('附件正文'))
   assert.ok(items(w, 'note').some((x) => /files 附带的文件这次用不了/.test(x.text)))
   // 选了两个，有一个没加载：两个都改发正文，不会漏掉哪个。
@@ -379,4 +381,99 @@ test('换了模型以后读技能附件：里面的本机路径同样换掉；�
   want = 1
   await say(w, '这次我自己选', { skills })
   assert.ok(read().includes('附件里也写着 ' + at))
+})
+
+test('正常用过之后停用或移走：不再发给新的模型；原来的模型已经看过，历史保留', async (t) => {
+  for (const how of ['toggle', 'remove']) {
+    await t.test(how === 'toggle' ? '停用' : '移走', async (t) => {
+      const { h, w, seen, save, check, profile } = await openChat(t, () => ({ content: '好' }))
+      await save('另一个', 'm2')
+      const other = w.data.settings.profiles.find((p) => p.id !== profile).id
+      await check(other)
+      put(mineOf(h), 'used', { 'SKILL.md': md('used', { body: '用过的正文' }) })
+      const skill = (await find(w, 'used')).id
+      await say(w, '用它', { skills: [skill] })
+      await ask(w, how, { skill, on: false })
+      await say(w, '原来的接着说')
+      assert.match(JSON.stringify(seen.at(-1).messages), /用过的正文/)
+      const to = async (x, value) => {
+        await x.command('chat-executor', { value })
+        if (!x.data.chatTarget.granted) await x.command('chat-grant', { bind: x.data.chatTarget.bind })
+      }
+      await to(w, { kind: 'api', profile: other, model: 'm2' })
+      await say(w, '换一个')
+      await w.close()
+      const w2 = h.launch()
+      await w2.ready()
+      await say(w2, '重启后')
+      await to(w2, { kind: 'cli', tool: 'codex' })
+      await say(w2, '换到 Codex')
+      const sent = [...seen.slice(2).map((b) => JSON.stringify(b.messages)), ...h.calls().filter((c) => c.rpc === 'turn/start').map((c) => JSON.stringify(c.params.input))]
+      assert.equal(sent.length, 3)
+      for (const x of sent) {
+        assert.doesNotMatch(x, /用过的正文/)
+        assert.match(x, /用它[^"]*当时选用的技能 used 已停用或内容变了，没有附上/)
+      }
+    })
+  }
+})
+
+test('命令输出不会带给新的模型，只留做了什么和退出码；自己的界面上仍有全文', async (t) => {
+  const script = "console.log('订单号,金额\\n1001,88'); console.error('警告一行')"
+  const { h, w, seen, save, check, profile } = await openChat(t, (b, n) => (n === 1 ? call('run_command', { cmd: 'node', args: ['-e', script], purpose: '看数据' }) : { content: '好' }))
+  await save('另一个', 'm2')
+  const other = w.data.settings.profiles.find((p) => p.id !== profile).id
+  await check(other)
+  await w.command('chat-access', { access: 'write' })
+  await w.command('chat-send', { text: '看看数据' })
+  await waitPending(w, 'command')
+  await w.command('agent-decide', { pending: w.task().op.pending.id, decision: 'approve' })
+  await idle(w)
+  assert.ok(items(w, 'tool').some((x) => /1001,88/.test(x.text)))
+  await w.command('chat-executor', { value: { kind: 'api', profile: other, model: 'm2' } })
+  if (!w.data.chatTarget.granted) await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  await say(w, '接着')
+  await w.command('chat-executor', { value: { kind: 'cli', tool: 'codex' } })
+  await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  await say(w, '再接着')
+  for (const x of [JSON.stringify(seen.at(-1).messages), h.calls().find((c) => c.rpc === 'turn/start').params.input[0].text]) {
+    assert.match(x, /（操作）运行 node -e/)
+    assert.match(x, /退出码 0/)
+    assert.doesNotMatch(x.replaceAll(script, '').replaceAll(JSON.stringify(script).slice(1, -1), ''), /1001,88\n|警告一行\n|1001,88$/)
+  }
+})
+
+test('附件没有给 Codex 时不说“需要时再读”：正常续聊、重建会话都一样；换过去时告诉用户', async (t) => {
+  const { h, w, profile } = await openChat(t, () => ({ content: '好' }))
+  put(mineOf(h), 'files', { 'refs.md': '附件' })
+  await say(w, '用它', { skills: [(await find(w, 'files')).id] })
+  await w.command('chat-executor', { value: { kind: 'cli', tool: 'codex' } })
+  await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  assert.ok(items(w, 'note').some((x) => /已换成 Codex.*技能 files 附带的文件不会带过去，需要时请重新选用/.test(x.text)))
+  await say(w, '接着说')
+  // 在 Codex 里重新选用过，之后会话接不上、重建时，背景里的那份也一样。
+  await say(w, '重新选', { skills: [(await find(w, 'files')).id] })
+  fs.writeFileSync(path.join(h.dir, 'app-mode'), 'lost')
+  await say(w, '重建')
+  const inputs = h.calls().filter((c) => c.rpc === 'turn/start').map((c) => c.params.input)
+  assert.deepEqual(inputs.map((x) => x.map((i) => i.type).join()), ['text', 'text,skill', 'text'])
+  for (const i of [0, 2]) {
+    assert.doesNotMatch(inputs[i][0].text, /需要时再读/)
+    assert.match(inputs[i][0].text, /技能 files 附带的文件没有提供，不要去找。/)
+  }
+  assert.ok(profile)
+})
+
+test('没发成功后又选了同一个技能：正文只带一份，两句原话都在，Codex 照常走自己的接口', async (t) => {
+  const { h, w, said, skills, to, cli, api, seen, texts } = await withPaths(t, (b, n) => (n === 1 ? { status: 400, text: '{}' } : { content: '好' }))
+  await say(w, said, { skills })
+  await to(w, cli)
+  await say(w, '换你来', { skills })
+  const [input] = h.calls().filter((c) => c.rpc === 'turn/start').map((c) => c.params.input)
+  assert.deepEqual(input.map((i) => i.type), ['text', 'skill'])
+  assert.ok(input[0].text.includes(said) && input[0].text.includes('换你来'))
+  assert.doesNotMatch(input[0].text, /再动手/)
+  await to(w, api)
+  await say(w, '接着')
+  assert.equal(texts(seen.at(-1)).split('再动手').length, 2)
 })

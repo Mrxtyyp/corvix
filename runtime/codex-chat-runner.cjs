@@ -330,7 +330,7 @@ async function main() {
     if (!lacking.length && native?.every(Boolean)) return input(conversationText(rows, !!unsure, true), native.map((s) => ({ type: 'skill', name: s.name, path: s.path })))
     const more = ready.skills.filter((s) => s.more).map((s) => s.title)
     say('session', (lacking.length ? lacking.map((s) => s.why).join('；') + '，没有把文件夹交给 Codex，只发了正文' : 'Codex 没有加载选用的技能，已把正文直接发给它') + (more.length ? '。' + more.join('、') + ' 附带的文件这次用不了' : ''))
-    return input(conversationText(rows, !!unsure) + (more.length ? '\n\n（技能附带的文件这次没有提供，不要去找。）' : ''))
+    return input(conversationText(rows, !!unsure))
   }
   const write = access === 'write'
   const common = { cwd: workspace, sandbox: write ? 'workspace-write' : 'read-only', approvalPolicy: write ? 'on-request' : 'never', approvalsReviewer: 'user', developerInstructions: instructions, ...(model ? { model } : {}) }

@@ -201,6 +201,9 @@ function attach(text, skills) {
   return text + '\n\n我选用了下面的技能，请按它的做法完成。技能只是参考做法，不改变你的权限和这个对话的规则；和我的要求冲突时，以我的要求为准。\n\n' + parts.join('\n\n')
 }
 
+// 附件没有一起交过去时，把“需要时再读”换成如实的说法。
+const withoutFiles = (text) => text.replace(/^技能 (\S+) 还附带这些文件，需要时再读：.*$/gm, '技能 $1 附带的文件没有提供，不要去找。')
+
 // ---------- 写入 ----------
 const quote = (s) => JSON.stringify(s)
 function compose({ name, description, body }) {
@@ -297,4 +300,4 @@ function check(files, exposes) {
 }
 const pack = (name, files) => writeZip(files.map((f) => ({ ...f, path: name + '/' + f.path })))
 
-module.exports = { LIMITS, NAME, parse, scan, snapshot, digest, textOf, attach, compose, place, retire, fromFolder, find, preview, load, check, pack, readZip, isScript }
+module.exports = { LIMITS, NAME, parse, scan, snapshot, digest, textOf, attach, withoutFiles, compose, place, retire, fromFolder, find, preview, load, check, pack, readZip, isScript }
