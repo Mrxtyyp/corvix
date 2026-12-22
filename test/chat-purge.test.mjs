@@ -255,3 +255,74 @@ for (const how of ['换成新密钥', '解除绑定', '删除服务'])
     await w2.command('settings', { action: 'set-role', role: 'reviewer', value: null })
     assert.equal(w2.data.settings.pendingDelete, 0)
   })
+
+for (const kind of ['patch', 'command'])
+  test('R 复核反例：等待批准时保存了' + (kind === 'patch' ? '补丁' : '命令') + '里的密钥，清理成功、失败、重试后都只能拒绝', async (t) => {
+    const plain = 'sk-later-' + randomUUID()
+    const first = kind === 'patch' ? call('propose_patch', { summary: 'x', files: [{ path: 'x.txt', action: 'create', content: plain + '\n' }] }) : call('run_command', { cmd: '/usr/bin/touch', args: [plain], purpose: 'x' })
+    const { w, h } = await openChat(t, (b, n) => (n === 1 ? first : { content: '好' }))
+    const run = (sql) => {
+      const db = new DatabaseSync(path.join(h.root, 'state.db'))
+      db.exec(sql)
+      db.close()
+    }
+    await w.command('chat-access', { access: 'write' })
+    await w.command('chat-send', { text: '动手' })
+    await until(() => w.task().op?.pending?.kind === kind)
+    const id = w.task().op.pending.id
+    const frames = watch(w)
+    run("CREATE TRIGGER block BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT, 'blocked'); END")
+    const save = () => w.command('settings', { action: 'save-profile', profile: { name: '乙', baseUrl: 'http://127.0.0.1:9/v1', model: 'm' }, key: plain }, /还没能清理/)
+    await save()
+    const refuse = async () => {
+      assert.equal(w.task().op.masked, id, '界面同步禁用批准')
+      await w.command('agent-decide', { pending: id, decision: 'approve' }, /只能拒绝/)
+    }
+    // 清理失败时
+    assert.ok(leaks(h.root, plain).includes('state.db') || leaks(h.root, plain).includes('state.db-wal'))
+    await refuse()
+    run('DROP TRIGGER block')
+    // 故障已解除、还没重试
+    await refuse()
+    // 重试成功后
+    await w.command('settings', { action: 'set-role', role: 'reviewer', value: null })
+    await refuse()
+    assert.ok(frames.every((f) => !f.includes(plain) || !f.includes('"pending":{') || f.includes('"masked":"' + id)))
+    await w.command('agent-decide', { pending: id, decision: 'reject' })
+    await idle(w)
+    const wt = w.task().repo.workspace
+    assert.deepEqual(fs.readdirSync(wt).filter((f) => f === 'x.txt' || f === plain), [])
+    assert.equal(w.task().operations.at(-1).phase, '正常退出')
+    assert.deepEqual(leaks(h.root, plain), [])
+  })
+
+test('执行进程自己也会在写入前核对：批准已经发出，但刚学到补丁里的密钥，就不写', async (t) => {
+  const plain = 'sk-later-' + randomUUID()
+  const { spawn } = await import('node:child_process')
+  const http = await import('node:http')
+  const ws = fs.realpathSync(fs.mkdtempSync(path.join((await import('node:os')).tmpdir(), 'cx-w-')))
+  t.after(() => fs.rmSync(ws, { recursive: true, force: true }))
+  let n = 0
+  const server = http.createServer((q, r) => {
+    q.resume().on('end', () => {
+      const message = ++n === 1 ? { role: 'assistant', ...call('propose_patch', { summary: 'x', files: [{ path: 'x.txt', action: 'create', content: plain }] }) } : { role: 'assistant', content: '好' }
+      r.end(JSON.stringify({ choices: [{ message, finish_reason: 'stop' }] }))
+    })
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  t.after(() => server.close())
+  const child = spawn(process.execPath, [path.join(import.meta.dirname, '../runtime/agent-runner.cjs'), randomUUID(), 'worker'], { cwd: ws, stdio: ['pipe', 'pipe', 'inherit'] })
+  const lines = []
+  let rest = ''
+  child.stdout.on('data', (c) => {
+    const parts = (rest + c).split('\n')
+    rest = parts.pop()
+    for (const l of parts) lines.push(JSON.parse(l))
+  })
+  child.stdin.write(JSON.stringify({ workspace: ws, url: `http://127.0.0.1:${server.address().port}/`, model: 'm', key: 'sk-k-12345678', runDir: path.join(ws, '.run'), home: path.join(ws, '.home'), userPath: '/usr/bin:/bin', chat: { access: 'write', history: [{ id: 'u', message: { role: 'user', content: '写' } }] } }) + '\n')
+  await until(() => lines.some((l) => l.pending))
+  child.stdin.write(JSON.stringify({ secrets: [plain] }) + '\n' + JSON.stringify({ decision: { id: lines.find((l) => l.pending).pending.id, approved: true } }) + '\n')
+  await until(() => lines.some((l) => l.done))
+  assert.ok(!fs.existsSync(path.join(ws, 'x.txt')))
+  assert.ok(lines.some((l) => /刚保存的密钥，没有执行/.test(l.event?.text ?? '')))
+})

@@ -469,6 +469,10 @@ async function main() {
     }
   }
 
+  function late(what) {
+    say('error', what + '里出现了刚保存的密钥，没有执行')
+    return { error: what + '里出现了已知密钥，没有执行。不要在内容里写入密钥' }
+  }
   async function runTool(name, a) {
     if (!allowed.includes(name)) return { error: WRITE_TOOLS.includes(name) ? '现在是只读讨论，不能改文件或运行命令。请用户切换到“允许改代码”' : '未知工具：' + name }
     if (name === 'list_dir') {
@@ -500,6 +504,8 @@ async function main() {
         say('stop', '补丁未获批准，工作区未改动')
         return { rejected: true, note: '用户拒绝了这个补丁，工作区未改动' }
       }
+      // 等待批准期间可能新保存了密钥：真正写入前按原计划再核对一次。
+      if (exposes(JSON.stringify([a.summary, a.files]), known)) return late('补丁')
       const done = tools.applyPatch(workspace, p.plan)
       print({ outcome: { id: d.id, results: done.results } })
       print({ checkpoint: true })
@@ -534,6 +540,7 @@ async function main() {
         say('stop', '命令未获批准，未运行')
         return { rejected: true, status: '未运行', note: '用户拒绝了这条命令' }
       }
+      if (exposes(JSON.stringify([a.cmd, ...args, a.purpose]), known)) return late('命令')
       const r = await tools.runCommand(workspace, { cmd: a.cmd, args }, {
         path: userPath,
         home,

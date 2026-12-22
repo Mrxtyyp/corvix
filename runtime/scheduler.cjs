@@ -490,12 +490,16 @@ function closeIPC(stage, error) {
 // 给界面的任务：每次都用当前已知的密钥遮蔽正文，不依赖磁盘上的清理是否已经完成。
 // 同一个任务没变、已知密钥也没变时用缓存，避免每次刷新都重新处理大段差异。
 const projected = new Map()
+// 等待批准的内容里有没有已知密钥。有的话界面上显示的是遮过的，和实际将要执行的不一样。
+const maskedPending = (op) =>
+  !!op?.pending && (op.masked === op.pending.id || JSON.stringify(redaction.scrubFields(op.pending, redactAll(), redaction.taskText)) !== JSON.stringify(op.pending))
 function projection(t) {
   const h = t.id === selected ? history : 0
   const mark = [t.rev, h, knownSecrets().length].join('-')
   const hit = projected.get(t.id)
   if (hit?.mark === mark) return hit.value
   const value = redaction.scrubFields(view(t, h), redaction.cleaner(knownSecrets()), redaction.taskText)
+  if (maskedPending(t.op)) value.op.masked = t.op.pending.id
   projected.set(t.id, { mark, value })
   return value
 }
@@ -1575,7 +1579,8 @@ function action(req) {
     const r = running.get(op.id)
     guard(r?.child?.stdin?.writable, '内置智能体已不在运行')
     const approved = req.decision === 'approve'
-    guard(!approved || op.masked !== op.pending.id, '内容里出现了已保存的密钥，无法完整显示，只能拒绝')
+    // 用最新的已知密钥现场判断，不依赖清理有没有成功：用户看到的内容被遮过，就不能批准。
+    guard(!approved || !maskedPending(op), '内容里出现了已保存的密钥，无法完整显示，只能拒绝')
     r.child.stdin.write(JSON.stringify({ decision: { id: op.pending.id, approved } }) + '\n')
     const what =
       op.pending.kind === 'patch'
