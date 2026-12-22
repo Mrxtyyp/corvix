@@ -8,7 +8,7 @@ const { randomBytes } = require('node:crypto')
 
 const FILE = 'settings.json'
 const TOOLS = ['codex', 'claude']
-const DEFAULTS = { version: 1, executor: { kind: 'cli', tool: 'codex' }, reviewer: null, profiles: [] }
+const DEFAULTS = { version: 1, executor: { kind: 'cli', tool: 'codex' }, reviewer: null, profiles: [], trash: [] }
 
 const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 const hostOf = (u) => {
@@ -52,6 +52,8 @@ function normalize(raw) {
       keyHost: text(p.keyHost, 255) || undefined,
       check: p.check && typeof p.check === 'object' ? pickCheck(p.check) : undefined,
     }))
+  // 删除失败、等待重试的旧密钥条目名（非敏感）。
+  s.trash = [...new Set((Array.isArray(raw?.trash) ? raw.trash : []).filter((r) => /^p-[a-f0-9]{8}-k-[a-f0-9]{8}$/.test(r)))].slice(0, 100)
   s.executor = role(raw?.executor, s.profiles) ?? structuredClone(DEFAULTS.executor)
   s.reviewer = role(raw?.reviewer, s.profiles)
   return s

@@ -248,3 +248,47 @@ test('R 复核反例：别的服务的密钥出现在名称、地址、模型里
   assert.ok(!fs.readFileSync(path.join(h.root, 'settings.json'), 'utf8').includes(keyA))
   for (const r of mockB.requests) assert.ok(!r.url.includes(keyA) && !r.body.includes(keyA))
 })
+
+test('R 复审反例：CLI 角色的模型、路径里出现已保存的密钥：拒绝保存，设置文件里没有', async (t) => {
+  const key = newKey()
+  const h = harness(t)
+  const w = h.launch()
+  await w.ready()
+  await settings(w, 'save-profile', { profile: { baseUrl: 'https://a.example.invalid/v1', model: 'm' }, key })
+  await settings(w, 'set-role', { role: 'executor', value: { kind: 'cli', tool: 'claude', model: 'x-' + key } }, /模型里不能包含密钥/)
+  await settings(w, 'set-role', { role: 'reviewer', value: { kind: 'cli', tool: 'codex', path: '/tmp/' + key } }, /路径里不能包含密钥/)
+  assert.deepEqual(w.data.settings.executor, { kind: 'cli', tool: 'codex' })
+  assert.ok(!fs.readFileSync(path.join(h.root, 'settings.json'), 'utf8').includes(key))
+})
+
+test('R 复审反例：解除绑定时钥匙串删除失败：如实报错，记下待删除；重启后重试删除成功', async (t) => {
+  const key = newKey()
+  const h = harness(t)
+  let w = h.launch()
+  await w.ready()
+  await settings(w, 'save-profile', { profile: { baseUrl: 'https://a.example.invalid/v1', model: 'm' }, key })
+  const id = w.data.settings.profiles[0].id
+  // 让代替钥匙串的文件所在目录不可写，删除就会失败。
+  const dir = path.dirname(secretFile(h))
+  fs.chmodSync(secretFile(h), 0o400)
+  fs.chmodSync(dir, 0o500)
+  t.after(() => {
+    try {
+      fs.chmodSync(dir, 0o700)
+    } catch {}
+  })
+  await settings(w, 'unbind-key', { profile: id }, /没能从钥匙串删除/)
+  assert.equal(w.data.settings.profiles[0].keySet, false, '绑定已解除')
+  assert.equal(w.data.settings.pendingDelete, 1)
+  assert.ok(fs.readFileSync(secretFile(h), 'utf8').includes(key), '密钥还在（如实）')
+  assert.ok(!JSON.stringify(w.data).includes(key))
+  await w.close()
+  fs.chmodSync(dir, 0o700)
+  fs.chmodSync(secretFile(h), 0o600)
+  w = h.launch()
+  await w.ready()
+  assert.equal(w.data.settings.pendingDelete, 1, '重启后仍记得要删')
+  await settings(w, 'purge-keys')
+  assert.equal(w.data.settings.pendingDelete, 0)
+  assert.ok(!fs.readFileSync(secretFile(h), 'utf8').includes(key))
+})

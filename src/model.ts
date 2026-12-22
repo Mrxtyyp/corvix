@@ -129,6 +129,7 @@ export type Settings = {
     | { kind: 'api'; origin: 'env'; baseUrl: string; model: string }
     | null
   profiles: Profile[]
+  pendingDelete?: number
   clis: Partial<Record<CliTool, CliStatus>> | null
 }
 export type Data = {

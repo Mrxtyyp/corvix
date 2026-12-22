@@ -85,6 +85,11 @@ function refreshSecrets() {
     bound[p.id] = !!key && p.keyHost === p.host
     list.push(key)
   }
+  for (const ref of settings.trash ?? []) {
+    try {
+      list.push(vault().get(ref))
+    } catch {}
+  }
   secretCache = list.filter(Boolean)
   boundCache = bound
 }
@@ -128,6 +133,8 @@ function settingsShape(bound) {
       ? { kind: 'api', origin: 'env', baseUrl: process.env.CORVIX_REVIEW_BASE_URL, model: process.env.CORVIX_REVIEW_MODEL }
       : settings.reviewer && { ...settings.reviewer, origin: 'settings' },
     profiles: settings.profiles.map(({ keyRef, keyHost, ...p }) => ({ ...p, keySet: !!bound[p.id] })),
+    // 解除绑定后没能从钥匙串删除、等待重试的旧密钥个数。
+    pendingDelete: (settings.trash ?? []).length,
     clis: clis,
   }
 }
@@ -187,7 +194,7 @@ function settingsAction(req) {
     const old = existing?.keyRef
     settings.profiles = existing ? settings.profiles.map((p) => (p.id === id ? next : p)) : [...settings.profiles, next]
     commitSettings(fresh)
-    if (old && old !== next.keyRef) dropKey(old)
+    if (old && old !== next.keyRef) settleDrops(dropKey(old))
     return
   }
   const profile = () => {
@@ -202,7 +209,7 @@ function settingsAction(req) {
     p.keyHost = undefined
     p.check = undefined
     commitSettings()
-    if (old) dropKey(old)
+    if (old) settleDrops(dropKey(old))
     return
   }
   if (a === 'remove-profile') {
@@ -213,7 +220,13 @@ function settingsAction(req) {
     guard(!used.length, '正在被' + used.join('、') + '使用，先改用别的配置再删除')
     settings.profiles = settings.profiles.filter((x) => x.id !== p.id)
     commitSettings()
-    if (p.keyRef) dropKey(p.keyRef)
+    if (p.keyRef) settleDrops(dropKey(p.keyRef))
+    return
+  }
+  if (a === 'purge-keys') {
+    const results = [...(settings.trash ?? [])].map(dropKey)
+    commitSettings()
+    guard(results.every(Boolean), '还有旧密钥没能从钥匙串删除，请稍后再试')
     return
   }
   if (a === 'set-role') {
@@ -222,6 +235,9 @@ function settingsAction(req) {
     guard(req.value == null || value, '无效的接入方式')
     guard(req.role === 'reviewer' || value, '开发执行者必须选一种接入方式')
     guard(!(req.role === 'reviewer' && reviewFromEnv()), '复核者由环境变量提供，要在设置里改，请先去掉 CORVIX_REVIEW_* 环境变量')
+    if (value?.kind === 'cli')
+      for (const [field, v] of [['模型', value.model], ['路径', value.path]])
+        guard(!v || !redaction.exposes(v, knownSecrets()), field + '里不能包含密钥')
     settings[req.role] = value
     return commitSettings()
   }
@@ -262,11 +278,21 @@ function commitSettings(fresh) {
   }
   refreshSecrets()
 }
-// 删除不再引用的密钥条目。失败只会留下一个没人引用的条目，不影响正确性。
+// 删除不再引用的密钥条目。失败时记进待删除清单（只记条目名），返回 false，由调用方如实告诉用户。
 function dropKey(ref) {
   try {
     vault().remove(ref)
-  } catch {}
+    settings.trash = (settings.trash ?? []).filter((r) => r !== ref)
+    return true
+  } catch {
+    settings.trash = [...new Set([...(settings.trash ?? []), ref])]
+    return false
+  }
+}
+// 删除后如有失败：把待删除清单写盘，并告诉用户“绑定已解除，但旧密钥还在钥匙串里”。
+function settleDrops(ok) {
+  commitSettings()
+  guard(ok, '绑定已解除，但旧密钥没能从钥匙串删除。已记下，可在设置里点“重试删除旧密钥”')
 }
 const running = new Map()
 const log = (t, kind, extra = {}) =>
@@ -717,6 +743,8 @@ function recover() {
 // 按设置确认开发执行者可用。预览前重新检测，避免沿用过期的登录状态。
 function ensureExecutor() {
   const e = settings.executor
+  // 执行者配置会进任务记录和子进程参数：出现已保存的密钥就拒绝（防止旧配置或手改文件绕过设置页的检查）。
+  for (const v of [e?.model, e?.path]) guard(!v || !redaction.exposes(v, knownSecrets()), '执行者配置里出现了已保存的密钥，请在设置里改掉')
   guard(e?.kind === 'cli', '内置智能体（模型服务执行者）尚未开放，请在设置里先选择本机 CLI')
   if (e.tool === 'claude') {
     const d = clis_.detect('claude', process.env, e.path)
@@ -766,6 +794,9 @@ function previewCodex(t, req, basis, item) {
 // 当前的复核目标：模型服务（环境变量或设置），或本机 CLI（只读）。
 function reviewerTarget() {
   const r = settings.reviewer
+  if (!reviewFromEnv() && r?.kind === 'cli')
+    for (const v of [r.model, r.path])
+      if (v && redaction.exposes(v, knownSecrets())) return { ok: false, reason: '复核者配置里出现了已保存的密钥，请在设置里改掉' }
   if (!reviewFromEnv() && r?.kind === 'cli') {
     const d = clis_.detect(r.tool, process.env, r.path)
     const name = clis_.NAMES[r.tool]
