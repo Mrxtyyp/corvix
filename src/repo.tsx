@@ -110,8 +110,10 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
       <section className="form">
         <h3>
           <Bot />
-          执行者 · Codex
+          执行者 · {executorLabel(data)}
         </h3>
+        {data.settings && data.settings.executor.kind === 'cli' && data.settings.executor.tool === 'codex' ? (
+        <>
         <div className="row">
           {!tools ? (
             <Badge text="未检测" />
@@ -128,6 +130,10 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
         </div>
         {tools?.status === 'login-unknown' && <p className="muted">请先在终端运行 codex login。建任务不受影响，申请实施时会再检测一次。</p>}
         {tools?.status === 'missing' && <p className="muted">没找到 Codex。安装 ChatGPT 桌面应用自带的 Codex，或设置 CORVIX_CODEX_PATH。</p>}
+        </>
+        ) : (
+          <p className="muted">执行者在“设置”里选择和检测；申请实施时会再检测一次。</p>
+        )}
       </section>
       <section className="form">
         <h3>
@@ -265,7 +271,7 @@ function Events({ t, n, history }: Pick<Model, 't' | 'n' | 'history'>) {
       <article>
         <h3>
           <Terminal />
-          Codex 输出 <span className="end small">实时 · 只读</span>
+          执行输出 <span className="end small">实时 · 只读</span>
         </h3>
         <pre ref={output} className="console">
           {out.length
@@ -321,12 +327,27 @@ function RunActions({ m }: { m: Model }) {
     <div className="actions inline">
       <button className="primary" onClick={() => send('preview', { item: 'implement' })}>
         <Play />
-        {run ? '让 Codex 继续实施' : '由 Codex 实施'}
+        {run ? '让 ' + m.executor + ' 继续实施' : '由 ' + m.executor + ' 实施'}
       </button>
     </div>
   )
 }
 
+
+// 执行者说明按本次操作记下的工具快照生成，不跟随后来的设置变化。
+type ToolSnap = { name?: string; model?: string } | undefined
+const toolName = (tool: ToolSnap) => (tool?.name === 'claude' ? 'Claude Code' : tool?.name === 'agent' ? '内置智能体' : 'Codex')
+function toolPermission(tool: ToolSnap): string {
+  if (tool?.name === 'claude')
+    return '只请求 Read、Edit、Write、Glob、Grep 五个内置工具，不含命令工具；编辑自动批准（acceptEdits 只对工作目录内自动批准），需要审批的调用直接拒绝；不提交、不推送。这不是操作系统级沙箱：组织的托管策略、额外工作目录可能放宽限制'
+  if (tool?.name === 'agent') return '读取限于任务工作树；每个补丁、每条命令都要你逐次批准；不提交、不推送'
+  return 'workspace-write 沙箱 · 不提交 · 不推送 · 不跳过任何确认'
+}
+function toolCost(tool: ToolSnap): string {
+  if (tool?.name === 'claude') return '使用你自己的 Claude Code 登录，用量计入你的 Claude 订阅或 API 账户'
+  if (tool?.name === 'agent') return '按所选模型服务计费，费用未知'
+  return '使用你自己的 Codex 登录，用量计入你的订阅'
+}
 function RunSummary({ t }: { t: Task }) {
   const run = lastRun(t)
   if (!run) return null
@@ -340,7 +361,7 @@ function RunSummary({ t }: { t: Task }) {
       <dl>
         <dt>退出码</dt>
         <dd>
-          Codex {run.toolExit ?? '未知'} · 包装进程 {run.exit ?? '未知'}
+          {toolName(run.tool)} {run.toolExit ?? '未知'} · 包装进程 {run.exit ?? '未知'}
         </dd>
         <dt>会话</dt>
         <dd>
@@ -349,12 +370,12 @@ function RunSummary({ t }: { t: Task }) {
         <dt>用量</dt>
         <dd>
           {run.usage ? `输入 ${run.usage.input ?? '?'}（缓存 ${run.usage.cached ?? '?'}）· 输出 ${run.usage.output ?? '?'} tokens` : '未知'}
-          <span className="muted"> · 费用未知，计入你的 Codex 订阅</span>
+          <span className="muted"> · {toolCost(run.tool)}</span>
         </dd>
       </dl>
       {run.lastMessage && (
         <>
-          <p className="muted">Codex 的最后一条说明（它的自述，不等于验收通过）：</p>
+          <p className="muted">{toolName(run.tool)} 的最后一条说明（它的自述，不等于验收通过）：</p>
           <pre className="console short">{run.lastMessage}</pre>
         </>
       )}
@@ -512,7 +533,7 @@ function ReviewCard({ m, r }: { m: Model; r: ReviewRecord }) {
             onClick={() => m.send('preview', { item: 'rework', review: r.id, findings: picked })}
           >
             <RotateCcw />
-            发回 Codex 返工（已选 {picked.length} 个）
+            发回 {m.executor} 返工（已选 {picked.length} 个）
           </button>
         </div>
       )}
@@ -624,7 +645,7 @@ function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void }) {
         <code className="end">v1.{n}</code>
       </div>
       <p className="muted">
-        验收只认你在当前版本上的人工核实。Codex 的自述和复核意见只作参考；代码一变，之前的核实全部属于旧版本。
+        验收只认你在当前版本上的人工核实。执行者的自述和复核意见只作参考；代码一变，之前的核实全部属于旧版本。
       </p>
       {results.map(({ item, status }) => {
         const rows = m.unverified ? [] : t.evidence.filter((e) => e.item === item && e.version === n)
@@ -768,7 +789,11 @@ export function RepoApproval({ m }: { m: Model }) {
   if (p.kind === 'review')
     return (
       <Modal title="确认外发复核" close={reject}>
-        <p>下面的内容会原样发给复核服务。不包含 Codex 的会话记录、任何凭据或本地工具。</p>
+        {p.cli ? (
+          <p className="conflict">{p.cli.disclosure}</p>
+        ) : (
+          <p>下面的内容会原样发给复核服务。不包含执行者的会话记录、任何凭据或本地工具。</p>
+        )}
         <dl>
           <dt>接收方</dt>
           <dd>
@@ -822,12 +847,14 @@ export function RepoApproval({ m }: { m: Model }) {
       </Modal>
     )
   const rework = p.kind === 'rework'
+  const who = toolName(p.tool)
   return (
-    <Modal title={rework ? '确认返工（新会话）' : '确认由 Codex 实施'} close={reject}>
+    <Modal title={rework ? '确认返工（新会话）' : '确认由 ' + who + ' 实施'} close={reject}>
       <p>
         {rework
-          ? 'Codex 会开一个新会话，只收到下面勾选的问题和原需求。'
-          : 'Codex 会在任务工作树里按下面的提示词工作，完成后停下，改动保持未提交。'}
+          ? who + ' 会开一个新会话，只收到下面勾选的问题和原需求。'
+          : who + ' 会在任务工作树里按下面的提示词工作，完成后停下，改动保持未提交。'}
+        {p.tool?.name === 'claude' && ' 不加载你的 MCP、设置文件和技能，并显式关闭 hooks（组织托管的 hooks 不受这个开关控制）。'}
       </p>
       <dl>
         <dt>执行者</dt>
@@ -845,9 +872,9 @@ export function RepoApproval({ m }: { m: Model }) {
           v1.{n} · {v.hash.slice(0, 12)}
         </dd>
         <dt>权限</dt>
-        <dd>workspace-write 沙箱 · 不提交 · 不推送 · 不跳过任何确认</dd>
+        <dd>{toolPermission(p.tool)}</dd>
         <dt>费用</dt>
-        <dd>使用你自己的 Codex 登录，用量计入你的订阅</dd>
+        <dd>{toolCost(p.tool)}</dd>
       </dl>
       {rework && (
         <ul className="plain">
@@ -937,8 +964,8 @@ export function RepoInspector({ m, go, data }: { m: Model; go: (i: number) => vo
           <dd>{m.unverified ? '待核实' : (v.ref || '分离 HEAD') + ' @ ' + v.head.slice(0, 7)}</dd>
           <dt>快照</dt>
           <dd>{m.unverified ? '待核实' : 'v1.' + n + ' · ' + v.hash.slice(0, 10)}</dd>
-          <dt>Codex</dt>
-          <dd>{data.tools ? (data.tools.status === 'runnable' ? data.tools.version : data.tools.status === 'login-unknown' ? '登录未知' : '未找到') : '申请实施时检测'}</dd>
+          <dt>执行者</dt>
+          <dd>{executorLabel(data)}</dd>
           {!history && t.op && (
             <>
               <dt>占用代次</dt>
@@ -963,4 +990,13 @@ export function staleBanner(t: Task | undefined, history: boolean): string {
   if (!old) return ''
   const pending = reviews.some((r) => !r.stale && r.status === 'sending') ? '当前版本的复核正在进行，结果回来之前，' : ''
   return `代码已变化：${pending}已有的复核属于旧版本 v1.${old.version}，只能查看。请对当前版本完成复核后再返工或验收。`
+}
+
+// 设置里当前的开发执行者（只用于说明文字；每次操作实际用的工具以操作快照为准）。
+function executorLabel(data: Data): string {
+  const e = data.settings?.executor
+  if (!e || (e.kind === 'cli' && e.tool === 'codex')) return 'Codex' + (data.tools?.version ? ' · ' + data.tools.version : '')
+  if (e.kind === 'cli') return 'Claude Code' + (e.model ? ' · ' + e.model : '')
+  const p = data.settings?.profiles.find((x) => x.id === e.profile)
+  return '内置智能体' + (p ? ' · ' + p.name + ' · ' + p.model : '')
 }

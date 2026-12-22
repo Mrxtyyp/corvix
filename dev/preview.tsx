@@ -148,6 +148,22 @@ function make(): Data {
     tasks: [],
     tools: { status: 'runnable', path: '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex', version: 'codex-cli 0.179.0' },
     opened: { path: '/Users/demo/code/order-service', branch: 'main', head: 'a1b2c3d4e5f6', dirty: false, dirtyCount: 0 },
+    settings: {
+      executor: { kind: 'cli', tool: 'codex' },
+      reviewer: { kind: 'api', profile: 'p-0a1b2c3d', origin: 'settings' },
+      profiles: [
+        {
+          id: 'p-0a1b2c3d',
+          name: 'OpenRouter',
+          baseUrl: 'https://openrouter.ai/api/v1',
+          model: 'deepseek/deepseek-v4.1-flash-1214',
+          host: 'openrouter.ai',
+          keySet: true,
+          check: { ok: true, at: at(3600), stage: '文本响应', message: '收到回复：OK' },
+        },
+      ],
+      clis: null,
+    },
   }
   if (scene === 'empty') return data
   let t = task()
@@ -257,6 +273,31 @@ window.workbench = {
           return emit(req.id, '不是 Git 仓库：' + path)
         }
         data = { ...data, opened: { branch: 'main', head: 'a1b2c3d4e5f6', dirty: false, dirtyCount: 0, path, req: req.id } }
+        return emit(req.id)
+      }
+      // 设置：只模拟显示，不碰钥匙串。
+      if (req.type === 'settings') {
+        const st = data.settings!
+        if (req.action === 'detect')
+          data = {
+            ...data,
+            settings: {
+              ...st,
+              clis: {
+                codex: { tool: 'codex', status: 'runnable', path: '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex', version: 'codex-cli 0.179.0' },
+                claude: { tool: 'claude', status: 'login-unknown', path: '/Users/demo/.nvm/versions/node/v22.14.0/bin/claude', version: 'claude 2.1.351 (Claude Code)' },
+              },
+            },
+          }
+        else if (req.action === 'set-role')
+          data = { ...data, settings: { ...st, [req.role]: req.value && { ...req.value, ...(req.role === 'reviewer' ? { origin: 'settings' } : {}) } } }
+        else if (req.action === 'save-profile') {
+          if (/^http:\/\/(?!127\.0\.0\.1|localhost)/.test(req.profile.baseUrl)) return emit(req.id, '复核服务地址必须是 https，或本机回环地址上的 http')
+          const id = req.profile.id ?? 'p-' + Math.random().toString(16).slice(2, 10)
+          const host = new URL(req.profile.baseUrl).host
+          const next = { id, name: req.profile.name, baseUrl: req.profile.baseUrl, model: req.profile.model, host, keySet: !!req.key || !!st.profiles.find((p) => p.id === id)?.keySet }
+          data = { ...data, settings: { ...st, profiles: [...st.profiles.filter((p) => p.id !== id), next] } }
+        } else return emit(req.id, '预览页只模拟显示，不执行「' + req.action + '」')
         return emit(req.id)
       }
       if (req.type === 'select') {

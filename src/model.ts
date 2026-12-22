@@ -63,7 +63,7 @@ export type Op = {
   patch?: string
   // 真实仓库任务
   prompt?: string
-  tool?: { path: string; version: string }
+  tool?: { path: string; version: string; name?: string; model?: string }
   session?: string
   exit?: number | null
   toolExit?: number | null
@@ -80,6 +80,7 @@ export type Op = {
   truncated?: boolean
   body?: string
   cost?: string
+  cli?: { tool: string; path: string; disclosure: string }
   review?: string
   findings?: Finding[]
 }
@@ -109,6 +110,28 @@ export type Task = {
   results: { item: string; status: string }[]
   passed: boolean
 }
+export type CliTool = 'codex' | 'claude'
+export type Role = { kind: 'cli'; tool: CliTool; path?: string; model?: string } | { kind: 'api'; profile: string }
+export type Profile = {
+  id: string
+  name: string
+  baseUrl: string
+  model: string
+  host: string
+  keySet: boolean
+  check?: { ok: boolean; at: number; stage: string; message: string }
+}
+export type CliStatus = Tools & { tool: CliTool; at?: number }
+export type Settings = {
+  executor: Role
+  reviewer:
+    | (Role & { origin: 'settings' })
+    | { kind: 'api'; origin: 'env'; baseUrl: string; model: string }
+    | null
+  profiles: Profile[]
+  pendingDelete?: number
+  clis: Partial<Record<CliTool, CliStatus>> | null
+}
 export type Data = {
   selected?: string
   history: number
@@ -118,6 +141,7 @@ export type Data = {
   serial: number
   tools?: Tools | null
   opened?: Opened | null
+  settings?: Settings
 }
 export type Command = (type: string, extra?: Record<string, unknown>) => void
 export type Model = {
@@ -131,6 +155,8 @@ export type Model = {
   locked: boolean
   results: Task['results']
   state: string
+  // 当前设置的开发执行者名称，用于按钮和说明文字
+  executor: string
 }
 declare global {
   interface Window {

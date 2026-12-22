@@ -186,7 +186,38 @@ async function send({ url, body, env = process.env, timeout = 120000 }) {
   }
 }
 
+// 远程检测：发一条不含任何项目内容的固定样例，看服务能否鉴权、能否按 Chat Completions 返回文本。
+// 只在用户确认目标和可能费用后调用。返回 { ok, stage, message }，message 已遮蔽且有长度上限。
+async function probe({ url, model, key, timeout = 30000 }) {
+  const redact = scrubber([key])
+  const body = JSON.stringify({ model, stream: false, max_tokens: 8, messages: [{ role: 'user', content: '只回复两个字母：OK' }] })
+  let res
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+      body,
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeout),
+    })
+  } catch (e) {
+    const reason = e.name === 'TimeoutError' ? '超时' : e.cause?.code || e.code || e.message
+    return { ok: false, stage: '连接', message: redact(String(reason)).slice(0, 300) }
+  }
+  const text = redact(await res.text().catch(() => ''))
+  if (res.status === 401 || res.status === 403)
+    return { ok: false, stage: '鉴权', message: `HTTP ${res.status} · ${clip(text, 240)}` }
+  if (res.status < 200 || res.status >= 300) return { ok: false, stage: '响应', message: `HTTP ${res.status} · ${clip(text, 240)}` }
+  let content
+  try {
+    content = deepScrub(JSON.parse(text), redact)?.choices?.[0]?.message?.content
+  } catch {}
+  if (typeof content !== 'string') return { ok: false, stage: '格式', message: '返回的不是 Chat Completions 格式：' + clip(text, 200) }
+  return { ok: true, stage: '文本响应', message: '收到回复：' + clip(content, 60) }
+}
+
 module.exports = {
+  probe,
   config,
   materials,
   build,

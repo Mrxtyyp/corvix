@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import { AlertTriangle, Bot, FolderGit2, Menu, PanelRight, Plus, RefreshCw, ShieldCheck } from 'lucide-react'
+import { AlertTriangle, Bot, FolderGit2, Menu, PanelRight, Plus, RefreshCw, Settings as Gear, ShieldCheck } from 'lucide-react'
 import { Badge } from './views'
 import { NewTask, RepoApproval, RepoInspector, RepoTask, staleBanner } from './repo'
+import { SettingsPage } from './settings'
 import { type Data, type Model, type Command } from './model'
 import logo from './logo.svg'
 import './tokens.css'
@@ -19,6 +20,7 @@ function App() {
   const [side, show] = useState(true)
   const [tab, go] = useState(0)
   const [creating, create] = useState(false)
+  const [configuring, configure] = useState(false)
   const latest = useRef({ serial: 0, epoch: 0, request: '' })
   const tasks = data?.tasks.filter((r) => r.type === 'repo') ?? []
   const t = tasks.find((r) => r.id === data?.selected)
@@ -81,10 +83,15 @@ function App() {
   const unverified = !history && !!(failure || t?.scanError)
   const uncertain = !!(failure || t?.issue || t?.op?.observation)
   const ids = t?.conditions?.map((c) => c.id) ?? []
+  // 设置里的执行者与复核者，用于界面文字。
+  const ex = data.settings?.executor
+  const executor = ex?.kind === 'api' ? '内置智能体' : ex?.tool === 'claude' ? 'Claude Code' : 'Codex'
+  const rv = data.settings?.reviewer
+  const reviewerName = !rv ? '未设置' : rv.kind === 'cli' && 'tool' in rv ? (rv.tool === 'claude' ? 'Claude Code' : 'Codex') + ' 只读' : '模型服务'
   const results = !history && uncertain ? ids.map((item) => ({ item, status: '待核实' })) : t?.results || []
   const m: Model | undefined =
     t && v
-      ? { t, v, n, history, unverified, failure, send, locked: history || t.locked || !!failure, results, state }
+      ? { t, v, n, history, unverified, failure, send, locked: history || t.locked || !!failure, results, state, executor }
       : undefined
   const banner = history
     ? `历史版本 v1.${n} 只读 · 仅回看当时的差异与记录`
@@ -127,6 +134,10 @@ function App() {
             </button>
           ))}
         </div>
+        <button className="quiet" onClick={() => configure(true)}>
+          <Gear />
+          设置
+        </button>
         <footer>
           <ShieldCheck />
           本机工作台 Alpha <code className="end">{__CORVIX_VERSION__}</code>
@@ -167,7 +178,7 @@ function App() {
           )}
           <span className={'source' + (t ? '' : ' end')}>
             <Bot />
-            Codex 实施 · 独立复核
+            {executor} 实施 · {reviewerName} 复核
           </span>
         </header>
         {t && (
@@ -231,6 +242,7 @@ function App() {
         )}
       </main>
       {creating && <NewTask data={data} send={send} close={() => create(false)} />}
+      {configuring && <SettingsPage data={data} send={send} error={error} close={() => configure(false)} />}
     </div>
   )
 }
