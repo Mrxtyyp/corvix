@@ -656,7 +656,7 @@ function createRepoTask(req, cmd) {
   opened = { ...source, req: opened.req }
   guard(
     !source.dirty,
-    '源仓库有 ' + source.dirtyCount + ' 处未提交改动。Corvix 只基于已提交的代码建工作树，请先提交或暂存后再建任务。',
+    '源仓库有 ' + source.dirtyCount + ' 处未提交改动。Corvix 只基于已提交的代码建工作树。只暂存（git add）不够：请先提交，或用 git stash 等方式移走改动，确认工作区干净后重新打开。',
   )
   const title = text(req.title, 80, '任务标题')
   const goal = text(req.goal, 2000, '任务目标')
