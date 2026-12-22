@@ -88,6 +88,7 @@ export type Op = {
     at: number
     results?: { path?: string; status?: string; reason?: string }[]
     reason?: string
+    note?: string
     turns?: number
     tokens?: number
     timeoutMs?: number

@@ -85,7 +85,11 @@ export async function mockReview(t, respond) {
       const reply = await respond(body, requests.length)
       if (!reply) return
       res.writeHead(reply.status ?? 200, { 'content-type': 'application/json' })
-      res.end(reply.text)
+      // restAfter：先发响应头和开头一小段，隔这么久再发剩下的（模拟正文迟到）。
+      if (reply.restAfter) {
+        res.write(reply.text.slice(0, 12))
+        setTimeout(() => res.end(reply.text.slice(12)), reply.restAfter).unref()
+      } else res.end(reply.text)
     })
   })
   await new Promise((done) => server.listen(0, '127.0.0.1', done))

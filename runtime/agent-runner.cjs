@@ -70,8 +70,9 @@ async function main() {
   const first = await lines.next()
   const cfg = JSON.parse(first.value)
   const { workspace, prompt, url, model, key, runDir, home, userPath, secrets = [], refuse } = cfg
-  // 三项上限分别计：轮数、token 总量、墙钟时间（等待用户决定的时间不计）。
-  const limits = { turns: 40, tokens: 500000, wallMs: 30 * 60 * 1000, ...(cfg.limits || {}) }
+  // 三项上限：轮数、token 总量、总时长。总时长从开始（或上次“继续”）算起，请求、命令、等待批准都计入；
+  // 到达上限后的暂停不计时。requestMs 是单次请求的上限，与总时长分开。
+  const limits = { turns: 40, tokens: 500000, wallMs: 30 * 60 * 1000, requestMs: 180000, ...(cfg.limits || {}) }
   if (fs.realpathSync.native(process.cwd()) !== fs.realpathSync.native(workspace)) throw Error('工作目录与任务工作树不符')
   fs.mkdirSync(runDir, { recursive: true, mode: 0o700 })
   fs.mkdirSync(home, { recursive: true, mode: 0o700 })
@@ -120,7 +121,7 @@ async function main() {
     }
     cancel('调度器已断开')
   })()
-  // 等待某个请求的决定；waitMs 到期按“未批准”处理。
+  // 等待某个请求的决定；waitMs 到期返回 expired（没有决定，既不是批准也不是拒绝）。
   const decide = async (id, waitMs) => {
     let expired = false
     const timer = waitMs != null ? setTimeout(() => ((expired = true), waiter?.()), Math.max(0, waitMs)) : null
@@ -139,14 +140,34 @@ async function main() {
   let failure = null
   let turns = 0
 
-  // 暂停：把情况交给用户，批准 = 继续，拒绝 = 停止。等待期间不计时。
-  const pause = async (kind, info) => {
+  // 到达上限：暂停，等用户决定。继续 = 再给一份同样的额度；停止 = 结束本次运行。
+  // 只有用户明确选择继续才返回 true；在那之前不会再发任何请求，也不会执行任何未批准的动作。
+  const holdAtLimit = async (reason, note) => {
+    say('error', reason + '，已暂停，等你决定是否继续' + (note ? '。' + note : ''))
     const id = randomUUID()
-    const started = Date.now()
-    print({ pending: { id, kind, ...info } })
+    print({ pending: { id, kind: 'limit', reason, note, turns, tokens: usage.input + usage.output } })
     const d = await decide(id)
-    deadline += Date.now() - started
-    return d.approved
+    if (!d.approved) {
+      if (!stopping) failure = reason + '，你选择了停止'
+      return false
+    }
+    turnBudget = turns + limits.turns
+    tokenBudget = usage.input + usage.output + limits.tokens
+    deadline = Date.now() + limits.wallMs
+    say('session', '已继续，再给一份同样的额度')
+    return true
+  }
+  // 需要用户逐次决定的请求（补丁、命令、冲突）。等待期间总时长到期：不当作拒绝，也不告诉模型，
+  // 先按上限暂停；用户继续后，用新编号把同一个请求重新提出来。返回 { id, approved }，或 { halted }。
+  const ask = async (info, what) => {
+    for (;;) {
+      const id = randomUUID()
+      print({ pending: { id, ...info } })
+      const d = await decide(id, deadline - Date.now())
+      if (d.stopped) return { halted: true }
+      if (!d.expired) return { id, approved: d.approved }
+      if (!(await holdAtLimit('达到时长上限', what))) return { halted: true }
+    }
   }
 
   print({ started: process.pid })
@@ -160,32 +181,19 @@ async function main() {
     { role: 'user', content: prompt },
   ]
 
-  // 到达任一上限：暂停，由用户决定继续（再给一份同样的额度）还是停止。
-  const overLimit = async () => {
-    const reason =
-      turns >= turnBudget
-        ? `已用 ${turns} 轮，达到轮数上限`
-        : usage.input + usage.output >= tokenBudget
-          ? `已用 ${usage.input + usage.output} tokens，达到 token 上限`
-          : Date.now() >= deadline
-            ? '达到时长上限'
-            : ''
-    if (!reason) return false
-    say('error', reason + '，已暂停，等你决定是否继续')
-    const go = await pause('limit', { reason, turns, tokens: usage.input + usage.output })
-    if (!go) {
-      if (!stopping) failure = reason + '，你选择了停止'
-      return true
-    }
-    turnBudget = turns + limits.turns
-    tokenBudget = usage.input + usage.output + limits.tokens
-    deadline = Date.now() + limits.wallMs
-    say('session', '已继续，再给一份同样的额度')
-    return false
-  }
+  const limitReason = () =>
+    turns >= turnBudget
+      ? `已用 ${turns} 轮，达到轮数上限`
+      : usage.input + usage.output >= tokenBudget
+        ? `已用 ${usage.input + usage.output} tokens，达到 token 上限`
+        : Date.now() >= deadline
+          ? '达到时长上限'
+          : ''
+  const UNSURE = '有一次请求没收到完整回复，服务端可能已经处理并计费'
 
   while (!stopping && !finished && !failure) {
-    if (await overLimit()) break
+    const reason = limitReason()
+    if (reason && !(await holdAtLimit(reason))) break
     if (stopping) break
     turns++
     const outgoing = JSON.stringify({ model, messages, tools: TOOL_DEFS, tool_choice: 'auto', stream: false })
@@ -194,26 +202,39 @@ async function main() {
       failure = '待发请求里出现了已知密钥，已停止，没有发送'
       break
     }
+    // 响应头和正文放在同一段里等：无论停在哪个阶段，都能分清是主动停止、总时长到期、单次超时还是连接出错。
+    const budget = AbortSignal.timeout(Math.max(1, deadline - Date.now()))
+    const single = AbortSignal.timeout(limits.requestMs)
     let res
+    let text
     try {
       res = await fetch(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
         body: outgoing,
         redirect: 'error',
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(1000, Math.min(180000, deadline - Date.now())))]),
+        signal: AbortSignal.any([controller.signal, budget, single]),
       })
+      text = hide(await res.text())
     } catch (e) {
-      if (stopping) break
-      // 因总时长到期而中断的请求：回到循环开头，按上限暂停处理。
-      if (e.name === 'TimeoutError' && Date.now() >= deadline - 50) {
-        turns--
+      // 请求可能已经发出：结果一律记为未确认，不自动重发。
+      record({ turn: turns, unconfirmed: true })
+      if (stopping) {
+        say('error', '停止时' + UNSURE)
+        break
+      }
+      if (budget.aborted) {
+        // 继续是用户的明确决定，才会重新发送同样的内容。
+        if (!(await holdAtLimit('达到时长上限', UNSURE + '；继续会重新发送这次请求'))) break
         continue
       }
-      failure = '请求模型服务失败 · ' + (e.name === 'TimeoutError' ? '超时' : e.cause?.code || e.code || e.message)
+      const code = String(e.cause?.code || e.code || e.message)
+      const neverSent = !res && ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(code)
+      failure = single.aborted
+        ? `单次请求超过 ${Math.round(limits.requestMs / 1000)} 秒没有完成，已停止。${UNSURE}`
+        : '请求模型服务失败 · ' + code + (neverSent ? '' : '。' + UNSURE)
       break
     }
-    const text = hide(await res.text().catch(() => ''))
     if (stopping) break
     if (res.status < 200 || res.status >= 300) {
       failure = `模型服务返回 HTTP ${res.status} · ${text.slice(0, 240)}`
@@ -290,24 +311,21 @@ async function main() {
       const files = p.plan.map((f) => ({ path: f.path, action: f.action, bytes: f.bytes, diff: hide(f.diff) }))
       // 遮蔽改变了差异内容时，界面看到的就不是将写入的内容：拒绝这个补丁。
       if (p.plan.some((f, i) => files[i].diff !== f.diff)) return { error: '补丁内容里出现了已知密钥，已拒绝' }
-      const id = randomUUID()
-      const started = Date.now()
-      print({ pending: { id, kind: 'patch', summary: hide(String(a.summary ?? '')).slice(0, 500), files } })
       say('file-change', '提出补丁，等待批准 · ' + p.plan.map((f) => f.action + ' ' + f.path).join('、'))
-      const d = await decide(id, deadline - Date.now())
-      deadline += Date.now() - started
+      const d = await ask({ kind: 'patch', summary: hide(String(a.summary ?? '')).slice(0, 500), files }, '这个补丁还没有得到批准，没有写入')
+      if (d.halted) return { halted: true }
       if (!d.approved) {
-        say('stop', d.expired ? '等待批准超时，补丁未写入' : '补丁未获批准，工作区未改动')
-        return { rejected: true, note: d.expired ? '等待批准超时，未写入' : '用户拒绝了这个补丁，工作区未改动' }
+        say('stop', '补丁未获批准，工作区未改动')
+        return { rejected: true, note: '用户拒绝了这个补丁，工作区未改动' }
       }
       const done = tools.applyPatch(workspace, p.plan)
-      print({ outcome: { id, results: done.results } })
+      print({ outcome: { id: d.id, results: done.results } })
       print({ checkpoint: true })
       say('file-change', '补丁结果 · ' + done.results.map((r) => r.path + ' ' + r.status).join('、'))
       if (done.stopped) {
         // 部分失败：暂停，等用户决定。继续 = 把结果告诉模型；停止 = 结束本次运行。
-        const go = await pause('conflict', { results: done.results })
-        if (!go && !stopping) failure = '补丁部分未写入，你选择了停止'
+        const next = await ask({ kind: 'conflict', results: done.results }, '补丁只写入了一部分，还在等你决定怎么处理')
+        if (!next.halted && !next.approved) failure = '补丁部分未写入，你选择了停止'
       }
       return done
     }
@@ -317,11 +335,9 @@ async function main() {
       const args = (a.args ?? []).map(String)
       if (args.length > tools.LIMITS.args) return { error: `参数有 ${args.length} 个，超过 ${tools.LIMITS.args} 个，请拆分` }
       if ([a.cmd, ...args].some((x) => x.length > 2000)) return { error: '单个参数过长' }
-      const id = randomUUID()
-      const started = Date.now()
-      print({
-        pending: {
-          id,
+      say('command', '提出命令，等待批准 · ' + [a.cmd, ...args].join(' '))
+      const d = await ask(
+        {
           kind: 'command',
           cmd: hide(a.cmd),
           args: args.map(hide),
@@ -329,13 +345,12 @@ async function main() {
           timeoutMs: tools.LIMITS.timeout,
           purpose: hide(String(a.purpose ?? '')).slice(0, 300),
         },
-      })
-      say('command', '提出命令，等待批准 · ' + [a.cmd, ...args].join(' '))
-      const d = await decide(id, deadline - Date.now())
-      deadline += Date.now() - started
+        '这条命令还没有得到批准，没有运行',
+      )
+      if (d.halted) return { halted: true }
       if (!d.approved) {
-        say('stop', d.expired ? '等待批准超时，命令未运行' : '命令未获批准，未运行')
-        return { rejected: true, status: '未运行', note: d.expired ? '等待批准超时' : '用户拒绝了这条命令' }
+        say('stop', '命令未获批准，未运行')
+        return { rejected: true, status: '未运行', note: '用户拒绝了这条命令' }
       }
       const r = await tools.runCommand(workspace, { cmd: a.cmd, args }, {
         path: userPath,
@@ -348,7 +363,7 @@ async function main() {
         },
       })
       commandGroup = null
-      print({ outcome: { id, results: [{ code: r.code, signal: r.signal ?? null, timedOut: !!r.timedOut, groupGone: r.groupGone, startedAt: r.startedAt, endedAt: r.endedAt }] } })
+      print({ outcome: { id: d.id, results: [{ code: r.code, signal: r.signal ?? null, timedOut: !!r.timedOut, groupGone: r.groupGone, startedAt: r.startedAt, endedAt: r.endedAt }] } })
       print({ checkpoint: true })
       say('command', `命令结束 · 退出码 ${r.code ?? '无'}${r.timedOut ? '（超时）' : ''} · ${Math.round((r.durationMs ?? 0) / 100) / 10} 秒 · ${[a.cmd, ...args].join(' ')}`)
       if (!r.groupGone) {

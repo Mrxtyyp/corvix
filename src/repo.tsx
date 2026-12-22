@@ -1099,7 +1099,12 @@ function AgentPending({ m }: { m: Model }) {
           <p className="muted">已写入的文件不会自动回滚。继续：把这些结果告诉模型，由它决定下一步；停止：结束本次运行。</p>
         </>
       )}
-      {p.kind === 'limit' && <p>{p.reason}。继续会再给一份同样的额度（轮数、token、时长）；停止会结束本次运行。</p>}
+      {p.kind === 'limit' && (
+        <>
+          <p>{p.reason}。继续会再给一份同样的额度（轮数、token、时长）；停止会结束本次运行。你决定之前，不会再向模型服务发请求。</p>
+          {p.note && <p className="conflict">{p.note}</p>}
+        </>
+      )}
       <div className="actions inline">
         <button onClick={() => decide('reject')}>{pause ? '停止' : '拒绝'}</button>
         <button className="primary" onClick={() => decide('approve')}>

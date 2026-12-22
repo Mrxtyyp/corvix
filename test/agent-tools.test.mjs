@@ -109,3 +109,49 @@ test('R 复核反例：.env 各种前缀、大小写变体、树内别名都被�
   assert.match(tools.planPatch(ws, [{ path: 'deps/new.js', action: 'create', content: 'x' }]).error, /排除的目录/)
   assert.match(tools.planPatch(ws, [{ path: '.Envrc', action: 'modify', content: 'x' }]).error, /凭据类文件/)
 })
+
+test('R 复审反例：临时文件重名时换名写入，已有的同名文件逐字节不变；一直重名就停止，不写也不删', (t) => {
+  const { ws } = workspace(t)
+  const mine = path.join(ws, 'taken.tmp')
+  const bytes = Buffer.from('用户自己的内容\r\n\x01')
+  fs.writeFileSync(mine, bytes)
+  const plan = () =>
+    tools.planPatch(ws, [
+      { path: 'notes.txt', action: 'create', content: 'hello\n' },
+      { path: 'src/a.js', action: 'modify', content: 'export const a = 9\n' },
+    ]).plan
+  const blocked = tools.applyPatch(ws, plan(), { nextName: () => 'taken.tmp' })
+  assert.deepEqual(blocked.results.map((r) => r.status), ['not-written', 'not-written'])
+  assert.match(blocked.results[0].reason, /临时文件名/)
+  assert.equal(fs.existsSync(path.join(ws, 'notes.txt')), false)
+  assert.equal(Buffer.compare(fs.readFileSync(mine), bytes), 0, '已有文件仍在且不变')
+  // 第一个名字被占，第二个可用：照常写入。
+  const names = ['taken.tmp', 'free-1.tmp', 'free-2.tmp']
+  const done = tools.applyPatch(ws, plan(), { nextName: () => names.shift() })
+  assert.deepEqual(done.results.map((r) => r.status), ['written', 'written'])
+  assert.equal(Buffer.compare(fs.readFileSync(mine), bytes), 0)
+  assert.deepEqual(fs.readdirSync(ws).filter((n) => n.startsWith('free-')), [], '自己的临时文件已清理')
+})
+
+test('清理前临时文件被换成别人的：不删；改写保留原文件的可执行权限', (t) => {
+  const { ws } = workspace(t)
+  const script = path.join(ws, 'src', 'run.sh')
+  fs.writeFileSync(script, 'echo 1\n', { mode: 0o755 })
+  const ok = tools.applyPatch(ws, tools.planPatch(ws, [{ path: 'src/run.sh', action: 'modify', content: 'echo 2\n' }]).plan)
+  assert.equal(ok.results[0].status, 'written')
+  assert.equal(fs.statSync(script).mode & 0o777, 0o755)
+  // 在硬链接这一步，把临时文件换成另一个文件，并让链接失败。
+  const plan = tools.planPatch(ws, [{ path: 'n.txt', action: 'create', content: 'x\n' }]).plan
+  const link = fs.linkSync
+  const tmp = path.join(ws, 'swap.tmp')
+  fs.linkSync = () => {
+    fs.unlinkSync(tmp)
+    fs.writeFileSync(tmp, '别人的文件')
+    throw Object.assign(Error('x'), { code: 'EIO' })
+  }
+  t.after(() => (fs.linkSync = link))
+  const r = tools.applyPatch(ws, plan, { nextName: () => 'swap.tmp' })
+  fs.linkSync = link
+  assert.equal(r.results[0].status, 'unknown')
+  assert.equal(fs.readFileSync(tmp, 'utf8'), '别人的文件')
+})

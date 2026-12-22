@@ -1,45 +1,10 @@
 // A7：内置智能体端到端。模型服务是回环模拟，按脚本发起工具调用；不调用真实服务。
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
-import { harness, makeRepo, mockReview, newTask, until } from './helpers/harness.mjs'
-
-const chat = (message) =>
-  JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', ...message }, finish_reason: 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 20 } })
-const call = (name, args) => ({ content: null, tool_calls: [{ id: 'call-' + name + '-' + randomUUID().slice(0, 6), type: 'function', function: { name, arguments: JSON.stringify(args) } }] })
-
-// 同一个模拟服务既回答远程检测（echo_number），也按脚本扮演智能体。
-function service(script, { tools = true } = {}) {
-  return (body) => {
-    const b = JSON.parse(body)
-    if (!b.tools) return { text: chat({ content: 'OK' }) }
-    if (b.tools.some((t) => t.function.name === 'echo_number')) {
-      if (!tools) return { text: chat({ content: '我不会调用工具' }) }
-      if (b.messages.some((m) => m.role === 'tool')) return { text: chat({ content: '收到 7' }) }
-      return { text: chat(call('echo_number', { n: 7 })) }
-    }
-    const turn = b.messages.filter((m) => m.role === 'assistant').length
-    return { text: chat(script[turn] ?? call('finish', { summary: '脚本结束' })) }
-  }
-}
-
-async function setup(t, script, opts = {}) {
-  const key = 'sk-agent-' + randomUUID()
-  const mock = await mockReview(t, service(script, opts))
-  const repo = makeRepo(t)
-  const h = harness(t, { env: opts.env ?? {} })
-  const w = h.launch()
-  await newTask(w, repo)
-  await w.command('settings', { action: 'save-profile', profile: { name: '模拟服务', baseUrl: mock.base, model: 'agent-m' }, key })
-  const id = w.data.settings.profiles[0].id
-  await w.command('settings', { action: 'check-profile', profile: id, confirm: true })
-  await until(() => w.data.settings.profiles[0].check && w.data.settings.profiles[0].check.stage !== '检测中')
-  await w.command('settings', { action: 'set-role', role: 'executor', value: { kind: 'api', profile: id } })
-  return { key, mock, h, w, repo }
-}
-const agentRequests = (mock) => mock.requests.filter((r) => !r.body.includes('echo_number') && r.body.includes('"tools"')).map((r) => r.body)
+import { agentRequests, call, chat, decideOn, setup, start, toolResults, waitPending } from './helpers/agent.mjs'
+import { mockReview, until } from './helpers/harness.mjs'
 
 test('完整流程：读取 → .env 被排除 → 提出补丁 → 批准写入 → 提出命令 → 批准运行 → 结束；密钥不落盘', async (t) => {
   const { key, mock, h, w, repo } = await setup(t, [
@@ -146,16 +111,6 @@ test('R 复核反例：任务目标里出现已保存的密钥：拒绝建任务
   await w.command('open-repo', { path: repo })
   await w.command('new', { item: 'repo', path: repo, title: 't', goal: '请用这个 key：' + key, conditions: ['c'] }, /出现了已保存的密钥/)
 })
-
-async function start(t, script, opts) {
-  const ctx = await setup(t, script, opts)
-  await ctx.w.command('preview', { item: 'implement' })
-  await ctx.w.command('approve')
-  return ctx
-}
-const waitPending = (w, kind) => until(() => w.task().op?.pending?.kind === kind)
-const decideOn = (w, decision) => w.command('agent-decide', { pending: w.task().op.pending.id, decision })
-const toolResults = (mock) => agentRequests(mock).flatMap((b) => JSON.parse(b).messages.filter((m) => m.role === 'tool').map((m) => m.content))
 
 test('R 复核反例：补丁差异超过展示上限直接拒绝，不进入待批准', async (t) => {
   const { mock, w } = await start(t, [

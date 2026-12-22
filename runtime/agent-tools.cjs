@@ -6,7 +6,7 @@
 // - 命令：不经过 shell，只在工作树里运行，最小环境变量（不含代理、密钥），有超时和输出上限。
 const fs = require('node:fs')
 const path = require('node:path')
-const { createHash } = require('node:crypto')
+const { createHash, randomUUID } = require('node:crypto')
 const { spawn } = require('node:child_process')
 
 // diff：单个文件的差异超过这个长度就拒绝（界面必须能完整展示将写入的内容，不截断）。args：命令参数个数上限，超出拒绝。
@@ -188,8 +188,43 @@ function planPatch(workspace, files) {
   return { plan }
 }
 
+// 在目标所在目录独占新建临时文件。名字被占就换一个，绝不改动或删除已有的文件。
+// 返回 { path, dev, ino }：清理时用来确认还是本次创建的那个文件。
+function createTemp(dir, content, mode, nextName) {
+  for (let i = 0; i < 5; i++) {
+    const file = path.join(dir, nextName())
+    let fd
+    try {
+      fd = fs.openSync(file, 'wx', 0o666)
+    } catch (e) {
+      if (e.code === 'EEXIST') continue
+      throw e
+    }
+    const st = fs.fstatSync(fd)
+    const own = { path: file, dev: st.dev, ino: st.ino }
+    try {
+      fs.writeFileSync(fd, content)
+      if (mode != null) fs.fchmodSync(fd, mode)
+    } catch (e) {
+      removeOwn(own)
+      throw e
+    } finally {
+      fs.closeSync(fd)
+    }
+    return own
+  }
+  throw Object.assign(Error('临时文件名一直被占用'), { code: 'TEMP_BUSY' })
+}
+// 只删除本次创建、且仍是同一个 inode 的临时文件；别的一律不动。
+function removeOwn(own) {
+  try {
+    const st = fs.lstatSync(own.path)
+    if (st.dev === own.dev && st.ino === own.ino) fs.unlinkSync(own.path)
+  } catch {}
+}
+
 // 应用已批准的补丁。逐个文件写，写前重读核对；任何一步失败就停止。
-function applyPatch(workspace, plan) {
+function applyPatch(workspace, plan, { nextName = () => '.corvix-tmp-' + randomUUID() } = {}) {
   const results = []
   let stopped = false
   for (const f of plan) {
@@ -215,34 +250,42 @@ function applyPatch(workspace, plan) {
       stopped = true
       continue
     }
-    const tmp = r.abs + '.corvix-tmp-' + process.pid
+    let own = null
+    // 目标还没动过之前出的错，都能确定“未写入”；动手之后出的错才是“状态未知”。
+    let touching = false
     try {
-      if (f.action === 'delete') fs.unlinkSync(r.abs)
-      else if (f.action === 'create') {
-        // 排他新建：先写临时文件，再用硬链接放到目标位置；目标已存在时 link 失败，不会覆盖。
-        fs.writeFileSync(tmp, f.after, { flag: 'wx' })
-        try {
-          fs.linkSync(tmp, r.abs)
-        } finally {
-          fs.rmSync(tmp, { force: true })
-        }
+      if (f.action === 'delete') {
+        touching = true
+        fs.unlinkSync(r.abs)
+      } else if (f.action === 'create') {
+        // 排他新建：用硬链接放到目标位置，目标已存在时 link 失败，不会覆盖。
+        own = createTemp(path.dirname(r.abs), f.after, null, nextName)
+        touching = true
+        fs.linkSync(own.path, r.abs)
       } else {
-        fs.writeFileSync(tmp, f.after, { flag: 'wx' })
+        // 保留原文件的权限（例如脚本的可执行位）。
+        own = createTemp(path.dirname(r.abs), f.after, fs.statSync(r.abs).mode & 0o7777, nextName)
         // 改名前最后再核一次前像。
         if (readText(r.abs).sha !== f.beforeSha) {
-          fs.rmSync(tmp, { force: true })
           results.push({ path: f.path, status: 'not-written', reason: '文件在写入前一刻被改动，已阻止覆盖' })
           stopped = true
           continue
         }
-        fs.renameSync(tmp, r.abs)
+        touching = true
+        fs.renameSync(own.path, r.abs)
       }
       results.push({ path: f.path, status: 'written' })
     } catch (e) {
-      fs.rmSync(tmp, { force: true })
-      const exists = e.code === 'EEXIST'
-      results.push({ path: f.path, status: exists ? 'not-written' : 'unknown', reason: exists ? '同名文件已出现' : '写入出错，状态未知 · ' + (e.code || e.message) })
+      const exists = touching && e.code === 'EEXIST'
+      const reason = exists
+        ? '同名文件已出现'
+        : e.code === 'TEMP_BUSY'
+          ? '临时文件名一直被占用，没有写入'
+          : (touching ? '写入出错，状态未知 · ' : '准备写入时出错，没有写入 · ') + (e.code || e.message)
+      results.push({ path: f.path, status: exists || !touching ? 'not-written' : 'unknown', reason })
       stopped = true
+    } finally {
+      if (own) removeOwn(own)
     }
   }
   return { results, stopped }
