@@ -19,11 +19,29 @@ const hostOf = (u) => {
   }
 }
 
+// 原来选过、但现在认不出来（引用的服务没了、内容损坏）。和“没选”分开：不能悄悄换成默认工具或环境变量里的模型。
+const INVALID = { kind: 'invalid' }
+
 function load(root) {
+  const file = path.join(root, FILE)
+  let raw
   try {
-    return normalize(JSON.parse(fs.readFileSync(path.join(root, FILE), 'utf8')))
+    raw = fs.readFileSync(file, 'utf8')
+  } catch (e) {
+    // 只有文件还没建才是“从没设置过”。
+    if (e.code === 'ENOENT') return structuredClone(DEFAULTS)
+    return { ...structuredClone(DEFAULTS), executor: { ...INVALID }, reviewer: { ...INVALID } }
+  }
+  try {
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw Error('设置内容无效')
+    return normalize(parsed)
   } catch {
-    return structuredClone(DEFAULTS)
+    // 内容损坏：留一份原样副本备查，两个角色都要求重新选择。
+    try {
+      fs.writeFileSync(file + '.broken', raw, { mode: 0o600 })
+    } catch {}
+    return { ...structuredClone(DEFAULTS), executor: { ...INVALID }, reviewer: { ...INVALID } }
   }
 }
 
@@ -54,8 +72,8 @@ function normalize(raw) {
     }))
   // 删除失败、等待重试的旧密钥条目名（非敏感）。
   s.trash = [...new Set((Array.isArray(raw?.trash) ? raw.trash : []).filter((r) => /^p-[a-f0-9]{8}-k-[a-f0-9]{8}$/.test(r)))].slice(0, 100)
-  s.executor = role(raw?.executor, s.profiles) ?? structuredClone(DEFAULTS.executor)
-  s.reviewer = role(raw?.reviewer, s.profiles)
+  s.executor = raw?.executor == null ? structuredClone(DEFAULTS.executor) : (role(raw.executor, s.profiles) ?? { ...INVALID })
+  s.reviewer = raw?.reviewer == null ? null : (role(raw.reviewer, s.profiles) ?? { ...INVALID })
   return s
 }
 

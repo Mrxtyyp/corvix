@@ -140,7 +140,7 @@ test('设置优先：启动命令带了复核配置，设置里选的模型仍�
   await settings(w, 'set-role', { role: 'reviewer', value: { kind: 'api', profile: id } })
   assert.equal(w.data.settings.reviewer.origin, 'settings')
   assert.deepEqual(w.data.settings.envReviewer, { baseUrl: envMock.base, model: 'env-m' })
-  await w.command('approve', {}, /.+/)
+  await w.command('approve', {}, /“我的服务”还没有可用的 API Key/)
   await preview(/“我的服务”还没有可用的 API Key/)
   // 填好 Key：发给设置里的服务，模型 ID 一字不差。
   await settings(w, 'save-profile', { profile: { id, name: '我的服务', baseUrl: mock.base, model }, key })
@@ -155,6 +155,104 @@ test('设置优先：启动命令带了复核配置，设置里选的模型仍�
   await settings(w, 'set-role', { role: 'reviewer', value: null })
   assert.equal(w.data.settings.reviewer.origin, 'env')
   for (const k of [envKey, key]) assert.ok(!JSON.stringify(w.data).includes(k))
+})
+
+const okReview = () => ({ text: chatReply(JSON.stringify(FINDINGS)) })
+const reviewPreview = (w, expected) => w.command('preview', { item: 'review', files: ['notes.txt'] }, expected)
+const saveProfile = async (w, name, baseUrl, model, key) => {
+  await settings(w, 'save-profile', { profile: { name, baseUrl, model }, key })
+  return w.data.settings.profiles.find((p) => p.name === name).id
+}
+const reviewer = (w, id) => settings(w, 'set-role', { role: 'reviewer', value: id && { kind: 'api', profile: id } })
+
+test('R 复核反例：选中的服务记录丢失后重启，不会改用启动命令里的模型；主动清空后才用', async (t) => {
+  const envMock = await mockReview(t, okReview)
+  const mock = await mockReview(t, okReview)
+  const h = harness(t, { env: { CORVIX_REVIEW_BASE_URL: envMock.base, CORVIX_REVIEW_MODEL: 'env-m', CORVIX_REVIEW_API_KEY: newKey() } })
+  const w = h.launch()
+  await newTask(w, makeRepo(t))
+  await implement(w)
+  await reviewer(w, await saveProfile(w, 'S', mock.base, 's-m', newKey()))
+  await reviewPreview(w)
+  await w.close()
+  const file = path.join(h.root, 'settings.json')
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), profiles: [] }))
+  const w2 = h.launch()
+  await w2.ready()
+  assert.deepEqual(w2.data.settings.reviewer, { kind: 'invalid', origin: 'settings' })
+  await w2.command('approve', {}, /已失效，请在设置里重新选择/)
+  await reviewPreview(w2, /已失效，请在设置里重新选择/)
+  assert.equal(envMock.requests.length + mock.requests.length, 0)
+  // 失效状态要能保存下来，不会因为改了别的设置就变成“没选”。
+  await saveProfile(w2, 'X', mock.base, 'x-m', newKey())
+  assert.equal(w2.data.settings.reviewer.kind, 'invalid')
+  await reviewer(w2, null)
+  assert.equal(w2.data.settings.reviewer.origin, 'env')
+  await reviewPreview(w2)
+  await w2.command('approve')
+  await until(() => w2.task().reviews?.at(-1)?.status === 'done')
+  assert.equal(envMock.requests.length, 1)
+  assert.equal(mock.requests.length, 0)
+})
+
+test('R 复核反例：地址和模型都相同，只换来源或密钥，旧预览也作废', async (t) => {
+  const mock = await mockReview(t, okReview)
+  const h = harness(t, { env: { CORVIX_REVIEW_BASE_URL: mock.base, CORVIX_REVIEW_MODEL: 'same-m', CORVIX_REVIEW_API_KEY: newKey() } })
+  const w = h.launch()
+  await newTask(w, makeRepo(t))
+  await implement(w)
+  const a = await saveProfile(w, 'A', mock.base, 'same-m', newKey())
+  const keyB = newKey()
+  const b = await saveProfile(w, 'B', mock.base, 'same-m', keyB)
+  const stale = /复核服务配置已变化，请重新预览/
+  // 环境变量 → 设置里的 A
+  await reviewPreview(w)
+  await reviewer(w, a)
+  await w.command('approve', {}, stale)
+  // A 换密钥
+  await reviewPreview(w)
+  await settings(w, 'save-profile', { profile: { id: a, name: 'A', baseUrl: mock.base, model: 'same-m' }, key: newKey() })
+  await w.command('approve', {}, stale)
+  // A → B
+  await reviewPreview(w)
+  await reviewer(w, b)
+  await w.command('approve', {}, stale)
+  assert.equal(mock.requests.length, 0)
+  await reviewPreview(w)
+  await w.command('approve')
+  await until(() => w.task().reviews?.at(-1)?.status === 'done')
+  assert.equal(mock.requests.length, 1)
+  assert.equal(mock.requests[0].headers.authorization, 'Bearer ' + keyB)
+})
+
+test('预览后改了执行者的模型：旧预览作废，重新预览后才能派发', async (t) => {
+  const h = harness(t)
+  const w = h.launch()
+  await newTask(w, makeRepo(t))
+  await w.command('preview', { item: 'implement' })
+  await settings(w, 'set-role', { role: 'executor', value: { kind: 'cli', tool: 'codex', model: 'other-m' } })
+  await w.command('approve', {}, /开发执行者的设置已变化，请重新预览/)
+  assert.equal(w.task().op, undefined)
+  await w.command('preview', { item: 'implement' })
+  assert.equal(w.task().preview.tool.model, 'other-m')
+})
+
+test('设置文件损坏：两个角色都要求重新选择，不退回默认工具或启动命令里的模型；原文件留副本', async (t) => {
+  const h = harness(t, { env: { CORVIX_REVIEW_BASE_URL: 'https://env.example.invalid/v1', CORVIX_REVIEW_MODEL: 'env-m', CORVIX_REVIEW_API_KEY: newKey() } })
+  const w = h.launch()
+  await newTask(w, makeRepo(t))
+  await settings(w, 'set-role', { role: 'reviewer', value: { kind: 'cli', tool: 'codex' } })
+  await w.close()
+  const file = path.join(h.root, 'settings.json')
+  fs.writeFileSync(file, '{"version":1,')
+  const w2 = h.launch()
+  await w2.ready()
+  assert.equal(w2.data.settings.executor.kind, 'invalid')
+  assert.equal(w2.data.settings.reviewer.kind, 'invalid')
+  await w2.command('preview', { item: 'implement' }, /开发执行者已失效/)
+  assert.equal(fs.readFileSync(file + '.broken', 'utf8'), '{"version":1,')
+  await settings(w2, 'set-role', { role: 'executor', value: { kind: 'cli', tool: 'codex' } })
+  await w2.command('preview', { item: 'implement' })
 })
 
 test('远程检测：必须先确认；发出的样例不含项目内容；结果记在设置里', async (t) => {

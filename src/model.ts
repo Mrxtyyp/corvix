@@ -141,8 +141,10 @@ export type Profile = {
 }
 export type CliStatus = Tools & { tool: CliTool; at?: number }
 export type Settings = {
-  executor: Role
+  // invalid：原来选过，但引用的服务不在了或设置损坏，要重新选
+  executor: Role | { kind: 'invalid' }
   reviewer:
+    | { kind: 'invalid'; origin: 'settings' }
     | (Role & { origin: 'settings' })
     | { kind: 'api'; origin: 'env'; baseUrl: string; model: string }
     | null

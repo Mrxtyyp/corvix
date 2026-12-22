@@ -278,6 +278,7 @@ function make(): Data {
     })
   data.tasks = [t, task({ id: 'a7b8c9d0-0000-4000-8000-000000000002', title: '修复登录超时', state: '已验收', repo: { ...t.repo, source: '/Users/demo/code/account', branch: 'corvix/a7b8c9d0' } })]
   data.selected = t.id
+  if (scene === 'settings-invalid' && data.settings) data.settings = { ...data.settings, reviewer: { kind: 'invalid', origin: 'settings' } }
   // 历史版本：查看 v1.1，复核记录属于 v1.2，不能混进来。
   if (scene === 'history') data.history = 1
   return data
