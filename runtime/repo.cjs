@@ -20,7 +20,7 @@ const gitEnv = {
 }
 const MAX_OUTPUT = 8 * 1024 * 1024
 
-function run(dir, args, timeout, extra) {
+function run(dir, args, timeout, extra, input) {
   return spawnSync(
     '/usr/bin/git',
     [
@@ -34,13 +34,13 @@ function run(dir, args, timeout, extra) {
       'color.ui=false',
       ...args,
     ],
-    { cwd: dir, timeout, maxBuffer: MAX_OUTPUT, encoding: 'utf8', env: extra ? { ...gitEnv, ...extra } : gitEnv },
+    { cwd: dir, input, timeout, maxBuffer: MAX_OUTPUT, encoding: 'utf8', env: extra ? { ...gitEnv, ...extra } : gitEnv },
   )
 }
 
 // ok 列出可以接受的退出码。输出超过上限时明确报错，不拿截断的结果继续核对。
-function git(dir, args, { timeout = 15000, ok = [0], env } = {}) {
-  const r = run(dir, args, timeout, env)
+function git(dir, args, { timeout = 15000, ok = [0], env, input } = {}) {
+  const r = run(dir, args, timeout, env, input)
   if (r.error?.code === 'ENOBUFS') throw new GuardError('Git 输出超过 8 MB，无法完整核对')
   if (r.error) throw new GuardError('Git 无法运行 · ' + (r.error.code || r.error.message))
   guard(ok.includes(r.status), 'Git 命令失败 · ' + firstLine(r.stderr))

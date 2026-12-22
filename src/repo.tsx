@@ -980,12 +980,27 @@ export function RepoTask({ m, tab, go }: { m: Model; tab: number; go: (i: number
   )
 }
 
-export function RepoInspector({ m, go, data, top, children }: { m: Model; go: (i: number) => void; data: Data; top?: ReactNode; children?: ReactNode }) {
+export function RepoInspector({ m, go, data, top, files, children }: { m: Model; go: (i: number) => void; data: Data; top?: ReactNode; files?: ReactNode; children?: ReactNode }) {
+  const [pane, setPane] = useState<'info' | 'files'>('info')
   const { t, v, n, history, state, results } = m
   const count = results.filter((e) => e.status === '通过').length
   const total = results.length || 1
   return (
     <aside className="inspector">
+      {files && (
+        <div className="panes">
+          <div className="segment" role="group" aria-label="检视栏内容">
+            <button className={pane === 'info' ? 'active' : ''} aria-pressed={pane === 'info'} onClick={() => setPane('info')}>
+              概况
+            </button>
+            <button className={pane === 'files' ? 'active' : ''} aria-pressed={pane === 'files'} onClick={() => setPane('files')}>
+              文件
+            </button>
+          </div>
+        </div>
+      )}
+      {files && pane === 'files' ? files : (
+      <>
       {top}
       {!t.repo.plain && (
         <section>
@@ -1038,7 +1053,7 @@ export function RepoInspector({ m, go, data, top, children }: { m: Model; go: (i
             </>
           )}
           <dt>执行者</dt>
-          <dd>{executorLabel(data)}</dd>
+          <dd>{executorLabel(data, t)}</dd>
           {!history && t.op && (
             <>
               <dt>占用代次</dt>
@@ -1049,6 +1064,8 @@ export function RepoInspector({ m, go, data, top, children }: { m: Model; go: (i
           )}
         </dl>
       </section>
+      </>
+      )}
     </aside>
   )
 }
@@ -1069,13 +1086,13 @@ export function staleBanner(t: Task | undefined, history: boolean): string {
 }
 
 // 设置里当前的开发执行者（只用于说明文字；每次操作实际用的工具以操作快照为准）。
-function executorLabel(data: Data): string {
-  const e = data.settings?.executor
+function executorLabel(data: Data, t?: Task): string {
+  const e = t?.chat?.executor ?? data.settings?.executor
   if (e?.kind === 'invalid') return '原选择已失效，请在设置里重新选择'
   if (!e || (e.kind === 'cli' && e.tool === 'codex')) return 'Codex' + (data.tools?.version ? ' · ' + data.tools.version : '') + (e?.model ? ' · ' + e.model : '')
   if (e.kind === 'cli') return 'Claude Code' + (e.model ? ' · ' + e.model : '')
   const p = data.settings?.profiles.find((x) => x.id === e.profile)
-  return '内置智能体' + (p ? ' · ' + p.name + ' · ' + p.model : '')
+  return '内置智能体' + (p ? ' · ' + p.name + ' · ' + (e.model ?? p.model) : '')
 }
 
 // 内置智能体提出的补丁或命令：逐次批准，批准只对这一个请求有效。

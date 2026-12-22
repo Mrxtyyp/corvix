@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { Bot, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import { Badge, Modal } from './views'
-import { time, type CliTool, type Command, type Data, type Profile, type Role, type Settings } from './model'
+import { modelsOf, time, type CliTool, type Command, type Data, type Profile, type Role, type Settings } from './model'
 
 const CLI_NAMES: Record<CliTool, string> = { codex: 'Codex', claude: 'Claude Code' }
 const STATUS: Record<string, string> = { runnable: '可运行', 'login-unknown': '已安装 · 未登录或登录未知', missing: '未找到' }
@@ -20,7 +20,7 @@ function sameSource(data: Data): string {
   const e = s.executor
   const r = s.reviewer
   if (e.kind === 'cli' && r.kind === 'cli' && 'tool' in r && e.tool === r.tool) return '执行者和复核者是同一个工具'
-  const model = r.kind === 'api' ? ('model' in r ? r.model : s.profiles.find((p) => 'profile' in r && p.id === r.profile)?.model) : ''
+  const model = r.kind === 'api' ? (r.model ?? s.profiles.find((p) => 'profile' in r && p.id === r.profile)?.model) : ''
   if (e.kind === 'cli' && e.tool === 'codex' && /openai|gpt/i.test(model ?? '')) return '执行者 Codex 与复核模型都来自 OpenAI'
   if (e.kind === 'cli' && e.tool === 'claude' && /anthropic|claude/i.test(model ?? '')) return '执行者 Claude Code 与复核模型都来自 Anthropic'
   return ''
@@ -57,11 +57,15 @@ function RoleCard({ data, send, role }: { data: Data; send: Command; role: 'exec
   const [cliPath, setCliPath] = useState(current?.kind === 'cli' && 'path' in current ? (current.path ?? '') : '')
   const [cliModel, setCliModel] = useState(current?.kind === 'cli' && 'model' in current ? (current.model ?? '') : '')
   const [profile, setProfile] = useState(current?.kind === 'api' && 'profile' in current ? current.profile : (s.profiles[0]?.id ?? ''))
+  // 空字符串表示这个服务的默认模型：以后改了默认模型，这里跟着变。
+  const [apiModel, setApiModel] = useState(current?.kind === 'api' && 'profile' in current ? (current.model ?? '') : '')
+  const chosen = s.profiles.find((p) => p.id === profile)
+  const chosenCheck = chosen && modelsOf(chosen).find((x) => x.model === (apiModel || chosen.model))?.check
   const title = role === 'executor' ? '开发执行者' : '独立复核者'
   const save = () => {
     let value: Role | null = null
     if (mode === 'cli') value = { kind: 'cli', tool, ...(cliPath.trim() ? { path: cliPath.trim() } : {}), ...(cliModel.trim() ? { model: cliModel.trim() } : {}) }
-    if (mode === 'api') value = { kind: 'api', profile }
+    if (mode === 'api') value = { kind: 'api', profile, ...(apiModel ? { model: apiModel } : {}) }
     send('settings', { action: 'set-role', role, value })
   }
   const status = s.clis?.[tool]
@@ -115,20 +119,30 @@ function RoleCard({ data, send, role }: { data: Data; send: Command; role: 'exec
       {mode === 'api' &&
         (s.profiles.length ? (
           <div className="row">
-            <select aria-label="模型服务" value={profile} onChange={(e) => setProfile(e.target.value)}>
-              {s.profiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} · {p.model}
-                </option>
-              ))}
+            <select
+              aria-label="模型服务"
+              value={profile + ' ' + apiModel}
+              onChange={(e) => {
+                const cut = e.target.value.indexOf(' ')
+                setProfile(e.target.value.slice(0, cut))
+                setApiModel(e.target.value.slice(cut + 1))
+              }}
+            >
+              {s.profiles.flatMap((p) =>
+                modelsOf(p).map((x, i) => (
+                  <option key={p.id + x.model} value={p.id + ' ' + (i ? x.model : '')}>
+                    {p.name} · {x.model}
+                  </option>
+                )),
+              )}
             </select>
-            {!s.profiles.find((p) => p.id === profile)?.keySet && <Badge text="未设置 API Key" />}
+            {!chosen?.keySet && <Badge text="未设置 API Key" />}
           </div>
         ) : (
           <p className="muted">还没有模型服务，先在下方“模型服务”里新增一个。</p>
         ))}
       {mode === 'api' && role === 'executor' && <p className="muted">内置智能体通过工具读写任务工作树，每个补丁、每条命令都要你逐次批准。所选服务需要先做远程检测，确认支持工具调用。</p>}
-      {mode === 'api' && role === 'executor' && !s.profiles.find((p) => p.id === profile)?.check?.tools && profile && <Badge text="尚未确认支持工具调用" />}
+      {mode === 'api' && role === 'executor' && !chosenCheck?.tools && profile && <Badge text="尚未确认支持工具调用" />}
       <div className="actions inline">
         <button className="primary" disabled={mode === 'invalid' || (mode === 'api' && !profile)} onClick={save}>
           保存{title}
@@ -153,13 +167,13 @@ function describe(r: AnyRole, data: Data): string {
   if (r.kind === 'cli') return '本机 CLI · ' + CLI_NAMES[r.tool]
   if (!('profile' in r)) return '模型服务 · 启动命令'
   const p = data.settings?.profiles.find((x) => x.id === r.profile)
-  return '模型服务 · ' + (p ? p.name : '已删除')
+  return '模型服务 · ' + (p ? p.name + (r.model ? ' · ' + r.model : '') : '已删除')
 }
 
 function Profiles({ data, send }: { data: Data; send: Command }) {
   const profiles = data.settings!.profiles
   const [editing, edit] = useState<Partial<Profile> | null>(null)
-  const [checking, check] = useState<Profile | null>(null)
+  const [checking, check] = useState<{ p: Profile; model: string } | null>(null)
   return (
     <section className="form">
       <h3>
@@ -184,20 +198,29 @@ function Profiles({ data, send }: { data: Data; send: Command }) {
         <article key={p.id}>
           <div className="row">
             <strong>{p.name}</strong>
-            <code>{p.model}</code>
             <span className="end" />
             <Badge text={p.keySet ? 'API Key 已设置' : '未设置 API Key'} />
           </div>
-          <p className="muted">
-            {p.baseUrl}
-            {p.check && ` · ${time(p.check.at)} 检测${p.check.ok ? '通过' : '未通过'}（${p.check.stage}）：${p.check.message}`}
-            {p.check?.ok && (p.check.tools ? ' · 支持工具调用，可用于内置开发' : ' · 不支持工具调用，只能用于复核')}
-          </p>
+          <p className="muted">{p.baseUrl}</p>
+          <ul className="models">
+            {modelsOf(p).map(({ model, check: c }, i) => (
+              <li key={model}>
+                <div className="row">
+                  <code>{model}</code>
+                  {i === 0 && !!p.extra?.length && <Badge text="默认" />}
+                  <button className="end" disabled={!p.keySet || c?.stage === '检测中'} onClick={() => check({ p, model })}>
+                    远程检测
+                  </button>
+                </div>
+                <p className="muted">
+                  {c ? `${time(c.at)} 检测${c.ok ? '通过' : '未通过'}（${c.stage}）：${c.message}` : '还没有检测'}
+                  {c?.ok && !c.tools && ' · 不支持工具调用，只能用于复核'}
+                </p>
+              </li>
+            ))}
+          </ul>
           <div className="actions inline">
             <button onClick={() => edit(p)}>编辑</button>
-            <button disabled={!p.keySet} onClick={() => check(p)}>
-              远程检测
-            </button>
             <button disabled={!p.keySet} onClick={() => send('settings', { action: 'unbind-key', profile: p.id })}>
               解除密钥绑定
             </button>
@@ -211,14 +234,14 @@ function Profiles({ data, send }: { data: Data; send: Command }) {
       {checking && (
         <Modal title="远程检测" close={() => check(null)}>
           <p>
-            会向 <code>{checking.host}</code> 发送最多三条固定样例（一条文本回复、两条工具调用），不含任何项目内容，可能产生少量费用。每条最多等 60 秒，不会自动重试。
+            会用 <code>{checking.model}</code> 向 <code>{checking.p.host}</code> 发送最多三条固定样例（一条文本回复、两条工具调用），不含任何项目内容，可能产生少量费用。每条最多等 60 秒，不会自动重试。
           </p>
           <div className="actions">
             <button onClick={() => check(null)}>取消</button>
             <button
               className="primary"
               onClick={() => {
-                send('settings', { action: 'check-profile', profile: checking.id, confirm: true })
+                send('settings', { action: 'check-profile', profile: checking.p.id, model: checking.model, confirm: true })
                 check(null)
               }}
             >
@@ -234,7 +257,9 @@ function Profiles({ data, send }: { data: Data; send: Command }) {
 function ProfileForm({ initial, send, close }: { initial: Partial<Profile>; send: Command; close: () => void }) {
   const [name, setName] = useState(initial.name ?? '')
   const [baseUrl, setBaseUrl] = useState(initial.baseUrl ?? '')
-  const [model, setModel] = useState(initial.model ?? '')
+  // 每行一个，第一个是默认模型。
+  const [models, setModels] = useState(initial.model ? modelsOf(initial as Profile).map((x) => x.model).join('\n') : '')
+  const list = models.split('\n').map((x) => x.trim()).filter(Boolean)
   const [key, setKey] = useState('')
   const editingExisting = !!initial.id
   return (
@@ -249,8 +274,8 @@ function ProfileForm({ initial, send, close }: { initial: Partial<Profile>; send
           <input value={baseUrl} placeholder="https://openrouter.ai/api/v1（不要带 /chat/completions）" onChange={(e) => setBaseUrl(e.target.value)} />
         </label>
         <label className="field">
-          模型 ID
-          <input value={model} placeholder="例如 deepseek/deepseek-v4.1-flash-1214" onChange={(e) => setModel(e.target.value)} />
+          模型 ID（每行一个，第一个是默认模型）
+          <textarea rows={3} value={models} placeholder={'例如\ndeepseek/deepseek-v4.1-flash-1214'} onChange={(e) => setModels(e.target.value)} />
         </label>
         <label className="field">
           API Key
@@ -268,11 +293,11 @@ function ProfileForm({ initial, send, close }: { initial: Partial<Profile>; send
         <button onClick={close}>取消</button>
         <button
           className="primary"
-          disabled={!baseUrl.trim() || !model.trim() || (!editingExisting && !key)}
+          disabled={!baseUrl.trim() || !list.length || (!editingExisting && !key)}
           onClick={() => {
             send('settings', {
               action: 'save-profile',
-              profile: { id: initial.id, name: name.trim() || '模型服务', baseUrl: baseUrl.trim(), model: model.trim() },
+              profile: { id: initial.id, name: name.trim() || '模型服务', baseUrl: baseUrl.trim(), models: list },
               ...(key ? { key } : {}),
             })
             setKey('')

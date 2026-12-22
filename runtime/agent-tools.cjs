@@ -81,9 +81,24 @@ function listDir(workspace, rel = '.') {
   return { path: r.rel, entries, skipped }
 }
 
+// 给界面的目录树用：范围和 listDir 相同，目录排在前面，如实说明有多少项没列出来。
+function browse(workspace, rel = '.') {
+  const r = resolveIn(workspace, rel)
+  if (!r.ok) return { error: r.reason }
+  if (!fs.statSync(r.abs).isDirectory()) return { error: '不是目录' }
+  const all = fs.readdirSync(r.abs, { withFileTypes: true })
+  const kept = all.filter((d) => !excludedDir(d.name) && !excludedFile(d.name))
+  const list = kept
+    .map((d) => ({ name: d.name, type: d.isDirectory() ? 'dir' : d.isSymbolicLink() ? 'link' : 'file' }))
+    .sort((a, b) => (a.type === 'dir') === (b.type === 'dir') ? (a.name < b.name ? -1 : 1) : a.type === 'dir' ? -1 : 1)
+  return { entries: list.slice(0, LIMITS.list), more: Math.max(0, list.length - LIMITS.list), skipped: all.length - kept.length }
+}
+
 function readText(abs) {
   const st = fs.statSync(abs)
   if (!st.isFile()) return { error: '不是普通文件' }
+  // 硬链接的几个名字是同一个文件，其中可能有 .env 这样受保护的名字，或在工作树外面，从这个名字看不出来。
+  if (st.nlink > 1) return { error: '这个文件有多个硬链接，没法确认是不是受保护的文件，不读取' }
   if (st.size > LIMITS.file) return { error: `文件过大（${st.size} 字节，上限 ${LIMITS.file}）` }
   const buf = fs.readFileSync(abs)
   if (buf.includes(0)) return { error: '二进制文件，跳过' }
@@ -376,4 +391,4 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
   })
 }
 
-module.exports = { LIMITS, excludedFile, resolveIn, listDir, readFile, search, planPatch, applyPatch, runCommand, killGroup, groupAlive, lineDiff, sha }
+module.exports = { LIMITS, excludedFile, excludedDir, resolveIn, listDir, browse, readFile, search, planPatch, applyPatch, runCommand, killGroup, groupAlive, lineDiff, sha }

@@ -3,7 +3,8 @@ import { createRoot } from 'react-dom/client'
 import { AlertTriangle, Bot, FolderGit2, Menu, MessageSquare, PanelRight, Plus, RefreshCw, Settings as Gear, ShieldCheck } from 'lucide-react'
 import { Badge } from './views'
 import { NewTask, RepoApproval, RepoInspector, RepoTask, staleBanner } from './repo'
-import { ChatGoal, ChatTab, NewChat, PlanPanel } from './chat'
+import { ChatGoal, ChatTab, mentionFile, NewChat, PlanPanel } from './chat'
+import { Files } from './files'
 import { SettingsPage } from './settings'
 import { type Data, type Live, type Model, type Command } from './model'
 import logo from './logo.svg'
@@ -23,6 +24,7 @@ function App() {
   const [creating, create] = useState<'' | 'task' | 'chat'>('')
   const [configuring, configure] = useState(false)
   const [live, setLive] = useState<Live>()
+  const [mentioned, bump] = useState(0)
   const latest = useRef({ serial: 0, epoch: 0, request: '' })
   const tasks = data?.tasks.filter((r) => r.type === 'repo') ?? []
   const t = tasks.find((r) => r.id === data?.selected)
@@ -90,7 +92,8 @@ function App() {
   const uncertain = !!(failure || t?.issue || t?.op?.observation)
   const ids = t?.conditions?.map((c) => c.id) ?? []
   // 设置里的执行者与复核者，用于界面文字。
-  const ex = data.settings?.executor
+  // 项目对话可以自己选模型，没选才跟着设置。
+  const ex = (chat && t?.chat?.executor) || data.settings?.executor
   const executor = ex?.kind === 'invalid' ? '执行者待重选' : ex?.kind === 'api' ? '内置智能体' : ex?.tool === 'claude' ? 'Claude Code' : 'Codex'
   const rv = data.settings?.reviewer
   const reviewerName = !rv ? '未设置' : rv.kind === 'invalid' ? '待重选' : rv.kind === 'cli' && 'tool' in rv ? (rv.tool === 'claude' ? 'Claude Code' : 'Codex') + ' 只读' : '模型服务'
@@ -255,7 +258,7 @@ function App() {
             {chat && tab === 0 ? (
               // 对话页不随版本变化重建，否则每写入一次补丁就会丢掉滚动位置。
               <div className="center chat" key={t?.id}>
-                <ChatTab m={m} data={data} live={live} error={error} configure={() => configure(true)} />
+                <ChatTab m={m} data={data} live={live} error={error} mentioned={mentioned} configure={() => configure(true)} />
               </div>
             ) : (
               <div className="center" key={[t?.id, n, tab, history, unverified].join('-')}>
@@ -263,7 +266,27 @@ function App() {
               </div>
             )}
             {side && (
-              <RepoInspector m={m} go={go} data={data} top={chat && !t?.repo.plain && <PlanPanel m={m} data={data} go={go} key={t?.id} />}>
+              <RepoInspector
+                m={m}
+                go={go}
+                data={data}
+                top={chat && !t?.repo.plain && <PlanPanel m={m} data={data} go={go} key={t?.id} />}
+                files={
+                  chat && (
+                    <Files
+                      key={t?.id}
+                      m={m}
+                      masks={data.masks}
+                      go={go}
+                      mention={(path) => {
+                        mentionFile(m.t.id, path)
+                        go(0)
+                        bump((n) => n + 1)
+                      }}
+                    />
+                  )
+                }
+              >
                 {chat && !t?.repo.plain && <ChatGoal m={m} key={t?.id} />}
               </RepoInspector>
             )}
