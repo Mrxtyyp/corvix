@@ -1,6 +1,7 @@
 // 项目对话的界面：打开项目 → 同意接收方 → 多轮对话。改代码时的补丁和命令仍在这里逐次批准，
 // 改完去“变更与复核”，条件写好后去“验收”，流程和单个任务相同。
 import { commandText, field, pairResults } from './runs'
+import { hitRate, money, tokens, totalMoney } from './usage'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Check, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
 import { Modal } from './views'
@@ -181,14 +182,20 @@ function Welcome({ t }: { t: Task }) {
 }
 
 function Usage({ op }: { op: Op }) {
-  const who = op.tool?.name === 'agent' ? op.tool.model : 'Codex' + (op.tool?.model ? ' ' + op.tool.model : '')
+  // Codex 会报实际用的模型；旧记录没有，就写设置里指定的。
+  const model = op.usage?.models?.join(' → ') || op.usage?.model || op.tool?.model
+  const who = op.tool?.name === 'agent' ? op.tool.model : 'Codex' + (model ? ' ' + model : '')
+  const hit = hitRate([op.usage])
+  const cost = money(op.usage)
   const s = op.approved && op.ended ? (op.ended - op.approved) / 1000 : 0
   return (
     <p className="usage">
       <span>{who}</span>
       {s > 0 && <span>{s < 60 ? s.toFixed(1) + ' 秒' : Math.floor(s / 60) + ' 分 ' + Math.round(s % 60) + ' 秒'}</span>}
-      {!!op.usage?.input && <span>输入 {op.usage.input.toLocaleString()}</span>}
-      {!!op.usage?.output && <span>输出 {op.usage.output.toLocaleString()}</span>}
+      {!!op.usage?.input && <span>输入 {tokens(op.usage.input, op.usage.estimated)}</span>}
+      {hit && <span title="这一轮的输入里，命中缓存的比例">缓存命中 {hit}</span>}
+      {!!op.usage?.output && <span>输出 {tokens(op.usage.output, op.usage.estimated)}</span>}
+      {cost && <span title={cost.title}>{cost.text}</span>}
       {op.phase !== '正常退出' && <span className="mark yellow">{op.phase}</span>}
     </p>
   )
@@ -396,7 +403,8 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
     returned.set(t.id, unsent.id)
     setDraft(draft ? unsent.text + '\n\n' + draft : unsent.text)
   }, [unsent?.id])
-  const used = [...t.operations, ...(op ? [op] : [])].reduce((n, o) => ({ input: n.input + (o.usage?.input ?? 0), output: n.output + (o.usage?.output ?? 0) }), { input: 0, output: 0 })
+  const used = [...t.operations, ...(op ? [op] : [])].reduce((n, o) => ({ input: n.input + (o.usage?.input ?? 0), output: n.output + (o.usage?.output ?? 0), rough: n.rough || !!o.usage?.estimated }), { input: 0, output: 0, rough: false })
+  const cost = totalMoney([...t.operations, op])
   const switcher = <Switcher m={m} data={data} disabled={blocked || !!op} />
   if (!target?.ok)
     return (
@@ -491,7 +499,13 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
       </div>
       <p className="small">
         {access === 'read' ? '只能看代码' : target.kind === 'codex' ? '在沙箱里直接改，越界时来问你' : '补丁和命令仍逐次批准'} · 发给 {target.host}
-        {used.input > 0 && ` · 已用 ${used.input.toLocaleString()} / ${used.output.toLocaleString()} tokens`}
+        {used.input > 0 && ` · 已用${used.rough ? '约' : ''} ${used.input.toLocaleString()} / ${used.output.toLocaleString()} tokens`}
+        {cost && (
+          <>
+            {' · '}
+            <span title={cost.title}>{cost.text}</span>
+          </>
+        )}
         {op && ' · 这一轮结束后可以换模型'}
       </p>
     </div>

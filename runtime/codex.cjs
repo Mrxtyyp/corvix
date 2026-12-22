@@ -190,6 +190,7 @@ function normalize(line) {
       const usage = {
         input: u.input_tokens ?? null,
         cached: u.cached_input_tokens ?? null,
+        written: u.cache_write_input_tokens ?? null,
         output: u.output_tokens ?? null,
         reasoning: u.reasoning_output_tokens ?? null,
       }

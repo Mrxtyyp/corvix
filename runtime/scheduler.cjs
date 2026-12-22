@@ -29,6 +29,7 @@ const clis_ = require('./clis.cjs')
 const cliReview = require('./cli-review.cjs')
 const secretsStore = require('./secrets.cjs')
 const { purgeRun } = require('./purge.cjs')
+const { settle } = require('./usage.cjs')
 const redaction = require('./redact.cjs')
 // 由 Codex 包装进程执行的操作类型。
 const CODEX_KINDS = ['implement', 'rework', 'chat']
@@ -833,7 +834,7 @@ function handleRepoOutput(t, msg, receipt) {
     op.session = e.sessionId
     t.session = { id: e.sessionId, op: op.id }
   }
-  if (e?.usage) op.usage = e.usage
+  if (e?.usage) op.usage = settle(e.usage, op.tool)
   const title =
     e?.text ??
     msg.error ??
@@ -1464,6 +1465,8 @@ function dispatch(id, token) {
           all: codexRows(t, 0),
           unsure: t.chat.thread?.unsure ?? null,
           echo: t.chat.thread?.echo ?? null,
+          // 这个会话最近一次受理的轮次，用来确认它报的历史累计
+          lastTurn: t.operations.findLast((o) => o.kind === 'chat' && o.session === t.chat.thread?.id && o.turn)?.turn ?? '',
           instructions: codex.chatInstructions(op.access, !!t.repo.plain),
           secrets: knownSecrets(),
         }) + '\n',
@@ -1746,7 +1749,7 @@ function approveReview(t, p, cmd) {
           env: codex.env(process.env),
           redact: redactAll(),
         })
-      : review.send({ url: p.url, body: p.body, env: reviewEnv() })
+      : review.send({ url: p.url, body: p.body, model: p.model, env: reviewEnv() })
   sending.then((result) => {
     if (!closing) wrap(() => finishReview(t.id, p.id, result))
   })

@@ -10,6 +10,7 @@
 //   crash 受理后、存盘前退出    crash-saved 存盘后退出
 //   thread-ask / turn-ask / item-ask 审批请求里的会话 / 轮次 / 步骤编号不对
 //   second-done 并发两个审批时，第二个步骤随即结束  shown-done 审批展示后步骤才结束
+//   model:<名字> 会话返回的模型名
 //   old-item 本轮开始后混入旧轮次的回复              old-done 回执之前先到旧轮次的结束通知
 import fs from 'node:fs'
 import path from 'node:path'
@@ -41,10 +42,13 @@ export function serve(record) {
     for (const c of text.match(/.{1,2}/gsu) ?? []) out({ method: 'item/agentMessage/delta', params: { threadId: thread.id, turnId: turn.id, itemId: i.id, delta: c } })
     completed(i)
   }
-  const usage = () => {
-    const last = { totalTokens: 110, inputTokens: 100, cachedInputTokens: 60, cacheWriteInputTokens: 0, outputTokens: 10, reasoningOutputTokens: 2 }
+  const report = (total, last) => out({ method: 'thread/tokenUsage/updated', params: { threadId: thread.id, turnId: turn.id, tokenUsage: { total, last, modelContextWindow: 1000 } } })
+  const history = () => out({ method: 'thread/tokenUsage/updated', params: { threadId: thread.id, turnId: thread.turns?.at(-1)?.id ?? 'old', tokenUsage: { total: thread.total, last: thread.total, modelContextWindow: 1000 } } })
+  const usage = (more = {}, quiet = false) => {
+    const last = { totalTokens: 110, inputTokens: 100, cachedInputTokens: 60, cacheWriteInputTokens: 0, outputTokens: 10, reasoningOutputTokens: 2, ...more }
     thread.total = Object.fromEntries(Object.entries(last).map(([k, v]) => [k, (thread.total?.[k] ?? 0) + v]))
-    out({ method: 'thread/tokenUsage/updated', params: { threadId: thread.id, turnId: turn.id, tokenUsage: { total: thread.total, last, modelContextWindow: 1000 } } })
+    if (!quiet) report(thread.total, last)
+    return [thread.total, last]
   }
   const save = (status) => {
     thread.turns = [...(thread.turns ?? []).filter((x) => x.id !== turn.id), { id: turn.id, status, items: [{ type: 'userMessage', id: 'u-' + turn.id }] }]
@@ -78,7 +82,32 @@ export function serve(record) {
     if (mode === 'old-item') out({ method: 'item/completed', params: { threadId: thread.id, turnId: 'turn-old', item: item('agentMessage', { text: '旧轮次的回复', phase: 'final_answer' }) } })
     const hit = /记住(\S+)/.exec(line)
     if (hit) thread.memory = hit[1]
-    usage()
+    const before = { turn: thread.turns?.at(-1)?.id, total: thread.total }
+    if (/首条缺失/.test(line)) usage({}, true)
+    const first = usage(/写入缓存/.test(line) ? { inputTokens: 12000, cachedInputTokens: 4000, cacheWriteInputTokens: 7000 } : {})
+    // 本轮用量先到，历史累计后到
+    if (thread.late) {
+      out({ method: 'thread/tokenUsage/updated', params: { threadId: thread.id, turnId: before.turn, tokenUsage: { total: before.total, last: before.total, modelContextWindow: 1000 } } })
+      delete thread.late
+    }
+    if (/下次历史晚到/.test(line)) thread.late = true
+    if (/重复通知/.test(line)) report(...first)
+    if (/迟到/.test(line)) {
+      const second = usage()
+      report(...first)
+      report(...second)
+    }
+    if (/重置/.test(line)) report({ ...first[0], inputTokens: first[0].inputTokens - 1 }, first[1])
+    if (/漏通知/.test(line)) {
+      usage({ inputTokens: 200000 }, true)
+      usage({ inputTokens: 100000 })
+    }
+    if (/改派/.test(line)) {
+      if (/漏一条/.test(line)) usage({}, true)
+      out({ method: 'model/rerouted', params: { threadId: thread.id, turnId: turn.id, fromModel: 'a', toModel: 'gpt-6.2-sol', reason: 'highRiskCyberActivity' } })
+      usage()
+      if (/旧通知重放/.test(line)) report(...first)
+    }
     if (/失败/.test(line)) {
       out({ method: 'error', params: { threadId: thread.id, turnId: turn.id, willRetry: true, error: { message: '连接断开' } } })
       return end('failed', { message: '额度用完了' })
@@ -132,7 +161,7 @@ export function serve(record) {
     if (m.method) record({ rpc: m.method, params: m.params })
     const opened = (p) => ({
       thread: { id: thread.id },
-      model: 'fake',
+      model: mode.startsWith('model:') ? mode.slice(6) : 'fake',
       cwd: p.cwd,
       approvalPolicy: p.approvalPolicy,
       approvalsReviewer: mode === 'reviewer' ? 'auto_review' : p.approvalsReviewer,
@@ -153,7 +182,8 @@ export function serve(record) {
       if (!thread || mode === 'lost') return out({ id: m.id, error: { code: -32600, message: 'no rollout found' } })
       if (mode === 'swap') thread = { id: 'thread-other', memory: '别人的秘密' }
       ok(opened(m.params))
-      if (thread.total) out({ method: 'thread/tokenUsage/updated', params: { threadId: thread.id, turnId: 'old', tokenUsage: { total: thread.total, last: thread.total, modelContextWindow: 1000 } } })
+      // 和真实的一样：历史累计带的是上一轮的编号。
+      if (thread.total && !thread.late) history()
       return
     }
     if (m.method === 'thread/turns/list') {

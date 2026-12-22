@@ -14,6 +14,7 @@ const { spawn } = require('node:child_process')
 const { scrubber, scrubLine, intact } = require('./redact.cjs')
 const { conversationText } = require('./codex.cjs')
 const { holdBack } = require('./stream.cjs')
+const { threadUsage } = require('./usage.cjs')
 
 const [op, role] = process.argv.slice(2)
 const print = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -48,7 +49,7 @@ async function main() {
   if (role !== 'worker' || !/^[a-f0-9-]{36}$/.test(op ?? '')) throw Error('启动参数无效')
   const lines = readline.createInterface({ input: process.stdin })[Symbol.asyncIterator]()
   const cfg = JSON.parse((await lines.next()).value)
-  const { workspace, bin, env, runDir, access, thread, rows, all, unsure, echo, instructions, model = '', secrets = [] } = cfg
+  const { workspace, bin, env, runDir, access, thread, rows, all, unsure, echo, lastTurn = '', instructions, model = '', secrets = [] } = cfg
   if (fs.realpathSync.native(process.cwd()) !== workspace) throw Error('工作目录与任务工作树不符')
   const known = [...secrets]
   const hide = (s) => scrubber(known)(s)
@@ -93,7 +94,8 @@ async function main() {
   // 正在输出的回复：编号和随后入库的那条相同，界面据此替换。
   const writing = new Map()
   let shownAt = 0
-  const usage = { from: null, now: null }
+  // 用量通知和模型改派按到达顺序记下来，整轮结束再算，见 usage.cjs 的 threadUsage。
+  let spent = { events: [], history: [], fresh: false }
   let lastError = ''
 
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
@@ -227,12 +229,9 @@ async function main() {
     if (m.method === 'thread/tokenUsage/updated') {
       if (p.threadId !== threadId) return
       const { total, last } = p.tokenUsage
-      // 接续会话时先收到一次历史累计；那是之前几轮的，不算进这一轮。
-      if (!turnId) usage.from = total
-      else if (p.turnId === turnId) {
-        usage.from ??= minus(total, last)
-        usage.now = total
-      }
+      // 接续会话时会收到之前轮次的累计，可能在这一轮开始之后才到。
+      if (turnId && p.turnId === turnId) spent.events.push({ total, last })
+      else spent.history.push({ turn: p.turnId, total })
       return
     }
     if (!mine(p)) return
@@ -244,6 +243,7 @@ async function main() {
       shownAt = Date.now()
       return print({ live: { id: w.id, text: hide(holdBack(w.text, known)).slice(-20000), thinking: false } })
     }
+    if (m.method === 'model/rerouted' && p.toModel) spent.events.push({ model: String(p.toModel) })
     if (m.method === 'item/started') {
       items.set(p.item.id, p.item)
       if (p.item.type === 'commandExecution') say('command', '执行命令 · ' + plain(p.item.command))
@@ -299,6 +299,7 @@ async function main() {
     }
   }
   const check = (o) => {
+    spent.events.push({ model: String(o.model ?? '') })
     if (o.approvalsReviewer !== 'user') throw Error('Codex 没有接受“由用户审批”，已停止，没有发送消息')
     const box = o.sandbox ?? {}
     const ok = box.networkAccess === false && (box.type === 'readOnly' || (write && box.type === 'workspaceWrite' && Array.isArray(box.writableRoots) && box.writableRoots.every(inside)))
@@ -355,7 +356,7 @@ async function main() {
     if (!opened) {
       if (reason) say('session', reason + '。已新开会话，并带上之前的对话')
       threadId = ''
-      usage.from = usage.now = null
+      spent = { events: [], history: [], fresh: true }
       opened = await ask('thread/start', common, (r) => (threadId = r.thread?.id ?? ''))
       if (!threadId) throw Error('Codex 没有返回会话编号，没有发送消息')
       check(opened)
@@ -390,10 +391,8 @@ async function main() {
   }
   // 中断时还没做完的步骤，没有完成通知，补记为“已中断”。
   for (const i of items.values()) if (['commandExecution', 'fileChange'].includes(i.type)) complete(i, 'interrupted')
-  if (usage.now) {
-    const u = minus(usage.now, usage.from)
-    say('usage', '本轮用量', { usage: { input: u.inputTokens, cached: u.cachedInputTokens, output: u.outputTokens, reasoning: u.reasoningOutputTokens } })
-  }
+  const used = threadUsage({ ...spent, previous: lastTurn })
+  if (used) say('usage', '本轮用量', { usage: used })
   if (failure && !stopping) say('error', 'Codex 本轮失败 · ' + failure)
   // 关闭输入，Codex 会自行退出；3 秒内没退出再发停止信号。
   if (!gone) child.stdin.end()
@@ -406,7 +405,6 @@ async function main() {
 }
 
 const ACTION = { add: 'create', delete: 'delete', update: 'modify' }
-const minus = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] - (b?.[k] ?? 0)]))
 // Codex 用登录 shell 包了一层，界面上只显示里面的命令。解不开的原样显示。
 function plain(command) {
   const s = String(command ?? '')

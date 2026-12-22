@@ -2,6 +2,7 @@
 // 请求体在预览时就生成，批准后原样发送；发送前会重新生成一遍，与预览逐字节比对。
 // 密钥只在发送那一刻从环境变量读取，不写进任务记录、日志或请求留档。
 const { createHash } = require('node:crypto')
+const { meter } = require('./usage.cjs')
 const { scrubber, deepScrub, exposes } = require('./redact.cjs')
 
 const sha = (data) => createHash('sha256').update(data).digest('hex')
@@ -146,7 +147,7 @@ function containsKey(text, env = process.env) {
 // 解析服务回复。整段 JSON 逐层遮蔽（content 里嵌套的问题列表 JSON 也解析进去处理），返回值里的问题、原文、错误和留档都只来自遮蔽后的数据。
 // responseText 是要写进留档的内容：遮蔽后的结构重新编码。遮蔽后仍能读出密钥的（例如藏在无法解析的转义里），整份不留档，只留说明。
 const WITHHELD = JSON.stringify({ withheld: '回复中含无法安全保留的内容，未留档' })
-function parse(status, text, redact = (s) => String(s), keys = []) {
+function parse(status, text, redact = (s) => String(s), keys = [], from = {}) {
   let json
   try {
     json = deepScrub(JSON.parse(text), redact)
@@ -158,7 +159,12 @@ function parse(status, text, redact = (s) => String(s), keys = []) {
   if (status < 200 || status >= 300) return { status: 'failed', error: `HTTP ${status} · ${clip(responseText, 300)}`, responseText }
   if (json === undefined) return { status: 'unparsed', raw: clip(responseText), responseText }
   const u = json?.usage
-  const usage = u ? { input: u.prompt_tokens ?? null, output: u.completion_tokens ?? null } : null
+  let usage = null
+  if (u) {
+    const m = meter()
+    m.chat(u, from)
+    usage = m.total()
+  }
   const content = json?.choices?.[0]?.message?.content
   if (typeof content !== 'string') return { status: 'unparsed', raw: clip(responseText), usage, responseText }
   const list = findings(content)
@@ -168,7 +174,7 @@ function parse(status, text, redact = (s) => String(s), keys = []) {
 }
 
 // 非流式、不重试。
-async function send({ url, body, env = process.env, timeout = 120000 }) {
+async function send({ url, body, model, env = process.env, timeout = 120000 }) {
   const key = env.CORVIX_REVIEW_API_KEY
   const redact = redactor(env)
   try {
@@ -179,7 +185,7 @@ async function send({ url, body, env = process.env, timeout = 120000 }) {
       redirect: 'error',
       signal: AbortSignal.timeout(timeout),
     })
-    return parse(res.status, redact(await res.text()), redact, [key])
+    return parse(res.status, redact(await res.text()), redact, [key], { url, model })
   } catch (e) {
     const reason = e.name === 'TimeoutError' ? '超时' : e.cause?.code || e.code || e.message
     return { status: 'failed', error: '请求未完成 · ' + redact(reason) }

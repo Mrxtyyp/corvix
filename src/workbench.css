@@ -419,12 +419,16 @@ header select {
 }
 .usage {
   display: flex;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 0 14px;
   margin: 2px 0 4px;
   font-size: 12px;
   line-height: 20px;
   color: var(--cx-text-muted);
   font-variant-numeric: tabular-nums;
+}
+.usage span {
+  white-space: nowrap;
 }
 .note.working {
   display: flex;
