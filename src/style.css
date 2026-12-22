@@ -54,7 +54,7 @@ button {
   white-space: nowrap;
 }
 button:hover:not(:disabled),
-select:hover {
+select:hover:not(:disabled) {
   background: var(--cx-bg-hover);
 }
 button:disabled {
@@ -1226,4 +1226,134 @@ ol.steps li.todo strong {
 }
 .models p {
   margin: 4px 0 0;
+}
+/* 下拉框：展开的菜单也用界面自己的样式，不弹系统菜单。仍是原生 select，键盘操作和读屏不变。
+   依据 MDN “Customizable select elements”，需要 Chromium 135 以上；不支持时退回系统样式。 */
+select,
+::picker(select) {
+  appearance: base-select;
+}
+select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  transition:
+    background var(--cx-dur-fast),
+    border-color var(--cx-dur-fast);
+}
+input[type='radio'],
+input[type='checkbox'] {
+  accent-color: var(--cx-accent-500);
+}
+select:open {
+  border-color: var(--cx-accent-border);
+  background: var(--cx-bg-hover);
+}
+select:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+select::picker-icon {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: -4px 2px 0 0;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  rotate: 45deg;
+  transition: rotate var(--cx-dur-fast);
+}
+select:open::picker-icon {
+  rotate: 225deg;
+  margin-top: 4px;
+}
+::picker(select) {
+  margin-block: 6px;
+  padding: 6px;
+  max-width: min(420px, 90vw);
+  max-height: min(360px, 60vh);
+  overflow: auto;
+  border: 1px solid var(--cx-border-strong);
+  border-radius: 10px;
+  background: var(--cx-bg-elevated);
+  color: var(--cx-text-primary);
+  box-shadow: var(--cx-shadow-elevated);
+  opacity: 0;
+  translate: 0 -4px;
+  transition:
+    opacity var(--cx-dur-fast),
+    translate var(--cx-dur-fast),
+    overlay var(--cx-dur-fast) allow-discrete,
+    display var(--cx-dur-fast) allow-discrete;
+}
+::picker(select):popover-open {
+  opacity: 1;
+  translate: 0 0;
+}
+@starting-style {
+  ::picker(select):popover-open {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}
+optgroup {
+  padding: 4px 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  /* 分组标题不能单独设样式，用缩进和选项的文字对齐。 */
+  text-indent: 5px;
+}
+optgroup + optgroup {
+  margin-top: 4px;
+  border-top: var(--line);
+}
+option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: var(--cx-radius-sm);
+  color: var(--cx-text-primary);
+  font: 13px/1.5 var(--cx-font-sans);
+  text-indent: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+option:hover:not(:disabled),
+option:focus-visible {
+  background: var(--cx-bg-hover);
+  outline: none;
+}
+option:checked {
+  background: var(--cx-accent-subtle);
+  color: var(--violet);
+}
+option:disabled {
+  color: var(--cx-text-muted);
+  cursor: default;
+}
+/* 选中的勾放在右边，文字才能左对齐。 */
+option::checkmark {
+  content: '';
+  order: 1;
+  flex: none;
+  width: 5px;
+  height: 9px;
+  margin: -3px 3px 0 auto;
+  border: solid var(--violet);
+  border-width: 0 1.5px 1.5px 0;
+  rotate: 45deg;
+}
+@media (prefers-reduced-motion: reduce) {
+  select::picker-icon,
+  ::picker(select) {
+    transition: none;
+  }
 }
