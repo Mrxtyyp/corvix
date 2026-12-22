@@ -32,6 +32,8 @@ const { purgeRun } = require('./purge.cjs')
 const { settle } = require('./usage.cjs')
 const skillKit = require('./skills.cjs')
 const skillStore = require('./skill-store.cjs')
+const skillCopies = require('./skill-copies.cjs')
+const localPaths = require('./local-paths.cjs')
 const redaction = require('./redact.cjs')
 // 由 Codex 包装进程执行的操作类型。
 const CODEX_KINDS = ['implement', 'rework', 'chat']
@@ -116,7 +118,10 @@ function refreshSecrets() {
   // 正在运行的内置智能体和对话执行进程也要认得新保存的密钥，用来遮蔽和检查。只发给我们自己的执行进程，它不会转给外部 CLI。
   for (const r of running.values())
     if (r.live && r.child?.stdin?.writable) r.child.stdin.write(JSON.stringify({ secrets: secretCache }) + '\n')
-  if (fresh.length) addTodo(fresh, refs)
+  if (fresh.length) {
+    addTodo(fresh, refs)
+    if (running.size) pruneCopies()
+  }
   // 启动时第一次读到的，放到后台处理；保存设置时的由 commitSettings 立即处理并报告结果。
   if (first) sweepSoon()
 }
@@ -787,6 +792,9 @@ function reconcile(t, receipt, cmd) {
       if (op.settled) t.chat.thread = { id: op.session, upto: store.chat(t.id).at(-1)?.seq ?? 0 }
       else if (op.delivered) t.chat.thread.unsure = { turn: op.turn, seq: op.sent, op: op.id }
     }
+    // 删副本失败不影响收尾，只说明一声。
+    if (op.left) rows.push(note(t, '给 Codex 的技能副本没能删掉，会自动再试', 'error'))
+    delete op.left
     delete op.queued
     delete op.step
     delete op.pending
@@ -941,13 +949,21 @@ function toolResults(rows) {
 }
 // 助手的一条回复，连同它做过的操作，写成文字。
 const spoken = (r, results) => [r.body.content, ...(r.body.tool_calls ?? []).map((c) => '（操作）' + brief(c, results.get(r)?.get(c.id)))].filter((x) => String(x ?? '').trim()).join('\n')
-function transcript(rows, who, last) {
+function transcript(rows, who, last, local) {
   const results = toolResults(rows)
   const parts = rows.map((r) => {
     if (r.kind === 'user') return '【用户】' + r.body.content
-    if (r.kind === 'assistant') return spoken(r, results) && '【助手】' + spoken(r, results)
-    if (r.kind === 'partial') return '【助手】' + r.body.content + '（没有说完就中断了）'
-    if (r.kind === 'step') return '（操作）' + (r.body.name === 'command' ? '运行 ' + r.body.title + (r.body.exit != null ? '，退出码 ' + r.body.exit : '') : '修改 ' + (r.body.files ?? []).map((f) => f.path).join('、')) + (r.body.status && r.body.status !== 'completed' ? '，没有完成' : '')
+    if (r.kind === 'assistant') return spoken(r, results) && '【助手】' + local.text(spoken(r, results))
+    if (r.kind === 'partial') return '【助手】' + local.text(r.body.content) + '（没有说完就中断了）'
+    if (r.kind === 'step') {
+      const { name, exit, status, files = [] } = r.body
+      const title = local.whole(r.body.title)
+      const what =
+        name === 'command' ? (title ? '运行 ' + title : '运行了一条命令') + (exit != null ? '，退出码 ' + exit : '')
+        : name === 'file' ? '修改 ' + files.map((f) => (/^(\.\.|\/)/.test(f.path) ? '工作树以外的文件' : f.path)).join('、')
+        : title
+      return what && '（操作）' + what + (status && status !== 'completed' ? '，没有完成' : '')
+    }
     return ''
   })
   return (
@@ -973,9 +989,10 @@ function byMaker(t, rows, mine) {
 }
 function chatHistory(t, tool) {
   const all = sendable(store.chat(t.id))
+  const local = withoutPaths(t)
   const summary = all.findLast((r) => r.kind === 'summary')
   const from = summary ? all.findIndex((r) => r.id === summary.body.before) : 0
-  const list = summary ? [{ id: summary.id, message: { role: 'user', content: '之前对话的摘要（原文已省略）：\n' + summary.body.text } }] : []
+  const list = summary ? [{ id: summary.id, message: { role: 'user', content: '之前对话的摘要（原文已省略）：\n' + local.text(summary.body.text) } }] : []
   let open = []
   let unfinished = null
   const settle = () => {
@@ -995,7 +1012,7 @@ function chatHistory(t, tool) {
       keepUnfinished()
       settle()
       const who = g.tool.name === 'agent' ? g.tool.model : executorName(g.tool)
-      list.push({ id: g.rows[0].id, message: { role: 'user', content: transcript(g.rows, who, g === groups.at(-1)) } })
+      list.push({ id: g.rows[0].id, message: { role: 'user', content: transcript(g.rows, who, g === groups.at(-1), local) } })
       continue
     }
     for (const r of g.rows) {
@@ -1066,30 +1083,36 @@ function waitingSkills(t) {
   return rows.slice(rows.findLastIndex((r) => r.kind !== 'user') + 1).filter((r) => r.skills)
 }
 const staleText = (list) => '选用的技能 ' + [...new Set(list.map((s) => s.title))].join('、') + ' 已停用或内容变了，没有发送消息。重新启用后再重试，或直接写一条新消息，就不会再带它'
-// Codex 会自己按路径读技能。给它的不是原来的文件夹，而是核对过的那一份副本：之后原文件再变，它读到的仍是用户确认过的内容。
-// 每个对话一个目录，路径固定，同一个会话之后还能按原路径读附件。只在运行时存在：派发时重新核对、备好，停用就删，结束后全删。
-const COPIES = 'skill-copies'
-const copiesOf = (id) => path.join(root, COPIES, id)
-const dropCopies = (id) => fs.rmSync(id ? copiesOf(id) : path.join(root, COPIES), { recursive: true, force: true })
-function prepareCopies(t) {
-  dropCopies(t.id)
-  const list = liveSkills(t)
-  const bad = new Set(skills.stale(projectOf(t), list))
-  for (const s of list)
-    if (!bad.has(s))
-      try {
-        skills.copyTo(copiesOf(t.id), projectOf(t), s)
-      } catch {
-        // 备不出来先不管；这次真要用到的，发出前会再备一次，失败就不发。
-      }
-}
-// 停用、修改、移走技能之后，正在运行的 Codex 对话立刻去掉对应的副本。
+// 正在运行的 Codex 对话，去掉已经停用、改过，或里面出现了新保存密钥的技能副本。返回没能删掉的个数。
 function pruneCopies() {
+  let left = 0
   for (const [, r] of running) {
     if (!r.copies) continue
     const t = store.get(r.task)
-    for (const s of skills.stale(projectOf(t), liveSkills(t))) skills.dropCopy(copiesOf(t.id), s)
+    if (t) left += copies.prune(t.id, projectOf(t), liveSkills(t))
   }
+  return left
+}
+// 交给另一个模型的对话里不带本机路径。换成技能名、相对路径这些对方也看得懂的说法。
+function withoutPaths(t) {
+  const real = (p) => {
+    try {
+      return fs.realpathSync.native(p)
+    } catch {
+      return p
+    }
+  }
+  const used = usedSkills(t)
+  const dirs = [
+    ...used.map((s) => [copies.at(t.id, s), '技能 ' + s.title]),
+    ...used.map((s) => [s.at, '技能 ' + s.title]),
+    [copies.base, '（技能副本）'],
+    [t.repo.workspace, '.'],
+    [t.repo.source, '（源仓库）'],
+    [root, '（Corvix 数据目录）'],
+    [process.env.CORVIX_USER_HOME, '~'],
+  ]
+  return localPaths.create(dirs.filter(([d]) => d).flatMap(([d, to]) => [[d, to], [real(d), to]]))
 }
 // 执行进程要读附件，或在发出前最后核对一次技能。授权只在这里判断，执行进程自己不碰技能文件夹。
 function answerSkill(t, ask) {
@@ -1100,7 +1123,7 @@ function answerSkill(t, ask) {
     guard(!t.op.stopping, '正在停止')
     if (Array.isArray(ask.check)) {
       const bad = skills.stale(projectOf(t), ask.check)
-      reply = bad.length ? { error: staleText(bad) } : { root: copiesOf(t.id), skills: ask.check.map((s) => skills.copyTo(copiesOf(t.id), projectOf(t), s)) }
+      reply = bad.length ? { error: staleText(bad) } : copies.give(t.id, projectOf(t), ask.check)
     } else {
       const used = liveSkills(t).findLast((u) => u.label === ask.label)
       guard(used, '这个对话里没有选用过这个技能')
@@ -1117,10 +1140,11 @@ function answerSkill(t, ask) {
 function codexRows(t, after) {
   const scrub = redactAll()
   const rows = sendable(store.chat(t.id, after))
+  const local = withoutPaths(t)
   const results = toolResults(rows)
   return rows
     .filter((r) => ['user', 'assistant'].includes(r.kind))
-    .map((r) => ({ id: r.id, seq: r.seq, kind: r.kind, op: r.op, text: scrub(r.kind === 'user' ? String(r.body.content ?? '') : spoken(r, results)), ...(r.body.skills ? { said: scrub(String(r.body.said ?? '')), skills: r.body.skills.map((s) => ({ id: s.id, hash: s.hash, title: s.title })) } : {}) }))
+    .map((r) => ({ id: r.id, seq: r.seq, kind: r.kind, op: r.op, text: scrub(r.kind === 'user' ? String(r.body.content ?? '') : local.text(spoken(r, results))), ...(r.body.skills ? { said: scrub(String(r.body.said ?? '')), skills: r.body.skills.map((s) => ({ id: s.id, hash: s.hash, title: s.title })) } : {}) }))
     .filter((r) => r.text.trim())
 }
 
@@ -1505,15 +1529,15 @@ function dispatch(id, token) {
     // 正在输出的文字只转给界面看，不入库、不触发整份投影。
     .on('line', (line) => (line.startsWith('{"live":') ? sendLive(id, line) : wrap(() => handleOutput(id, op, line, receipt))))
   child.on('close', (code, signal) => {
-    const { copies } = running.get(op.id) ?? {}
+    const left = running.get(op.id)?.copies && !copies.clear(id)
     running.delete(op.id)
-    if (copies) dropCopies(id)
     // 运行期间保存过密钥：现在日志不再写入，可以清理了。
     if (todo.dirs.has(op.id) && sweepDir(op.id)) sweepDone()
     // 断连后只留真实退出旁证，不再提交结果、释放占用或回发投影。
     if (closing) return log(t, 'exit', { code, signal })
     wrap(() => {
       const latest = current(id, op)
+      if (left) latest.op.left = true
       log(latest, 'exit', { code, signal })
       if (op.fault === 'orphan' && latest.op.child && alive(latest.op.child)) interrupt(latest, 'orphan')
       if (!outage) reconcile(latest, receipt.failed ? null : { ...receipt, code, signal })
@@ -1551,7 +1575,7 @@ function dispatch(id, token) {
       )
     } else if (op.kind === 'chat') {
       running.get(op.id).copies = true
-      prepareCopies(t)
+      copies.prepare(t.id, projectOf(t), liveSkills(t))
       child.stdin.write(
         JSON.stringify({
           workspace: t.repo.workspace,
@@ -1616,7 +1640,7 @@ function wrap(fn, id) {
 }
 function recover() {
   // 上次没来得及清理的技能副本
-  dropCopies()
+  copies.sweep()
   for (const t of store.all()) {
     if (loseReviews(t)) store.save(t)
     if (!t.op) {
@@ -2169,6 +2193,16 @@ function action(req) {
   } else throw Error('不支持此操作')
   store.save(t, cmd)
 }
+// 技能的查看和管理、给 Codex 的副本。启动清理会用到，要在 recover 之前建好。
+const skills = skillStore.create({
+  root,
+  home: process.env.CORVIX_USER_HOME || root,
+  exposes: (s) => redaction.exposes(s, knownSecrets()),
+  clean: (s) => redaction.cleaner(knownSecrets())(String(s)),
+})
+const copies = skillCopies.create({ root, share: skills.share, log: (x) => audit(root, x) })
+let copiesAt = 0
+const projectOf = (t) => (t?.repo?.workspace ? { source: t.repo.source ?? t.repo.workspace, dir: t.repo.workspace } : null)
 recover()
 // 当前版本里每个文件是新增、修改还是删除。后面的层说了算：暂存后又删掉的算删除。
 function fileMarks(v) {
@@ -2237,14 +2271,7 @@ function viewFiles(req) {
     closeIPC('throw', e)
   }
 }
-// 技能的查看和管理。不进任务投影，单独回复；联网和选文件都要等，所以是异步的。
-const skills = skillStore.create({
-  root,
-  home: process.env.CORVIX_USER_HOME || root,
-  exposes: (s) => redaction.exposes(s, knownSecrets()),
-  clean: (s) => redaction.cleaner(knownSecrets())(String(s)),
-})
-const projectOf = (t) => (t?.repo?.workspace ? { source: t.repo.source ?? t.repo.workspace, dir: t.repo.workspace } : null)
+// 技能请求。联网和选文件都要等，所以是异步的，单独回复。
 async function viewSkills(req) {
   if (closing || !process.connected) return
   let out = { id: String(req.id).slice(0, 64), kind: String(req.kind).slice(0, 20) }
@@ -2254,7 +2281,7 @@ async function viewSkills(req) {
     // 请求编号以我们自己的为准，不能被结果里的同名字段盖掉。
     // 名称、许可、警告、路径……全部文字在这里统一遮一遍已保存的密钥，免得漏掉哪个字段。
     const done = await skills.handle(req, selected ? projectOf(store.get(selected)) : null)
-    if (['toggle', 'save', 'remove', 'update'].includes(req.kind)) pruneCopies()
+    if (['toggle', 'save', 'remove', 'update'].includes(req.kind) && pruneCopies()) done.note = '已生效，但正在运行的 Codex 手里那份副本没能删掉，会自动再试'
     out = { ...redaction.deepScrub(done, redactAll()), ...out }
   } catch (e) {
     out.error = e.code && !/[\u4e00-\u9fff]/.test(e.message) ? '操作失败 · ' + e.code : redaction.cleaner(knownSecrets())(e.message)
@@ -2295,6 +2322,10 @@ const poll = setInterval(() => {
     changed = stopTimeouts()
   } catch (e) {
     return fail(e)
+  }
+  if (copies.left() && Date.now() > copiesAt) {
+    copiesAt = Date.now() + 60000
+    copies.retry(new Set([...running.values()].filter((r) => r.copies).map((r) => r.task)))
   }
   // 没清理完的继续做：预写日志马上重试，其余每分钟一次。
   if (todo.keys.size && Date.now() > todo.retryAt) {

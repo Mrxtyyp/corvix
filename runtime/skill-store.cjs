@@ -121,23 +121,26 @@ function create({ root, home, exposes, clean, env = process.env }) {
     })
   }
   // 对话里用过的技能，授权以现在为准：停用了、内容变了、不在了，都不能再用。used 是当时记下的 { id, hash, label }。
-  function still(project, used) {
-    const s = all(project).find((x) => x.id === used.id)
+  function still(project, used, list = all(project)) {
+    const s = list.find((x) => x.id === used.id)
     guard(s?.enabled && s.hash === used.hash, '技能 ' + used.title + ' 已停用或内容变了')
     const files = grab(s)
     guard(!exposes(main(files)), '技能 ' + used.title + ' 里出现了已保存的密钥')
     return files
   }
   // 其中哪几个现在不能用了。
-  const stale = (project, list) =>
-    list.filter((used) => {
+  const stale = (project, list) => {
+    if (!list.length) return []
+    const now = all(project)
+    return list.filter((used) => {
       try {
-        still(project, used)
+        still(project, used, now)
         return false
       } catch {
         return true
       }
     })
+  }
   // 内置智能体读附件：每次都重新核对，再从核对过的那一份里取。
   function readFor(project, used, rel, start, end) {
     const r = kit.textOf(still(project, used), rel)
@@ -148,22 +151,11 @@ function create({ root, home, exposes, clean, env = process.env }) {
     const to = Math.min(lines.length, Number(end) || lines.length)
     return { path: r.path, totalLines: lines.length, from, to, content: lines.slice(from - 1, to).join('\n') }
   }
-  // 把核对过的那一份另存到 dir，给会自己读文件的工具用。已经有而且没被动过的不重写。
-  const copyName = (used) => used.hash.slice(0, 16) + '-' + used.id.slice(0, 8)
-  function copyTo(dir, project, used) {
+  // 整份交给会自己读文件的工具之前：除了授权，每个文件名和内容都要过一遍，和导出用同一套规则。
+  function share(project, used) {
     const files = still(project, used)
-    const at = path.join(dir, copyName(used))
-    let same = false
-    try {
-      same = kit.digest(kit.snapshot(fs.realpathSync.native(at))) === used.hash
-    } catch {}
-    if (!same) {
-      fs.rmSync(at, { recursive: true, force: true })
-      kit.place(dir, copyName(used), files)
-    }
-    return { title: used.title, path: path.join(at, 'SKILL.md'), more: files.length > 1 }
+    return { files, blocked: kit.check(files, exposes).blocked.length }
   }
-  const dropCopy = (dir, used) => fs.rmSync(path.join(dir, copyName(used)), { recursive: true, force: true })
   // 用过、现在仍然可用、而且带附件的技能，按对话里的叫法给出。
   const attached = (project, list) => [...new Set(list.filter((u) => !stale(project, [u]).length && all(project).find((x) => x.id === u.id).files.length > 1).map((u) => u.label))]
 
@@ -415,7 +407,7 @@ function create({ root, home, exposes, clean, env = process.env }) {
         return fail('无效请求')
     }
   }
-  return { handle, choose, stale, attached, readFor, copyTo, dropCopy, all, mineRoot }
+  return { handle, choose, stale, attached, readFor, share, all, mineRoot }
 }
 
 module.exports = { create, FILE, MAX_PICK }

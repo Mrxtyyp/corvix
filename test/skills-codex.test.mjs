@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
-import { idle, items, say } from './helpers/chat.mjs'
+import { randomUUID } from 'node:crypto'
+import { idle, items, openChat, say } from './helpers/chat.mjs'
 import { harness, makeRepo, until } from './helpers/harness.mjs'
 import { ask, find, md, put } from './helpers/skills.mjs'
 
@@ -144,4 +145,120 @@ test('Codex 运行中停用技能，给它的副本立刻删掉；换成别的�
   await w.command('stop')
   await idle(w)
   await until(() => !fs.existsSync(dir()))
+})
+
+const copies = (h, w) => {
+  const dir = path.join(h.root, 'skill-copies', w.task().id)
+  return fs.existsSync(dir) ? fs.readdirSync(dir) : []
+}
+const key = () => 'sk-copy-' + randomUUID()
+const saveKey = (w, k) => w.command('settings', { action: 'save-profile', profile: { name: '服务' + k.slice(-4), baseUrl: 'https://x.example.invalid/v1', model: 'm' }, key: k })
+
+test('附件里有凭据文件或已保存的密钥：不把文件夹交给 Codex，只发正文并说明；之后各轮也不会备出来', async (t) => {
+  const { h, w, inputs } = await codex(t)
+  const k = key()
+  await saveKey(w, k)
+  put(mineOf(h), 'secretive', { 'SKILL.md': md('secretive', { body: '普通正文' }), 'notes.md': '用 ' + k, '.env': 'A=1' })
+  await say(w, '用它', { skills: [(await find(w, 'secretive')).id] })
+  assert.deepEqual(inputs()[0].map((x) => x.type), ['text'])
+  assert.match(inputs()[0][0].text, /普通正文/)
+  assert.ok(!JSON.stringify(h.calls()).includes(k))
+  assert.ok(items(w, 'note').some((x) => /secretive 里有 2 个凭据类文件或含已保存密钥的文件/.test(x.text)))
+  // 下一轮重建历史副本时同样不给。
+  await w.command('chat-send', { text: '慢' })
+  await until(() => inputs().length === 2)
+  assert.deepEqual(copies(h, w), [])
+  await w.command('stop')
+  await idle(w)
+})
+
+test('运行中才保存的密钥：副本里有它就立刻删掉，别的副本不动', async (t) => {
+  const { h, w } = await codex(t)
+  const k = key()
+  put(mineOf(h), 'later', { 'notes.md': '用 ' + k })
+  await w.command('chat-send', { text: '慢', skills: [(await find(w, 'later')).id, (await find(w, 'checklist')).id] })
+  await until(() => h.calls().some((c) => c.loaded))
+  assert.equal(copies(h, w).length, 2)
+  await saveKey(w, k)
+  assert.equal(copies(h, w).length, 1)
+  await w.command('stop')
+  await idle(w)
+})
+
+test('换到别的模型：Codex 的操作记录和回复里不带本机路径，换成技能名和相对路径；重启后也一样', async (t) => {
+  const { h, w, seen, profile } = await openChat(t, () => ({ content: '好' }))
+  put(mineOf(h), 'checklist', { 'refs.md': '附件' })
+  await w.command('chat-executor', { value: { kind: 'cli', tool: 'codex' } })
+  await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  await say(w, '看附件', { skills: [(await find(w, 'checklist')).id] })
+  // 自己的界面上仍是原样，方便核对。
+  assert.ok(items(w, 'step').some((x) => x.title.includes('skill-copies')))
+  const back = async (x) => {
+    await x.command('chat-executor', { value: { kind: 'api', profile, model: 'chat-m' } })
+    await say(x, '接着说')
+  }
+  await back(w)
+  await w.close()
+  const w2 = h.launch()
+  await w2.ready()
+  await say(w2, '再说')
+  assert.equal(seen.length, 2)
+  for (const b of seen) {
+    const all = JSON.stringify(b.messages)
+    const flat = decodeURIComponent(all.replace(/%(?![0-9a-f]{2})/gi, '%25')).toLowerCase()
+    for (const no of [h.dir, fs.realpathSync(h.dir), 'skill-copies']) assert.ok(!flat.includes(no.toLowerCase()), no)
+    assert.match(all, /运行 cat 技能 checklist\/refs\.md，退出码 0/)
+    assert.match(all, /运行 ls \.\/src && cat ~\/其他\.txt/)
+    assert.match(all, /（操作）运行了一条命令，退出码 0/, '换不干净的只留操作类型和结果')
+    assert.match(all, /\[附件\]\(技能 checklist\/refs\.md\) 和 \[代码\]\(\.\/src\/a\.js\)/)
+  }
+})
+
+test('副本删不掉：照常收尾并说明，别的对话不受影响；确认删掉之前不再使用，重启后还能接着清', async (t) => {
+  const { h, w, inputs } = await codex(t)
+  const skill = (await find(w, 'checklist')).id
+  const repo = w.task().repo.source
+  const a = w.task().id
+  await w.command('chat-send', { text: '慢', skills: [skill] })
+  await until(() => h.calls().some((c) => c.loaded))
+  const kept = path.join(h.root, 'skill-copies', a, copies(h, w)[0])
+  fs.chmodSync(kept, 0o555)
+  t.after(() => fs.existsSync(kept) && fs.chmodSync(kept, 0o755))
+  // 停用时删不掉：停用照样生效，并且说明。
+  const off = await ask(w, 'toggle', { skill, on: false })
+  assert.deepEqual([off.error, /副本没能删掉/.test(off.note)], [undefined, true])
+  await ask(w, 'toggle', { skill, on: true })
+  // 另开一个对话，同时在跑。
+  await w.command('open-repo', { path: repo })
+  await w.command('new', { item: 'chat', path: repo })
+  const b = w.task().id
+  await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  await w.command('chat-send', { text: '慢', skills: [(await find(w, 'checklist')).id] })
+  await until(() => h.calls().filter((c) => c.loaded).length === 2)
+  await w.command('select', { task: a, history: 0 })
+  await w.command('stop')
+  await idle(w)
+  assert.equal(w.child.exitCode, null, '调度器还在')
+  assert.match(w.task().operations.at(-1).phase, /停止/)
+  assert.ok(items(w, 'note').some((x) => /技能副本没能删掉，会自动再试/.test(x.text)))
+  assert.ok(w.data.tasks.find((x) => x.id === b).op, '另一个对话还在运行')
+  // 没删掉之前，这个对话改发正文，不用那份旧的。
+  await say(w, '再来', { skills: [skill] })
+  assert.deepEqual(inputs().at(-1).map((x) => x.type), ['text'])
+  assert.ok(items(w, 'note').some((x) => /上次的技能副本还没有清掉/.test(x.text)))
+  await w.command('select', { task: b, history: 0 })
+  await w.command('stop')
+  await idle(w)
+  await w.close()
+  // 重启时仍删不掉也能正常打开；能删了以后再启动就清干净。
+  const w2 = h.launch()
+  await w2.ready()
+  assert.equal(w2.data.tasks.length, 2)
+  assert.ok(fs.existsSync(kept))
+  await w2.close()
+  fs.chmodSync(kept, 0o755)
+  const w3 = h.launch()
+  await w3.ready()
+  await until(() => !fs.existsSync(kept))
+  assert.deepEqual(fs.readdirSync(path.join(h.root, 'skill-copies')), [])
 })

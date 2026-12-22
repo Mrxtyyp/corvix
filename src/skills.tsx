@@ -86,7 +86,7 @@ export function SkillsPage({ library, task, blocked, chosen, choose, use, menu, 
     if (r.error) {
       warn(r.error)
       await library.reload()
-    } else await done()
+    } else await done(r.note)
   }
   // 项目带来的技能是别人写的，启用前先给你看内容。
   const flip = (x: Skill) => (!x.enabled && x.origin === 'project' ? open({ kind: 'enable', skill: x }) : void toggle(x, !x.enabled))

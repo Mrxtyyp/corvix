@@ -314,7 +314,10 @@ async function main() {
     if (!asked.length) return input(conversationText(rows, !!unsure))
     const ready = await confirm(asked)
     let native
+    // 有一份备不出来就不走它自己的接口。
+    let lacking = ready.skills.filter((s) => s.why)
     try {
+      if (lacking.length) throw Error(lacking.map((s) => s.why).join('；'))
       await ask('skills/extraRoots/set', { extraRoots: [ready.root] })
       const { data } = await ask('skills/list', { cwds: [workspace], forceReload: true })
       const have = data.flatMap((d) => d.skills).filter((s) => s.enabled)
@@ -322,11 +325,11 @@ async function main() {
     } catch (e) {
       if (gone || stopping) throw e
     }
-    // 等 Codex 加载期间可能停用了：发出前再核对一次。
-    await confirm(asked)
-    if (native?.every(Boolean)) return input(conversationText(rows, !!unsure, true), native.map((s) => ({ type: 'skill', name: s.name, path: s.path })))
+    // 等 Codex 加载期间可能停用了，或刚保存了新的密钥：发出前再核对一次，以这次为准。
+    lacking = (await confirm(asked)).skills.filter((s) => s.why)
+    if (!lacking.length && native?.every(Boolean)) return input(conversationText(rows, !!unsure, true), native.map((s) => ({ type: 'skill', name: s.name, path: s.path })))
     const more = ready.skills.filter((s) => s.more).map((s) => s.title)
-    say('session', 'Codex 没有加载选用的技能，已把正文直接发给它' + (more.length ? '。' + more.join('、') + ' 附带的文件这次用不了' : ''))
+    say('session', (lacking.length ? lacking.map((s) => s.why).join('；') + '，没有把文件夹交给 Codex，只发了正文' : 'Codex 没有加载选用的技能，已把正文直接发给它') + (more.length ? '。' + more.join('、') + ' 附带的文件这次用不了' : ''))
     return input(conversationText(rows, !!unsure) + (more.length ? '\n\n（技能附带的文件这次没有提供，不要去找。）' : ''))
   }
   const write = access === 'write'
