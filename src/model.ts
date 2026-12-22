@@ -2,6 +2,8 @@ export type Version = {
   hash: string
   criteria: number
   focus?: string
+  // 记录这个版本时的基线提交
+  baseline?: string
   head: string
   ref: string
   diff: { layer: string; file: string; text: string; bytes?: number }[]
@@ -154,7 +156,8 @@ export type Task = {
   conditions?: { id: string; text: string }[]
   reviews?: ReviewRecord[]
   // plain：不是 Git 仓库的普通文件夹，只能对话
-  repo: { plain?: boolean; baseline: string; source?: string; workspace?: string; branch?: string }
+  // origin：任务最初的基线；分步提交后 baseline 会前移，这时才有
+  repo: { plain?: boolean; baseline: string; origin?: string; source?: string; workspace?: string; branch?: string }
   rev: number
   versions: Version[]
   events: { seq: number; title: string; version: number; at: number; output?: boolean; op?: string; kind?: string; final?: boolean }[]
@@ -169,7 +172,8 @@ export type Task = {
   hasLegacy?: boolean
   issue?: string
   scanError?: boolean
-  results: { item: string; status: string }[]
+  // text：那个版本当时的条件原文；没有就是早先没保存、无法核实
+  results: { item: string; status: string; text?: string }[]
   passed: boolean
 }
 export type CliTool = 'codex' | 'claude'
@@ -228,7 +232,9 @@ export type Model = {
   n: number
   history: boolean
   unverified: boolean
+  // failure 是任何不能操作的故障；lost 专指调度失联，这时连停止也发不出去
   failure: string
+  lost: boolean
   send: Command
   locked: boolean
   results: Task['results']

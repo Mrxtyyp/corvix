@@ -514,6 +514,10 @@ article.pending > h3::before {
   color: var(--cx-bg-canvas);
   font-weight: 700;
 }
+article.pending.off > h3::before {
+  content: '不能操作';
+  background: var(--cx-text-muted);
+}
 article.pending > details {
   margin: 0 -12px;
   border-bottom: var(--line);

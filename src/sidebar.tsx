@@ -99,7 +99,7 @@ export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, se
             </button>
           ))}
         </div>
-        <button className="quiet" onClick={configure}>
+        <button className="quiet" disabled={lost} onClick={configure}>
           <Gear />
           设置
         </button>

@@ -1,5 +1,6 @@
 // 项目对话的界面：打开项目 → 同意接收方 → 多轮对话。改代码时的补丁和命令仍在这里逐次批准，
 // 改完去“变更与复核”，条件写好后去“验收”，流程和单个任务相同。
+import { commandText, field, pairResults } from './runs'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Check, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
 import { Modal } from './views'
@@ -101,15 +102,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure }: { m: Mod
   // 只有最近一份计划可以采用，旧的只供查看。
   const lastPlan = items.filter((x) => x.plan).at(-1)?.id
   // 工具结果按位置配给前面那条回复：不同模型可能用同一个编号。
-  const results = useMemo(() => {
-    const out = new Map<string, string | undefined>()
-    let owner = ''
-    for (const x of items) {
-      if (x.kind === 'assistant') owner = x.id
-      else if (x.kind === 'tool' && owner && !out.has(owner + ' ' + x.call)) out.set(owner + ' ' + x.call, x.text)
-    }
-    return out
-  }, [items])
+  const results = useMemo(() => pairResults(items), [items])
   return (
     <>
       <div
@@ -143,18 +136,18 @@ export function ChatTab({ m, data, live, error, mentioned, configure }: { m: Mod
             <Rich text={unfinished(typing.text)} />
           </div>
         )}
-        {op && !op.pending && !unknown && !typing?.text && <Working op={op} thinking={!!typing?.thinking} />}
+        {op && !op.pending && !unknown && !failure && !typing?.text && <Working op={op} thinking={!!typing?.thinking} />}
         {unknown && <RunActions m={m} />}
         {!op && chat?.retry && granted && !history && (
           <div className="middle">
-            <button onClick={() => send('chat-send', { retry: true })}>
+            <button disabled={!!failure} onClick={() => send('chat-send', { retry: true })}>
               <RotateCcw />
               重试这一轮
             </button>
           </div>
         )}
       </div>
-      {away && op?.pending && !history && (
+      {away && op?.pending && !history && !failure && (
         <button className="jump" onClick={toEnd}>
           <ArrowDown />
           有一项在等你批准
@@ -231,23 +224,13 @@ function Item({ x, results, live, m, latest }: { x: ChatItem; results: Map<strin
   )
 }
 
-// 参数和结果可能只有开头一段，不能整段按 JSON 解析，只取需要的字段。
-function field(json: string, name: string): string {
-  const hit = new RegExp('"' + name + '"\\s*:\\s*("(?:[^"\\\\]|\\\\.)*"|-?\\d+)').exec(json)
-  if (!hit) return ''
-  try {
-    return String(JSON.parse(hit[1]))
-  } catch {
-    return ''
-  }
-}
 // 每种操作写成“做什么、对谁”两栏。
 const STEP: Record<string, (a: string) => [string, string]> = {
   list_dir: (a) => ['查看', (field(a, 'path') || '.') + ' 目录'],
   read_file: (a) => ['读取', field(a, 'path') + (field(a, 'start_line') ? '，第 ' + field(a, 'start_line') + ' 行起' : '')],
   search: (a) => ['搜索', '“' + field(a, 'query') + '”'],
   propose_patch: (a) => ['补丁', field(a, 'summary') || '没有说明'],
-  run_command: (a) => ['运行', field(a, 'cmd') + ' ' + (/"args"\s*:\s*\[([^\]]*)\]/.exec(a)?.[1] ?? '').replaceAll('"', '').replaceAll(',', ' ')],
+  run_command: (a) => ['运行', commandText(a) || '参数无效的命令'],
 }
 function outcome(name: string, r: string | undefined, live: boolean): [string, string] {
   if (r == null) return live ? ['进行中', ''] : ['结果未知', 'warn']
@@ -421,7 +404,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
         <p className="conflict">{target?.reason ?? '正在读取设置'}</p>
         <div className="actions inline">
           {switcher}
-          <button className="primary" onClick={configure}>
+          <button className="primary" disabled={m.lost} onClick={configure}>
             <Gear />
             打开设置
           </button>
@@ -491,12 +474,12 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
           ))}
         </div>}
         {switcher}
-        <button className="quiet" aria-label="打开设置" title="在设置里增加或检测模型" onClick={configure}>
+        <button className="quiet" aria-label="打开设置" title="在设置里增加或检测模型" disabled={m.lost} onClick={configure}>
           <Gear />
         </button>
         <span className="grow" />
         {op && !op.stopping && op.pid && (
-          <button className="red" onClick={() => send('stop')}>
+          <button className="red" disabled={m.lost} onClick={() => send('stop')}>
             <Square />
             停止
           </button>

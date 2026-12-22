@@ -191,6 +191,12 @@ function validManual({ verdict, reference, note }) {
 function legacyManual(e) {
   return e.source === 'manual' && (!validManual(e) || e.passed !== (e.verdict === 'pass'))
 }
+// 某个版本当时的验收条件。条件每改一次 criteria 就加一，编号相同就是同一套条件。
+// 早先的版本没有随版本保存条件，编号又对不上时返回 null：原文已经无法核实。
+function conditionsAt(t, version) {
+  const v = t.versions[version - 1]
+  return !v || v.criteria === t.criteria ? t.conditions : (v.conditions ?? null)
+}
 function assessment(t, version = t.versions.length) {
   const v = t.versions[version - 1]
   const entries = t.evidence.filter(
@@ -202,7 +208,10 @@ function assessment(t, version = t.versions.length) {
       (e.source === 'auto' || (e.source === 'manual' && !legacyManual(e))),
   )
   // 真实仓库任务的验收条件由用户填写，订单样例固定为 C1、C2。
-  const items = t.type === 'repo' ? t.conditions.map((c) => c.id) : ['C1', 'C2']
+  // 原条件无法核实时，只按留下的证据列出编号，不配现在的文字，也不算通过。
+  const repo = t.type === 'repo'
+  const known = repo ? conditionsAt(t, version) : null
+  const items = !repo ? ['C1', 'C2'] : known ? known.map((c) => c.id) : [...new Set(entries.map((e) => e.item))].sort()
   const results = items.map((item) => {
     const list = entries.filter((e) => e.item === item)
     const status = list.some((e) => e.passed === false)
@@ -210,10 +219,10 @@ function assessment(t, version = t.versions.length) {
       : list.some((e) => e.passed) && (v.focus !== item || list.some((e) => e.source === 'manual'))
         ? '通过'
         : '待验证'
-    return { item, status, list }
+    return { item, ...(repo ? { text: known?.find((c) => c.id === item)?.text } : {}), status, list }
   })
   // 项目对话可以还没有验收条件：没有条件不等于全部通过。
-  const passed = results.length > 0 && results.every((e) => e.status === '通过')
+  const passed = (!repo || !!known) && results.length > 0 && results.every((e) => e.status === '通过')
   const old =
     t.evidence.some((e) => e.version < version || (e.version === version && legacyManual(e))) ||
     t.decisions.some((e) => e.version < version)

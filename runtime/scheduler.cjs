@@ -568,7 +568,8 @@ function scanRepo(t, force) {
     const snap = t.repo.plain ? snapshots.plain(t.criteria) : snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
     if (!force && !t.issue && !t.scanError && prev?.hash === snap.hash) return
     if (t.scanError || prev?.hash !== snap.hash) {
-      t.versions.push({ ...snapshots.version(snap, t.criteria, redactAll()), time: Date.now() })
+      // 条件和基线后来都可能变，随版本各存一份，回看历史时才对得上。
+      t.versions.push({ ...snapshots.version(snap, t.criteria, redactAll()), conditions: t.conditions, baseline: t.repo.baseline, time: Date.now() })
       event(t, '记录版本 v1.' + t.versions.length)
       delete t.preview
     }

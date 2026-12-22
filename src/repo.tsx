@@ -17,6 +17,7 @@ import {
   Terminal,
   Trash2,
 } from 'lucide-react'
+import { diffLines, lineCount, openFirst } from './diff'
 import { Badge, Modal } from './views'
 import { time, type Command, type Data, type Finding, type Model, type ReviewRecord, type Task } from './model'
 import * as pick from './open-request'
@@ -31,7 +32,9 @@ const REVIEW_STATUS: Record<ReviewRecord['status'], string> = {
 }
 // 大于 1 KB 时同时给出精确字节数，方便和预览里的 totalBytes 核对。
 const kb = (n: number) => (n < 1024 ? n + ' B' : (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB（' + n + ' 字节）')
-export const conditionText = (t: Task, id: string) => t.conditions?.find((c) => c.id === id)?.text ?? ''
+// 早先的版本没有保存条件原文，之后条件又改过：不拿现在的文字去配旧结论。
+export const NO_TEXT = '当时的条件原文没有保存，无法核实'
+const conditionText = (t: Task, id: string) => t.conditions?.find((c) => c.id === id)?.text ?? ''
 
 // ---------- 选仓库 ----------
 
@@ -314,7 +317,7 @@ function lastRun(t: Task) {
 
 export function RunActions({ m }: { m: Model }) {
   const { t, history, locked, send, failure } = m
-  if (history || failure.startsWith('调度失联')) return null
+  if (history || m.lost) return null
   const op = t.op
   if (op) {
     const unknown = /状态未知|失联|重启待核实/.test(op.phase)
@@ -404,25 +407,10 @@ function RunSummary({ t }: { t: Task }) {
 
 // ---------- 差异与复核 ----------
 
-// 逐行归类。文件头（diff --git 到第一个 @@ 之间）里的 ---、+++ 不是增删；正文里以 --、++ 开头的内容仍算增删。
-function diffLines(text: string): [string, string][] {
-  let head = false
-  return text.split('\n').map((line) => {
-    if (line.startsWith('diff --git ')) head = true
-    else if (line.startsWith('@@')) head = false
-    return [line, head ? 'meta' : line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : '']
-  })
-}
-// 加了几行、删了几行。
-export function lineCount(text = ''): string {
-  const kinds = diffLines(text).map(([, kind]) => kind)
-  const [add, del] = ['add', 'del'].map((k) => kinds.filter((x) => x === k).length)
-  return [add && '+' + add, del && '−' + del].filter(Boolean).join(' ')
-}
 function DiffBlock({ text }: { text: string }) {
   return (
     <pre className="diff">
-      {diffLines(text.trimEnd()).map(([line, kind], i) => (
+      {diffLines(text).map(([line, kind], i) => (
         <div className={kind} key={i}>
           {line || ' '}
         </div>
@@ -431,24 +419,18 @@ function DiffBlock({ text }: { text: string }) {
   )
 }
 
+const LAYERS = ['已提交', '已暂存', '未暂存']
 function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; toggle: (p: string) => void }) {
   const { v, history, locked } = m
   const pick = !history && !locked && !m.unverified
   const untracked = v.untracked ?? []
-  // 从上往下默认展开，累计超过 400 行后收起，免得大改动一次渲染太多。
-  const opened = useMemo(() => {
-    const keys = new Set<string>()
-    let total = 0
-    for (const [key, text] of [...['已提交', '已暂存', '未暂存'].flatMap((l) => v.diff.filter((e) => e.layer === l).map((e) => [l + e.file, e.text])), ...untracked.map((u) => ['新文件' + u.file, u.text ?? ''])]) {
-      total += text.split('\n').length
-      if (total > 400) break
-      keys.add(key)
-    }
-    return keys
-  }, [v.hash])
+  const opened = useMemo(
+    () => openFirst([...LAYERS.flatMap((l) => v.diff.filter((e) => e.layer === l).map((e): [string, string] => [l + e.file, e.text])), ...untracked.map((u): [string, string] => ['新文件' + u.file, u.text ?? ''])]),
+    [v.hash],
+  )
   return (
     <>
-      {['已提交', '已暂存', '未暂存'].map((layer) => {
+      {LAYERS.map((layer) => {
         const rows = v.diff.filter((e) => e.layer === layer)
         if (!rows.length) return null
         return (
@@ -587,6 +569,9 @@ function ReviewCard({ m, r, go }: { m: Model; r: ReviewRecord; go: (i: number) =
   )
 }
 
+// 所看版本的基线。早先的版本没有保存；任务从没换过基线时，现在的就是当时的。
+export const baselineOf = ({ t, v, history }: Model) => (history ? v.baseline ?? (t.repo.origin ? undefined : t.repo.baseline) : t.repo.baseline)
+
 // 右栏“变更”：看差异，选好文件申请复核。
 export function ChangesPane({ m, go }: { m: Model; go: (i: number) => void }) {
   const { t, v } = m
@@ -610,7 +595,7 @@ export function ChangesPane({ m, go }: { m: Model; go: (i: number) => void }) {
       <div className="row">
         <h2>{m.history ? '历史变更 v1.' + m.n : '变更'}</h2>
         <code className="end">
-          {t.repo.baseline.slice(0, 7)} → {v.head.slice(0, 7)}
+          {baselineOf(m)?.slice(0, 7) ?? '基线没有记录'} → {v.head.slice(0, 7)}
         </code>
       </div>
       {m.unverified ? (
@@ -710,13 +695,14 @@ export function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void })
       <p className="muted">
         验收只认你在当前版本上的人工核实。执行者的自述和复核意见只作参考；代码一变，之前的核实全部属于旧版本。
       </p>
-      {results.map(({ item, status }) => {
+      {!results.length && <p className="muted">{history ? 'v1.' + n + ' 当时还没有验收条件。' : '还没有验收条件。先在“概况”里写好目标和验收条件。'}</p>}
+      {results.map(({ item, status, text }) => {
         const rows = m.unverified ? [] : t.evidence.filter((e) => e.item === item && e.version === n)
         return (
           <article key={item}>
             <h3>
               <span className="accent">{item}</span>
-              {conditionText(t, item)}
+              {text ?? <span className="muted">{NO_TEXT}</span>}
               <span className="end" />
               <Badge text={status} />
             </h3>
@@ -1049,8 +1035,10 @@ export function AgentPending({ m }: { m: Model }) {
   }[p.kind]
   const pause = p.kind === 'conflict' || p.kind === 'limit'
   const masked = m.t.op?.masked === p.id
+  // 失联或数据库故障时只能看，不能决定。
+  const off = !!m.failure
   return (
-    <article className="pending">
+    <article className={'pending ' + (off ? 'off' : '')}>
       <h3>
         <ShieldCheck />
         {title}
@@ -1148,9 +1136,9 @@ export function AgentPending({ m }: { m: Model }) {
         </>
       )}
       <div className="actions inline">
-        <button onClick={() => decide('reject')}>{pause ? '停止' : '拒绝'}</button>
+        <button disabled={off} onClick={() => decide('reject')}>{pause ? '停止' : '拒绝'}</button>
         {masked && <span className="small conflict">内容里出现了已保存的密钥，无法完整显示，只能拒绝</span>}
-        <button className="primary approve" disabled={masked} onClick={() => decide('approve')}>
+        <button className="primary approve" disabled={masked || off} onClick={() => decide('approve')}>
           <Check />
           {pause ? '继续' : '仅批准这一次'}
         </button>

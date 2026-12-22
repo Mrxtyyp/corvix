@@ -88,7 +88,7 @@ test('概况里的命令：认得内置智能体和 Codex 的结束记录，读�
   assert.deepEqual(finished('command', '命令结束 · 退出码 0 · 0.1 秒 · node --test test/a.mjs'), { text: 'node --test test/a.mjs', result: '正常', ok: true })
   assert.deepEqual(finished('command', '命令完成 · 退出码 0 · npm test'), { text: 'npm test', result: '正常', ok: true })
   assert.deepEqual(finished('command', '命令失败 · 退出码 2 · sh -c "a · b"'), { text: 'sh -c "a · b"', result: '退出码 2', ok: false })
-  assert.deepEqual(finished('command', '命令结束 · 退出码 无（超时） · 120 秒 · npm test'), { text: 'npm test', result: '没有结果（超时）', ok: false })
+  assert.deepEqual(finished('command', '命令结束 · 退出码 无（超时） · 120 秒 · npm test'), { text: 'npm test', result: '超时', ok: false })
   assert.equal(finished('command', '命令结束 · 退出码 未知 · ls').ok, false)
   for (const [kind, title] of [['command', '读取文件 · src/a.js'], ['command', '执行命令 · npm test'], ['command', '提出命令，等待批准 · ls'], ['file-change', '命令结束 · 退出码 0 · ls']]) assert.equal(finished(kind, title), null, title)
 })

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type ReactNode } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AlertTriangle, Menu, MessageSquare, PanelRight, Plus, RefreshCw } from 'lucide-react'
 import { tone } from './views'
@@ -6,6 +6,8 @@ import { ChangesPane, NewTask, RepoAcceptance, RepoApproval, RepoTask, ReviewsPa
 import { ChatGoal, ChatTab, mentionFile, NewChat, PlanPanel } from './chat'
 import { Files } from './files'
 import { Overview } from './overview'
+import { Boundary } from './boundary'
+import { paneList, type Pane } from './panes'
 import { SettingsPage } from './settings'
 import { mark, Sidebar } from './sidebar'
 import { type Data, type Live, type Model, type Command } from './model'
@@ -16,7 +18,6 @@ import './themes.css'
 import './style.css'
 import './workbench.css'
 
-type Pane = 'info' | 'files' | 'changes' | 'reviews' | 'accept'
 // 窄窗口里右栏默认收起，需要时盖在对话上面。
 const NARROW = 940
 // 首次绘制前就用上次选的主题，不先闪一下别的颜色。
@@ -111,31 +112,26 @@ function App() {
   const state = history ? '历史只读' : failure ? '失联 · 只读' : t?.state || ''
   const unverified = !history && !!(failure || t?.scanError)
   const uncertain = !!(failure || t?.issue || t?.op?.observation)
-  const ids = t?.conditions?.map((c) => c.id) ?? []
   // 设置里的执行者与复核者，用于界面文字。
   // 项目对话可以自己选模型，没选才跟着设置。
   const ex = (chat && t?.chat?.executor) || data.settings?.executor
   const executor = ex?.kind === 'invalid' ? '执行者待重选' : ex?.kind === 'api' ? '内置智能体' : ex?.tool === 'claude' ? 'Claude Code' : 'Codex'
   const rv = data.settings?.reviewer
   const reviewerName = !rv ? '未设置' : rv.kind === 'invalid' ? '待重选' : rv.kind === 'cli' && 'tool' in rv ? (rv.tool === 'claude' ? 'Claude Code' : 'Codex') + ' 只读' : 'model' in rv ? rv.model : '模型服务'
-  const results = !history && uncertain ? ids.map((item) => ({ item, status: '待核实' })) : t?.results || []
+  const results = !history && uncertain ? (t?.conditions ?? []).map((c) => ({ item: c.id, text: c.text, status: '待核实' })) : t?.results || []
   const m: Model | undefined =
     t && v
-      ? { t, v, n, history, unverified, failure, send, locked: history || t.locked || !!failure, results, state, executor }
+      ? { t, v, n, history, unverified, failure, lost, send, locked: history || t.locked || !!failure, results, state, executor }
       : undefined
   const banner = history
     ? `历史版本 v1.${n} 只读 · 仅回看当时的差异与记录`
     : t?.op && /核实|失联|停止|未知/.test(state)
       ? state + ' · 保留占用，确认进程组已退出并核对工作树后才可继续。'
       : t?.issue || staleBanner(t, history) || (/过期/.test(state) ? '当前版本已变化，旧证据仅保留在历史中。' : '')
-  const reviewCount = (v?.diff.length ?? 0) + (v?.untracked?.length ?? 0)
-  const passed = results.filter((r) => r.status === '通过').length
-  const now = t ? (history ? { text: state, tone: 'yellow' } : mark(t, state)) : null
+  const now = t ? (history ? { text: state, tone: 'yellow' } : failure ? { text: state, tone: 'red' } : mark(t, state)) : null
   // 标题栏地方够，写完整状态；左栏里只写前半截。
-  const label = t?.op?.pending ? now?.text : state
-  const panes: [Pane, string, ReactNode?][] = t?.repo.plain
-    ? [['info', '概况'], ['files', '文件']]
-    : [['info', '概况'], ...(chat ? ([['files', '文件']] as [Pane, string][]) : []), ['changes', '变更', unverified ? '待核实' : reviewCount || ''], ['reviews', '复核', t?.reviews?.length || ''], ['accept', '验收', results.length ? passed + '/' + results.length : '']]
+  const label = t?.op?.pending && !failure ? now?.text : state
+  const panes = m ? paneList(m) : []
   const at = panes.some(([k]) => k === pane) ? pane : 'info'
   return (
     <div className={'shell ' + (t && side ? (['changes', 'reviews', 'accept'].includes(at) ? 'wide' : 'aside') : '')}>
@@ -218,11 +214,15 @@ function App() {
             {chat ? (
               // 对话页不随版本变化重建，否则每写入一次补丁就会丢掉滚动位置。
               <div className="center chat" key={t?.id}>
-                <ChatTab m={m} data={data} live={live} error={error} mentioned={mentioned} configure={() => configure(true)} />
+                <Boundary>
+                  <ChatTab m={m} data={data} live={live} error={error} mentioned={mentioned} configure={() => configure(true)} />
+                </Boundary>
               </div>
             ) : (
               <div className="center" key={[t?.id, n, history, unverified].join('-')}>
-                <RepoTask m={m} />
+                <Boundary>
+                  <RepoTask m={m} />
+                </Boundary>
               </div>
             )}
             {m.t.preview && !m.locked && <RepoApproval m={m} />}
@@ -235,7 +235,7 @@ function App() {
             {panes.map(([k, name, count]) => (
               <button key={k} className={at === k ? 'active' : ''} aria-current={at === k || undefined} onClick={() => setPane(k)}>
                 {name}
-                {count !== undefined && count !== '' && <span className="small">{count}</span>}
+                {count !== undefined && <span className="small">{count}</span>}
               </button>
             ))}
             <button className="quiet close" aria-label="收起右栏" onClick={() => show(false)}>
@@ -243,6 +243,7 @@ function App() {
             </button>
           </nav>
           <div className="pane" key={[t?.id, at === 'info' || at === 'files' ? '' : [n, history, unverified].join('-'), at].join(' ')}>
+            <Boundary>
             {at === 'info' && (
               <Overview
                 m={m}
@@ -268,12 +269,13 @@ function App() {
             {at === 'changes' && <ChangesPane m={m} go={go} />}
             {at === 'reviews' && <ReviewsPane m={m} go={go} />}
             {at === 'accept' && <RepoAcceptance m={m} go={go} />}
+            </Boundary>
           </div>
         </aside>
       )}
       {creating === 'task' && <NewTask data={data} send={send} close={() => create('')} />}
       {creating === 'chat' && <NewChat data={data} from={from} send={send} close={() => create('')} />}
-      {configuring && <SettingsPage data={data} send={send} error={error} close={() => configure(false)} />}
+      {configuring && !lost && <SettingsPage data={data} send={send} error={error} close={() => configure(false)} />}
     </div>
   )
 }

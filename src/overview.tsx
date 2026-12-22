@@ -1,7 +1,8 @@
 // 右栏“概况”：计划、验收条件、改动、运行过的命令、复核、提交和现场，一屏看全。每一块都能点进对应的页签。
 import type { ReactNode } from 'react'
-import { conditionText, executorLabel, lineCount, ofVersion } from './repo'
-import { finished, type Run } from './runs'
+import { lineCount } from './diff'
+import { baselineOf, executorLabel, NO_TEXT, ofVersion } from './repo'
+import { chatRuns, finished } from './runs'
 import { tone } from './views'
 import { type Data, type Model, type Version } from './model'
 
@@ -11,33 +12,6 @@ export function changed(v: Version): { file: string; count: string }[] {
   for (const d of v.diff) texts.set(d.file, (texts.get(d.file) ?? '') + '\n' + d.text)
   for (const u of v.untracked ?? []) texts.set(u.file, u.text ?? '')
   return [...texts].map(([file, text]) => ({ file, count: lineCount(text) || (text ? '' : '无正文') }))
-}
-
-// 对话里运行过的命令：内置智能体的在工具调用里，Codex 的在步骤里。单个任务从执行输出里取。
-function commands({ t }: Model, data: Data): Run[] {
-  if (t.mode !== 'chat') return t.events.flatMap((e) => finished(e.kind, e.title) ?? [])
-  const out: Run[] = []
-  const waiting = new Map<string, Run>()
-  for (const x of data.chat?.task === t.id ? data.chat.items : []) {
-    if (x.kind === 'step' && x.name === 'command') out.push({ text: x.title ?? '', result: x.exit == null ? '没有结果' : x.exit ? '退出码 ' + x.exit : '正常', ok: x.exit === 0 })
-    for (const c of x.calls ?? []) {
-      if (c.name !== 'run_command') continue
-      let a: { cmd?: string; args?: string[] } = {}
-      try {
-        a = JSON.parse(c.args)
-      } catch {}
-      const run = { text: [a.cmd, ...(a.args ?? [])].join(' ') || '命令', result: '等待中', ok: false }
-      out.push(run)
-      waiting.set(c.id, run)
-    }
-    const run = x.kind === 'tool' && x.call ? waiting.get(x.call) : undefined
-    if (run) {
-      const code = /"code":(\d+)/.exec(x.text)?.[1]
-      Object.assign(run, { result: code === '0' ? '正常' : code ? '退出码 ' + code : /"rejected":true/.test(x.text) ? '你拒绝了' : '没有结果', ok: code === '0' })
-      waiting.delete(x.call!)
-    }
-  }
-  return out
 }
 
 // fixed：标签是固定几个字，放不下时只截右边的值。
@@ -66,9 +40,11 @@ export function Overview({ m, data, reviewer, go, plan, goal }: { m: Model; data
   const { t, v, n, history, state, results } = m
   const passed = results.filter((e) => e.status === '通过').length
   const files = m.unverified ? [] : changed(v)
-  const runs = history ? [] : commands(m, data)
-  const reviews = [...(t.reviews ?? [])].reverse()
-  const commits = (t.plan ?? []).filter((s) => s.commit)
+  // 看历史版本时只列属于那个版本的。命令、提交、用量是整项任务累计的，分不到某一版，就不显示。
+  const runs = history ? [] : t.mode === 'chat' ? chatRuns(data.chat?.task === t.id ? data.chat.items : []) : t.events.flatMap((e) => finished(e.kind, e.title) ?? [])
+  const reviews = (t.reviews ?? []).filter((r) => !history || ofVersion(r, v)).reverse()
+  const commits = history ? [] : (t.plan ?? []).filter((s) => s.commit)
+  const baseline = baselineOf(m)
   const used = [...t.operations, ...(t.op ? [t.op] : [])].reduce((a, o) => [a[0] + (o.usage?.input ?? 0), a[1] + (o.usage?.output ?? 0)], [0, 0])
   const repo = t.repo
   return (
@@ -77,8 +53,9 @@ export function Overview({ m, data, reviewer, go, plan, goal }: { m: Model; data
       {!repo.plain && (
         <Block title="验收条件" note={results.length ? passed + '/' + results.length : ''} onOpen={results.length ? () => go(2) : undefined}>
           {results.map((c) => (
-            <Row key={c.item} name={conditionText(t, c.item)} title={c.item + ' ' + conditionText(t, c.item)} value={c.status} kind={tone(c.status) === 'neutral' ? 'yellow' : tone(c.status)} />
+            <Row key={c.item} name={c.text ?? c.item + '（' + NO_TEXT + '）'} title={c.item + ' ' + (c.text ?? NO_TEXT)} value={c.status} kind={tone(c.status) === 'neutral' ? 'yellow' : tone(c.status)} />
           ))}
+          {history && !results.length && <p className="muted">当时还没有验收条件。</p>}
           {goal}
         </Block>
       )}
@@ -119,14 +96,18 @@ export function Overview({ m, data, reviewer, go, plan, goal }: { m: Model; data
           <>
             <Row name="工作树" value={repo.workspace?.split('/').pop()} title={repo.workspace} />
             <Row name="任务分支" value={repo.branch} title={repo.branch} />
-            <Row name="基线" value={repo.baseline.slice(0, 7)} />
-            <Row name="当前提交" value={m.unverified ? '待核实' : (v.ref || '分离 HEAD') === repo.branch ? v.head.slice(0, 7) : (v.ref || '分离 HEAD') + ' ' + v.head.slice(0, 7)} />
+            <Row name="基线" value={baseline?.slice(0, 7) ?? '没有记录'} />
+            <Row name={history ? '当时提交' : '当前提交'} value={m.unverified ? '待核实' : (v.ref || '分离 HEAD') === repo.branch ? v.head.slice(0, 7) : (v.ref || '分离 HEAD') + ' ' + v.head.slice(0, 7)} />
             <Row name="版本" value={m.unverified ? '待核实' : 'v1.' + n + '，' + v.hash.slice(0, 10)} />
           </>
         )}
-        <Row name="实施" value={executorLabel(data, t)} title={executorLabel(data, t)} />
-        <Row name="复核" value={reviewer} />
-        {used[0] + used[1] > 0 && <Row name="用量" value={'输入 ' + used[0].toLocaleString() + '，输出 ' + used[1].toLocaleString()} />}
+        {!history && (
+          <>
+            <Row name="实施" value={executorLabel(data, t)} title={executorLabel(data, t)} />
+            <Row name="复核" value={reviewer} />
+            {used[0] + used[1] > 0 && <Row name="累计用量" value={'输入 ' + used[0].toLocaleString() + '，输出 ' + used[1].toLocaleString()} />}
+          </>
+        )}
         {!history && t.op && (
           <>
             <Row name="占用代次" value={t.op.generation} />
