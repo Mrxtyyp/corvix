@@ -82,6 +82,7 @@ let chatCache = null
 let boundCache = {}
 function refreshSecrets() {
   const list = [process.env.CORVIX_REVIEW_API_KEY]
+  const refs = new Map()
   const bound = {}
   for (const p of settings.profiles) {
     let key = null
@@ -91,6 +92,7 @@ function refreshSecrets() {
     // 只有绑定时的主机与当前地址主机一致，才算“已设置”。遮蔽则不论主机，凡已存的密钥都遮。
     bound[p.id] = !!key && p.keyHost === p.host
     list.push(key)
+    if (key) refs.set(key, p.keyRef)
   }
   for (const ref of settings.trash ?? []) {
     try {
@@ -106,35 +108,88 @@ function refreshSecrets() {
   // 正在运行的内置智能体也要认得新保存的密钥。只发给内置智能体，不发给外部 CLI。
   for (const r of running.values())
     if (r.agent && r.child?.stdin?.writable) r.child.stdin.write(JSON.stringify({ secrets: secretCache }) + '\n')
-  if (fresh.length) purgeSecrets(fresh, first)
+  if (fresh.length) addTodo(fresh, refs)
+  // 启动时第一次读到的，放到后台处理；保存设置时的由 commitSettings 立即处理并报告结果。
+  if (first) sweepSoon()
 }
-// 刚认识的密钥可能早就作为普通文字出现在历史、任务和日志里：把已有的记录也清理一遍。
-// 启动时第一次读到的密钥只清理任务库；日志在保存密钥的当时已经清理过。
-let purgeFailed = 0
-let walDirty = false
-function purgeSecrets(fresh, first) {
-  const hit = (body) => redaction.traces(body, fresh)
-  const scrub = redaction.cleaner(knownSecrets())
+// ---------- 事后清理 ----------
+// 刚认识的密钥可能早就作为普通文字留在历史、任务和执行日志里。“已知”（立即遮蔽）和“存量已清理完”分开记：
+// 没清理完的留在 todo 里，重新保存、操作结束、定时和重启后都会接着做，直到做完。密钥本身只在内存里。
+const todo = { keys: new Map(), store: false, dirs: new Set(), conflicts: 0, retryAt: 0 }
+const runsDir = () => path.join(root, 'runs')
+function addTodo(fresh, refs) {
+  const done = new Set(store.purged())
+  for (const k of fresh) if (!refs.get(k) || !done.has(refs.get(k))) todo.keys.set(k, refs.get(k) ?? null)
+  if (!todo.keys.size) return
+  todo.store = true
+  for (const name of fs.existsSync(runsDir()) ? fs.readdirSync(runsDir()) : []) todo.dirs.add(name)
+}
+function sweepStore() {
+  const keys = [...todo.keys.keys()]
+  const clean = redaction.cleaner(knownSecrets())
+  todo.conflicts = 0
   try {
-    walDirty = !store.purge(hit, (body, task) => {
-      const pending = task && body.op?.pending
-      const out = redaction.deepScrub(body, scrub)
-      // 等待批准的内容被遮住后，界面就不能完整显示将要执行什么：只允许拒绝。
-      if (pending && JSON.stringify(out.op.pending) !== JSON.stringify(pending)) out.op.pending.masked = true
-      return out
-    })
+    store.purge(
+      (body) => redaction.traces(body, keys),
+      (body, isTask) => {
+        const out = redaction.scrubFields(body, clean)
+        // 等待批准的内容被遮住后，界面就不能完整显示将要执行什么：只允许拒绝。
+        if (isTask && body.op?.pending && JSON.stringify(out.op.pending) !== JSON.stringify(body.op.pending)) out.op.masked = out.op.pending.id
+        todo.conflicts += redaction.residue(out, keys)
+        return out
+      },
+      (before, after) => {
+        const { masked, ...op } = after.op ?? {}
+        const { masked: _, ...was } = before.op ?? {}
+        return JSON.stringify(redaction.skeleton({ ...before, op: was })) === JSON.stringify(redaction.skeleton({ ...after, op }))
+      },
+    )
+    chatCache = null
+    if (store.flush()) todo.store = false
   } catch (e) {
-    if (!first) purgeFailed++
     audit(root, { event: 'purge-error', stage: 'db', code: e.code ?? 'ERROR' })
+    return false
   }
-  if (first) return
-  const runs = path.join(root, 'runs')
-  for (const name of fs.existsSync(runs) ? fs.readdirSync(runs) : []) {
-    // 正在写的日志等它结束再清理，见 child 的 close。
-    if (running.has(name)) running.get(name).purge = true
-    else purgeFailed += purgeRun(path.join(runs, name), secretCache)
-  }
+  return true
 }
+// 清理一个日志目录。正在写的先跳过，等操作结束。
+function sweepDir(name) {
+  if (running.has(name)) return true
+  if (purgeRun(path.join(runsDir(), name), [...todo.keys.keys()], knownSecrets())) {
+    audit(root, { event: 'purge-error', stage: 'log', run: name })
+    return false
+  }
+  todo.dirs.delete(name)
+  return true
+}
+function sweepDone() {
+  if (!todo.keys.size || todo.store || todo.dirs.size) return
+  for (const ref of todo.keys.values()) if (ref) store.markPurged(ref)
+  todo.keys.clear()
+}
+// 立即全部处理一遍，返回没能处理的项数。
+function sweepNow() {
+  if (!todo.keys.size) return 0
+  let failed = 0
+  if (todo.store && !sweepStore()) failed++
+  for (const name of [...todo.dirs]) if (!sweepDir(name)) failed++
+  sweepDone()
+  return failed
+}
+// 启动后在后台逐个处理，不挡界面。失败的留给定时重试。
+function sweepSoon() {
+  const names = [...todo.dirs]
+  const step = () => {
+    if (closing || outage || !todo.keys.size) return
+    if (todo.store && !sweepStore()) return
+    const name = names.shift()
+    if (name === undefined) return sweepDone()
+    if (todo.dirs.has(name)) sweepDir(name)
+    setImmediate(step)
+  }
+  setImmediate(step)
+}
+
 // 取某个模型服务的密钥：必须有绑定条目，且绑定时的主机就是当前地址的主机；否则不给，调用方停止。
 function profileKey(p) {
   if (!p?.keyRef || !p.keyHost || p.keyHost !== p.host) return null
@@ -339,9 +394,12 @@ function commitSettings(fresh) {
     refreshSecrets()
     throw Error('设置没能保存，请重试。原来的配置保持不变')
   }
-  purgeFailed = 0
   refreshSecrets()
-  guard(!purgeFailed, '设置已保存，但有 ' + purgeFailed + ' 处旧记录没能清理掉这个密钥，请检查数据目录后重新保存一次')
+  const failed = sweepNow()
+  guard(!failed, '设置已保存，但有 ' + failed + ' 处旧记录还没能清理掉密钥。已记下，会自动重试；也可以检查数据目录后重新保存一次')
+  const kept = todo.conflicts
+  todo.conflicts = 0
+  guard(!kept, '设置已保存。但有 ' + kept + ' 处路径或编号里也有和密钥相同的文字，为避免损坏任务没有改写，请自行处理')
 }
 // 删除不再引用的密钥条目。失败时记进待删除清单（只记条目名），返回 false，由调用方如实告诉用户。
 function dropKey(ref) {
@@ -564,8 +622,6 @@ function blockDB(t, point) {
 function reconcile(t, receipt, cmd) {
   store.own(t)
   const op = t.op
-  // 上次退出时还没跑完的操作：运行期间保存过的密钥可能还留在它的日志里。
-  if (!receipt && t.type === 'repo') purgeRun(path.join(root, 'runs', op.id), knownSecrets())
   const live = observe(t)
   scan(t)
   const v = t.versions.at(-1)
@@ -664,8 +720,9 @@ function handleRepoOutput(t, msg, receipt) {
   if (msg.pending && typeof msg.pending.id === 'string' && ['patch', 'command', 'conflict', 'limit'].includes(msg.pending.kind)) {
     op.pending = { ...msg.pending, at: Date.now() }
     // 提出和到达之间刚好保存了新密钥：遮住，并且只允许拒绝。
-    const safe = redaction.deepScrub(op.pending, redactAll())
-    if (JSON.stringify(safe) !== JSON.stringify(op.pending)) op.pending = { ...safe, masked: true }
+    const safe = redaction.scrubFields(op.pending, redactAll())
+    if (JSON.stringify(safe) !== JSON.stringify(op.pending)) op.masked = op.pending.id
+    op.pending = safe
     log(t, 'agent-pending', { kind: msg.pending.kind, pending: msg.pending.id })
   }
   // 命令的进程组：记下来，核实退出时一并检查。
@@ -708,7 +765,7 @@ function handleRepoOutput(t, msg, receipt) {
 // 对话全文存在任务库的 chat 表里，只追加。种类：user / assistant / tool（模型能看到）、summary（较早内容的摘要）、note（只给用户看）。
 const MODEL_ROWS = ['user', 'assistant', 'tool']
 // partial：没说完的回复。重试时不带上；用户接着说新的话时，带上并注明不完整。
-const row = (t, kind, body, id = uuid()) => ({ id, kind, body: redaction.deepScrub(body, redactAll()), at: Date.now(), op: t.op?.id })
+const row = (t, kind, body, id = uuid()) => ({ id, kind, body: redaction.scrubFields(body, redactAll()), at: Date.now(), op: t.op?.id })
 const note = (t, text, tone) => row(t, 'note', { text: String(text).slice(0, 2000), tone })
 
 function handleChatOutput(t, msg) {
@@ -769,7 +826,7 @@ function chatHistory(t) {
     list.push({ id: r.id, message: r.body })
   }
   settle()
-  return redaction.deepScrub(list, redactAll())
+  return redaction.scrubFields(list, redactAll())
 }
 
 function wellFormed(calls, list) {
@@ -787,7 +844,7 @@ function chatView(t) {
     chatCache.last = r.seq
     chatCache.total++
     const base = { id: r.id, kind: r.kind, at: r.at }
-    const b = redaction.deepScrub(r.body, scrub)
+    const b = redaction.scrubFields(r.body, scrub)
     if (MODEL_ROWS.includes(r.kind) || r.kind === 'partial') chatCache.tail = { kind: r.kind, calls: !!b.tool_calls?.length }
     if (r.kind === 'tool') chatCache.items.push({ ...base, call: b.tool_call_id, text: cut(String(b.content ?? ''), 2000) })
     else if (r.kind === 'assistant')
@@ -982,8 +1039,9 @@ function dispatch(id, token) {
     .createInterface({ input: child.stdout })
     .on('line', (line) => wrap(() => handleOutput(id, op, line, receipt)))
   child.on('close', (code, signal) => {
-    if (running.get(op.id)?.purge) purgeRun(path.join(root, 'runs', op.id), knownSecrets())
     running.delete(op.id)
+    // 运行期间保存过密钥：现在日志不再写入，可以清理了。
+    if (todo.dirs.has(op.id) && sweepDir(op.id)) sweepDone()
     // 断连后只留真实退出旁证，不再提交结果、释放占用或回发投影。
     if (closing) return log(t, 'exit', { code, signal })
     wrap(() => {
@@ -1474,7 +1532,7 @@ function action(req) {
     const r = running.get(op.id)
     guard(r?.child?.stdin?.writable, '内置智能体已不在运行')
     const approved = req.decision === 'approve'
-    guard(!approved || !op.pending.masked, '内容里出现了已保存的密钥，无法完整显示，只能拒绝')
+    guard(!approved || op.masked !== op.pending.id, '内容里出现了已保存的密钥，无法完整显示，只能拒绝')
     r.child.stdin.write(JSON.stringify({ decision: { id: op.pending.id, approved } }) + '\n')
     const what =
       op.pending.kind === 'patch'
@@ -1640,7 +1698,11 @@ const poll = setInterval(() => {
   } catch (e) {
     return fail(e)
   }
-  if (walDirty) walDirty = !store.flush()
+  // 没清理完的继续做：预写日志马上重试，其余每分钟一次。
+  if (todo.keys.size && Date.now() > todo.retryAt) {
+    const failed = sweepNow()
+    todo.retryAt = Date.now() + (failed ? 60000 : 0)
+  }
   if (changed) send()
 }, 1200).unref()
 send()

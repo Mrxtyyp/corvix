@@ -1042,6 +1042,7 @@ export function AgentPending({ m }: { m: Model }) {
     limit: '内置智能体达到上限，已暂停，等你决定',
   }[p.kind]
   const pause = p.kind === 'conflict' || p.kind === 'limit'
+  const masked = m.t.op?.masked === p.id
   return (
     <article className="pending">
       <h3>
@@ -1126,8 +1127,8 @@ export function AgentPending({ m }: { m: Model }) {
       )}
       <div className="actions inline">
         <button onClick={() => decide('reject')}>{pause ? '停止' : '拒绝'}</button>
-        {p.masked && <span className="small conflict">内容里出现了已保存的密钥，无法完整显示，只能拒绝</span>}
-        <button className="primary" disabled={p.masked} onClick={() => decide('approve')}>
+        {masked && <span className="small conflict">内容里出现了已保存的密钥，无法完整显示，只能拒绝</span>}
+        <button className="primary" disabled={masked} onClick={() => decide('approve')}>
           <Check />
           {pause ? '继续' : '仅批准这一次'}
         </button>

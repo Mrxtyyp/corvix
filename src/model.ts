@@ -85,6 +85,8 @@ export type Op = {
   body?: string
   cost?: string
   cli?: { tool: string; path: string; disclosure: string }
+  // 等待批准的内容里出现了刚保存的密钥，已被遮住，不能批准。值是那个请求的编号
+  masked?: string
   // 内置智能体等待批准的补丁或命令
   pending?: {
     id: string
@@ -93,8 +95,6 @@ export type Op = {
     results?: { path?: string; status?: string; reason?: string }[]
     reason?: string
     note?: string
-    // 内容里出现了刚保存的密钥，已被遮住，不能批准
-    masked?: boolean
     turns?: number
     tokens?: number
     timeoutMs?: number

@@ -95,7 +95,9 @@ function cleaner(keys) {
   }
 }
 
-// 对解析出来的 JSON 结构逐个字符串遮蔽（含对象的键）。字符串本身若是一段 JSON，也解析进去处理后再编码回去。
+// 看起来就是普通字段名的键（纯字母和下划线）不当成密钥：有人拿 generation 这样的词当密钥时，不能把结构改坏。
+const isField = (k) => /^[A-Za-z_]{1,32}$/.test(k)
+// 对解析出来的 JSON 结构逐个字符串遮蔽（含对象里不像字段名的键）。字符串本身若是一段 JSON，也解析进去处理后再编码回去。
 function deepScrub(value, scrub, depth = 0) {
   if (typeof value === 'string') {
     if (depth < 4 && /^\s*[[{]/.test(value)) {
@@ -107,8 +109,35 @@ function deepScrub(value, scrub, depth = 0) {
   }
   if (Array.isArray(value)) return value.map((v) => deepScrub(v, scrub, depth))
   if (value && typeof value === 'object')
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [scrub(k), deepScrub(v, scrub, depth)]))
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [isField(k) ? k : scrub(k), deepScrub(v, scrub, depth)]))
   return value
+}
+
+// 我们自己的记录（任务正文、对话）只遮蔽放文字内容的字段。字段名、编号、版本、代次、状态、路径和协议关联信息一律不动，
+// 否则占用、版本和工具调用的配对会对不上。
+const TEXT_FIELDS = new Set(
+  ('title goal text issue detail raw error note reference actual expected prompt lastMessage body step summary reason purpose cmd args diff patch ' +
+    'content arguments reasoning reasoning_content refusal message').split(' '),
+)
+function scrubFields(value, scrub, inText = false) {
+  if (typeof value === 'string') return inText ? deepScrub(value, scrub) : value
+  if (Array.isArray(value)) return value.map((v) => scrubFields(v, scrub, inText))
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubFields(v, scrub, TEXT_FIELDS.has(k))]))
+  return value
+}
+// 去掉文字内容之后的结构，用来核对清理前后没有动到别的东西。
+function skeleton(value, inText = false) {
+  if (typeof value === 'string') return inText ? '' : value
+  if (Array.isArray(value)) return value.map((v) => skeleton(v, inText))
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, skeleton(v, TEXT_FIELDS.has(k))]))
+  return value
+}
+// 不能改写的字段（路径、编号等）里还有几处能读出密钥。
+function residue(value, keys, inText = false) {
+  if (typeof value === 'string') return !inText && exposes(value, keys) ? 1 : 0
+  if (Array.isArray(value)) return value.reduce((n, v) => n + residue(v, keys, inText), 0)
+  if (value && typeof value === 'object') return Object.entries(value).reduce((n, [k, v]) => n + residue(v, keys, TEXT_FIELDS.has(k)), 0)
+  return 0
 }
 
 // 一行可能是 JSON 的文本：能解析就逐层遮蔽后重新编码，不能解析就按普通文本遮蔽。
@@ -120,4 +149,4 @@ function scrubLine(line, scrub) {
   }
 }
 
-module.exports = { unescapeAll, exposes, scrubber, traces, cleaner, deepScrub, scrubLine }
+module.exports = { unescapeAll, exposes, scrubber, traces, cleaner, deepScrub, scrubFields, skeleton, residue, scrubLine }

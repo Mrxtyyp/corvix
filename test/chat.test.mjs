@@ -374,7 +374,7 @@ test('R 复核反例：等待批准时保存的密钥出现在补丁里，只能
   await w.command('chat-send', { text: '改吧' })
   await waitPending(w, 'patch')
   await save('后加的', 'm2', plain)
-  assert.equal(w.task().op.pending.masked, true)
+  assert.equal(w.task().op.masked, w.task().op.pending.id)
   await w.command('agent-decide', { pending: w.task().op.pending.id, decision: 'approve' }, /只能拒绝/)
   await decideOn(w, 'reject')
   await idle(w)

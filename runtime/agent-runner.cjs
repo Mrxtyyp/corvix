@@ -11,7 +11,7 @@ const path = require('node:path')
 const readline = require('node:readline')
 const { randomUUID } = require('node:crypto')
 const tools = require('./agent-tools.cjs')
-const { scrubber, exposes } = require('./redact.cjs')
+const { scrubber, scrubFields, deepScrub, exposes } = require('./redact.cjs')
 const { assistantTurn } = require('./review.cjs')
 
 const [op, role] = process.argv.slice(2)
@@ -114,6 +114,7 @@ async function main() {
   // 三项上限：轮数、token 总量、总时长。总时长从开始（或上次“继续”）算起，请求、命令、等待批准都计入；
   // 到达上限后的暂停不计时。requestMs 是单次请求的上限，与总时长分开。
   // context：项目对话单次请求的上下文预算（估算的 token 数），超过就先压缩较早的内容。
+  let messages = []
   const limits = { turns: 40, tokens: 500000, wallMs: 30 * 60 * 1000, requestMs: 180000, context: 100000, ...(cfg.limits || {}) }
   if (fs.realpathSync.native(process.cwd()) !== fs.realpathSync.native(workspace)) throw Error('工作目录与任务工作树不符')
   fs.mkdirSync(runDir, { recursive: true, mode: 0o700 })
@@ -121,7 +122,11 @@ async function main() {
   // 运行期间用户可能新增或更换密钥，调度器会补发；只增不减，换掉的旧密钥也继续遮蔽。
   const known = [key, ...secrets].filter(Boolean)
   const learn = (list) => {
-    for (const k of list) if (typeof k === 'string' && k && !known.includes(k)) known.push(k)
+    const fresh = list.filter((k) => typeof k === 'string' && k && !known.includes(k))
+    if (!fresh.length) return
+    known.push(...fresh)
+    // 之前作为普通文字进了对话的，也在内存里遮住，后面的请求才能接着发。
+    for (const m of messages) Object.assign(m, scrubFields(m, hide))
   }
   const hide = (text) => scrubber(known)(text)
   const log = fs.openSync(path.join(runDir, 'agent.jsonl'), 'a', 0o600)
@@ -231,7 +236,7 @@ async function main() {
     return finish(1, true, refuse)
   }
   say('session', '内置智能体会话 ' + sessionId + ' · ' + model, { sessionId })
-  const messages = chat
+  messages = chat
     ? [{ role: 'system', content: chatSystem(chat.access) }, ...chat.history.map((h) => h.message)]
     : [
         { role: 'system', content: SYSTEM },
@@ -293,7 +298,7 @@ async function main() {
         redirect: 'error',
         signal: AbortSignal.any([controller.signal, budget, single]),
       })
-      text = hide(await res.text())
+      text = await res.text()
     } catch (e) {
       // 请求可能已经发出：结果一律记为未确认，不自动重发。
       record({ turn: turns, unconfirmed: true })
@@ -315,12 +320,13 @@ async function main() {
     }
     if (stopping) break
     if (res.status < 200 || res.status >= 300) {
-      failure = `模型服务返回 HTTP ${res.status} · ${text.slice(0, 240)}`
+      failure = `模型服务返回 HTTP ${res.status} · ${hide(text).slice(0, 240)}`
       break
     }
     let body
     try {
-      body = JSON.parse(text)
+      // 先解析再遮蔽内容，字段名不动；原文不进日志，也不展示。
+      body = deepScrub(JSON.parse(text), hide)
     } catch {
       failure = '模型服务返回的不是 JSON'
       break
@@ -446,9 +452,9 @@ async function main() {
         redirect: 'error',
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(Math.min(limits.requestMs, Math.max(1, deadline - Date.now())))]),
       })
-      const text = hide(await res.text())
+      const text = await res.text()
       if (!res.ok) return null
-      const json = JSON.parse(text)
+      const json = deepScrub(JSON.parse(text), hide)
       usage.input += json.usage?.prompt_tokens ?? 0
       usage.output += json.usage?.completion_tokens ?? 0
       const out = json.choices?.[0]?.message?.content

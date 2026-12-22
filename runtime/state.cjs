@@ -20,6 +20,7 @@ function open(root) {
       CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,workspace TEXT UNIQUE,body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,digest TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS chat(task TEXT NOT NULL REFERENCES tasks(id),seq INTEGER NOT NULL,id TEXT NOT NULL,op TEXT,at INTEGER NOT NULL,kind TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(task,seq),UNIQUE(task,id));
+      CREATE TABLE IF NOT EXISTS purged(ref TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS leases(workspace TEXT PRIMARY KEY REFERENCES tasks(workspace),generation INTEGER NOT NULL,owner TEXT UNIQUE);
     `)
     requireThat(db.prepare('PRAGMA quick_check').get().quick_check === 'ok')
@@ -95,26 +96,31 @@ function open(root) {
       .map((r) => ({ ...r, body: JSON.parse(r.body) }))
   }
   // 清理已有记录：只改命中的行，不动顺序、编号、版本号和占用。取得写锁后再读，避免盖掉刚写入的内容。
-  // 返回 false 表示预写日志还没能清空（有别的连接在读），要稍后再试。
-  function purge(hit, clean) {
+  // same(前, 后) 核对除文字内容外完全一致，任何一条对不上就整体回滚。
+  function purge(hit, clean, same) {
     const found = () => [
       db.prepare('SELECT id, body FROM tasks').all().filter((r) => hit(r.body)),
       db.prepare('SELECT task, seq, body FROM chat').all().filter((r) => hit(r.body)),
     ]
-    if (found().some((x) => x.length)) {
-      db.exec('BEGIN IMMEDIATE')
-      try {
-        const [tasks, rows] = found()
-        for (const r of tasks) db.prepare('UPDATE tasks SET body=? WHERE id=?').run(JSON.stringify(clean(JSON.parse(r.body), true)), r.id)
-        for (const r of rows) db.prepare('UPDATE chat SET body=? WHERE task=? AND seq=?').run(JSON.stringify(clean(JSON.parse(r.body))), r.task, r.seq)
-        db.exec('COMMIT')
-      } catch (error) {
-        rollback(db)
-        throw error
+    if (!found().some((x) => x.length)) return
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const [tasks, rows] = found()
+      const next = (r, isTask) => {
+        const before = JSON.parse(r.body)
+        const after = clean(before, isTask)
+        requireThat(same(before, after), '清理会改动记录结构，已放弃')
+        return JSON.stringify(after)
       }
+      for (const r of tasks) db.prepare('UPDATE tasks SET body=? WHERE id=?').run(next(r, true), r.id)
+      for (const r of rows) db.prepare('UPDATE chat SET body=? WHERE task=? AND seq=?').run(next(r, false), r.task, r.seq)
+      db.exec('COMMIT')
+    } catch (error) {
+      rollback(db)
+      throw error
     }
-    return flush()
   }
+  // 清空预写日志，里面可能还有旧内容。有别的连接在读时清不掉，返回 false，要稍后再试。
   function flush() {
     return db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy === 0
   }
@@ -125,6 +131,9 @@ function open(root) {
     chat,
     purge,
     flush,
+    // 已经清理完存量数据的密钥条目。只记钥匙串里的条目名，不记密钥。
+    purged: () => db.prepare('SELECT ref FROM purged').all().map((r) => r.ref),
+    markPurged: (ref) => db.prepare('INSERT OR IGNORE INTO purged VALUES (?)').run(ref),
     own,
     db,
     seen: (id) => db.prepare('SELECT digest FROM commands WHERE id=?').get(id)?.digest,
