@@ -1,3 +1,4 @@
+import type { Usage } from './usage'
 export type Version = {
   hash: string
   criteria: number
@@ -33,7 +34,7 @@ export type ReviewRecord = {
   findings?: Finding[]
   raw?: string
   error?: string
-  usage?: { input: number | null; output: number | null } | null
+  usage?: Usage | null
   at: number
   ended?: number
   stale: boolean
@@ -70,7 +71,7 @@ export type Op = {
   exit?: number | null
   toolExit?: number | null
   lastMessage?: string
-  usage?: { input: number | null; cached: number | null; output: number | null }
+  usage?: Usage
   stopping?: boolean
   approved?: number
   ended?: number

@@ -156,7 +156,7 @@ test('完整链路：预览 → 发送 → 问题列表 → 勾选返工 → 旧
   assert.equal(mock.requests[0].headers.authorization, 'Bearer ' + KEY)
   assert.equal(mock.requests[0].url, '/v1/chat/completions')
   assert.deepEqual(r.findings.map((f) => f.id), ['F1', 'F2'])
-  assert.deepEqual(r.usage, { input: 1200, output: 80 })
+  assert.deepEqual([r.usage.input, r.usage.output, r.usage.cached, r.usage.usd], [1200, 80, null, undefined], '服务没报缓存和费用，就不写')
   assert.equal(r.stale, false)
   assert.equal(w.task().state, '待返工')
 

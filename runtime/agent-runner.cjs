@@ -15,6 +15,7 @@ const { scrubber, scrubFields, rowText, scrubLine, intact, exposes } = require('
 const { assistantTurn } = require('./review.cjs')
 const { PROMPT: PLAN_PROMPT } = require('./plan.cjs')
 const stream = require('./stream.cjs')
+const { meter } = require('./usage.cjs')
 
 const [op, role] = process.argv.slice(2)
 const print = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -196,7 +197,7 @@ async function main() {
     return { approved: decisions.get(id) }
   }
 
-  const usage = { input: 0, output: 0 }
+  const usage = meter()
   let deadline = Date.now() + limits.wallMs
   let tokenBudget = limits.tokens
   let turnBudget = limits.turns
@@ -210,14 +211,14 @@ async function main() {
   const holdAtLimit = async (reason, note) => {
     say('error', reason + '，已暂停，等你决定是否继续' + (note ? '。' + note : ''))
     const id = randomUUID()
-    print({ pending: { id, kind: 'limit', reason, note, turns, tokens: usage.input + usage.output } })
+    print({ pending: { id, kind: 'limit', reason, note, turns, tokens: usage.tokens } })
     const d = await decide(id)
     if (!d.approved) {
       if (!stopping) failure = reason + '，你选择了停止'
       return false
     }
     turnBudget = turns + limits.turns
-    tokenBudget = usage.input + usage.output + limits.tokens
+    tokenBudget = usage.tokens + limits.tokens
     deadline = Date.now() + limits.wallMs
     say('session', '已继续，再给一份同样的额度')
     return true
@@ -281,8 +282,8 @@ async function main() {
   const limitReason = () =>
     turns >= turnBudget
       ? `已用 ${turns} 轮，达到轮数上限`
-      : usage.input + usage.output >= tokenBudget
-        ? `已用 ${usage.input + usage.output} tokens，达到 token 上限`
+      : usage.tokens >= tokenBudget
+        ? `已用 ${usage.tokens} tokens，达到 token 上限`
         : Date.now() >= deadline
           ? '达到时长上限'
           : ''
@@ -390,8 +391,7 @@ async function main() {
       print({ plain: true })
     }
     // 服务没给用量时按字节估算，token 上限才不会失效。
-    usage.input += body.usage?.prompt_tokens ?? estimate(messages)
-    usage.output += body.usage?.completion_tokens ?? Math.ceil(Buffer.byteLength(JSON.stringify(body.choices?.[0]?.message ?? '')) / 3)
+    usage.chat(body.usage, { url, model, guess: { input: estimate(messages), output: Math.ceil(Buffer.byteLength(JSON.stringify(body.choices?.[0]?.message ?? '')) / 3) } })
     // 先解析，再遮蔽正文；字段名和调用编号不动。原文不进日志，也不展示。
     const raw = body.choices?.[0]?.message
     const msg = scrubFields(raw, hide, rowText)
@@ -458,9 +458,8 @@ async function main() {
     }
   }
 
-  say('usage', `本轮结束 · 输入 ${usage.input} · 输出 ${usage.output} tokens · 费用未知，按服务计费`, {
-    usage: { input: usage.input, cached: null, output: usage.output, reasoning: null },
-  })
+  const used = usage.total()
+  say('usage', `本轮结束 · 输入 ${used.input} · 输出 ${used.output} tokens`, { usage: used })
   if (failure && !stopping) say('error', failure)
   return finish(stopping ? null : failure ? 1 : 0, !!failure, failure)
 
@@ -521,8 +520,7 @@ async function main() {
       const text = await res.text()
       if (!res.ok) return null
       const json = JSON.parse(text)
-      usage.input += json.usage?.prompt_tokens ?? 0
-      usage.output += json.usage?.completion_tokens ?? 0
+      usage.chat(json.usage, { url, model })
       const out = json.choices?.[0]?.message?.content
       return typeof out === 'string' && out.trim() ? hide(out.trim()).slice(0, 12000) : null
     } catch {

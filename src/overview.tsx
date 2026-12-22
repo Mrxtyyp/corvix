@@ -3,7 +3,8 @@ import type { ReactNode } from 'react'
 import { lineCount } from './diff'
 import { reviewOf } from './panes'
 import { baselineOf, executorLabel, LOST, NO_TEXT } from './repo'
-import { chatRuns, finished } from './runs'
+import { chatRuns, finished, unwrap } from './runs'
+import { hitRate, totalMoney } from './usage'
 import { tone } from './views'
 import { type Data, type Model, type Version } from './model'
 
@@ -46,6 +47,9 @@ export function Overview({ m, data, reviewer, go, plan, goal }: { m: Model; data
   const reviews = (t.reviews ?? []).filter((r) => !history || reviewOf(m, r)).reverse()
   const commits = history ? [] : (t.plan ?? []).filter((s) => s.commit)
   const baseline = baselineOf(m)
+  const spent = [...t.operations, t.op].map((o) => o?.usage)
+  const hit = hitRate(spent)
+  const cost = totalMoney(spent)
   const used = [...t.operations, ...(t.op ? [t.op] : [])].reduce((a, o) => [a[0] + (o.usage?.input ?? 0), a[1] + (o.usage?.output ?? 0)], [0, 0])
   const repo = t.repo
   return (
@@ -71,7 +75,7 @@ export function Overview({ m, data, reviewer, go, plan, goal }: { m: Model; data
       {runs.length > 0 && (
         <Block title="运行过的命令" note={runs.length + ' 次'}>
           {runs.slice(-LAST).reverse().map((r, i) => (
-            <Row key={i} name={r.text} title={r.text} value={r.result} kind={r.ok ? '' : 'yellow'} mono />
+            <Row key={i} name={unwrap(r.text)} title={r.text} value={r.result} kind={r.ok ? '' : 'yellow'} mono />
           ))}
         </Block>
       )}
@@ -107,6 +111,8 @@ export function Overview({ m, data, reviewer, go, plan, goal }: { m: Model; data
             <Row name="实施" value={executorLabel(data, t)} title={executorLabel(data, t)} />
             <Row name="复核" value={reviewer} />
             {used[0] + used[1] > 0 && <Row name="累计用量" value={'输入 ' + used[0].toLocaleString() + '，输出 ' + used[1].toLocaleString()} />}
+            {hit && <Row name="缓存命中" value={hit} title="累计输入里命中缓存的比例，不含没报缓存的轮次" />}
+            {cost && <Row name="金额" value={cost.text} title={cost.title} />}
           </>
         )}
         {!history && t.op && (

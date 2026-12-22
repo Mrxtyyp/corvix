@@ -18,6 +18,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { diffLines, lineCount, openFirst } from './diff'
+import { hitRate, money } from './usage'
 import { reviewOf } from './panes'
 import { Badge, Modal } from './views'
 import { time, type Command, type Data, type Finding, type Model, type ReviewRecord, type Task } from './model'
@@ -369,12 +370,14 @@ function toolPermission(tool: ToolSnap): string {
 }
 function toolCost(tool: ToolSnap): string {
   if (tool?.name === 'claude') return '使用你自己的 Claude Code 登录，用量计入你的 Claude 订阅或 API 账户'
-  if (tool?.name === 'agent') return '按所选模型服务计费，费用未知'
+  if (tool?.name === 'agent') return '按所选模型服务计费'
   return '使用你自己的 Codex 登录，用量计入你的订阅'
 }
 function RunSummary({ t }: { t: Task }) {
   const run = lastRun(t)
   if (!run) return null
+  const hit = hitRate([run.usage])
+  const cost = money(run.usage)
   return (
     <article>
       <h3>
@@ -393,7 +396,13 @@ function RunSummary({ t }: { t: Task }) {
         </dd>
         <dt>用量</dt>
         <dd>
-          {run.usage ? `输入 ${run.usage.input ?? '?'}（缓存 ${run.usage.cached ?? '?'}）· 输出 ${run.usage.output ?? '?'} tokens` : '未知'}
+          {run.usage ? `输入 ${run.usage.input?.toLocaleString() ?? '?'}${hit ? '（缓存命中 ' + hit + '）' : ''} · 输出 ${run.usage.output?.toLocaleString() ?? '?'} tokens` : '未知'}
+          {cost && (
+            <>
+              {' · '}
+              <span title={cost.title}>{cost.text}</span>
+            </>
+          )}
           <span className="muted"> · {toolCost(run.tool)}</span>
         </dd>
       </dl>
@@ -496,6 +505,8 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
 }
 
 function ReviewCard({ m, r, go }: { m: Model; r: ReviewRecord; go: (i: number) => void }) {
+  const hit = hitRate([r.usage])
+  const cost = money(r.usage)
   const chat = m.t.mode === 'chat'
   const [picked, setPicked] = useState<string[]>([])
   const usable = r.status === 'done' && !r.stale && !m.locked && !m.history && !!r.findings?.length
@@ -513,7 +524,8 @@ function ReviewCard({ m, r, go }: { m: Model; r: ReviewRecord; go: (i: number) =
       <p className="muted">
         {time(r.at)} 发往 {r.host} · {r.files.length} 个文件 · 请求 {kb(r.sentBytes)}
         {r.truncated && ' · 部分内容已截断'}
-        {r.usage && ` · 用量 输入 ${r.usage.input ?? '?'} / 输出 ${r.usage.output ?? '?'} tokens`} · 费用未知
+        {r.usage && ` · 输入 ${r.usage.input?.toLocaleString() ?? '?'}，输出 ${r.usage.output?.toLocaleString() ?? '?'} tokens`}
+        {hit && ' · 缓存命中 ' + hit} · {cost ? <span title={cost.title}>{cost.text}</span> : '金额未知'}
       </p>
       {r.status === 'done' && !r.findings?.length && <p>没有发现问题。</p>}
       {r.status === 'done' &&

@@ -10,6 +10,7 @@
 //   crash 受理后、存盘前退出    crash-saved 存盘后退出
 //   thread-ask / turn-ask / item-ask 审批请求里的会话 / 轮次 / 步骤编号不对
 //   second-done 并发两个审批时，第二个步骤随即结束  shown-done 审批展示后步骤才结束
+//   model:<名字> 会话返回的模型名
 //   old-item 本轮开始后混入旧轮次的回复              old-done 回执之前先到旧轮次的结束通知
 import fs from 'node:fs'
 import path from 'node:path'
@@ -79,6 +80,11 @@ export function serve(record) {
     const hit = /记住(\S+)/.exec(line)
     if (hit) thread.memory = hit[1]
     usage()
+    if (/重复通知/.test(line)) out({ method: 'thread/tokenUsage/updated', params: { threadId: thread.id, turnId: turn.id, tokenUsage: { total: thread.total, last: thread.total, modelContextWindow: 1000 } } })
+    if (/改派/.test(line)) {
+      out({ method: 'model/rerouted', params: { threadId: thread.id, turnId: turn.id, fromModel: 'a', toModel: 'gpt-6.2-sol', reason: 'highRiskCyberActivity' } })
+      usage()
+    }
     if (/失败/.test(line)) {
       out({ method: 'error', params: { threadId: thread.id, turnId: turn.id, willRetry: true, error: { message: '连接断开' } } })
       return end('failed', { message: '额度用完了' })
@@ -132,7 +138,7 @@ export function serve(record) {
     if (m.method) record({ rpc: m.method, params: m.params })
     const opened = (p) => ({
       thread: { id: thread.id },
-      model: 'fake',
+      model: mode.startsWith('model:') ? mode.slice(6) : 'fake',
       cwd: p.cwd,
       approvalPolicy: p.approvalPolicy,
       approvalsReviewer: mode === 'reviewer' ? 'auto_review' : p.approvalsReviewer,

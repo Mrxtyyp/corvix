@@ -64,3 +64,8 @@ export function finished(kind?: string, title = ''): Run | null {
   const result = m[1] === '0' ? '正常' : /^\d+$/.test(m[1]) ? '退出码 ' + m[1] : ''
   return { text: m[3], result: [result, why].filter(Boolean).join('，') || '结果未知', ok: m[1] === '0' && !why }
 }
+// Codex 用登录 shell 包了一层，界面上只显示里面的命令；解不开的原样显示。写法和 runtime/codex-chat-runner.cjs 的 plain 一致。
+export function unwrap(command: string): string {
+  const m = /^\/bin\/(?:zsh|bash|sh) -lc (?:'([^']*)'|"((?:[^"\\]|\\.)*)")$/s.exec(command)
+  return m ? (m[1] ?? m[2].replace(/\\(["\\$`])/g, '$1')) : command
+}

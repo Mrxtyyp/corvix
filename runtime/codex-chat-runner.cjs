@@ -14,6 +14,7 @@ const { spawn } = require('node:child_process')
 const { scrubber, scrubLine, intact } = require('./redact.cjs')
 const { conversationText } = require('./codex.cjs')
 const { holdBack } = require('./stream.cjs')
+const { meter } = require('./usage.cjs')
 
 const [op, role] = process.argv.slice(2)
 const print = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -94,6 +95,9 @@ async function main() {
   const writing = new Map()
   let shownAt = 0
   const usage = { from: null, now: null }
+  // 金额按每次请求折算；actual 是 Codex 说它实际在用的模型，中途可能改派。
+  const spent = meter()
+  let actual = ''
   let lastError = ''
 
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
@@ -231,6 +235,10 @@ async function main() {
       if (!turnId) usage.from = total
       else if (p.turnId === turnId) {
         usage.from ??= minus(total, last)
+        // 同一份累计可能重复通知，只算增加的部分。
+        const step = minus(total, usage.now ?? usage.from)
+        if (step.inputTokens || step.outputTokens)
+          spent.add({ input: step.inputTokens, cached: step.cachedInputTokens, output: step.outputTokens, reasoning: step.reasoningOutputTokens }, { model: actual, size: last.inputTokens })
         usage.now = total
       }
       return
@@ -244,6 +252,7 @@ async function main() {
       shownAt = Date.now()
       return print({ live: { id: w.id, text: hide(holdBack(w.text, known)).slice(-20000), thinking: false } })
     }
+    if (m.method === 'model/rerouted') actual = String(p.toModel ?? '') || actual
     if (m.method === 'item/started') {
       items.set(p.item.id, p.item)
       if (p.item.type === 'commandExecution') say('command', '执行命令 · ' + plain(p.item.command))
@@ -299,6 +308,7 @@ async function main() {
     }
   }
   const check = (o) => {
+    actual = String(o.model ?? '')
     if (o.approvalsReviewer !== 'user') throw Error('Codex 没有接受“由用户审批”，已停止，没有发送消息')
     const box = o.sandbox ?? {}
     const ok = box.networkAccess === false && (box.type === 'readOnly' || (write && box.type === 'workspaceWrite' && Array.isArray(box.writableRoots) && box.writableRoots.every(inside)))
@@ -390,10 +400,7 @@ async function main() {
   }
   // 中断时还没做完的步骤，没有完成通知，补记为“已中断”。
   for (const i of items.values()) if (['commandExecution', 'fileChange'].includes(i.type)) complete(i, 'interrupted')
-  if (usage.now) {
-    const u = minus(usage.now, usage.from)
-    say('usage', '本轮用量', { usage: { input: u.inputTokens, cached: u.cachedInputTokens, output: u.outputTokens, reasoning: u.reasoningOutputTokens } })
-  }
+  if (usage.now) say('usage', '本轮用量', { usage: spent.total() })
   if (failure && !stopping) say('error', 'Codex 本轮失败 · ' + failure)
   // 关闭输入，Codex 会自行退出；3 秒内没退出再发停止信号。
   if (!gone) child.stdin.end()
