@@ -5,7 +5,7 @@ import { Badge } from './views'
 import { NewTask, RepoApproval, RepoInspector, RepoTask, staleBanner } from './repo'
 import { ChatGoal, ChatTab, NewChat, PlanPanel } from './chat'
 import { SettingsPage } from './settings'
-import { type Data, type Model, type Command } from './model'
+import { type Data, type Live, type Model, type Command } from './model'
 import logo from './logo.svg'
 import './tokens.css'
 import './style.css'
@@ -22,6 +22,7 @@ function App() {
   const [tab, go] = useState(0)
   const [creating, create] = useState<'' | 'task' | 'chat'>('')
   const [configuring, configure] = useState(false)
+  const [live, setLive] = useState<Live>()
   const latest = useRef({ serial: 0, epoch: 0, request: '' })
   const tasks = data?.tasks.filter((r) => r.type === 'repo') ?? []
   const t = tasks.find((r) => r.id === data?.selected)
@@ -33,6 +34,7 @@ function App() {
         disconnect(true)
         return
       }
+      if (msg.live) return setLive(msg.live)
       const d = msg.data
       if (!d || d.serial <= latest.current.serial) return
       if (latest.current.epoch !== d.epoch || !msg.id) warn('')
@@ -253,7 +255,7 @@ function App() {
             {chat && tab === 0 ? (
               // 对话页不随版本变化重建，否则每写入一次补丁就会丢掉滚动位置。
               <div className="center chat" key={t?.id}>
-                <ChatTab m={m} data={data} error={error} configure={() => configure(true)} />
+                <ChatTab m={m} data={data} live={live} error={error} configure={() => configure(true)} />
               </div>
             ) : (
               <div className="center" key={[t?.id, n, tab, history, unverified].join('-')}>

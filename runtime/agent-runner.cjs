@@ -1,7 +1,7 @@
 // 内置智能体的运行进程（PRD 第 4 节）。由调度器以独立进程组启动，命令行带操作编号。
 // 标准输入：第一行是配置；之后每行是用户对待批准请求（补丁、命令、冲突、超限）的决定。
 // 标准输出：逐行 JSON —— started / event / pending（等待决定）/ outcome（补丁或命令结果）/ group（命令进程组）/
-//   checkpoint（工作树可能变了，请调度器刷新版本）/ done。
+//   checkpoint（工作树可能变了，请调度器刷新版本）/ live（项目对话正在输出的文字，只供显示，不入库）/ done。
 // 读取类工具直接执行；补丁和命令必须等到对应的批准才执行，每次批准只对这一个请求有效。
 // 停止信号、调度器断开（标准输入关闭）走同一套取消：不再发请求、结束等待、结束命令进程组并核实。
 // 项目对话（配置里带 chat）：带着历史继续聊。每条新消息都以 turn 输出，由调度器存进任务库；运行中的插话从标准输入送来。
@@ -14,6 +14,7 @@ const tools = require('./agent-tools.cjs')
 const { scrubber, scrubFields, rowText, scrubLine, intact, exposes } = require('./redact.cjs')
 const { assistantTurn } = require('./review.cjs')
 const { PROMPT: PLAN_PROMPT } = require('./plan.cjs')
+const stream = require('./stream.cjs')
 
 const [op, role] = process.argv.slice(2)
 const print = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -257,6 +258,14 @@ async function main() {
     ids.set(message, id)
     print({ turn: { id, kind, body: message } })
   }
+  // 正在输出的文字：最多每 120 毫秒发一次，遮蔽后再发。编号和随后入库的那条相同，界面据此替换。
+  let streaming = !!chat && chat.stream !== false
+  let shownAt = 0
+  const show = (id, acc) => {
+    if (Date.now() - shownAt < 120) return
+    shownAt = Date.now()
+    print({ live: { id, text: hide(stream.holdBack(acc.content(), known)).slice(-20000), thinking: acc.thinking() } })
+  }
   const partial = (content) => {
     if (chat) print({ turn: { id: randomUUID(), kind: 'partial', body: { role: 'assistant', content } } })
   }
@@ -284,7 +293,9 @@ async function main() {
       if (stopping) break
     }
     turns++
-    const outgoing = JSON.stringify({ model, messages: messages.map(slim), tools: toolDefs, tool_choice: 'auto', stream: false })
+    // 项目对话用流式接收，边收边显示；单个任务照旧一次收完。
+    const live = streaming ? { stream: true, stream_options: { include_usage: true } } : { stream: false }
+    const outgoing = JSON.stringify({ model, messages: messages.map(slim), tools: toolDefs, tool_choice: 'auto', ...live })
     // 出站前最后一道检查：请求正文里出现任何已知密钥就停止，不发送。
     if (exposes(outgoing, known)) {
       failure = '待发请求里出现了已知密钥，已停止，没有发送'
@@ -292,9 +303,19 @@ async function main() {
     }
     // 响应头和正文放在同一段里等：无论停在哪个阶段，都能分清是主动停止、总时长到期、单次超时还是连接出错。
     const budget = AbortSignal.timeout(Math.max(1, deadline - Date.now()))
-    const single = AbortSignal.timeout(limits.requestMs)
+    // 单次等待：流式时每收到一段就重新计时，只管“多久没有动静”；总时长仍受 budget 限制。
+    const wait = new AbortController()
+    const single = wait.signal
+    let timer = setTimeout(() => wait.abort(), limits.requestMs)
+    const touch = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => wait.abort(), limits.requestMs)
+    }
+    const acc = stream.accumulator()
+    const id = randomUUID()
     let res
     let text
+    let body = null
     try {
       res = await fetch(url, {
         method: 'POST',
@@ -303,8 +324,13 @@ async function main() {
         redirect: 'error',
         signal: AbortSignal.any([controller.signal, budget, single]),
       })
-      text = await res.text()
+      if (streaming && res.ok && /text\/event-stream/i.test(res.headers.get('content-type') ?? '')) {
+        await stream.read(res.body, acc, { chunk: touch, update: () => show(id, acc) })
+        body = acc.body()
+      } else text = await res.text()
     } catch (e) {
+      // 断在半路：已经收到的正文留给用户看，标为不完整。
+      if (acc.content()) partial(hide(acc.content()))
       // 请求可能已经发出：结果一律记为未确认，不自动重发。
       record({ turn: turns, unconfirmed: true })
       if (stopping) {
@@ -316,27 +342,50 @@ async function main() {
         if (!(await holdAtLimit('达到时长上限', UNSURE + '；继续会重新发送这次请求'))) break
         continue
       }
+      if (['BAD_STREAM', 'TOO_LARGE'].includes(e.code)) {
+        failure = e.message + '。' + UNSURE
+        break
+      }
       const code = String(e.cause?.code || e.code || e.message)
       const neverSent = !res && ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(code)
       failure = single.aborted
-        ? `单次请求超过 ${Math.round(limits.requestMs / 1000)} 秒没有完成，已停止。${UNSURE}`
+        ? `${acc.content() || acc.thinking() ? '服务超过' : '单次请求超过'} ${Math.round(limits.requestMs / 1000)} 秒没有${acc.content() || acc.thinking() ? '新内容' : '完成'}，已停止。${UNSURE}`
         : '请求模型服务失败 · ' + code + (neverSent ? '' : '。' + UNSURE)
       break
     }
+    clearTimeout(timer)
     if (stopping) break
+    // 有的服务不支持流式：明确拒绝时（没有处理，也不会计费）改用普通方式再发一次，这个对话之后都用普通方式。
+    if (streaming && [400, 404, 405, 415, 422, 501].includes(res.status)) {
+      streaming = false
+      record({ turn: turns, status: res.status, plain: true })
+      continue
+    }
     if (res.status < 200 || res.status >= 300) {
       failure = `模型服务返回 HTTP ${res.status} · ${hide(text).slice(0, 240)}`
       break
     }
-    let body
-    try {
-      body = JSON.parse(text)
-    } catch {
-      failure = '模型服务返回的不是 JSON'
-      break
+    if (body) {
+      const { error, finish } = acc.out
+      if (error || finish === 'error' || !finish) {
+        if (acc.content()) partial(hide(acc.content()))
+        failure = error ? '模型服务中途报错 · ' + hide(String(error.message ?? JSON.stringify(error))).slice(0, 240) : '回复没有正常结束就断开了。' + UNSURE
+        break
+      }
+    } else
+      try {
+        body = JSON.parse(text)
+      } catch {
+        failure = '模型服务返回的不是 JSON'
+        break
+      }
+    if (chat && !streaming && chat.stream !== false) {
+      chat.stream = false
+      print({ plain: true })
     }
-    usage.input += body.usage?.prompt_tokens ?? 0
-    usage.output += body.usage?.completion_tokens ?? 0
+    // 服务没给用量时按字节估算，token 上限才不会失效。
+    usage.input += body.usage?.prompt_tokens ?? estimate(messages)
+    usage.output += body.usage?.completion_tokens ?? Math.ceil(Buffer.byteLength(JSON.stringify(body.choices?.[0]?.message ?? '')) / 3)
     // 先解析，再遮蔽正文；字段名和调用编号不动。原文不进日志，也不展示。
     const raw = body.choices?.[0]?.message
     const msg = scrubFields(raw, hide, rowText)
@@ -363,7 +412,7 @@ async function main() {
       }
     record({ turn: turns, assistant: msg })
     // 被截断的回复：工具调用不完整，不进对话历史；正文单独记为“不完整”，不当成完整答复。
-    if (!cut) push('assistant', assistantTurn(msg))
+    if (!cut) push('assistant', assistantTurn(msg), id)
     else if (msg.content) partial(msg.content)
     if (msg.content) {
       lastMessage = msg.content

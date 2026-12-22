@@ -149,25 +149,27 @@ test('不该提交的情况：凭据类文件、已保存的密钥、分支被�
   await start(w, 'S1')
   const wt = w.task().repo.workspace
   const head = git(wt, 'rev-parse', 'HEAD')
-  const again = async (expected) => {
-    await w.command('refresh')
+  // 改动工作树，等后台扫描发现新版本，再核实和验收。
+  const change = async (act) => {
+    const n = w.task().versions.length
+    act()
+    await until(() => w.task().versions.length > n)
+  }
+  const again = async (act, expected) => {
+    await change(act)
     await verify(w)
     await accept(w, expected)
     assert.equal(git(wt, 'rev-parse', 'HEAD'), head)
     assert.equal(w.task().plan[0].status, 'doing')
   }
-  fs.writeFileSync(path.join(wt, '.env.local'), 'A=1\n')
-  await again(/凭据类文件，不能自动提交：\.env\.local/)
-  fs.rmSync(path.join(wt, '.env.local'))
+  await again(() => fs.writeFileSync(path.join(wt, '.env.local'), 'A=1\n'), /凭据类文件，不能自动提交：\.env\.local/)
+  await change(() => fs.rmSync(path.join(wt, '.env.local')))
   const key = 'sk-in-file-' + randomUUID()
   await save('乙', 'm2', key)
-  fs.writeFileSync(path.join(wt, 'conf.txt'), key + '\n')
-  await again(/出现了已保存的密钥/)
-  fs.rmSync(path.join(wt, 'conf.txt'))
-  git(wt, 'switch', '-q', '-c', 'other')
-  await again(/已经不在任务分支/)
-  git(wt, 'switch', '-q', w.task().repo.branch)
-  await w.command('refresh')
+  await again(() => fs.writeFileSync(path.join(wt, 'conf.txt'), key + '\n'), /出现了已保存的密钥/)
+  await change(() => fs.rmSync(path.join(wt, 'conf.txt')))
+  await again(() => git(wt, 'switch', '-q', '-c', 'other'), /已经不在任务分支/)
+  await change(() => git(wt, 'switch', '-q', w.task().repo.branch))
   await verify(w)
   await accept(w)
   assert.equal(git(repo, 'rev-parse', 'other'), head)

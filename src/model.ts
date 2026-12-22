@@ -130,6 +130,8 @@ export type ChatItem = {
   exit?: number | null
   files?: { path: string; action: string }[]
 }
+// 正在输出的回复。编号和随后入库的那条相同
+export type Live = { task: string; id: string; text: string; thinking: boolean }
 export type ChatTarget = { ok: true; kind: 'api' | 'codex'; name: string; host: string; model: string; bind: string } | { ok: false; reason: string }
 export type Task = {
   id: string
@@ -222,7 +224,7 @@ declare global {
     workbench: {
       command: (msg: object) => void
       subscribe: (
-        cb: (msg: { id?: string; data?: Data; error?: string; lost?: boolean }) => void,
+        cb: (msg: { id?: string; data?: Data; error?: string; lost?: boolean; live?: Live }) => void,
       ) => () => void
     }
   }

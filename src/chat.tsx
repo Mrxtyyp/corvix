@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Check, ChevronRight, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
 import { Modal } from './views'
 import { AgentPending, PickRepo, RunActions } from './repo'
-import { time, type ChatItem, type Command, type Data, type Model, type PlanStep, type Task } from './model'
+import { time, type ChatItem, type Command, type Data, type Live, type Model, type PlanStep, type Task } from './model'
 import * as pick from './open-request'
 
 // ---------- 打开项目 ----------
@@ -50,7 +50,7 @@ export function NewChat({ data, send, close }: { data: Data; send: Command; clos
 const drafts = new Map<string, string>()
 const returned = new Map<string, string>()
 
-export function ChatTab({ m, data, error, configure }: { m: Model; data: Data; error: string; configure: () => void }) {
+export function ChatTab({ m, data, live, error, configure }: { m: Model; data: Data; live?: Live; error: string; configure: () => void }) {
   const { t, send, history, failure } = m
   const chat = data.chat?.task === t.id ? data.chat : null
   const items = chat?.items ?? []
@@ -58,9 +58,11 @@ export function ChatTab({ m, data, error, configure }: { m: Model; data: Data; e
   const op = t.op
   const unknown = !!op && /状态未知|失联|待核实/.test(op.phase)
   const granted = !!target?.ok && t.chat?.grant?.bind === target.bind
+  // 正在输出的回复；正式的那条到了就让位。
+  const typing = live && op && !op.pending && live.task === t.id && !items.some((x) => x.id === live.id) ? live : null
   const list = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
-  const tail = items.at(-1)?.id + '|' + op?.pending?.id + '|' + op?.queued?.length + '|' + !!op
+  const tail = items.at(-1)?.id + '|' + op?.pending?.id + '|' + op?.queued?.length + '|' + !!op + '|' + typing?.text.length
   useEffect(() => {
     const el = list.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
@@ -90,7 +92,12 @@ export function ChatTab({ m, data, error, configure }: { m: Model; data: Data; e
             <span className="small">排队中，会在下一步之前告诉它</span>
           </div>
         ))}
-        {op && !op.pending && !unknown && <Working op={op} />}
+        {typing?.text && (
+          <div className="bubble typing">
+            <Rich text={typing.text} />
+          </div>
+        )}
+        {op && !op.pending && !unknown && !typing?.text && <Working op={op} thinking={!!typing?.thinking} />}
         {unknown && <RunActions m={m} />}
         {!op && chat?.retry && granted && !history && (
           <div className="middle">
@@ -207,7 +214,7 @@ function CodexStep({ x }: { x: ChatItem }) {
   )
 }
 
-function Working({ op }: { op: NonNullable<Task['op']> }) {
+function Working({ op, thinking }: { op: NonNullable<Task['op']>; thinking: boolean }) {
   const [now, tick] = useState(Date.now())
   useEffect(() => {
     const id = setInterval(() => tick(Date.now()), 1000)
@@ -217,7 +224,7 @@ function Working({ op }: { op: NonNullable<Task['op']> }) {
   return (
     <p className="note working">
       <Loader />
-      {op.stopping ? '正在停止' : op.step || '思考中'} · {s} 秒
+      {op.stopping ? '正在停止' : (!thinking && op.step) || '思考中'} · {s} 秒
     </p>
   )
 }

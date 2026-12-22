@@ -1052,3 +1052,12 @@ ol.steps li > div {
 ol.steps li.todo strong {
   font-weight: 500;
 }
+.typing .text:last-child .line:last-child::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 1em;
+  margin-left: 3px;
+  vertical-align: -2px;
+  background: var(--violet);
+}

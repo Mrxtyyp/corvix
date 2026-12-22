@@ -1,7 +1,7 @@
 // Codex 的多轮对话（A8b）。由调度器以独立进程组启动，每轮一个进程：启动 codex app-server，接上或新建会话，发一条消息，等这一轮结束。
 // 标准输入：第一行是配置；之后每行是用户的决定、插话或新保存的密钥。标准输入关闭等于调度器断开，按停止处理。
 // 标准输出：逐行 JSON —— started / event / turn（对话记录）/ seen（核实过上一轮在会话里）/ delivered（这一轮已受理）/
-//   settled（Codex 报告这一轮结束，会话已保存）/ pending（等待决定）/ withdrawn（步骤已结束，撤回等待）/ checkpoint / done。
+//   settled（Codex 报告这一轮结束，会话已保存）/ live（正在输出的文字，只供显示）/ pending（等待决定）/ withdrawn（步骤已结束，撤回等待）/ checkpoint / done。
 // 收到的每条消息都核对属于哪个会话、哪一轮：不是当前这一轮的，通知忽略，审批拒绝。
 // 权限按每一轮指定：只读讨论用只读沙箱、从不升级；允许改代码用工作树可写沙箱、断网，要越出沙箱时才来问用户。
 // 审批一律由用户本人决定：协议的默认值可能是“自动审查”，所以每次都显式指定 user，并核对返回值。
@@ -13,6 +13,7 @@ const { randomUUID } = require('node:crypto')
 const { spawn } = require('node:child_process')
 const { scrubber, scrubLine, intact } = require('./redact.cjs')
 const { conversationText } = require('./codex.cjs')
+const { holdBack } = require('./stream.cjs')
 
 const [op, role] = process.argv.slice(2)
 const print = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -25,7 +26,6 @@ const QUIET = [
   'mcpServer/startupStatus/updated',
   'skills/changed',
   'remoteControl/status/changed',
-  'item/agentMessage/delta',
   'item/reasoning/textDelta',
   'item/reasoning/summaryTextDelta',
   'item/reasoning/summaryPartAdded',
@@ -90,11 +90,15 @@ async function main() {
   let finishTurn
   const finished = new Promise((r) => (finishTurn = r))
   const items = new Map()
+  // 正在输出的回复：编号和随后入库的那条相同，界面据此替换。
+  const writing = new Map()
+  let shownAt = 0
   const usage = { from: null, now: null }
   let lastError = ''
 
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
-    fs.writeSync(raw, scrubLine(line, hide) + '\n')
+    // 逐字增量不进日志，完整的回复随后会有一条。
+    if (!line.includes('"item/agentMessage/delta"')) fs.writeSync(raw, scrubLine(line, hide) + '\n')
     let m
     try {
       m = JSON.parse(line)
@@ -232,6 +236,14 @@ async function main() {
       return
     }
     if (!mine(p)) return
+    if (m.method === 'item/agentMessage/delta') {
+      const w = writing.get(p.itemId) ?? { id: randomUUID(), text: '' }
+      writing.set(p.itemId, w)
+      w.text += String(p.delta ?? '')
+      if (Date.now() - shownAt < 120) return
+      shownAt = Date.now()
+      return print({ live: { id: w.id, text: hide(holdBack(w.text, known)).slice(-20000), thinking: false } })
+    }
     if (m.method === 'item/started') {
       items.set(p.item.id, p.item)
       if (p.item.type === 'commandExecution') say('command', '执行命令 · ' + plain(p.item.command))
@@ -255,7 +267,10 @@ async function main() {
     }
   }
   function complete(i, status = i.status) {
-    if (i.type === 'agentMessage' && i.text?.trim()) row('assistant', { role: 'assistant', content: hide(i.text) })
+    if (i.type === 'agentMessage') {
+      if (i.text?.trim()) row('assistant', { role: 'assistant', content: hide(i.text) }, writing.get(i.id)?.id)
+      writing.delete(i.id)
+    }
     else if (i.type === 'commandExecution') {
       row('step', { name: 'command', title: hide(plain(i.command)).slice(0, 2000), status, exit: i.exitCode ?? null, text: hide(String(i.aggregatedOutput ?? '')).slice(-8000) })
       if (access === 'write') print({ checkpoint: true })

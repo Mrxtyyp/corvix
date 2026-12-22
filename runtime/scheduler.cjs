@@ -861,6 +861,8 @@ function handleChatOutput(t, msg) {
   }
   if (msg.delivered) Object.assign(op, { delivered: true, turn: msg.turnId })
   if (msg.settled) op.settled = true
+  // 这个服务不支持流式：之后都用普通方式，直到换了接收方。
+  if (msg.plain) t.chat.plain = t.chat.grant?.bind
   store.save(t, undefined, undefined, rows)
 }
 
@@ -1052,6 +1054,25 @@ function startStep(t, id) {
   event(t, '开始第 ' + (i + 1) + ' 步 · ' + step.title)
   return chatText(plans.stepMessage(step, i + 1, t.plan.length))
 }
+// 逐字显示：只发给正在看这个对话的界面。执行进程已经遮蔽过，这里再用最新的密钥遮一遍（含结尾的半截）。
+function sendLive(task, line) {
+  if (closing || !process.connected || task !== selected || history) return
+  let live
+  try {
+    ;({ live } = JSON.parse(line))
+  } catch {
+    return
+  }
+  if (typeof live?.id !== 'string' || typeof live.text !== 'string') return
+  const text = redaction.cleaner(knownSecrets())(live.text)
+  try {
+    process.send({ live: { task, id: live.id, text, thinking: live.thinking === true } }, (e) => {
+      if (e) closeIPC('callback', e)
+    })
+  } catch (e) {
+    closeIPC('throw', e)
+  }
+}
 // 当前这一步验收通过：把验收过的内容提交到 corvix/ 任务分支，作为下一步的起点。
 // 只提交验收的那一版：算出树对象前后各核对一次版本哈希，内容变了就不提交。
 function commitStep(t, req) {
@@ -1221,7 +1242,8 @@ function dispatch(id, token) {
   })
   readline
     .createInterface({ input: child.stdout })
-    .on('line', (line) => wrap(() => handleOutput(id, op, line, receipt)))
+    // 正在输出的文字只转给界面看，不入库、不触发整份投影。
+    .on('line', (line) => (line.startsWith('{"live":') ? sendLive(id, line) : wrap(() => handleOutput(id, op, line, receipt))))
   child.on('close', (code, signal) => {
     running.delete(op.id)
     // 运行期间保存过密钥：现在日志不再写入，可以清理了。
@@ -1249,7 +1271,7 @@ function dispatch(id, token) {
         JSON.stringify({
           workspace: t.repo.workspace,
           prompt: op.prompt,
-          chat: op.kind === 'chat' ? { access: op.access, history: chatHistory(t) } : undefined,
+          chat: op.kind === 'chat' ? { access: op.access, history: chatHistory(t), stream: t.chat.plain !== t.chat.grant?.bind } : undefined,
           refuse: a.ok ? undefined : a.reason,
           url: a.ok ? a.url : '',
           model: op.tool.model,

@@ -183,6 +183,8 @@ async function start() {
     arch: process.arch,
   })
   worker.on('message', (msg) => {
+    // 逐字显示的片段不是完整投影，直接转给界面。
+    if (msg.live) return post(msg)
     latest = msg.data
     post(msg)
   })
