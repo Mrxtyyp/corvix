@@ -198,8 +198,10 @@ test('重复批准只发一次：回复返回前、返回后重发同一批准�
   for (const text of ['在仓库根目录新建 notes.txt', 'notes.txt 存在', '不改动 orders.csv'])
     assert.ok(first.prompt.includes(text), text)
 
+  const n = w.task().versions.length
   fs.appendFileSync(path.join(w.task().repo.workspace, 'notes.txt'), '备注："加急,周五"\\n\t\\\\路径\n第二行\n')
-  await w.command('refresh')
+  // 等后台扫描记下新版本；手动刷新会和它抢，偶尔被当成过期请求拒绝。
+  await until(() => w.task().versions.length > n)
   await w.command('preview', { item: 'review', files: ['notes.txt'] })
   const { id: previewId, body } = w.task().preview
   assert.ok(body.includes('加急'))

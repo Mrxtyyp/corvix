@@ -1,6 +1,6 @@
 // 项目对话的界面：打开项目 → 同意接收方 → 多轮对话。改代码时的补丁和命令仍在这里逐次批准，
 // 改完去“变更与复核”，条件写好后去“验收”，流程和单个任务相同。
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Check, ChevronRight, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
 import { Modal } from './views'
 import { AgentPending, PickRepo, RunActions } from './repo'
@@ -49,9 +49,14 @@ export function NewChat({ data, send, close }: { data: Data; send: Command; clos
 
 // 没发出去的草稿按对话保存，切换任务或页签不丢。
 const drafts = new Map<string, string>()
+// 从文件树里提到一个文件：接在草稿后面。
+export function mentionFile(task: string, path: string) {
+  const now = drafts.get(task) ?? ''
+  drafts.set(task, now + (now && !/\s$/.test(now) ? ' ' : '') + '`' + path + '` ')
+}
 const returned = new Map<string, string>()
 
-export function ChatTab({ m, data, live, error, configure }: { m: Model; data: Data; live?: Live; error: string; configure: () => void }) {
+export function ChatTab({ m, data, live, error, mentioned, configure }: { m: Model; data: Data; live?: Live; error: string; mentioned: number; configure: () => void }) {
   const { t, send, history, failure } = m
   const chat = data.chat?.task === t.id ? data.chat : null
   const items = chat?.items ?? []
@@ -62,11 +67,21 @@ export function ChatTab({ m, data, live, error, configure }: { m: Model; data: D
   // 正在输出的回复；正式的那条到了就让位。
   const typing = live && op && !op.pending && live.task === t.id && !items.some((x) => x.id === live.id) ? live : null
   const list = useRef<HTMLDivElement>(null)
+  // 停在底部时跟着新内容走；只有用户自己往上翻才停下来。滚动事件会晚于内容更新到达，
+  // 所以不能只看离底部多远：卡片刚换成更高的一张时，离得远不代表用户翻过。
   const stick = useRef(true)
+  const top = useRef(0)
+  const [away, setAway] = useState(false)
   const tail = items.at(-1)?.id + '|' + op?.pending?.id + '|' + op?.queued?.length + '|' + !!op + '|' + typing?.text.length
-  useEffect(() => {
+  const toEnd = () => {
     const el = list.current
-    if (el && stick.current) el.scrollTop = el.scrollHeight
+    if (!el) return
+    stick.current = true
+    el.scrollTop = el.scrollHeight
+    top.current = el.scrollTop
+  }
+  useLayoutEffect(() => {
+    if (stick.current) toEnd()
   }, [tail])
   // 只有最近一份计划可以采用，旧的只供查看。
   const lastPlan = items.filter((x) => x.plan).at(-1)?.id
@@ -78,7 +93,10 @@ export function ChatTab({ m, data, live, error, configure }: { m: Model; data: D
         ref={list}
         onScroll={(e) => {
           const el = e.currentTarget
-          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+          if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) stick.current = true
+          else if (el.scrollTop < top.current) stick.current = false
+          top.current = el.scrollTop
+          setAway(!stick.current)
         }}
       >
         {!!chat?.earlier && <p className="muted middle">更早的 {chat.earlier} 条记录没有显示，全文保存在本机</p>}
@@ -109,10 +127,16 @@ export function ChatTab({ m, data, live, error, configure }: { m: Model; data: D
           </div>
         )}
       </div>
+      {away && op?.pending && !history && (
+        <button className="jump" onClick={toEnd}>
+          <ArrowDown />
+          有一项在等你批准
+        </button>
+      )}
       {history ? (
         <p className="muted middle">正在查看历史版本。切回当前版本后才能继续对话。</p>
       ) : (
-        <Composer key={t.id} m={m} data={data} error={error} granted={granted} blocked={!!failure || unknown || t.readOnly === true} configure={configure} />
+        <Composer key={t.id} m={m} data={data} error={error} mentioned={mentioned} granted={granted} blocked={!!failure || unknown || t.readOnly === true} configure={configure} />
       )}
     </>
   )
@@ -239,7 +263,7 @@ function Working({ op, thinking }: { op: NonNullable<Task['op']>; thinking: bool
   )
 }
 
-function Composer({ m, data, error, granted, blocked, configure }: { m: Model; data: Data; error: string; granted: boolean; blocked: boolean; configure: () => void }) {
+function Composer({ m, data, error, mentioned, granted, blocked, configure }: { m: Model; data: Data; error: string; mentioned: number; granted: boolean; blocked: boolean; configure: () => void }) {
   const { t, send } = m
   const target = data.chatTarget
   const op = t.op
@@ -249,6 +273,14 @@ function Composer({ m, data, error, granted, blocked, configure }: { m: Model; d
     drafts.set(t.id, s)
     setText(s)
   }
+  const box = useRef<HTMLTextAreaElement>(null)
+  const seen = useRef(mentioned)
+  useEffect(() => {
+    if (seen.current === mentioned) return
+    seen.current = mentioned
+    setText(drafts.get(t.id) ?? '')
+    box.current?.focus()
+  }, [mentioned])
   // 消息真正进了对话（或排上队）才清空输入框；没发成功就留着。
   const landed = !!sent && (data.chat?.items.some((x) => x.id === sent) || op?.queued?.some((q) => q.id === sent))
   useEffect(() => {
@@ -317,6 +349,7 @@ function Composer({ m, data, error, granted, blocked, configure }: { m: Model; d
   return (
     <div className="composer">
       <textarea
+        ref={box}
         aria-label="消息"
         value={draft}
         maxLength={20000}

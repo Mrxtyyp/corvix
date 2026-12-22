@@ -45,9 +45,12 @@ export function alive(pid) {
   }
 }
 
+// 调度器后台可能正往里写，删目录时遇到“目录不为空”要重试：清理报错会跳过后面的“关闭调度器”，测试进程就一直不退出。
+const remove = (dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+
 export function tempDir(t, prefix) {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(tmpdir(), prefix)))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  t.after(() => remove(dir))
   return dir
 }
 
@@ -134,7 +137,7 @@ export function harness(t, { vars = {}, env = {} } = {}) {
       } catch {}
       await until(() => !alive(pid), 20000)
     }
-    fs.rmSync(dir, { recursive: true, force: true })
+    remove(dir)
   })
 
   function launch() {
@@ -162,6 +165,8 @@ export function harness(t, { vars = {}, env = {} } = {}) {
     const lives = []
     child.on('message', (m) => {
       if (m.live) return void lives.push(m.live)
+      // 目录和文件内容的查询结果也不带投影，由用到的测试自己监听。
+      if (m.files) return
       data = m.data
       if (m.id) replies.push(m)
       for (const x of data?.tasks ?? []) if (x.op?.pid) groups.add(x.op.pid)

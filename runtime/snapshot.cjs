@@ -30,6 +30,39 @@ function fileDigest(full, stat) {
   return { sha: sha('stat:' + sig), basis: 'stat' }
 }
 
+// 新文件的差异正文，格式和 git diff --no-index /dev/null <文件> 相同。自己生成，不为每个文件启动一次 git：
+// 几百个新文件时逐个启动要好几秒，后台又会反复扫，界面会一直卡住。正文和摘要取自同一次读到的内容。
+// 名称里的引号、反斜杠和控制字符按 git 的写法转义；两个 Unicode 换行符也转义，免得被当成换行。其他文字保持原样。
+const ESCAPES = { 7: 'a', 8: 'b', 9: 't', 10: 'n', 11: 'v', 12: 'f', 13: 'r', 34: '"', 92: '\\' }
+const octal = (c) => [...Buffer.from(c)].map((b) => '\\' + b.toString(8).padStart(3, '0')).join('')
+function quoted(name) {
+  const out = name.replace(/["\\\x00-\x1f\x7f\u2028\u2029]/g, (c) => (ESCAPES[c.charCodeAt(0)] ? '\\' + ESCAPES[c.charCodeAt(0)] : octal(c)))
+  return out === name ? name : '"' + out + '"'
+}
+// binary：仓库的 .gitattributes 把它标成二进制（或不显示差异），和 git 一样只留一行提示。
+function newFileDiff(file, buf, executable, binary = false) {
+  const name = (p) => quoted(p + file)
+  const blob = createHash('sha1').update('blob ' + buf.length + '\0').update(buf).digest('hex').slice(0, 7)
+  const head = `diff --git ${name('a/')} ${name('b/')}\nnew file mode ${executable ? 100755 : 100644}\nindex 0000000..${blob}\n`
+  if (!buf.length) return head
+  if (binary || buf.subarray(0, 8000).includes(0)) return head + `Binary files /dev/null and ${name('b/')} differ\n`
+  const lines = buf.toString('utf8').split('\n')
+  const ended = lines.at(-1) === ''
+  if (ended) lines.pop()
+  // 名称里有空格时，git 会在 +++ 行末尾加一个制表符。
+  const tab = file.includes(' ') ? '\t' : ''
+  return head + `--- /dev/null\n+++ ${name('b/')}${tab}\n@@ -0,0 +1${lines.length > 1 ? ',' + lines.length : ''} @@\n+${lines.join('\n+')}\n${ended ? '' : '\\ No newline at end of file\n'}`
+}
+
+// 一次问完所有新文件的 diff 属性。输出是 名称、属性名、值 三个一组。
+function binaryByAttribute(dir, files) {
+  if (!files.length) return new Set()
+  const out = git(dir, ['check-attr', '-z', '--stdin', 'diff'], { input: files.join('\0') + '\0' }).split('\0')
+  const set = new Set()
+  for (let i = 0; i + 2 < out.length; i += 3) if (out[i + 2] === 'unset') set.add(out[i])
+  return set
+}
+
 function snapshot(dir, baseline, criteria) {
   const head = git(dir, ['rev-parse', '--verify', 'HEAD']).trim()
   const ref = git(dir, ['symbolic-ref', '--short', '-q', 'HEAD'], { ok: [0, 1] }).trim()
@@ -38,9 +71,9 @@ function snapshot(dir, baseline, criteria) {
   layer(dir, '已暂存', ['--cached', head, '--'], layers)
   layer(dir, '未暂存', ['--'], layers)
   // 只列未被 .gitignore 排除的新文件。非普通文件只记名称；所有普通文件都参与版本判断。
-  const untracked = git(dir, ['ls-files', '--others', '--exclude-standard', '-z'])
-    .split('\0')
-    .filter(Boolean)
+  const fresh = git(dir, ['ls-files', '--others', '--exclude-standard', '-z']).split('\0').filter(Boolean)
+  const binary = binaryByAttribute(dir, fresh)
+  const untracked = fresh
     .map((file) => {
       const full = path.join(dir, file)
       const stat = fs.lstatSync(full, { bigint: true })
@@ -52,10 +85,12 @@ function snapshot(dir, baseline, criteria) {
         return { file, bytes, sha: sha(Buffer.concat([Buffer.from('link:'), raw])), skipped: '符号链接', target: raw.toString('utf8') }
       }
       if (!stat.isFile()) return { file, bytes, sha: sha('type:' + stat.mode), skipped: '非普通文件' }
-      const digest = fileDigest(full, stat)
-      if (bytes > MAX_UNTRACKED) return { file, bytes, ...digest, skipped: '超过 1 MB，不生成差异正文' }
-      const text = git(dir, ['diff', ...DIFF_OPTIONS, '--no-index', '--', '/dev/null', file], { ok: [0, 1] })
-      return { file, bytes, ...digest, text }
+      // 可执行位会进提交，改了也算新版本。
+      const x = !!(stat.mode & 0o100n)
+      const seal = (d) => (x ? { ...d, sha: d.sha + '+x' } : d)
+      if (bytes > MAX_UNTRACKED) return { file, bytes, ...seal(fileDigest(full, stat)), skipped: '超过 1 MB，不生成差异正文' }
+      const buf = fs.readFileSync(full)
+      return { file, bytes, ...seal({ sha: sha(buf), basis: 'content' }), text: newFileDiff(file, buf, x, binary.has(file)) }
     })
   const index = sha(git(dir, ['ls-files', '--stage', '-z']))
   const hash = sha(
@@ -108,4 +143,4 @@ function version(snap, criteria, redact = (s) => s) {
 // 不是 Git 仓库的文件夹没有版本可言，只对话不改动：用一个固定的空快照占位。
 const plain = (criteria) => ({ hash: sha(JSON.stringify(['plain', criteria])), head: '', ref: '', index: '', layers: [], untracked: [] })
 
-module.exports = { snapshot, plain, version, sha }
+module.exports = { newFileDiff, snapshot, plain, version, sha }

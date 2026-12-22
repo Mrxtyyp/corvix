@@ -815,8 +815,14 @@ pre.diff .hunk {
   align-self: center;
   text-align: center;
 }
+.jump {
+  align-self: center;
+  flex: none;
+  margin: 8px 0;
+}
 .bubble {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   overflow-wrap: anywhere;
 }
@@ -1060,4 +1066,137 @@ ol.steps li.todo strong {
   margin-left: 3px;
   vertical-align: -2px;
   background: var(--violet);
+}
+/* 右栏的“文件”页签 */
+.panes {
+  padding: 12px 18px;
+  border-bottom: var(--line);
+}
+.panes .segment {
+  display: flex;
+}
+.panes .segment button {
+  flex: 1;
+  justify-content: center;
+}
+.inspector .explorer {
+  padding: 12px 10px;
+  border-bottom: 0;
+}
+.explorer > .row,
+.explorer > p {
+  padding: 0 8px;
+}
+.tree,
+.tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tree {
+  margin: 8px 0;
+}
+.tree li.muted,
+.tree li.conflict {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.tree .node {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  width: 100%;
+  min-height: 26px;
+  padding: 3px 8px;
+  border: 0;
+  background: none;
+  font-weight: 400;
+  font-size: 12.5px;
+  text-align: left;
+}
+.tree .node:hover:not(:disabled) {
+  background: var(--cx-accent-subtle);
+}
+.tree .node svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  color: var(--muted);
+}
+.tree .node .arrow {
+  transition: transform 0.15s;
+}
+.tree .node[aria-expanded='true'] .arrow {
+  transform: rotate(90deg);
+}
+/* 文件没有箭头，让出同样的宽度，图标才能对齐。 */
+.tree .leaf::before {
+  content: '';
+  flex: none;
+  width: 14px;
+}
+.tree .node span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tree .gone span {
+  text-decoration: line-through;
+}
+.tree .mark {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 500;
+}
+.tree .mark.add {
+  color: var(--cx-success-text);
+}
+.tree .mark.mod {
+  color: var(--cx-warning-text);
+}
+.tree .mark.del {
+  color: var(--cx-danger-text);
+}
+.tree .dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--cx-warning-text);
+}
+.filetext {
+  display: grid;
+  width: 100%;
+  margin: 10px 0;
+  grid-template-columns: auto minmax(0, 1fr);
+  max-height: 60vh;
+  overflow: auto;
+  border: var(--line);
+  border-radius: var(--cx-radius-sm);
+  background: var(--cx-bg-canvas);
+}
+.filetext pre {
+  margin: 0;
+  padding: 10px 12px;
+  border: 0;
+  background: none;
+  max-height: none;
+  overflow: visible;
+  color: var(--cx-text-primary);
+  white-space: pre;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.filetext pre:first-child {
+  position: sticky;
+  left: 0;
+  padding-right: 8px;
+  color: var(--muted);
+  background: var(--cx-bg-canvas);
+  text-align: right;
+  user-select: none;
 }

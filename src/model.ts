@@ -132,6 +132,10 @@ export type ChatItem = {
 }
 // 正在输出的回复。编号和随后入库的那条相同
 export type Live = { task: string; id: string; text: string; thinking: boolean }
+// 目录和文件内容的查询结果，不在完整投影里
+export type FileMark = '新增' | '修改' | '删除'
+export type FileEntry = { name: string; type: 'dir' | 'file' | 'link' | 'hidden' | 'gone'; mark?: FileMark; touched?: boolean }
+export type FileReply = { id: string; kind: 'list' | 'read'; error?: string; entries?: FileEntry[]; more?: number; skipped?: number; content?: string; lines?: number; masked?: boolean }
 export type ChatTarget = { ok: true; kind: 'api' | 'codex'; name: string; host: string; model: string; bind: string } | { ok: false; reason: string }
 export type Task = {
   id: string
@@ -198,6 +202,8 @@ export type Data = {
   tasks: Task[]
   outage: string
   serial: number
+  // 已知密钥的个数，变了就要重新读文件名和内容
+  masks?: number
   tools?: Tools | null
   opened?: Opened | null
   settings?: Settings
@@ -225,7 +231,7 @@ declare global {
     workbench: {
       command: (msg: object) => void
       subscribe: (
-        cb: (msg: { id?: string; data?: Data; error?: string; lost?: boolean; live?: Live }) => void,
+        cb: (msg: { id?: string; data?: Data; error?: string; lost?: boolean; live?: Live; files?: FileReply }) => void,
       ) => () => void
     }
   }

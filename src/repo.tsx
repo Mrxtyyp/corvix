@@ -980,12 +980,27 @@ export function RepoTask({ m, tab, go }: { m: Model; tab: number; go: (i: number
   )
 }
 
-export function RepoInspector({ m, go, data, top, children }: { m: Model; go: (i: number) => void; data: Data; top?: ReactNode; children?: ReactNode }) {
+export function RepoInspector({ m, go, data, top, files, children }: { m: Model; go: (i: number) => void; data: Data; top?: ReactNode; files?: ReactNode; children?: ReactNode }) {
+  const [pane, setPane] = useState<'info' | 'files'>('info')
   const { t, v, n, history, state, results } = m
   const count = results.filter((e) => e.status === '通过').length
   const total = results.length || 1
   return (
     <aside className="inspector">
+      {files && (
+        <div className="panes">
+          <div className="segment" role="group" aria-label="检视栏内容">
+            <button className={pane === 'info' ? 'active' : ''} aria-pressed={pane === 'info'} onClick={() => setPane('info')}>
+              概况
+            </button>
+            <button className={pane === 'files' ? 'active' : ''} aria-pressed={pane === 'files'} onClick={() => setPane('files')}>
+              文件
+            </button>
+          </div>
+        </div>
+      )}
+      {files && pane === 'files' ? files : (
+      <>
       {top}
       {!t.repo.plain && (
         <section>
@@ -1049,6 +1064,8 @@ export function RepoInspector({ m, go, data, top, children }: { m: Model; go: (i
           )}
         </dl>
       </section>
+      </>
+      )}
     </aside>
   )
 }
