@@ -1093,7 +1093,19 @@ function commitStep(t, req) {
   const files = [...new Set([...snap.layers.map((l) => l.file), ...snap.untracked.map((u) => u.file)])]
   const risky = files.filter((f) => excludedFile(path.basename(f)))
   guard(!risky.length, '改动里有凭据类文件，不能自动提交：' + risky.slice(0, 3).join('、') + '。请移走，或加进 .gitignore 后重新核实')
+  // 套在里面的另一个 Git 仓库只会被记成一个引用，内容不会进提交。
+  const nested = files.filter((f) => f.endsWith('/'))
+  guard(!nested.length, '改动里有另一个 Git 仓库，不能自动提交：' + nested.slice(0, 3).join('、') + '。请移走，或加进 .gitignore 后重新核实')
   guard(![...snap.layers, ...snap.untracked].some((x) => redaction.exposes(x.text ?? '', knownSecrets())), '改动里出现了已保存的密钥，不能自动提交，请先删掉')
+  // 二进制和大文件没有差异正文，直接查文件内容；大到没法核对的不提交。
+  for (const f of files) {
+    const full = path.join(t.repo.workspace, f)
+    const stat = fs.lstatSync(full, { throwIfNoEntry: false })
+    if (!stat?.isFile()) continue
+    guard(stat.size <= 16 * 1024 * 1024, '文件超过 16 MB，没法核对内容，不能自动提交：' + f + '。请加进 .gitignore，或自己提交')
+    const bytes = fs.readFileSync(full)
+    guard(!knownSecrets().some((k) => bytes.includes(k)), '文件里出现了已保存的密钥，不能自动提交：' + f)
+  }
   const tree = checkpoint.worktreeTree(t.repo.workspace, path.join(root, 'index-' + uuid()))
   guard(same().hash === v.hash, '提交前工作树又有变化，请重新核实')
   const body = [step.goal, '', ...step.conditions.map((c) => '- ' + c.text)].join('\n')
