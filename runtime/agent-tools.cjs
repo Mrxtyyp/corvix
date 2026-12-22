@@ -203,7 +203,7 @@ function applyPatch(workspace, plan) {
 }
 
 // 运行已批准的命令：argv 形式，不经 shell；只在工作树里；最小环境。
-function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout = LIMITS.timeout, redact = (s) => s } = {}) {
+function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout = LIMITS.timeout, redact = (s) => s, onStart } = {}) {
   return new Promise((resolve) => {
     const started = Date.now()
     let out = ''
@@ -220,6 +220,7 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
     } catch (e) {
       return resolve({ code: null, error: '无法启动 · ' + (e.code || e.message), durationMs: 0 })
     }
+    if (child.pid) onStart?.(child.pid)
     const cap = (acc, c) => (acc.length < LIMITS.output ? acc + c : acc)
     child.stdout.on('data', (c) => (out = cap(out, c)))
     child.stderr.on('data', (c) => (err = cap(err, c)))

@@ -81,6 +81,18 @@ export type Op = {
   body?: string
   cost?: string
   cli?: { tool: string; path: string; disclosure: string }
+  // 内置智能体等待批准的补丁或命令
+  pending?: {
+    id: string
+    kind: 'patch' | 'command'
+    at: number
+    summary?: string
+    files?: { path: string; action: 'create' | 'modify' | 'delete'; bytes: number; diff: string }[]
+    cmd?: string
+    args?: string[]
+    cwd?: string
+    purpose?: string
+  }
   review?: string
   findings?: Finding[]
 }
@@ -119,7 +131,7 @@ export type Profile = {
   model: string
   host: string
   keySet: boolean
-  check?: { ok: boolean; at: number; stage: string; message: string }
+  check?: { ok: boolean; tools?: boolean; at: number; stage: string; message: string }
 }
 export type CliStatus = Tools & { tool: CliTool; at?: number }
 export type Settings = {

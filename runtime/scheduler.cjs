@@ -250,7 +250,10 @@ function settingsAction(req) {
     guard(cfg.ok, cfg.reason)
     p.check = { ok: false, at: Date.now(), stage: '检测中', message: '已向 ' + cfg.host + ' 发送样例请求' }
     commitSettings()
-    review.probe({ url: cfg.url, model: p.model, key }).then((r) => {
+    review
+      .probe({ url: cfg.url, model: p.model, key })
+      .then(async (r) => (r.ok ? { ...r, ...(await review.probeTools({ url: cfg.url, model: p.model, key })), text: r.message } : r))
+      .then((r) => {
       if (closing) return
       wrap(() => {
         const cur = settings.profiles.find((x) => x.id === p.id)
@@ -424,7 +427,7 @@ function matches(pid, op) {
       timeout: 800,
       env: { LC_ALL: 'en_US.UTF-8' },
     }).trim()
-    const script = CODEX_KINDS.includes(op.kind) ? 'codex-runner.cjs' : 'executor.cjs'
+    const script = !CODEX_KINDS.includes(op.kind) ? 'executor.cjs' : op.tool?.name === 'agent' ? 'agent-runner.cjs' : 'codex-runner.cjs'
     return (
       Number(output.split(/\s/)[0]) === op.pid &&
       output.includes(path.join(__dirname, script) + ' ' + op.id + ' ')
@@ -565,7 +568,15 @@ function reconcile(t, receipt, cmd) {
 function handleRepoOutput(t, msg, receipt) {
   const op = t.op
   if (Number.isSafeInteger(msg.started)) op.child = msg.started
-  if (msg.done) receipt.done = msg.done
+  if (msg.done) {
+    receipt.done = msg.done
+    delete op.pending
+  }
+  // 内置智能体提出补丁或命令，等待用户逐次批准。
+  if (msg.pending && typeof msg.pending.id === 'string' && ['patch', 'command'].includes(msg.pending.kind)) {
+    op.pending = { ...msg.pending, at: Date.now() }
+    log(t, 'agent-pending', { kind: msg.pending.kind, pending: msg.pending.id })
+  }
   const e = msg.event
   if (e?.sessionId) {
     op.session = e.sessionId
@@ -630,7 +641,7 @@ function dispatch(id, token) {
   if (isRepo) resolveWorkspace(t.repo)
   // 真实仓库任务启动 Codex 包装进程，订单样例任务启动原执行器。两者都自成进程组，命令行带操作编号。
   const argv = isRepo
-    ? [path.join(__dirname, 'codex-runner.cjs'), op.id, 'worker', t.id, String(op.generation)]
+    ? [path.join(__dirname, op.tool?.name === 'agent' ? 'agent-runner.cjs' : 'codex-runner.cjs'), op.id, 'worker', t.id, String(op.generation)]
     : [
         path.join(__dirname, 'executor.cjs'),
         op.id,
@@ -675,6 +686,24 @@ function dispatch(id, token) {
   try {
     store.save(t)
     log(t, 'spawn')
+    if (isRepo && op.tool?.name === 'agent') {
+      const p = settings.profiles.find((x) => x.id === op.tool.profile)
+      const key = p ? vault().get(p.id) : null
+      const cfg = p && key ? review.config({ CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: p.model, CORVIX_REVIEW_API_KEY: key }) : { ok: false }
+      child.stdin.write(
+        JSON.stringify({
+          workspace: t.repo.workspace,
+          prompt: op.prompt,
+          url: cfg.ok ? cfg.url : '',
+          model: op.tool.model,
+          key: key || '',
+          runDir: path.join(root, 'runs', op.id),
+          home: path.join(root, 'runs', op.id, 'home'),
+          userPath: process.env.CORVIX_USER_PATH || '/usr/bin:/bin',
+          secrets: knownSecrets(),
+        }) + '\n',
+      )
+    } else
     child.stdin.end(
       JSON.stringify(
         isRepo
@@ -745,7 +774,18 @@ function ensureExecutor() {
   const e = settings.executor
   // 执行者配置会进任务记录和子进程参数：出现已保存的密钥就拒绝（防止旧配置或手改文件绕过设置页的检查）。
   for (const v of [e?.model, e?.path]) guard(!v || !redaction.exposes(v, knownSecrets()), '执行者配置里出现了已保存的密钥，请在设置里改掉')
-  guard(e?.kind === 'cli', '内置智能体（模型服务执行者）尚未开放，请在设置里先选择本机 CLI')
+  if (e?.kind === 'api') {
+    const p = settings.profiles.find((x) => x.id === e.profile)
+    guard(p, '设置里选的模型服务已不存在，请重新选择开发执行者')
+    let key = null
+    try {
+      key = vault().get(p.id)
+    } catch {}
+    guard(key, '这个模型服务还没有绑定 API Key，请在设置里输入')
+    guard(p.check?.ok && p.check?.tools, '先在设置里对“' + p.name + '”做远程检测，确认它支持工具调用后才能用内置智能体')
+    return { name: 'agent', path: '内置智能体', version: p.name + ' · ' + p.model, model: p.model, profile: p.id }
+  }
+  guard(e?.kind === 'cli', '请在设置里选择开发执行者')
   if (e.tool === 'claude') {
     const d = clis_.detect('claude', process.env, e.path)
     guard(d.status !== 'missing', '未找到 Claude Code。请在设置里重新检测或手选路径')
@@ -1052,7 +1092,23 @@ function action(req) {
   }
   guard(req.task === selected, '任务已切换')
   const t = store.get(selected)
-  guard(req.version === t.versions.length || type === 'stop' || type === 'verify', '版本已变化')
+  guard(req.version === t.versions.length || type === 'stop' || type === 'verify' || type === 'agent-decide', '版本已变化')
+  if (type === 'agent-decide') {
+    const op = t.op
+    guard(op && op.id === req.op && op.generation === req.generation, '占用已改变')
+    guard(op.pending && op.pending.id === req.pending, '这个请求已处理或已失效')
+    guard(['approve', 'reject'].includes(req.decision), '无效的决定')
+    const r = running.get(op.id)
+    guard(r?.child?.stdin?.writable, '内置智能体已不在运行')
+    const approved = req.decision === 'approve'
+    r.child.stdin.write(JSON.stringify({ decision: { id: op.pending.id, approved } }) + '\n')
+    op.decisions = [...(op.decisions ?? []), { id: op.pending.id, kind: op.pending.kind, approved, at: Date.now() }].slice(-200)
+    event(t, (approved ? '已批准' : '已拒绝') + (op.pending.kind === 'patch' ? '补丁' : '命令'), { op: op.id })
+    log(t, 'agent-decide', { pending: op.pending.id, approved })
+    delete op.pending
+    store.save(t, cmd)
+    return
+  }
   if (type === 'stop' || type === 'verify') {
     guard(t.op && t.op.id === req.op && t.op.generation === req.generation, '占用已改变')
     if (type === 'stop') return stop(t, cmd)

@@ -120,6 +120,7 @@ async function start() {
     'open-repo',
     'detect',
     'settings',
+    'agent-decide',
     'pick-repo',
   ])
   ipcMain.on('command', async (event, req) => {

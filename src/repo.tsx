@@ -908,6 +908,7 @@ export function RepoTask({ m, tab, go }: { m: Model; tab: number; go: (i: number
   return (
     <>
       <Brief t={m.t} />
+      <AgentPending m={m} />
       <RunActions m={m} />
       <RunSummary t={m.t} />
       <Events {...m} />
@@ -999,4 +1000,64 @@ function executorLabel(data: Data): string {
   if (e.kind === 'cli') return 'Claude Code' + (e.model ? ' · ' + e.model : '')
   const p = data.settings?.profiles.find((x) => x.id === e.profile)
   return '内置智能体' + (p ? ' · ' + p.name + ' · ' + p.model : '')
+}
+
+// 内置智能体提出的补丁或命令：逐次批准，批准只对这一个请求有效。
+const ACTION: Record<string, string> = { create: '新增', modify: '修改', delete: '删除' }
+function AgentPending({ m }: { m: Model }) {
+  const p = m.t.op?.pending
+  if (!p || m.history) return null
+  const decide = (decision: 'approve' | 'reject') => m.send('agent-decide', { pending: p.id, decision })
+  return (
+    <article className="pending">
+      <h3>
+        <ShieldCheck />
+        {p.kind === 'patch' ? '内置智能体提出补丁，等待你批准' : '内置智能体要运行命令，等待你批准'}
+        <span className="end" />
+        <code>{time(p.at)}</code>
+      </h3>
+      {p.kind === 'patch' ? (
+        <>
+          {p.summary && <p>{p.summary}</p>}
+          {p.files?.map((f) => (
+            <details key={f.path} open={f.action !== 'modify' || (p.files?.length ?? 0) <= 3}>
+              <summary>
+                <Badge text={ACTION[f.action]} /> <code>{f.path}</code>
+                {f.action === 'delete' && <strong className="sev-text blocker"> 将删除这个文件</strong>}
+                <span className="small"> {f.bytes} 字节</span>
+              </summary>
+              <pre className="diff">
+                {f.diff.split('\n').map((l, i) => (
+                  <span key={i} className={l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : 'hunk'}>
+                    {l + '\n'}
+                  </span>
+                ))}
+              </pre>
+            </details>
+          ))}
+          <p className="muted">批准后才写入；写入前会重读目标文件，文件已被改动就阻止覆盖。拒绝不会改动工作区。</p>
+        </>
+      ) : (
+        <dl>
+          <dt>命令</dt>
+          <dd>
+            <code>{[p.cmd, ...(p.args ?? [])].join(' ')}</code>
+          </dd>
+          <dt>目录</dt>
+          <dd>{p.cwd}</dd>
+          <dt>用途</dt>
+          <dd>{p.purpose}</dd>
+          <dt>说明</dt>
+          <dd className="muted">不经过 shell，只在任务工作树里运行，环境变量只有 PATH、HOME（临时目录）、LANG、CI，最长 2 分钟。</dd>
+        </dl>
+      )}
+      <div className="actions inline">
+        <button onClick={() => decide('reject')}>拒绝</button>
+        <button className="primary" disabled={m.locked && !m.t.op} onClick={() => decide('approve')}>
+          <Check />
+          仅批准这一次
+        </button>
+      </div>
+    </article>
+  )
 }

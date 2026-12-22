@@ -752,3 +752,23 @@ label.radio {
 .form .row select {
   min-width: 180px;
 }
+
+/* 内置智能体的待批准请求 */
+article.pending {
+  border-color: var(--accent, #8b7cf6);
+}
+pre.diff {
+  max-height: 360px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.5;
+}
+pre.diff .add {
+  color: #6fd39a;
+}
+pre.diff .del {
+  color: #f08a8a;
+}
+pre.diff .hunk {
+  color: var(--muted, #8a8f98);
+}
