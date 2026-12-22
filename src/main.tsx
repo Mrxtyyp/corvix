@@ -24,6 +24,8 @@ function App() {
   const latest = useRef({ serial: 0, epoch: 0, request: '' })
   const tasks = data?.tasks.filter((r) => r.type === 'repo') ?? []
   const t = tasks.find((r) => r.id === data?.selected)
+  // 换了任务（包括刚建好的新任务）就回到“执行”页。
+  useEffect(() => go(0), [t?.id])
   useEffect(() => {
     const unbind = window.workbench.subscribe((msg) => {
       if (msg.lost) {
@@ -224,7 +226,7 @@ function App() {
             <img src={logo} />
             <h2>打开一个本地 Git 仓库，开始第一个任务</h2>
             <p>
-              Corvix 会在仓库里建一个独立的工作树给 Codex 实施，你的工作区保持原样。改完先交给另一个模型复核，再由你逐条验收。
+              Corvix 会在仓库里建一个独立的工作树给执行者实施，你的工作区保持原样。改完先交给另一个模型复核，再由你逐条验收。
             </p>
             <button className="primary" disabled={!!failure} onClick={open}>
               <Plus />

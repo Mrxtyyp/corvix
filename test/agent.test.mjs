@@ -216,3 +216,13 @@ function tempMarker(t) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   return dir
 }
+
+test('A5 第三批反例：任务记录写实际执行者，不写成 Codex 或 undefined', async (t) => {
+  const { w } = await start(t, [call('finish', { summary: '看完了' })])
+  await until(() => !w.task().op)
+  const titles = w.task().events.map((e) => e.title)
+  assert.ok(titles.some((x) => x.startsWith('申请由 内置智能体 实施 · ')), titles.join(' | '))
+  assert.ok(titles.some((x) => /^内置智能体 进程 \d+ 已启动$/.test(x)))
+  assert.ok(titles.some((x) => x.startsWith('内置智能体 已结束 · 退出码 0')))
+  assert.deepEqual(titles.filter((x) => /undefined|Codex/.test(x)), [])
+})

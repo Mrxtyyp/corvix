@@ -94,8 +94,12 @@ function refreshSecrets() {
       list.push(vault().get(ref))
     } catch {}
   }
-  secretCache = list.filter(Boolean)
+  // 只增不减：本次启动后见过的密钥，换掉或删除后仍继续检查和遮蔽，迟到的回显也带不出去。
+  secretCache = [...new Set([...(secretCache ?? []), ...list.filter(Boolean)])]
   boundCache = bound
+  // 正在运行的内置智能体也要认得新保存的密钥。只发给内置智能体，不发给外部 CLI。
+  for (const r of running.values())
+    if (r.agent && r.child?.stdin?.writable) r.child.stdin.write(JSON.stringify({ secrets: secretCache }) + '\n')
 }
 // 取某个模型服务的密钥：必须有绑定条目，且绑定时的主机就是当前地址的主机；否则不给，调用方停止。
 function profileKey(p) {
@@ -262,8 +266,8 @@ function settingsAction(req) {
     p.check = { ok: false, at: Date.now(), stage: '检测中', message: '已向 ' + cfg.host + ' 发送样例请求' }
     commitSettings()
     review
-      .probe({ url: cfg.url, model: p.model, key })
-      .then(async (r) => (r.ok ? { ...r, ...(await review.probeTools({ url: cfg.url, model: p.model, key })), text: r.message } : r))
+      .probe({ url: cfg.url, model: p.model, key, known: knownSecrets })
+      .then(async (r) => (r.ok ? { ...r, ...(await review.probeTools({ url: cfg.url, model: p.model, key, known: knownSecrets })), text: r.message } : r))
       .then((r) => {
       if (closing) return
       wrap(() => {
@@ -624,9 +628,9 @@ function handleRepoOutput(t, msg, receipt) {
     e?.text ??
     msg.error ??
     (msg.started
-      ? 'Codex 进程 ' + msg.started + ' 已启动'
+      ? executorName(op.tool) + ' 进程 ' + msg.started + ' 已启动'
       : msg.done
-        ? 'Codex 已结束 · 退出码 ' + (msg.done.code ?? '未知')
+        ? executorName(op.tool) + ' 已结束 · 退出码 ' + (msg.done.code ?? '未知')
         : '')
   if (title)
     event(t, redactAll()(title), {
@@ -695,7 +699,7 @@ function dispatch(id, token) {
     env: { HOME: root, TMPDIR: root, PATH: '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' },
   })
   const receipt = {}
-  running.set(op.id, { child, fault: token.fault, task: t.id })
+  running.set(op.id, { child, fault: token.fault, task: t.id, agent: isRepo && op.tool?.name === 'agent' })
   child.on('error', () => {
     receipt.failed = true
   })
@@ -859,13 +863,17 @@ function ensureExecutor() {
   guard(tools.status === 'runnable', 'Codex 登录状态未知，请先在终端运行 codex login')
   return { name: 'codex', path: tools.path, version: tools.version, model: e.model || '' }
 }
-// 实施和返工都由 Codex 在任务工作树里执行。返工一律开新会话，提示词带上选中的问题。
+// 任务记录里的执行者名称，按本次操作保存的工具快照来写。早期任务没有快照，当时只有 Codex。
+function executorName(tool) {
+  return tool?.name === 'agent' ? '内置智能体' : (clis_.NAMES[tool?.name] ?? 'Codex')
+}
+// 实施和返工都由选定的执行者在任务工作树里执行。返工一律开新会话，提示词带上选中的问题。
 function previewCodex(t, req, basis, item) {
   if (item === 'implement') {
     const tool = ensureExecutor()
     guard(!redaction.exposes(codex.prompt(t), knownSecrets()), '任务内容里出现了已保存的密钥，不能交给执行者')
     t.preview = { ...basis, id: uuid(), kind: 'implement', prompt: codex.prompt(t), tool, bind: executorBind() }
-    event(t, '申请由 ' + clis_.NAMES[tool.name] + ' 实施 · ' + tool.version)
+    event(t, '申请由 ' + executorName(tool) + ' 实施 · ' + tool.version)
     return
   }
   const r = (t.reviews ?? []).find((x) => x.id === req.review)

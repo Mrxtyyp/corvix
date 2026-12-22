@@ -763,6 +763,13 @@ pre.diff {
   font-size: 12px;
   line-height: 1.5;
 }
+/* 待批准的补丁要一眼看全：不限高、不嵌套滚动，也不压住下一个文件的标题。 */
+article.pending pre.diff {
+  max-height: none;
+  margin: 8px 0 14px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
 pre.diff .add {
   color: #6fd39a;
 }

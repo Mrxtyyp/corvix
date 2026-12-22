@@ -11,6 +11,7 @@ const readline = require('node:readline')
 const { randomUUID } = require('node:crypto')
 const tools = require('./agent-tools.cjs')
 const { scrubber, exposes } = require('./redact.cjs')
+const { assistantTurn } = require('./review.cjs')
 
 const [op, role] = process.argv.slice(2)
 const print = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -76,8 +77,12 @@ async function main() {
   if (fs.realpathSync.native(process.cwd()) !== fs.realpathSync.native(workspace)) throw Error('工作目录与任务工作树不符')
   fs.mkdirSync(runDir, { recursive: true, mode: 0o700 })
   fs.mkdirSync(home, { recursive: true, mode: 0o700 })
+  // 运行期间用户可能新增或更换密钥，调度器会补发；只增不减，换掉的旧密钥也继续遮蔽。
   const known = [key, ...secrets].filter(Boolean)
-  const hide = scrubber(known)
+  const learn = (list) => {
+    for (const k of list) if (typeof k === 'string' && k && !known.includes(k)) known.push(k)
+  }
+  const hide = (text) => scrubber(known)(text)
   const log = fs.openSync(path.join(runDir, 'agent.jsonl'), 'a', 0o600)
   const record = (x) => fs.writeSync(log, hide(JSON.stringify(x)) + '\n')
   const sessionId = 'agent-' + randomUUID()
@@ -114,6 +119,7 @@ async function main() {
       } catch {
         continue
       }
+      if (Array.isArray(m?.secrets)) learn(m.secrets)
       if (m?.decision?.id) {
         decisions.set(m.decision.id, !!m.decision.approved)
         waiter?.()
@@ -257,11 +263,16 @@ async function main() {
       failure = '模型服务返回里没有消息'
       break
     }
-    messages.push({ role: 'assistant', content: msg.content ?? null, ...(msg.tool_calls ? { tool_calls: msg.tool_calls } : {}) })
+    messages.push(assistantTurn(msg))
     record({ turn: turns, assistant: msg })
     if (msg.content) {
       lastMessage = msg.content
       say('message', msg.content)
+    }
+    // 输出被服务截断时，正文和工具参数都可能不完整：不执行工具，也不当成“已经做完”。
+    if (body.choices[0].finish_reason === 'length') {
+      failure = '模型的输出达到服务的长度上限，回复不完整，已停止'
+      break
     }
     if (!msg.tool_calls?.length) {
       finished = true
