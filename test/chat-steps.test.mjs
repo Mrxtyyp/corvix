@@ -201,13 +201,24 @@ test('回看历史版本：条件、证据和分母都是当时的；改条件�
   assert.equal(w.task().versions[second - 1].baseline, base)
 })
 
-test('早先没有随版本保存条件的数据：编号对不上就只列证据，不配现在的文字，也不算通过', () => {
-  const { assessment } = createRequire(import.meta.url)('../runtime/state.cjs')
+test('早先没有随版本保存条件的数据：编号对不上就只列证据，不配现在的文字，也不下结论', () => {
+  const { assessment, view } = createRequire(import.meta.url)('../runtime/state.cjs')
   const e = { item: 'C1', version: 1, hash: 'a', criteria: 1, source: 'manual', passed: true, note: '订单列已通过', reference: 'cat', verdict: 'pass' }
   const make = (criteria) => ({ type: 'repo', criteria, conditions: [{ id: 'C1', text: '检查退款列' }, { id: 'C2', text: '新增' }], versions: [{ hash: 'a', criteria: 1 }, { hash: 'b', criteria }], evidence: [e], decisions: [] })
   const lost = assessment(make(2), 1)
-  assert.deepEqual(lost.results.map((r) => [r.item, r.text, r.status]), [['C1', undefined, '通过']])
+  assert.deepEqual(lost.results.map((r) => [r.item, r.text, r.status]), [['C1', undefined, '无法核实']])
   assert.equal(lost.passed, false)
+  // 投影里区分“条件未知”和“当时没有条件”；当前版本不受影响。
+  const seen = (task, history) => {
+    const r = view({ operations: [], reviews: [], repo: {}, ...task }, history)
+    return [r.lostConditions, r.results.map((x) => [x.item, x.status])]
+  }
+  assert.deepEqual(seen(make(2), 1), [true, [['C1', '无法核实']]])
+  assert.deepEqual(seen({ ...make(2), evidence: [] }, 1), [true, []])
+  assert.deepEqual(seen(make(2), 0), [undefined, [['C1', '待验证'], ['C2', '待验证']]])
+  const none = make(2)
+  none.versions[0].conditions = []
+  assert.deepEqual(seen({ ...none, evidence: [] }, 1), [undefined, []])
   // 条件从没改过：现在的条件就是当时的。
   assert.deepEqual(assessment(make(1), 1).results.map((r) => [r.item, r.text, r.status]), [['C1', '检查退款列', '通过'], ['C2', '新增', '待验证']])
 })

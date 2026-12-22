@@ -1,7 +1,8 @@
 // 右栏“概况”：计划、验收条件、改动、运行过的命令、复核、提交和现场，一屏看全。每一块都能点进对应的页签。
 import type { ReactNode } from 'react'
 import { lineCount } from './diff'
-import { baselineOf, executorLabel, NO_TEXT, ofVersion } from './repo'
+import { reviewOf } from './panes'
+import { baselineOf, executorLabel, LOST, NO_TEXT } from './repo'
 import { chatRuns, finished } from './runs'
 import { tone } from './views'
 import { type Data, type Model, type Version } from './model'
@@ -42,7 +43,7 @@ export function Overview({ m, data, reviewer, go, plan, goal }: { m: Model; data
   const files = m.unverified ? [] : changed(v)
   // 看历史版本时只列属于那个版本的。命令、提交、用量是整项任务累计的，分不到某一版，就不显示。
   const runs = history ? [] : t.mode === 'chat' ? chatRuns(data.chat?.task === t.id ? data.chat.items : []) : t.events.flatMap((e) => finished(e.kind, e.title) ?? [])
-  const reviews = (t.reviews ?? []).filter((r) => !history || ofVersion(r, v)).reverse()
+  const reviews = (t.reviews ?? []).filter((r) => !history || reviewOf(m, r)).reverse()
   const commits = history ? [] : (t.plan ?? []).filter((s) => s.commit)
   const baseline = baselineOf(m)
   const used = [...t.operations, ...(t.op ? [t.op] : [])].reduce((a, o) => [a[0] + (o.usage?.input ?? 0), a[1] + (o.usage?.output ?? 0)], [0, 0])
@@ -51,11 +52,11 @@ export function Overview({ m, data, reviewer, go, plan, goal }: { m: Model; data
     <div className="overview">
       {plan}
       {!repo.plain && (
-        <Block title="验收条件" note={results.length ? passed + '/' + results.length : ''} onOpen={results.length ? () => go(2) : undefined}>
+        <Block title="验收条件" note={t.lostConditions ? '无法核实' : results.length ? passed + '/' + results.length : ''} onOpen={results.length ? () => go(2) : undefined}>
           {results.map((c) => (
-            <Row key={c.item} name={c.text ?? c.item + '（' + NO_TEXT + '）'} title={c.item + ' ' + (c.text ?? NO_TEXT)} value={c.status} kind={tone(c.status) === 'neutral' ? 'yellow' : tone(c.status)} />
+            <Row key={c.item} name={c.text ?? c.item + '（' + NO_TEXT + '）'} title={c.item + ' ' + (c.text ?? NO_TEXT)} value={t.lostConditions ? '有核实记录' : c.status} kind={tone(c.status) === 'neutral' ? 'yellow' : tone(c.status)} />
           ))}
-          {history && !results.length && <p className="muted">当时还没有验收条件。</p>}
+          {history && !results.length && <p className="muted">{t.lostConditions ? LOST : '当时还没有验收条件。'}</p>}
           {goal}
         </Block>
       )}
@@ -79,7 +80,7 @@ export function Overview({ m, data, reviewer, go, plan, goal }: { m: Model; data
           {reviews.slice(0, LAST).map((r) => {
             const found = r.findings?.length ?? 0
             const text = r.status === 'done' ? (found ? found + ' 个问题' : '没有发现问题') : r.status === 'sending' ? '复核中' : '没有结果'
-            return <Row key={r.id} name={'v1.' + r.version + '，' + r.model} title={r.model} value={text + (ofVersion(r, v) ? '' : '，其他版本')} kind={r.status !== 'done' || found ? 'yellow' : ofVersion(r, v) ? 'green' : ''} />
+            return <Row key={r.id} name={'v1.' + r.version + '，' + r.model} title={r.model} value={text + (reviewOf(m, r) ? '' : '，其他版本')} kind={r.status !== 'done' || found ? 'yellow' : reviewOf(m, r) ? 'green' : ''} />
           })}
         </Block>
       )}

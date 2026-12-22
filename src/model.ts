@@ -174,6 +174,8 @@ export type Task = {
   scanError?: boolean
   // text：那个版本当时的条件原文；没有就是早先没保存、无法核实
   results: { item: string; status: string; text?: string }[]
+  // 看的历史版本没有保存条件：结果只是留下的核实记录，不知道当时一共几条
+  lostConditions?: boolean
   passed: boolean
 }
 export type CliTool = 'codex' | 'claude'

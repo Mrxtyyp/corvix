@@ -18,6 +18,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { diffLines, lineCount, openFirst } from './diff'
+import { reviewOf } from './panes'
 import { Badge, Modal } from './views'
 import { time, type Command, type Data, type Finding, type Model, type ReviewRecord, type Task } from './model'
 import * as pick from './open-request'
@@ -33,6 +34,7 @@ const REVIEW_STATUS: Record<ReviewRecord['status'], string> = {
 // 大于 1 KB 时同时给出精确字节数，方便和预览里的 totalBytes 核对。
 const kb = (n: number) => (n < 1024 ? n + ' B' : (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB（' + n + ' 字节）')
 // 早先的版本没有保存条件原文，之后条件又改过：不拿现在的文字去配旧结论。
+export const LOST = '原条件无法核实，也没有找到核实记录。'
 export const NO_TEXT = '当时的条件原文没有保存，无法核实'
 const conditionText = (t: Task, id: string) => t.conditions?.find((c) => c.id === id)?.text ?? ''
 
@@ -493,14 +495,11 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
   )
 }
 
-// 复核记录是否属于正在查看的版本（当前版本或所选历史版本）。
-export const ofVersion = (r: ReviewRecord, v: { hash: string }) => r.hash === v.hash
-
 function ReviewCard({ m, r, go }: { m: Model; r: ReviewRecord; go: (i: number) => void }) {
   const chat = m.t.mode === 'chat'
   const [picked, setPicked] = useState<string[]>([])
   const usable = r.status === 'done' && !r.stale && !m.locked && !m.history && !!r.findings?.length
-  const own = ofVersion(r, m.v)
+  const own = reviewOf(m, r)
   const label = own ? (m.history ? '属于本版 v1.' + m.n : '当前版本') : '属于 v1.' + r.version + ' · 不是当前所看版本'
   return (
     <article className={'review ' + (own && !m.history ? '' : 'stale')}>
@@ -587,7 +586,7 @@ export function ChangesPane({ m, go }: { m: Model; go: (i: number) => void }) {
   }
   const reviews = t.reviews ?? []
   const sending = reviews.some((r) => r.status === 'sending')
-  const own = reviews.filter((r) => ofVersion(r, v))
+  const own = reviews.filter((r) => reviewOf(m, r))
   const ready = !!t.conditions?.length
   const canReview = !m.history && !m.locked && !m.unverified && !sending && ready
   return (
@@ -630,8 +629,8 @@ export function ChangesPane({ m, go }: { m: Model; go: (i: number) => void }) {
 // 右栏“复核”：意见按所看的版本对齐。其他版本的复核单独分区，只在当前版本页列出，历史页不混入。
 export function ReviewsPane({ m, go }: { m: Model; go: (i: number) => void }) {
   const reviews = [...(m.t.reviews ?? [])].reverse()
-  const own = reviews.filter((r) => ofVersion(r, m.v))
-  const others = m.history ? [] : reviews.filter((r) => !ofVersion(r, m.v))
+  const own = reviews.filter((r) => reviewOf(m, r))
+  const others = m.history ? [] : reviews.filter((r) => !reviewOf(m, r))
   return (
     <div className="pane-body">
       {own.map((r) => (
@@ -678,7 +677,7 @@ export function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void })
     note.length <= 300
   const decision = !m.unverified && t.decisions.find((d) => d.version === n)
   // 只汇总正在查看的这个版本的复核意见；历史页就是那个历史版本自己的。
-  const current = (t.reviews ?? []).filter((r) => ofVersion(r, m.v) && r.status === 'done')
+  const current = (t.reviews ?? []).filter((r) => reviewOf(m, r) && r.status === 'done')
   const open = (item: string) => {
     write('')
     setReference('')
@@ -695,7 +694,7 @@ export function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void })
       <p className="muted">
         验收只认你在当前版本上的人工核实。执行者的自述和复核意见只作参考；代码一变，之前的核实全部属于旧版本。
       </p>
-      {!results.length && <p className="muted">{history ? 'v1.' + n + ' 当时还没有验收条件。' : '还没有验收条件。先在“概况”里写好目标和验收条件。'}</p>}
+      {!results.length && <p className="muted">{t.lostConditions ? LOST : history ? 'v1.' + n + ' 当时还没有验收条件。' : '还没有验收条件。先在“概况”里写好目标和验收条件。'}</p>}
       {results.map(({ item, status, text }) => {
         const rows = m.unverified ? [] : t.evidence.filter((e) => e.item === item && e.version === n)
         return (

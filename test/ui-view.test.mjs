@@ -77,6 +77,16 @@ test('历史验收：显示当时的条件原文；原文没有保存时不配�
   }
   const kept = see('检查订单列')
   assert.ok(kept.includes('检查订单列') && !kept.includes('检查退款列'))
+  // 原文没有保存：不写比例，不挂“通过”，只留编号、当时的人工结论和依据。
+  const unknown = (evidence, results) => {
+    const m = model({ conditions: now, evidence, lostConditions: true }, { n: 1, history: true, locked: true, results })
+    assert.equal(ui.paneList(m).find(([k]) => k === 'accept')[2], undefined)
+    return [plainText(render(ui.Overview, { m, data: data() })), plainText(render(ui.RepoAcceptance, { m }))]
+  }
+  const [over, page] = unknown(evidence, [{ item: 'C1', status: '无法核实' }])
+  assert.ok(!/\d+\/\d+/.test(over) && !over.includes('通过') && over.includes('无法核实'), over)
+  assert.ok(page.includes('无法核实') && page.includes('人工核实 通过') && page.includes('订单列已通过'), page)
+  for (const x of unknown([], [])) assert.ok(x.includes('原条件无法核实，也没有找到核实记录') && !x.includes('还没有验收条件'), x)
   const lost = see(undefined)
   assert.ok(lost.includes('当时的条件原文没有保存') && lost.includes('订单列已通过') && !lost.includes('检查退款列'))
 })
@@ -145,4 +155,24 @@ test('差异默认展开：累计不超过 400 行，结尾有没有换行结果
   assert.equal(ui.lineCount(diff), '+1 −1')
   const files = [{ layer: '未暂存', file: 'x', text: body(400, '\n') }]
   assert.match(render(ui.ChangesPane, { m: model({ versions: [version(1, { diff: files })] }) }), /<details open/)
+})
+
+test('内容相同的两个版本：后来那次复核不算到前一个头上；当前版本仍按内容判断', () => {
+  const review = { id: 'r', version: 3, hash: 'same', model: '复核模型', host: 'h', status: 'done', findings: [{ id: 'F1', file: 'a', line: 1, severity: 'minor', title: '问题标题', detail: '' }], at: 1, sent: 1, files: [] }
+  const versions = [version(1, { hash: 'same' }), version(2), version(3, { hash: 'same' })]
+  const see = (n, history, list = versions) => {
+    const m = model({ versions: list, reviews: [review], conditions: [{ id: 'C1', text: '条件' }] }, { n, history, locked: history })
+    const pages = [ui.Overview, ui.ReviewsPane, ui.ChangesPane, ui.RepoAcceptance].map((C) => plainText(render(C, { m, data: data() })))
+    return [ui.paneList(m).find(([k]) => k === 'reviews')[2], pages]
+  }
+  const [none, first] = see(1, true)
+  assert.equal(none, undefined)
+  for (const x of first) assert.ok(!x.includes('复核模型') && !x.includes('问题标题') && !x.includes('已有 1 次复核'), x)
+  const [one, own] = see(3, true)
+  assert.equal(one, 1)
+  assert.ok(own[0].includes('复核模型') && own[1].includes('问题标题') && own[2].includes('已有 1 次复核') && own[3].includes('问题标题'))
+  // 当前是第 4 版，内容又改回来：之前那次复核仍然有效。
+  const [again, now] = see(4, false, [...versions, version(4, { hash: 'same' })])
+  assert.equal(again, 1)
+  assert.ok(now[2].includes('已有 1 次复核') && now[3].includes('问题标题') && !now[0].includes('其他版本'))
 })

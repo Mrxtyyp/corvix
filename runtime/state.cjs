@@ -208,17 +208,20 @@ function assessment(t, version = t.versions.length) {
       (e.source === 'auto' || (e.source === 'manual' && !legacyManual(e))),
   )
   // 真实仓库任务的验收条件由用户填写，订单样例固定为 C1、C2。
-  // 原条件无法核实时，只按留下的证据列出编号，不配现在的文字，也不算通过。
+  // 原条件无法核实时，只按留下的证据列出编号：不配现在的文字，不下结论，也不知道一共有几条。
   const repo = t.type === 'repo'
   const known = repo ? conditionsAt(t, version) : null
   const items = !repo ? ['C1', 'C2'] : known ? known.map((c) => c.id) : [...new Set(entries.map((e) => e.item))].sort()
   const results = items.map((item) => {
     const list = entries.filter((e) => e.item === item)
-    const status = list.some((e) => e.passed === false)
-      ? '不通过'
-      : list.some((e) => e.passed) && (v.focus !== item || list.some((e) => e.source === 'manual'))
-        ? '通过'
-        : '待验证'
+    const status =
+      repo && !known
+        ? '无法核实'
+        : list.some((e) => e.passed === false)
+          ? '不通过'
+          : list.some((e) => e.passed) && (v.focus !== item || list.some((e) => e.source === 'manual'))
+            ? '通过'
+            : '待验证'
     return { item, ...(repo ? { text: known?.find((c) => c.id === item)?.text } : {}), status, list }
   })
   // 项目对话可以还没有验收条件：没有条件不等于全部通过。
@@ -227,7 +230,7 @@ function assessment(t, version = t.versions.length) {
     t.evidence.some((e) => e.version < version || (e.version === version && legacyManual(e))) ||
     t.decisions.some((e) => e.version < version)
   const decision = t.decisions.find((e) => e.version === version)
-  return { results, passed, old, decision }
+  return { results, passed, old, decision, lostConditions: repo && !known }
 }
 // 真实仓库任务的状态。复核结果只要与当前版本哈希不同，就属于旧版本，不能当作当前版本已复核。
 function repoState(t, { passed, results, old, decision, readOnly }) {
@@ -262,7 +265,8 @@ function view(t, history = 0) {
   if (t.type === 'repo') {
     const state = repoState(t, { passed, results, old, decision, readOnly })
     const reviews = (t.reviews ?? []).map((r) => ({ ...r, stale: r.hash !== v?.hash }))
-    return { ...t, reviews, evidence: t.evidence, hasLegacy: false, state, results: history ? assessment(t, history).results : results, passed, readOnly, locked, old }
+    const past = history ? assessment(t, history) : null
+    return { ...t, reviews, evidence: t.evidence, hasLegacy: false, state, results: past?.results ?? results, lostConditions: past?.lostConditions || undefined, passed, readOnly, locked, old }
   }
   const state =
     t.op?.phase ||
