@@ -115,6 +115,8 @@ export type Step = PlanStep & { id: string; status: 'todo' | 'doing' | 'done'; c
 // 项目对话里的一条记录。tool 的 call 对应 assistant 里 calls 的 id。
 export type ChatItem = {
   id: string
+  // 属于哪一次运行
+  op?: string
   kind: 'user' | 'assistant' | 'tool' | 'note' | 'summary' | 'step'
   at: number
   text: string
@@ -187,7 +189,9 @@ export type Profile = {
 }
 export const modelsOf = (p: Profile) => [{ model: p.model, check: p.check }, ...(p.extra ?? [])]
 export type CliStatus = Tools & { tool: CliTool; at?: number }
+export type Theme = 'blade' | 'ink'
 export type Settings = {
+  theme?: Theme
   // invalid：原来选过，但引用的服务不在了或设置损坏，要重新选
   executor: Role | { kind: 'invalid' }
   reviewer:
@@ -235,6 +239,8 @@ export type Model = {
 declare global {
   interface Window {
     workbench: {
+      // 开窗时已知的主题；浏览器预览里没有
+      theme?: string
       command: (msg: object) => void
       subscribe: (
         cb: (msg: { id?: string; data?: Data; error?: string; lost?: boolean; live?: Live; files?: FileReply }) => void,

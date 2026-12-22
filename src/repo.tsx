@@ -4,11 +4,8 @@ import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, ty
 import {
   Bot,
   Check,
-  ChevronRight,
-  ClipboardCheck,
   FileCode2,
   FolderOpen,
-  GitBranch,
   History,
   ListChecks,
   Play,
@@ -34,7 +31,7 @@ const REVIEW_STATUS: Record<ReviewRecord['status'], string> = {
 }
 // 大于 1 KB 时同时给出精确字节数，方便和预览里的 totalBytes 核对。
 const kb = (n: number) => (n < 1024 ? n + ' B' : (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB（' + n + ' 字节）')
-const conditionText = (t: Task, id: string) => t.conditions?.find((c) => c.id === id)?.text ?? ''
+export const conditionText = (t: Task, id: string) => t.conditions?.find((c) => c.id === id)?.text ?? ''
 
 // ---------- 选仓库 ----------
 
@@ -407,20 +404,29 @@ function RunSummary({ t }: { t: Task }) {
 
 // ---------- 差异与复核 ----------
 
+// 逐行归类。文件头（diff --git 到第一个 @@ 之间）里的 ---、+++ 不是增删；正文里以 --、++ 开头的内容仍算增删。
+function diffLines(text: string): [string, string][] {
+  let head = false
+  return text.split('\n').map((line) => {
+    if (line.startsWith('diff --git ')) head = true
+    else if (line.startsWith('@@')) head = false
+    return [line, head ? 'meta' : line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : '']
+  })
+}
+// 加了几行、删了几行。
+export function lineCount(text = ''): string {
+  const kinds = diffLines(text).map(([, kind]) => kind)
+  const [add, del] = ['add', 'del'].map((k) => kinds.filter((x) => x === k).length)
+  return [add && '+' + add, del && '−' + del].filter(Boolean).join(' ')
+}
 function DiffBlock({ text }: { text: string }) {
   return (
     <pre className="diff">
-      {text
-        .trimEnd()
-        .split('\n')
-        .map((line, i) => (
-          <div
-            className={line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : line.startsWith('@@') ? 'hunk' : ''}
-            key={i}
-          >
-            {line || ' '}
-          </div>
-        ))}
+      {diffLines(text.trimEnd()).map(([line, kind], i) => (
+        <div className={kind} key={i}>
+          {line || ' '}
+        </div>
+      ))}
     </pre>
   )
 }
@@ -429,6 +435,17 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
   const { v, history, locked } = m
   const pick = !history && !locked && !m.unverified
   const untracked = v.untracked ?? []
+  // 从上往下默认展开，累计超过 400 行后收起，免得大改动一次渲染太多。
+  const opened = useMemo(() => {
+    const keys = new Set<string>()
+    let total = 0
+    for (const [key, text] of [...['已提交', '已暂存', '未暂存'].flatMap((l) => v.diff.filter((e) => e.layer === l).map((e) => [l + e.file, e.text])), ...untracked.map((u) => ['新文件' + u.file, u.text ?? ''])]) {
+      total += text.split('\n').length
+      if (total > 400) break
+      keys.add(key)
+    }
+    return keys
+  }, [v.hash])
   return (
     <>
       {['已提交', '已暂存', '未暂存'].map((layer) => {
@@ -441,7 +458,7 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
               <span className="count">{rows.length}</span>
             </h3>
             {rows.map((row) => (
-              <details key={layer + row.file}>
+              <details key={layer + row.file} open={opened.has(layer + row.file)}>
                 <summary>
                   {pick && (
                     <input
@@ -452,8 +469,8 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
                       onChange={() => toggle(row.file)}
                     />
                   )}
-                  <FileCode2 />
-                  {row.file}
+                  <code>{row.file}</code>
+                  <span className="end small">{lineCount(row.text)}</span>
                 </summary>
                 <DiffBlock text={row.text} />
               </details>
@@ -461,6 +478,7 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
           </section>
         )
       })}
+      {untracked.length > 0 && (
       <section className="layer">
         <h3>
           新文件
@@ -468,7 +486,7 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
           <span className="end small">默认不纳入复核</span>
         </h3>
         {untracked.map((u) => (
-          <details key={u.file}>
+          <details key={u.file} open={opened.has('新文件' + u.file)}>
             <summary>
               {pick && (
                 <input
@@ -480,21 +498,21 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
                   onChange={() => toggle(u.file)}
                 />
               )}
-              <FileCode2 />
-              {u.file}
+              <code>{u.file}</code>
               <span className="end small">{u.skipped ?? kb(u.bytes)}</span>
             </summary>
             {u.text ? <DiffBlock text={u.text} /> : <p className="muted">{u.skipped}，不能纳入复核。</p>}
           </details>
         ))}
       </section>
+      )}
       {v.truncated && <p className="muted">差异较大，这里只显示前 2 MB。版本判断按完整内容计算。</p>}
     </>
   )
 }
 
 // 复核记录是否属于正在查看的版本（当前版本或所选历史版本）。
-const ofVersion = (r: ReviewRecord, v: { hash: string }) => r.hash === v.hash
+export const ofVersion = (r: ReviewRecord, v: { hash: string }) => r.hash === v.hash
 
 function ReviewCard({ m, r, go }: { m: Model; r: ReviewRecord; go: (i: number) => void }) {
   const chat = m.t.mode === 'chat'
@@ -569,7 +587,8 @@ function ReviewCard({ m, r, go }: { m: Model; r: ReviewRecord; go: (i: number) =
   )
 }
 
-function ReviewTab({ m, go }: { m: Model; go: (i: number) => void }) {
+// 右栏“变更”：看差异，选好文件申请复核。
+export function ChangesPane({ m, go }: { m: Model; go: (i: number) => void }) {
   const { t, v } = m
   // 默认勾选已跟踪文件的改动，新文件默认不选。版本一变就重置。
   const initial = useMemo(() => new Set(v.diff.map((d) => d.file)), [v.hash])
@@ -581,53 +600,66 @@ function ReviewTab({ m, go }: { m: Model; go: (i: number) => void }) {
     else next.add(p)
     setSelected(next)
   }
-  const reviews = [...(t.reviews ?? [])].reverse()
+  const reviews = t.reviews ?? []
   const sending = reviews.some((r) => r.status === 'sending')
-  // 差异、意见按所看的版本对齐。其他版本的复核单独分区，只在当前版本页列出，历史页不混入。
   const own = reviews.filter((r) => ofVersion(r, v))
-  const others = m.history ? [] : reviews.filter((r) => !ofVersion(r, v))
   const ready = !!t.conditions?.length
   const canReview = !m.history && !m.locked && !m.unverified && !sending && ready
   return (
-    <>
+    <div className="pane-body">
       <div className="row">
-        <h2>{m.history ? '历史变更 · v1.' + m.n : '变更与独立复核'}</h2>
+        <h2>{m.history ? '历史变更 v1.' + m.n : '变更'}</h2>
         <code className="end">
           {t.repo.baseline.slice(0, 7)} → {v.head.slice(0, 7)}
         </code>
       </div>
       {m.unverified ? (
         <article>
-          <h3>
-            <ShieldCheck />
-            当前变更无法核实
-          </h3>
+          <h3>当前变更无法核实</h3>
           <p>{m.failure || t.issue?.replace(/^当前变更无法核实 · /, '')}</p>
         </article>
       ) : (
         <Changes m={m} selected={selected} toggle={toggle} />
       )}
-      {!ready && !m.history && <p className="conflict">还没有验收条件。先在右侧检视栏写好目标和验收条件，再申请复核。</p>}
+      {!ready && !m.history && <p className="conflict">还没有验收条件。先在“概况”里写好目标和验收条件，再申请复核。</p>}
+      {own.length > 0 && (
+        <p className="muted">
+          这一版已有 {own.length} 次复核。
+          <button className="link" onClick={() => go(3)}>
+            查看复核意见
+          </button>
+        </p>
+      )}
       {canReview && (
-        <div className="actions inline">
-          <button
-            className="primary"
-            disabled={!selected.size}
-            onClick={() => m.send('preview', { item: 'review', files: [...selected] })}
-          >
+        <div className="actions">
+          <button className="primary" disabled={!selected.size} onClick={() => m.send('preview', { item: 'review', files: [...selected] })}>
             <Send />
             申请独立复核（{selected.size} 个文件）
           </button>
         </div>
       )}
+    </div>
+  )
+}
+
+// 右栏“复核”：意见按所看的版本对齐。其他版本的复核单独分区，只在当前版本页列出，历史页不混入。
+export function ReviewsPane({ m, go }: { m: Model; go: (i: number) => void }) {
+  const reviews = [...(m.t.reviews ?? [])].reverse()
+  const own = reviews.filter((r) => ofVersion(r, m.v))
+  const others = m.history ? [] : reviews.filter((r) => !ofVersion(r, m.v))
+  return (
+    <div className="pane-body">
       {own.map((r) => (
         <ReviewCard m={m} r={r} go={go} key={r.id} />
       ))}
       {!own.length && (
         <p className="muted">
-          {m.history
-            ? 'v1.' + m.n + ' 没有对应的复核记录。'
-            : '当前版本还没有复核。选好要外发的文件后申请复核，发送前会先预览完整请求。'}
+          {m.history ? 'v1.' + m.n + ' 没有对应的复核记录。' : '当前版本还没有复核。在“变更”里选好要外发的文件后申请，发送前会先预览完整请求。'}
+          {!m.history && !m.locked && (
+            <button className="link" onClick={() => go(1)}>
+              去选文件
+            </button>
+          )}
         </p>
       )}
       {others.length > 0 && (
@@ -638,13 +670,13 @@ function ReviewTab({ m, go }: { m: Model; go: (i: number) => void }) {
           ))}
         </>
       )}
-    </>
+    </div>
   )
 }
 
 // ---------- 验收 ----------
 
-function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void }) {
+export function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void }) {
   const { t, n, results, send, locked, history } = m
   // 分步对话里正在做的这一步：验收后自动提交到任务分支。
   const step = t.plan?.find((s) => s.status === 'doing')
@@ -669,7 +701,7 @@ function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void }) {
     set(item)
   }
   return (
-    <>
+    <div className="pane-body">
       <div className="row">
         <h2>逐条验收</h2>
         <Badge text={m.state} />
@@ -733,7 +765,7 @@ function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void }) {
       {decision && <p>已保存的决定 · {decision.label}</p>}
       {!locked && (
         <div className="actions">
-          <button onClick={() => go(1)}>
+          <button onClick={() => go(current.length ? 3 : 1)}>
             <RotateCcw />
             退回：去复核或返工
           </button>
@@ -818,7 +850,7 @@ function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void }) {
           <div className="actions">
             <button onClick={() => set('')}>取消</button>
             <button
-              className="primary"
+              className={'primary ' + (modal === 'accept' ? 'approve' : '')}
               disabled={(ids.includes(modal) && !canRecord) || (modal === 'accept' && !!step && !t.chat?.author)}
               onClick={() => {
                 if (ids.includes(modal)) send('manual', { item: modal, note, reference, verdict })
@@ -832,7 +864,7 @@ function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void }) {
           </div>
         </Modal>
       )}
-    </>
+    </div>
   )
 }
 
@@ -895,7 +927,7 @@ export function RepoApproval({ m }: { m: Model }) {
         </details>
         <div className="actions">
           <button onClick={reject}>取消，不发送</button>
-          <button className="primary" onClick={() => send('approve')}>
+          <button className="primary approve" onClick={() => send('approve')}>
             <Send />
             仅批准本次发送
           </button>
@@ -955,7 +987,7 @@ export function RepoApproval({ m }: { m: Model }) {
       </details>
       <div className="actions">
         <button onClick={reject}>拒绝</button>
-        <button className="primary" onClick={() => send('approve')}>
+        <button className="primary approve" onClick={() => send('approve')}>
           <ShieldCheck />
           仅批准本次
         </button>
@@ -964,11 +996,8 @@ export function RepoApproval({ m }: { m: Model }) {
   )
 }
 
-// ---------- 页面与检视栏 ----------
-
-export function RepoTask({ m, tab, go }: { m: Model; tab: number; go: (i: number) => void }) {
-  if (tab === 1) return <ReviewTab m={m} go={go} />
-  if (tab === 2) return <RepoAcceptance m={m} go={go} />
+// 单个任务的中间区域：目标、待批准的请求、操作和执行记录。
+export function RepoTask({ m }: { m: Model }) {
   return (
     <>
       <Brief t={m.t} />
@@ -977,96 +1006,6 @@ export function RepoTask({ m, tab, go }: { m: Model; tab: number; go: (i: number
       <RunSummary t={m.t} />
       <Events {...m} />
     </>
-  )
-}
-
-export function RepoInspector({ m, go, data, top, files, children }: { m: Model; go: (i: number) => void; data: Data; top?: ReactNode; files?: ReactNode; children?: ReactNode }) {
-  const [pane, setPane] = useState<'info' | 'files'>('info')
-  const { t, v, n, history, state, results } = m
-  const count = results.filter((e) => e.status === '通过').length
-  const total = results.length || 1
-  return (
-    <aside className="inspector">
-      {files && (
-        <div className="panes">
-          <div className="segment" role="group" aria-label="检视栏内容">
-            <button className={pane === 'info' ? 'active' : ''} aria-pressed={pane === 'info'} onClick={() => setPane('info')}>
-              概况
-            </button>
-            <button className={pane === 'files' ? 'active' : ''} aria-pressed={pane === 'files'} onClick={() => setPane('files')}>
-              文件
-            </button>
-          </div>
-        </div>
-      )}
-      {files && pane === 'files' ? files : (
-      <>
-      {top}
-      {!t.repo.plain && (
-        <section>
-          <h3>
-            <ClipboardCheck />
-            验收条件 <span className="end small">{count} / {results.length}</span>
-          </h3>
-          <div className="meter">
-            <div style={{ width: (count / total) * 100 + '%' }} />
-          </div>
-          {results.map((c) => (
-            <button className="criterion" onClick={() => go(2)} key={c.item}>
-              <div className="row">
-                <code className="accent">{c.item}</code>
-                <ChevronRight className="end" />
-              </div>
-              <p>{conditionText(t, c.item)}</p>
-              <Badge text={c.status} />
-            </button>
-          ))}
-          {children}
-        </section>
-      )}
-      <section>
-        <h3>
-          <GitBranch />
-          {history ? '历史现场 · v1.' + n : '当前现场'}
-        </h3>
-        <dl>
-          <dt>状态</dt>
-          <dd>{state}</dd>
-          <dt>{t.repo.plain ? '文件夹' : '源仓库'}</dt>
-          <dd>
-            <code>{t.repo.source}</code>
-          </dd>
-          {!t.repo.plain && (
-            <>
-              <dt>工作树</dt>
-              <dd>
-                <code>{t.repo.workspace}</code>
-              </dd>
-              <dt>分支</dt>
-              <dd>
-                {t.repo.branch} · 基线 {t.repo.baseline.slice(0, 7)}
-              </dd>
-              <dt>HEAD</dt>
-              <dd>{m.unverified ? '待核实' : (v.ref || '分离 HEAD') + ' @ ' + v.head.slice(0, 7)}</dd>
-              <dt>快照</dt>
-              <dd>{m.unverified ? '待核实' : 'v1.' + n + ' · ' + v.hash.slice(0, 10)}</dd>
-            </>
-          )}
-          <dt>执行者</dt>
-          <dd>{executorLabel(data, t)}</dd>
-          {!history && t.op && (
-            <>
-              <dt>占用代次</dt>
-              <dd>{t.op.generation}</dd>
-              <dt>进程组</dt>
-              <dd>{t.op.pid ?? '未知'}</dd>
-            </>
-          )}
-        </dl>
-      </section>
-      </>
-      )}
-    </aside>
   )
 }
 
@@ -1086,7 +1025,7 @@ export function staleBanner(t: Task | undefined, history: boolean): string {
 }
 
 // 设置里当前的开发执行者（只用于说明文字；每次操作实际用的工具以操作快照为准）。
-function executorLabel(data: Data, t?: Task): string {
+export function executorLabel(data: Data, t?: Task): string {
   const e = t?.chat?.executor ?? data.settings?.executor
   if (e?.kind === 'invalid') return '原选择已失效，请在设置里重新选择'
   if (!e || (e.kind === 'cli' && e.tool === 'codex')) return 'Codex' + (data.tools?.version ? ' · ' + data.tools.version : '') + (e?.model ? ' · ' + e.model : '')
@@ -1211,7 +1150,7 @@ export function AgentPending({ m }: { m: Model }) {
       <div className="actions inline">
         <button onClick={() => decide('reject')}>{pause ? '停止' : '拒绝'}</button>
         {masked && <span className="small conflict">内容里出现了已保存的密钥，无法完整显示，只能拒绝</span>}
-        <button className="primary" disabled={masked} onClick={() => decide('approve')}>
+        <button className="primary approve" disabled={masked} onClick={() => decide('approve')}>
           <Check />
           {pause ? '继续' : '仅批准这一次'}
         </button>

@@ -10,7 +10,9 @@ const FILE = 'settings.json'
 const TOOLS = ['codex', 'claude']
 // 一个服务最多配多少个模型。
 const MAX_MODELS = 20
-const DEFAULTS = { version: 1, executor: { kind: 'cli', tool: 'codex' }, reviewer: null, profiles: [], trash: [], rev: { executor: null, reviewer: null } }
+// 界面主题：blade 锋刃（深色），ink 水墨（浅色）。
+const THEMES = ['blade', 'ink']
+const DEFAULTS = { version: 1, theme: 'blade', executor: { kind: 'cli', tool: 'codex' }, reviewer: null, profiles: [], trash: [], rev: { executor: null, reviewer: null } }
 
 const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 const hostOf = (u) => {
@@ -52,6 +54,16 @@ function load(root) {
   }
 }
 
+// 开窗前只要主题这一项：读不到就用默认的，不处理文件损坏（由调度器负责）。
+function readTheme(root) {
+  try {
+    const { theme } = JSON.parse(fs.readFileSync(path.join(root, FILE), 'utf8'))
+    return THEMES.includes(theme) ? theme : DEFAULTS.theme
+  } catch {
+    return DEFAULTS.theme
+  }
+}
+
 function save(root, s) {
   const file = path.join(root, FILE)
   const tmp = file + '.' + process.pid + '.tmp'
@@ -62,6 +74,7 @@ function save(root, s) {
 // 读入时逐项校验，不认识的字段一律丢弃，避免把别的内容（例如误填的密钥）带进来。
 function normalize(raw) {
   const s = structuredClone(DEFAULTS)
+  if (THEMES.includes(raw?.theme)) s.theme = raw.theme
   const profiles = Array.isArray(raw?.profiles) ? raw.profiles : []
   s.profiles = profiles
     .filter((p) => /^p-[a-f0-9]{8}$/.test(p?.id))
@@ -136,4 +149,4 @@ const newRev = () => randomBytes(8).toString('hex')
 const newId = () => 'p-' + randomBytes(4).toString('hex')
 const newKeyRef = (id) => id + '-k-' + randomBytes(4).toString('hex')
 
-module.exports = { FILE, TOOLS, MAX_MODELS, modelsOf, resolve, DEFAULTS, load, save, normalize, role, signature, newRev, newId, newKeyRef }
+module.exports = { FILE, TOOLS, THEMES, readTheme, MAX_MODELS, modelsOf, resolve, DEFAULTS, load, save, normalize, role, signature, newRev, newId, newKeyRef }

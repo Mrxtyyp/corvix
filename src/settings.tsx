@@ -5,6 +5,8 @@ import { Bot, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-reac
 import { Badge, Modal } from './views'
 import { modelsOf, time, type CliTool, type Command, type Data, type Profile, type Role, type Settings } from './model'
 
+declare const __CORVIX_VERSION__: string
+
 const CLI_NAMES: Record<CliTool, string> = { codex: 'Codex', claude: 'Claude Code' }
 const STATUS: Record<string, string> = { runnable: '可运行', 'login-unknown': '已安装 · 未登录或登录未知', missing: '未找到' }
 
@@ -41,7 +43,10 @@ export function SettingsPage({ data, send, error, close }: { data: Data; send: C
       {warn && <p className="conflict">{warn}，复核的独立性会打折。建议复核选另一家的模型或工具。</p>}
       <Profiles data={data} send={send} />
       <div className="actions">
-        <button onClick={close}>完成</button>
+        <span className="small">Corvix {__CORVIX_VERSION__}</span>
+        <button className="end" onClick={close}>
+          完成
+        </button>
       </div>
     </Modal>
   )
