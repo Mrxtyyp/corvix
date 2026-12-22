@@ -30,6 +30,22 @@ function fileDigest(full, stat) {
   return { sha: sha('stat:' + sig), basis: 'stat' }
 }
 
+// 新文件的差异正文，格式和 git diff --no-index /dev/null <文件> 相同。自己生成，不为每个文件启动一次 git：
+// 几百个新文件时逐个启动要好几秒，后台又会反复扫，界面会一直卡住。正文和摘要取自同一次读到的内容。
+function newFileDiff(file, buf, executable) {
+  const name = /["\\\x00-\x1f\x7f]/.test(file) ? (p) => JSON.stringify(p + file) : (p) => p + file
+  const blob = createHash('sha1').update('blob ' + buf.length + '\0').update(buf).digest('hex').slice(0, 7)
+  const head = `diff --git ${name('a/')} ${name('b/')}\nnew file mode ${executable ? 100755 : 100644}\nindex 0000000..${blob}\n`
+  if (!buf.length) return head
+  if (buf.subarray(0, 8000).includes(0)) return head + `Binary files /dev/null and ${name('b/')} differ\n`
+  const lines = buf.toString('utf8').split('\n')
+  const ended = lines.at(-1) === ''
+  if (ended) lines.pop()
+  // 名称里有空格时，git 会在 +++ 行末尾加一个制表符。
+  const tab = file.includes(' ') ? '\t' : ''
+  return head + `--- /dev/null\n+++ ${name('b/')}${tab}\n@@ -0,0 +1${lines.length > 1 ? ',' + lines.length : ''} @@\n+${lines.join('\n+')}\n${ended ? '' : '\\ No newline at end of file\n'}`
+}
+
 function snapshot(dir, baseline, criteria) {
   const head = git(dir, ['rev-parse', '--verify', 'HEAD']).trim()
   const ref = git(dir, ['symbolic-ref', '--short', '-q', 'HEAD'], { ok: [0, 1] }).trim()
@@ -52,10 +68,12 @@ function snapshot(dir, baseline, criteria) {
         return { file, bytes, sha: sha(Buffer.concat([Buffer.from('link:'), raw])), skipped: '符号链接', target: raw.toString('utf8') }
       }
       if (!stat.isFile()) return { file, bytes, sha: sha('type:' + stat.mode), skipped: '非普通文件' }
-      const digest = fileDigest(full, stat)
-      if (bytes > MAX_UNTRACKED) return { file, bytes, ...digest, skipped: '超过 1 MB，不生成差异正文' }
-      const text = git(dir, ['diff', ...DIFF_OPTIONS, '--no-index', '--', '/dev/null', file], { ok: [0, 1] })
-      return { file, bytes, ...digest, text }
+      // 可执行位会进提交，改了也算新版本。
+      const x = !!(stat.mode & 0o100n)
+      const seal = (d) => (x ? { ...d, sha: d.sha + '+x' } : d)
+      if (bytes > MAX_UNTRACKED) return { file, bytes, ...seal(fileDigest(full, stat)), skipped: '超过 1 MB，不生成差异正文' }
+      const buf = fs.readFileSync(full)
+      return { file, bytes, ...seal({ sha: sha(buf), basis: 'content' }), text: newFileDiff(file, buf, x) }
     })
   const index = sha(git(dir, ['ls-files', '--stage', '-z']))
   const hash = sha(
@@ -108,4 +126,4 @@ function version(snap, criteria, redact = (s) => s) {
 // 不是 Git 仓库的文件夹没有版本可言，只对话不改动：用一个固定的空快照占位。
 const plain = (criteria) => ({ hash: sha(JSON.stringify(['plain', criteria])), head: '', ref: '', index: '', layers: [], untracked: [] })
 
-module.exports = { snapshot, plain, version, sha }
+module.exports = { newFileDiff, snapshot, plain, version, sha }
