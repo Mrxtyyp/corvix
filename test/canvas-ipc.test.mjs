@@ -137,3 +137,24 @@ test('专用地址只给画布里登记过的文件；区间按要求给；链�
   for (const bad of ['bytes=9999-', 'bytes=5-2', 'bytes=', 'x']) assert.equal((await get(url, bad))[0], 416, bad)
   for (const bad of [`corvix-media://${id}/canvas.json`, `corvix-media://${id}/../canvas.json`, `corvix-media://${id}/${'b'.repeat(64)}.png`, `corvix-media://${id}/${'c'.repeat(64)}.png`, `corvix-media://x/${name}`, `file:///${name}`]) assert.equal((await get(bad))[0], 404, bad)
 })
+
+test('重启后打开画布，按失联前的点击编号核对已完成记录，不再提交', async (t) => {
+  const { w, h, profile, canvas, save, posts } = await open(t)
+  await save(w, [{ id: 'g', ...at, kind: 'gen-image', profile, model: 'acme/paint', text: '测试' }])
+  const { quote } = await ask(w, 'quote', { canvas, card: 'g' })
+  await ask(w, 'grant', { canvas, card: 'g', bind: quote.bind })
+  const intent = randomUUID()
+  let done = false
+  w.child.on('message', (m) => {
+    if (m.canvas?.event === 'run' && m.canvas.run.status === 'done') done = true
+  })
+  // 不消费 run 的应答，只等服务真正收到和调度器落盘。
+  w.child.send({ type: 'canvas', protocol: 1, id: intent, kind: 'run', canvas, card: 'g', hash: quote.hash })
+  await until(() => done)
+  await w.close()
+  const next = h.launch()
+  await next.ready()
+  const { runs } = await ask(next, 'open', { canvas })
+  const result = runs.find((r) => r.intent === intent)
+  assert.deepEqual([result?.status, result?.cost, posts().length], ['done', 0.03, 1])
+})

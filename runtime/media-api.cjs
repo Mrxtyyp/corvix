@@ -286,8 +286,7 @@ async function read(res, limit) {
   }
   return Buffer.concat(chunks)
 }
-// 服务看过请求、明确拒绝的。别的情况（超时、跳转、5xx、没见过的状态）都不能断定没有扣费。
-const REFUSED = new Set([400, 401, 402, 403, 404, 413, 422, 429])
+// HTTP 拒绝只能说明服务没有正常返回结果，不能据此推断扣费为零。
 const REASON = { 400: '服务不接受这组参数', 401: 'API Key 无效或已失效', 402: '余额不足，请先充值', 403: '这个 Key 没有权限，或内容被服务拒绝', 404: '服务没有这个接口或模型', 413: '图片太大', 429: '请求太频繁，请稍后再试' }
 async function json(res, limit = LIMITS.response) {
   const raw = await read(res, limit)
@@ -295,10 +294,11 @@ async function json(res, limit = LIMITS.response) {
   try {
     data = JSON.parse(raw.toString('utf8'))
   } catch {}
-  if (res.status >= 300 && res.status < 400) fail('服务要求跳转到别的地址，已停止', { sent: true })
   if (!res.ok) {
+    const detail = { status: res.status, sent: true, cost: cost(data?.usage) }
+    if (res.status >= 300 && res.status < 400) fail('服务要求跳转到别的地址，已停止', detail)
     const more = data?.error?.message ?? data?.error ?? ''
-    fail((REASON[res.status] ?? '服务返回 HTTP ' + res.status) + (typeof more === 'string' && more ? ' · ' + more.slice(0, 300) : ''), { status: res.status, sent: !REFUSED.has(res.status) })
+    fail((REASON[res.status] ?? '服务返回 HTTP ' + res.status) + (typeof more === 'string' && more ? ' · ' + more.slice(0, 300) : ''), detail)
   }
   if (!data || typeof data !== 'object') fail('服务返回的不是有效的 JSON', { sent: true })
   return data
@@ -326,8 +326,9 @@ async function image(base, key, body, signal) {
 const JOB = /^[A-Za-z0-9._:-]{1,200}$/
 async function submit(base, key, body, signal) {
   const data = await json(await send(base + '/videos', { key, body, signal, timeout: 120000 }))
-  if (typeof data.id !== 'string' || !JOB.test(data.id)) fail('服务没有返回任务编号', { sent: true })
-  return data.id
+  const billed = cost(data.usage)
+  if (typeof data.id !== 'string' || !JOB.test(data.id)) fail('服务没有返回任务编号', { sent: true, cost: billed })
+  return { job: data.id, cost: billed }
 }
 // 地址自己拼，不用服务返回的链接，Key 只会发给同一个服务。
 async function poll(base, key, id, signal) {

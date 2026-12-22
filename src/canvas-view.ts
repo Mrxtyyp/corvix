@@ -128,10 +128,29 @@ export function shownFile(card: CanvasCard, runs: CanvasRun[]) {
   return { file: files[i], index: i, total: files.length }
 }
 // 还没有任何成果、也没在生成的卡片，按从上游到下游的顺序。
-export function notMade(doc: CanvasDoc, runs: CanvasRun[]): CanvasCard[] {
-  const left = doc.cards.filter((c) => isGen(c) && !filesOf(runs, c.id).length && !runsOf(runs, c.id).some(busy))
-  const depth = (id: string, n = 0): number => (n > 500 ? n : Math.max(0, ...doc.edges.filter((e) => e.to === id).map((e) => 1 + depth(e.from, n + 1))))
-  return left.map((c) => ({ c, d: depth(c.id) })).sort((a, b) => a.d - b.d || a.c.y - b.c.y).map((x) => x.c)
+export function depthsOf(edges: CanvasEdge[]): Map<string, number> {
+  // 同一张参考图可以被多层复用。只沿每条边计算一次，避免按所有路径反复递归。
+  const sources = new Map<string, string[]>()
+  for (const { from, to } of edges) {
+    if (!sources.has(to)) sources.set(to, [])
+    sources.get(to)!.push(from)
+  }
+  const depths = new Map<string, number>()
+  function depth(id: string): number {
+    const known = depths.get(id)
+    if (known !== undefined) return known
+    depths.set(id, 0)
+    let n = 0
+    for (const from of sources.get(id) ?? []) n = Math.max(n, 1 + depth(from))
+    depths.set(id, n)
+    return n
+  }
+  for (const id of sources.keys()) depth(id)
+  return depths
+}
+export function notMade(doc: CanvasDoc, runs: CanvasRun[], depths = depthsOf(doc.edges)): CanvasCard[] {
+  const skip = new Set(runs.filter((r) => busy(r) || (r.status === 'done' && r.files?.length)).map((r) => r.card))
+  return doc.cards.filter((c) => isGen(c) && !skip.has(c.id)).sort((a, b) => (depths.get(a.id) ?? 0) - (depths.get(b.id) ?? 0) || a.y - b.y)
 }
 // 这些变了就要重新核对价格和内容；位置、宽度、视图不影响。
 export function quoteKey(doc: CanvasDoc, runs: CanvasRun[], id: string): string {

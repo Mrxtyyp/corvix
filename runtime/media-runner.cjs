@@ -83,7 +83,7 @@ async function main() {
     return { files, bad }
   }
   let cost = null
-  // 只有接口明确说“没连上”或“服务拒绝了”，才改回没有发出。
+  // 只有确认连接未建立，才可以说没有发送。
   const post = async (send) => {
     posted = true
     try {
@@ -105,25 +105,27 @@ async function main() {
     if (!job) {
       print({ status: 'submitting' })
       const got = await post(() => api.submit(base, key, body, abort.signal))
+      cost = got.cost
       // 任务编号要写进磁盘、拼进地址：里面混着密钥就不存、不查，也不重新提交。
-      if (exposes(got, known)) return end({ error: '服务返回的任务编号里出现了已保存的密钥，没有保存，也没有继续查询。提交结果未知', sent: true })
-      job = got
-      put('job.json', JSON.stringify({ job, at: Date.now() }))
-      print({ job })
+      if (exposes(got.job, known)) return end({ error: '服务返回的任务编号里出现了已保存的密钥，没有保存，也没有继续查询。提交结果未知', sent: true, cost })
+      job = got.job
+      put('job.json', JSON.stringify({ job, cost, at: Date.now() }))
+      print({ job, cost })
     }
     let misses = 0
     for (;;) {
-      if (stopped) return end({ stopped: true, sent: true })
+      if (stopped) return end({ stopped: true, sent: true, cost })
       if (alone) process.exit(0)
-      if (Date.now() - began > patience) return end({ error: '等了很久还没有完成，任务还在服务那边，可以稍后接着取', sent: true, resumable: true })
+      if (Date.now() - began > patience) return end({ error: '等了很久还没有完成，任务还在服务那边，可以稍后接着取', sent: true, resumable: true, cost })
       let now
       try {
         now = await api.poll(base, key, job, abort.signal)
         misses = 0
       } catch (e) {
-        if (stopped) return end({ stopped: true, sent: true })
+        cost = e.cost ?? cost
+        if (stopped) return end({ stopped: true, sent: true, cost })
         // 查询失败不影响任务本身，多试几次。Key 失效、任务不存在这类，再试也没用。
-        if ([401, 402, 403, 404].includes(e.status) || ++misses > 20) return end({ error: '查询进度失败 · ' + e.message, sent: true, resumable: true })
+        if ([401, 402, 403, 404].includes(e.status) || ++misses > 20) return end({ error: '查询进度失败 · ' + e.message, sent: true, resumable: true, cost })
       }
       if (now) {
         cost = now.cost ?? cost
@@ -141,6 +143,7 @@ async function main() {
     if (!files.length) return end({ error: '服务返回的不是能识别的视频', sent: true, cost, resumable: true })
     return end({ ok: true, files, cost })
   } catch (e) {
+    cost = e.cost ?? cost
     if (stopped) return end({ stopped: true, sent: posted, cost })
     // 写磁盘的错误里带着本机路径，只留错误代码。
     const error = e.syscall ? (posted ? '服务已经返回，但没能写进磁盘' : '没能写进磁盘') + '（' + (e.code ?? '未知错误') + '）' : e.message

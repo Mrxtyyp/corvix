@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, Download, PanelRight, Play, RefreshCw, Settings as Gear, Square, Trash2, X } from 'lucide-react'
 import { Modal } from './views'
-import { askCanvas, sendAll, sendOne } from './canvas-api'
+import { askCanvas, batchSummary, sendAll, sendOne } from './canvas-api'
 import { Elapsed, Media } from './canvas-cards'
 import { busy, bytes, change, costText, filesOf, isGen, isPicture, link, long, NAMES, nowText, paramText, quoteKey, runsOf, shownFile, sourcesOf, spentText, totalText, whyNot } from './canvas-view'
 import { dollars } from './usage'
@@ -83,7 +83,7 @@ const Row = ({ name, value }: { name: string; value: string }) => (
 )
 
 // 什么都没选：整张画布的情况。
-function Whole({ id, doc, runs, leave, blocked }: Props) {
+function Whole({ id, doc, runs, leave, blocked, flush }: Props) {
   const [asking, ask] = useState(false)
   const [error, warn] = useState('')
   const made = runs.filter((r) => r.status === 'done')
@@ -122,6 +122,7 @@ function Whole({ id, doc, runs, leave, blocked }: Props) {
             <button
               className="red"
               onClick={async () => {
+                if (!(await flush())) return warn('画布还没有保存，请先保存再移走')
                 const r = await askCanvas('remove', { canvas: id })
                 if (r.error) warn(r.error)
                 else leave()
@@ -446,7 +447,10 @@ function Trouble({ id, run }: { id: string; run: CanvasRun }) {
         <AlertTriangle />
         {run.error ?? (run.sent ? '已停止等待' : '已停止，没有发送')}
       </p>
-      <p className="small">{run.cost ? '服务报告扣费 ' + dollars(run.cost) + '。' : run.sent ? (run.resumable || run.kept ? '任务还在，接着取不会再扣一次。' : '服务可能已经扣费，重新生成会再算一次钱。') : '没有扣费。'}</p>
+      <p className="small">
+        {run.cost != null ? '服务报告扣费 ' + dollars(run.cost) + '。' : run.sent === false ? '没有扣费。' : '费用未确认，服务可能已经扣费，重新生成会再算一次钱。'}
+        {(run.resumable || run.kept) && '任务还在，接着取不会再扣一次。'}
+      </p>
       {(run.resumable || run.kept) && (
         <button onClick={() => void askCanvas('resume', { canvas: id, run: run.id }).then((r) => r.error && warn(r.error))}>
           <RefreshCw />
@@ -500,6 +504,7 @@ function Past({ id, doc, c, mine, runs, edit }: Props & { c: CanvasCard; mine: C
               {r.seconds ? ' · 用时 ' + long(r.seconds) : ''}
             </summary>
             <p className="small">{[paramText(r.params), r.images.length && '用了 ' + r.images.length + ' 张图', '发给 ' + r.host].filter(Boolean).join(' · ')}</p>
+            {r.intent && <p className="small">请求编号 {r.intent}</p>}
             <p className="cv-quote">{r.prompt || '没有提示词'}</p>
             {r.prompt && r.prompt !== c.text && (
               <button className="quiet" onClick={() => edit((d) => change(d, c.id, { text: r.prompt }))}>
@@ -522,6 +527,7 @@ export function Batch({ id, doc, runs, cards, flush, close }: { id: string; doc:
   const [failed, fail] = useState<string[]>([])
   const [state, work] = useState<'ask' | 'sending' | 'stopping' | 'ended'>('ask')
   const [sent, count] = useState(0)
+  const [unknown, setUnknown] = useState<string>()
   // 取消要管到正在等待的那一步：每次等完、每次发之前都看它。
   const halt = useRef(false)
   useEffect(() => () => void (halt.current = true), [])
@@ -554,10 +560,11 @@ export function Batch({ id, doc, runs, cards, flush, close }: { id: string; doc:
   const go = async () => {
     if (state !== 'ask') return
     work('sending')
-    const lost = await sendAll(id, ready, askCanvas, () => halt.current, count)
+    const result = await sendAll(id, ready, askCanvas, () => halt.current, count)
     // 中途停下或有没发成的，留在这里说清楚；都顺利才自己关掉。
-    if (!lost.length && !halt.current) return close()
-    fail(lost)
+    if (!result.errors.length && !halt.current) return close()
+    setUnknown(result.unknown)
+    fail(result.errors)
     work('ended')
   }
   return (
@@ -613,12 +620,10 @@ export function Batch({ id, doc, runs, cards, flush, close }: { id: string; doc:
           {state === 'ask'
             ? `${ready.length} 张卡片，共 ${ready.reduce((n, q) => n + (q.params?.n ?? 1), 0)} 个结果，${totalText(ready.map((q) => q.estimate))}，以实际扣费为准`
             : state === 'sending'
-              ? `已开始 ${sent} 张，还有 ${ready.length - sent} 张`
+              ? `已受理 ${sent} 张，还有 ${ready.length - sent} 张`
               : state === 'stopping'
-                ? `正在停下，已开始 ${sent} 张`
-                : sent
-                  ? `已开始 ${sent} 张，其余没有发送。已开始的会照常生成和扣费，可以在卡片上停止`
-                  : '一张都没有发送，没有扣费'}
+                ? `正在停下，已受理 ${sent} 张`
+                : batchSummary(sent, unknown)}
         </span>
         {state !== 'ended' && (
           <button disabled={state === 'stopping'} onClick={quit}>

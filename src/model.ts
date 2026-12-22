@@ -214,6 +214,7 @@ export type Estimate = { min: number; max: number } | null
 // 一次生成。sent：服务可能已收到，可能已扣费；resumable、kept：还能接着取，不再扣费
 export type CanvasRun = {
   id: string
+  intent?: string
   card: string
   kind: 'image' | 'video'
   at: number
@@ -243,6 +244,7 @@ export type CanvasBrief = { id: string; title: string; at: number; cards: number
 export type CanvasReply = {
   id: string
   kind: string
+  lost?: boolean
   event?: 'run'
   error?: string
   canceled?: boolean

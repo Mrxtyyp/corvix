@@ -209,9 +209,9 @@ test('看过之后改了内容、换了图，原来的确认作废；没生成�
 })
 
 for (const [name, reply, want, sent] of [
-  ['余额不足', (end) => end(402, { error: { message: 'Insufficient credits' } }), /余额不足/, false],
-  ['限流', (end) => end(429, { error: { message: 'slow' } }), /太频繁/, false],
-  ['参数不对', (end) => end(400, { error: { message: 'bad size' } }), /不接受这组参数 · bad size/, false],
+  ['余额不足', (end) => end(402, { error: { message: 'Insufficient credits' } }), /余额不足/, true],
+  ['限流', (end) => end(429, { error: { message: 'slow' } }), /太频繁/, true],
+  ['参数不对', (end) => end(400, { error: { message: 'bad size' } }), /不接受这组参数 · bad size/, true],
   ['服务出错', (end) => end(502, { error: { message: 'x' } }), /HTTP 502/, true],
   ['返回的不是图片', (end) => end(200, { data: [{ b64_json: Buffer.from('<svg/>').toString('base64') }], usage: { cost: 0.04 } }), /不是能识别的图片/, true],
   ['没有图片', (end) => end(200, { data: [] }), /没有返回图片/, true],
@@ -219,7 +219,7 @@ for (const [name, reply, want, sent] of [
   ['408 超时', (end) => end(408, { error: { message: 'timeout' } }), /HTTP 408/, true],
   ['504 超时', (end) => end(504, {}), /HTTP 504/, true],
   ['不是 JSON', (end) => end(200, '<html>'), /不是有效的 JSON/, true],
-  ['错误里带着 Key', (end) => end(400, { error: { message: 'bad key ' + KEY } }), /bad key \*\*\*/, false],
+  ['错误里带着 Key', (end) => end(400, { error: { message: 'bad key ' + KEY } }), /bad key \*\*\*/, true],
 ]) {
   test('图片生成失败 · ' + name + '：说清原因和可能不可能扣了费，不自动重发', async (t) => {
     const b = await bench(t, { hook: ({ method, at }, end) => method === 'POST' && at === '/images' && reply(end) })
@@ -583,4 +583,112 @@ test('排队期间模型的能力变了，拼出来的请求和确认时不同�
   assert.deepEqual([last.status, last.sent], ['failed', false])
   assert.match(last.error, /没有发送/)
   assert.equal(b.posts().length, 3)
+})
+
+test('排队后写盘失败，重启时仍不可写：恢复后点击别的卡片不派发旧请求', async (t) => {
+  const b = await bench(t)
+  b.put([paint({ id: 'a', text: 'A' }), paint({ id: 'b', text: 'B' })])
+  const dir = b.store.at(b.id)
+  const q = await b.runs.quote(b.id, 'a')
+  b.runs.grant(b.id, q.bind)
+  const change = b.store.change
+  b.store.change = (...args) => {
+    const out = change(...args)
+    fs.chmodSync(dir, 0o500)
+    return out
+  }
+  try {
+    await b.runs.run(b.id, 'a', q.hash, randomUUID())
+    assert.deepEqual([b.last().status, b.last().sent, b.posts().length], ['failed', false, 0])
+    assert.equal(b.store.runs(b.id).runs[0].status, 'queued')
+    b.again()
+    assert.equal(b.store.runs(b.id).runs[0].status, 'queued')
+  } finally {
+    fs.chmodSync(dir, 0o700)
+  }
+  await b.go('b')
+  await b.ended(2)
+  assert.deepEqual(b.posts().map((r) => r.body.prompt), ['B'])
+  await until(() => b.store.runs(b.id).runs[0].status === 'stopped', 2000)
+  b.again()
+  await b.go('a')
+  await b.ended(3)
+  assert.deepEqual(b.posts().map((r) => r.body.prompt), ['B', 'A'])
+})
+
+test('拒绝、超时和跳转保留有效报费；缺失或无效金额仍未知，不重复提交', async (t) => {
+  const cases = [400, 401, 402, 403, 404, 413, 422, 429, 408, 504, 302].map((code) => [code, 0.03, 0.03])
+  cases.push([429, undefined, null], [402, '0', 0], [400, ' ', null], [403, -1, null])
+  let n = 0
+  const b = await bench(t, { hook: ({ method }, end) => {
+    if (method !== 'POST') return false
+    const [code, cost] = cases[n++]
+    return end(code, { usage: { cost }, error: { message: '已拒绝' } })
+  } })
+  b.put([paint()])
+  for (const [i, [code, , expected]] of cases.entries()) {
+    await b.go('g')
+    const r = await b.ended(i + 1)
+    assert.deepEqual([r.status, r.sent, r.cost, b.posts().length], ['failed', true, expected, i + 1], String(code))
+  }
+  assert.equal(b.store.list()[0].unknown, 3)
+})
+
+test('三个完成结果占满补存名额：释放后第四张自动开始且只发一次', async (t) => {
+  const held = []
+  const b = await bench(t, { hook: ({ method, body }, end) => method === 'POST' && body.prompt !== 'd' && !!held.push(end) })
+  b.put(Array.from('abcd', (id) => paint({ id, text: id })))
+  for (const id of 'abcd') await b.go(id)
+  await until(() => held.length === 3)
+  const dir = b.store.at(b.id)
+  fs.chmodSync(dir, 0o500)
+  try {
+    for (const finish of held) finish(200, { data: [{ b64_json: png().toString('base64') }] })
+    await until(() => b.runs.runs(b.id).filter((r) => r.now === 'saving').length === 3)
+    assert.equal(b.last().status, 'queued')
+  } finally {
+    fs.chmodSync(dir, 0o700)
+  }
+  await until(() => b.last().status === 'done', 3000)
+  assert.deepEqual(b.posts().map((r) => r.body.prompt).sort(), [...'abcd'])
+  assert.ok(b.runs.runs(b.id).every((r) => r.status === 'done'))
+})
+
+test('延后续取的视频停止后，补存定时器不再查询，用户重新续取仍只提交一次', async (t) => {
+  let down = true
+  const b = await bench(t, { polls: ['completed'], hook: ({ at }, end) => down && at === '/videos/job-1' && end(401, {}) })
+  b.put([film()])
+  await b.go('v')
+  const video = await b.ended()
+  assert.equal(video.resumable, true)
+  const n = b.seen.length
+  down = false
+  const change = b.store.change
+  let writes = 0
+  b.store.change = (...args) => {
+    if (++writes > 1) throw Object.assign(Error('写入暂不可用'), { code: 'EACCES' })
+    return change(...args)
+  }
+  b.runs.resume(b.id, video.id)
+  assert.deepEqual([b.last().status, b.last().now], ['queued', 'checking'])
+  b.store.change = change
+  b.runs.stop(b.id, video.id)
+  await new Promise((r) => setTimeout(r, 520))
+  assert.deepEqual([b.last().status, b.last().job, b.last().sent, b.seen.length], ['stopped', video.job, true, n])
+  b.runs.resume(b.id, video.id)
+  await until(() => b.last().status === 'done')
+  assert.equal(b.posts().length, 1)
+})
+
+test('视频提交和进度查询分别报费：后续查询失败不丢已有金额，不重新提交', async (t) => {
+  for (const [status, queryCost, expected] of [[202, undefined, 0.12], [202, 0.15, 0.15], [402, undefined, 0.12]]) {
+    const b = await bench(t, { hook: ({ at }, end) => {
+      if (at === '/videos') return end(status, { id: 'film-1', usage: { cost: 0.12 } })
+      if (at === '/videos/film-1') return end(401, { usage: { cost: queryCost } })
+    } })
+    b.put([film()])
+    await b.go('v')
+    const r = await b.ended()
+    assert.deepEqual([r.status, r.sent, r.cost, b.posts().length], ['failed', true, expected, 1])
+  }
 })

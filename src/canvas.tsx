@@ -1,10 +1,11 @@
 // 图像视频画布：移动、缩放、摆卡片、连线。生成的参数、价格和版本在右栏（canvas-panel.tsx）。
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as Pointer, type ReactNode } from 'react'
 import { AlertTriangle, ChevronLeft, Film, Frame, ImagePlus, ImageUp, Minus, PanelRight, Play, Plus, Redo2, Type, Undo2 } from 'lucide-react'
-import { askCanvas, watchRuns } from './canvas-api'
+import { askCanvas, reconcile, watchRuns } from './canvas-api'
 import { Card } from './canvas-cards'
+import { createCanvasSave } from './canvas-save'
 import { Batch, knownModel, Panel } from './canvas-panel'
-import { boxOf, busy, change, duplicate, fit, freeSpot, fresh, HEIGHT, isGen, link, notMade, overlap, remember, roomOf, spentText, srcOf, step, toBoard, WIDTH, whyNot, wire, without, zoomAt, type Past } from './canvas-view'
+import { boxOf, busy, change, depthsOf, duplicate, fit, freeSpot, fresh, HEIGHT, isGen, link, notMade, overlap, remember, roomOf, spentText, srcOf, step, toBoard, WIDTH, whyNot, wire, without, zoomAt, type Past } from './canvas-view'
 import { Boundary } from './boundary'
 import { when } from './sidebar'
 import { dollars } from './usage'
@@ -142,29 +143,14 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   const live = useRef(view)
 
   // ---------- 打开和保存 ----------
-  // 改了就存，合并半秒内的改动。一次只发一份，修订号对得上才算存好。
-  const box2 = useRef({ rev: 0, want: null as CanvasDoc | null, done: null as CanvasDoc | null, busy: null as Promise<boolean> | null, timer: 0 })
-  const flush = useCallback(async (): Promise<boolean> => {
-    const s = box2.current
-    clearTimeout(s.timer)
-    if (s.busy) await s.busy
-    if (!s.want || s.want === s.done) return true
-    const doc = s.want
-    s.busy = askCanvas('save', { canvas: id, rev: s.rev, doc }).then((r) => {
-      s.busy = null
-      if (r.error) {
-        setSaved('bad')
-        warn('没有保存 · ' + r.error)
-        return false
-      }
-      s.rev = r.rev!
-      s.done = doc
-      if (s.want === doc) setSaved('yes')
-      return true
-    })
-    const ok = await s.busy
-    return ok && s.want !== s.done ? flush() : ok
-  }, [id])
+  const save = useMemo(() => createCanvasSave(
+    (rev, doc) => askCanvas('save', { canvas: id, rev, doc }),
+    (state, error) => {
+      setSaved(state)
+      if (error) warn('没有保存 · ' + error)
+    },
+  ), [id])
+  const { flush } = save
   useEffect(() => {
     let on = true
     void askCanvas('open', { canvas: id }).then((r) => {
@@ -172,9 +158,11 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
       if (!r.doc) return warn(r.error ?? '打不开这张画布')
       const { rev, title, cards, edges, view } = r.doc
       const doc = { title, cards, edges, view }
-      Object.assign(box2.current, { rev, want: doc, done: doc })
+      save.open(rev, doc)
       setDoc(doc)
       setRuns(r.runs ?? [])
+      const checked = reconcile(id, r.runs ?? [])
+      if (checked) warn(checked)
       live.current = view
       setView(view)
     })
@@ -183,24 +171,17 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     })
     const leave = () => void flush()
     window.addEventListener('blur', leave)
-    window.addEventListener('pagehide', leave)
     return () => {
       on = false
       off()
       window.removeEventListener('blur', leave)
-      window.removeEventListener('pagehide', leave)
+      clearTimeout(settle.current)
       void flush()
     }
-  }, [id, flush])
-  useEffect(() => {
-    if (!doc) return
-    const s = box2.current
-    if (s.want === doc) return
-    s.want = doc
-    setSaved('no')
-    clearTimeout(s.timer)
-    s.timer = window.setTimeout(() => void flush(), 500)
-  }, [doc, flush])
+  }, [id, flush, save])
+  useLayoutEffect(() => {
+    if (doc) save.change(doc.view === live.current ? doc : { ...doc, view: live.current })
+  }, [doc, save])
 
   // ---------- 改动 ----------
   const now = useRef(doc)
@@ -244,13 +225,14 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   const look = useCallback(
     (v: CanvasView, wait = 160) => {
       paint(v)
+      // 缩放后立即关窗也要保留当前视图，不必等渲染节流结束。
+      if (now.current) save.change({ ...now.current, view: v })
       clearTimeout(settle.current)
       settle.current = window.setTimeout(() => {
         setView(v)
-        setDoc((d) => d && { ...d, view: v })
       }, wait)
     },
-    [paint],
+    [paint, save],
   )
   const rect = () => board.current!.getBoundingClientRect()
   const at = (e: { clientX: number; clientY: number }) => {
@@ -500,6 +482,8 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     return m
   }, [runs])
 
+  const depths = useMemo(() => depthsOf(doc?.edges ?? []), [doc?.edges])
+  const left = useMemo(() => doc ? notMade(doc, runs, depths) : [], [doc?.cards, runs, depths])
   if (!doc)
     return (
       <main>
@@ -527,7 +511,6 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   const r = board.current?.getBoundingClientRect()
   const seen = r ? { ...toBoard(view, -400, -400), w: (r.width + 800) / view.z, h: (r.height + 800) / view.z } : null
   const by = new Map(doc.cards.map((c) => [c.id, c]))
-  const left = notMade(doc, runs)
   const chosen = doc.cards.filter((c) => sel.has(c.id))
   const wires = doc.edges.map((e) => {
     const [a, b] = [pos(by.get(e.from)!), pos(by.get(e.to)!)]
@@ -540,7 +523,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
       <main>
         <header>
           {menu}
-          <button className="quiet" aria-label="全部画布" title="全部画布" onClick={back}>
+          <button className="quiet" aria-label="全部画布" title="全部画布" onClick={async () => { if (await flush()) back() }}>
             <ChevronLeft />
           </button>
           <input type="text" className="cv-title" aria-label="画布名称" value={doc.title} maxLength={80} onChange={(e) => edit((d) => ({ ...d, title: e.target.value }), 'title')} />

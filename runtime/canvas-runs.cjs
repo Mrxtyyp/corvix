@@ -26,6 +26,8 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
   const lists = new Map()
   // 结果已经拿到、但记录写不进磁盘的：留在内存和临时目录里，定时再存，不当成丢了。
   const unsaved = new Map()
+  // 只有本次启动后明确点过生成或续取的任务才有派发资格。磁盘上的 queued 只是历史事实。
+  const pending = new Map()
   // 写不进记录、所以没有开始的：不再自动开始，要用户重新点。
   const refused = new Map()
   // 视频任务已经提交过、这时写不进记录的：稍后再接着取，只查询，不会重新提交。
@@ -131,7 +133,7 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
       if (run) fn(run)
       return run
     })
-  const view = ({ base, bind, seen, intent, ...r }) => ({ ...r, ...(refused.get(r.id) ?? {}), now: live.get(r.id)?.now })
+  const view = ({ base, bind, seen, ...r }) => ({ ...r, ...refused.get(r.id)?.why, now: live.get(r.id)?.now })
   const tell = (id, run) => run && !closed && safely(() => emit({ id, run: view(run) }))
   const workOf = (id, runId) => store.at(id, 'work', runId)
   const drop = (dir) => {
@@ -165,18 +167,35 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
       guard(!all.runs.some((r) => r.card === cardId && busy(r) && !refused.has(r.id)), '这张卡片正在生成')
       all.runs.push(run)
     })
+    pending.set(run.id, id)
     tell(id, run)
     pump()
-    return { run: view(run) }
+    // 派发前的检查也可能拒绝请求，及时把这个结果带回批量窗口。
+    const currentRun = safely(() => store.runs(id).runs.find((r) => r.id === run.id))
+    return { run: view(currentRun ?? run) }
   }
   // 按先后开始，同时最多三个。某张画布读不了，不影响别的。
   function pump() {
     if (closed) return
-    const waiting = store.list().flatMap((c) => (c.error ? [] : (safely(() => store.runs(c.id).runs) ?? []).filter((r) => r.status === 'queued' && !live.has(r.id) && !refused.has(r.id)).map((r) => ({ id: c.id, r })))).sort((a, b) => a.r.at - b.r.at)
-    for (const { id, r } of waiting) {
+    for (const [runId, id] of pending) {
       if (live.size >= AT_ONCE) return
-      begin(id, r)
+      const all = safely(() => store.runs(id).runs)
+      if (!all) continue
+      const r = all.find((x) => x.id === runId)
+      pending.delete(runId)
+      if (r?.status === 'queued' && !live.has(runId)) begin(id, r)
     }
+  }
+  // 写不进终态时先让界面看到拒绝原因。补记只更新原队列项，不能覆盖之后的停止或续取。
+  function refuse(id, runId, why) {
+    refused.set(runId, { id, why })
+    safely(() => {
+      const saved = change(id, runId, (r) => {
+        if (r.status === 'queued' || (r.status === 'working' && why.status === 'failed')) Object.assign(r, why)
+      })
+      refused.delete(runId)
+      tell(id, saved)
+    })
   }
   const DISK = (e) => (e.code && !/[\u4e00-\u9fff]/.test(e.message) ? '写不进磁盘（' + e.code + '）' : clean(e.message))
   // 发出之前先把状态写下来：写不进去就不发。之后不管断在哪里，都知道这条可能已经发出去了。
@@ -220,7 +239,10 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
           const m = JSON.parse(l)
           if (m.done) state.result = m.done
           // 编号先由生成进程写进自己的目录；这里存不下也不要紧，结束或重启时会再从那里取。
-          if (m.job && !exposes(m.job)) return tell(id, change(id, run.id, (r) => (r.job = m.job)))
+          if (m.job && !exposes(m.job)) return tell(id, change(id, run.id, (r) => {
+            r.job = m.job
+            if (m.cost != null) r.cost = m.cost
+          }))
           if (m.status) {
             state.now = m.status
             tell(id, store.runs(id).runs.find((r) => r.id === run.id))
@@ -239,13 +261,16 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
       live.delete(run.id)
       const why = { status: run.job ? 'stopped' : 'failed', error: DISK(e) + (run.job || /没有发送/.test(e.message) ? '' : '，没有发送'), sent: !!run.job, ...(run.job ? { resumable: true } : {}) }
       // 连这条说明都写不进去：记在内存里，不再自动开始，界面照样能看到原因。
-      if (!safely(() => tell(id, change(id, run.id, (r) => Object.assign(r, why))) ?? true)) {
-        if (run.job) {
-          live.set(run.id, { child: null, now: 'checking' })
-          later.set(run.id, { id, run })
-        } else refused.set(run.id, why)
-        tell(id, run)
+      if (!run.job) {
+        refuse(id, run.id, why)
+        if (refused.has(run.id)) tell(id, run)
+        return
       }
+      const saved = safely(() => change(id, run.id, (r) => Object.assign(r, why)))
+      if (saved) return tell(id, saved)
+      live.set(run.id, { child: null, now: 'checking' })
+      later.set(run.id, { id, job: run.job, status: run.status })
+      tell(id, run)
     }
   }
   const readJson = (file) => {
@@ -294,12 +319,18 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
     }
   }
   const saver = setInterval(() => {
+    for (const [runId, { id, why }] of [...refused]) refuse(id, runId, why)
     for (const [runId, { id, r }] of [...unsaved]) safely(() => settle(id, runId, r))
-    for (const [runId, { id, run }] of [...later]) {
+    for (const [runId, { id, job, status }] of [...later]) {
+      const all = safely(() => store.runs(id).runs)
+      if (!all) continue
+      const current = all.find((r) => r.id === runId)
       later.delete(runId)
       live.delete(runId)
-      safely(() => begin(id, run))
+      if (current?.status === status && current.job === job) begin(id, current)
     }
+    // 三个名额都被补存占用时，最后一个子进程已经退出，不会再有 close 来推动队列。
+    if (pending.size) safely(pump)
   }, every ? 200 : 5000)
   saver.unref?.()
 
@@ -310,8 +341,12 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
     if (now?.child) return void now.child.kill('SIGTERM')
     guard(run.status === 'queued', now?.now === 'saving' ? '已经生成好了，正在保存，请稍等' : '正在核对上次的结果，请稍等')
     // 排队接着取的视频，任务早就提交过，停下来也不能说成没有发出。
-    tell(id, change(id, runId, (r) => Object.assign(r, { status: 'stopped', ...(r.job ? { sent: true, resumable: true } : { sent: false }) })))
+    const saved = change(id, runId, (r) => Object.assign(r, { status: 'stopped', ...(r.job ? { sent: true, resumable: true } : { sent: false }) }))
+    pending.delete(runId)
+    if (later.delete(runId)) live.delete(runId)
     refused.delete(runId)
+    tell(id, saved)
+    pump()
   }
   // 视频任务还在服务那边：用编号接着取，不会再扣一次。存不下的：再收一次。
   function resume(id, runId) {
@@ -320,11 +355,14 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
     guard(run && !busy(run) && (run.kept || (run.resumable && run.job)), '这次生成不能接着取')
     guard(!all.some((r) => r.card === run.card && busy(r)), '这张卡片正在生成')
     if (run.kept) return settle(id, runId, readJson(path.join(workOf(id, runId), 'result.json')) ?? fail('临时文件已经不在了'))
-    tell(id, change(id, runId, (r) => {
+    const queued = change(id, runId, (r) => {
       r.status = 'queued'
       r.sent = true
       delete r.error
-    }))
+    })
+    refused.delete(runId)
+    pending.set(runId, id)
+    tell(id, queued)
     pump()
   }
 
@@ -334,7 +372,7 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
       if (c.error) continue
       safely(() => {
         for (const r of store.runs(c.id).runs) {
-          if (r.status === 'queued') safely(() => change(c.id, r.id, (x) => Object.assign(x, r.job ? { status: 'stopped', sent: true, resumable: true } : { status: 'stopped', sent: false, error: '关闭前还在排队，没有发送' })))
+          if (r.status === 'queued') refuse(c.id, r.id, r.job ? { status: 'stopped', sent: true, resumable: true } : { status: 'stopped', sent: false, error: '关闭前还在排队，没有发送' })
           else if (r.status === 'working') check(c.id, r)
         }
       })
@@ -367,14 +405,19 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
         if (closed) return clearInterval(timer)
         const done = readJson(path.join(dir, 'result.json'))
         if (!done && alive(dir, run)) return
-        clearInterval(timer)
         const job = run.job ?? jobIn(dir)
         if (!done && job) {
-          // 编号写不进记录时也照样接着取，它在临时目录里还有一份。
-          const now = safely(() => change(id, run.id, (r) => (r.job = job))) ?? { ...run, job }
+          // 编号若只在临时目录里，要等它进入运行记录才能清理目录、接着查询。
+          const now = run.job ? run : change(id, run.id, (r) => {
+            r.job = job
+            const cost = readJson(path.join(dir, 'job.json'))?.cost
+            if (Number.isFinite(cost) && cost >= 0) r.cost = cost
+          })
+          clearInterval(timer)
           live.delete(run.id)
           return begin(id, now)
         }
+        clearInterval(timer)
         settle(id, run.id, done ?? found(dir))
         pump()
       })

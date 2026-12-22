@@ -9,7 +9,7 @@ import { build } from 'esbuild'
 const require = createRequire(import.meta.url)
 const store = require('../runtime/canvas-store.cjs')
 const out = await build({
-  stdin: { contents: `export * from './canvas-view'\nexport { suited, Panel } from './canvas-panel'\nexport { sendAll, sendOne } from './canvas-api'\nexport { Card } from './canvas-cards'\nexport { createElement } from 'react'\nexport { renderToStaticMarkup } from 'react-dom/server'`, resolveDir: path.resolve(import.meta.dirname, '../src'), loader: 'ts' },
+  stdin: { contents: `export { createCanvasSave } from './canvas-save'\nexport * from './canvas-view'\nexport { suited, Panel } from './canvas-panel'\nexport { sendAll, sendOne, batchSummary, lookupIntent, askCanvas, reconcile } from './canvas-api'\nexport { Card } from './canvas-cards'\nexport { createElement } from 'react'\nexport { renderToStaticMarkup } from 'react-dom/server'`, resolveDir: path.resolve(import.meta.dirname, '../src'), loader: 'ts' },
   bundle: true, format: 'cjs', platform: 'node', jsx: 'automatic', write: false, loader: { '.svg': 'dataurl', '.css': 'empty' },
 })
 const mod = { exports: {} }
@@ -159,6 +159,9 @@ test('卡片和右栏：提示词里的标签只当文字；没有能用的服�
   const lost = { status: 'failed', files: undefined, error: '断开了', cost: null }
   assert.match(panel(p, [run('1', 'g', { ...lost, sent: true })]), /可能已经扣费，重新生成会再算一次钱/)
   assert.match(panel(p, [run('1', 'g', { ...lost, sent: false })]), /没有扣费/)
+  assert.match(panel(p, [run('1', 'g', { ...lost, sent: true, cost: 0 })]), /服务报告扣费 \$0/)
+  assert.match(panel(p, [run('1', 'g', { ...lost, sent: true, cost: 0.03 })]), /服务报告扣费 \$0\.03/)
+  assert.match(panel(p, [run('1', 'g', { ...lost, sent: true, cost: null })]), /费用未确认/)
   assert.match(panel(p, [run('1', 'g', { ...lost, sent: true, resumable: true })]), /接着取不会再扣一次.*接着取/)
 })
 
@@ -196,7 +199,7 @@ test('批量：等同意时取消，一张都不发；第一张开始后停下�
   let going = go([quote('a'), quote('b')], async (kind, x) => (sent.push(kind + ' ' + x.card), kind === 'grant' && (await hold.wait), {}))
   halt = true
   hold.go()
-  assert.deepEqual([await going, sent], [[], ['grant a']])
+  assert.deepEqual([await going, sent], [{ errors: [] }, ['grant a']])
   halt = false
   sent = []
   await go([quote('a'), quote('b'), quote('d')], async (kind, x) => (sent.push(kind + ' ' + x.card), kind === 'run' && (halt = true), {}))
@@ -204,5 +207,147 @@ test('批量：等同意时取消，一张都不发；第一张开始后停下�
   halt = false
   sent = []
   const lost = await go([quote('a'), quote('b'), quote('d', { bind: 'other' })], async (kind, x) => (sent.push(kind + ' ' + x.card), kind === 'run' && x.card === 'a' ? { error: '价格变了' } : {}))
-  assert.deepEqual([lost, sent], [['价格变了'], ['grant a', 'run a', 'run b', 'grant d', 'run d']])
+  assert.deepEqual([lost.errors, sent], [['价格变了'], ['grant a', 'run a', 'run b', 'grant d', 'run d']])
+})
+
+test('100 张图共享上游：16 层 128 条线只遍历一次建索引，仍按层级和纵坐标排', () => {
+  const cards = Array.from({ length: 100 }, (_, i) => card('a' + i, 'gen-image', { y: 100 - i }))
+  let reads = 0
+  const edges = []
+  for (let i = 2; i < 100; i++) {
+    const sources = i < 32 ? [i - i % 2 - 2, i - i % 2 - 1] : [0]
+    for (const from of sources) edges.push({ from: 'a' + from, get to() { reads++; return 'a' + i } })
+  }
+  assert.equal(edges.length, 128)
+  const order = v.notMade(doc(cards, edges), []).map((c) => c.id)
+  assert.deepEqual(order.slice(0, 3), ['a1', 'a0', 'a99'])
+  assert.deepEqual(order.slice(-4), ['a29', 'a28', 'a31', 'a30'])
+  assert.ok(reads <= edges.length * 2, '避免按路径反复扫描同一条边')
+})
+
+test('批量首张回执丢失：停止后面的，不显示零发送，按原编号核对而不重发', async () => {
+  const calls = []
+  const id = 'c2441b98-5f45-43d6-9ef3-07fd7dba7dd3'
+  const result = await v.sendAll('c', [quote('a'), quote('b')], async (kind, r) => {
+    calls.push([kind, r.card])
+    return kind === 'grant' ? {} : { kind, id, lost: true, error: '调度失联' }
+  }, () => false, () => assert.fail('回执丢失不计作成功'))
+  assert.deepEqual(calls, [['grant', 'a'], ['run', 'a']])
+  assert.equal(result.unknown, id)
+  assert.match(v.batchSummary(0, id), /可能已扣费/)
+  assert.doesNotMatch(v.batchSummary(1, id), /其余没有发送|没有扣费/)
+  assert.match(v.lookupIntent(id, [run('1', 'a', { intent: id })]), /已完成.*0.03/)
+  assert.match(v.lookupIntent(id, [run('2', 'a', { intent: '另一次' })]), /未找到.*可能已扣费/)
+})
+
+test('授权回执失联和明确取消仍为零发送，已受理后再失联只统计已确认部分', async () => {
+  const list = [quote('a'), quote('b'), quote('d')]
+  let calls = 0
+  const lost = { id: '确认编号', lost: true, error: '调度失联' }
+  const grant = await v.sendAll('c', list, async () => (++calls, lost), () => false, () => {})
+  assert.equal(calls, 1)
+  assert.match(v.batchSummary(0, grant.unknown), /一张都没有发送/)
+  const counts = []
+  const result = await v.sendAll('c', list, async (kind, x) => (++calls, x.card === 'b' ? lost : {}), () => false, (n) => counts.push(n))
+  assert.deepEqual(counts, [1])
+  assert.equal(calls, 4)
+  assert.match(v.batchSummary(1, result.unknown), /已受理 1 张.*可能已扣费/)
+})
+
+test('调度失联：消息桥保留请求编号，重开后只读核对，不保存提示词或报文', async (t) => {
+  const disk = new Map()
+  const calls = []
+  let reply
+  globalThis.localStorage = { getItem: (k) => disk.get(k), setItem: (k, x) => disk.set(k, x), removeItem: (k) => disk.delete(k) }
+  globalThis.window = { workbench: { command: (m) => calls.push(m), subscribe: (cb) => { reply = cb } } }
+  t.after(() => { delete globalThis.window; delete globalThis.localStorage })
+  const pending = v.askCanvas('run', { canvas: 'c', card: 'a', hash: '不应写入' })
+  reply({ lost: true })
+  const r = await pending
+  assert.equal(r.lost, true)
+  assert.match(r.error, /可能已扣费/)
+  assert.deepEqual([...disk.values()], [calls[0].id])
+  assert.match(v.reconcile('c', []), /未找到/)
+  assert.match(v.reconcile('c', [run('1', 'a', { intent: r.id })]), /已完成/)
+  assert.equal(disk.size, 0)
+  assert.equal(calls.length, 1)
+})
+
+function closeWindow(t) {
+  const target = new EventTarget()
+  let closed = 0, prompts = 0
+  const close = () => {
+    const e = new Event('beforeunload', { cancelable: true })
+    if (target.dispatchEvent(e)) closed++
+  }
+  globalThis.window = Object.assign(target, { setTimeout, close, confirm() { prompts++; return false } })
+  t.after(() => { delete globalThis.window })
+  return { close, closed: () => closed, prompts: () => prompts }
+}
+
+test('关闭时等待第一笔回执，再保存最后的文字、位置和连线，重复关闭不产生并发写入', async (t) => {
+  const win = closeWindow(t)
+  const first = later(), last = later()
+  const writes = []
+  const save = v.createCanvasSave((rev, value) => {
+    writes.push([rev, value])
+    return rev === 3 ? first.wait : last.wait
+  }, () => {})
+  save.open(3, doc([]))
+  const a = doc([card('t', 'text', { text: '首次编辑' })])
+  const b = doc([card('t', 'text', { text: '最后编辑', x: 123 }), card('p', 'gen-image')], [{ from: 't', to: 'p' }])
+  save.change(a)
+  const waiting = save.flush()
+  save.change(b)
+  win.close()
+  win.close()
+  assert.deepEqual(writes, [[3, a]])
+  assert.equal(win.closed(), 0)
+  first.go({ rev: 4 })
+  await new Promise((r) => setImmediate(r))
+  assert.deepEqual(writes, [[3, a], [4, b]])
+  assert.equal(win.closed(), 0)
+  last.go({ rev: 5 })
+  assert.ok(await waiting)
+  await new Promise((r) => setTimeout(r, 25))
+  assert.equal(win.closed(), 1)
+  assert.equal(win.prompts(), 0)
+})
+
+test('关窗遇到写失败或无效回执：取消放弃，保留编辑并按原修订重试', async (t) => {
+  const win = closeWindow(t)
+  const writes = []
+  const replies = [{ error: '不可写' }, { rev: 8 }, { rev: 2 }]
+  const save = v.createCanvasSave(async (rev, value) => {
+    writes.push([rev, value])
+    return replies.shift()
+  }, () => {})
+  save.open(1, doc([]))
+  const dirty = doc([card('t', 'text', { text: '保留' })])
+  save.change(dirty)
+  win.close()
+  await new Promise((r) => setImmediate(r))
+  assert.equal(win.prompts(), 1)
+  assert.equal(win.closed(), 0)
+  assert.equal(await save.flush(), false)
+  assert.ok(await save.flush())
+  win.close()
+  assert.equal(win.closed(), 1)
+  assert.deepEqual(writes, Array(3).fill([1, dirty]))
+})
+
+test('保存失败时只有明确确认放弃才关窗', async (t) => {
+  const win = closeWindow(t)
+  let asked = 0
+  window.confirm = (message) => {
+    assert.match(message, /放弃未保存的修改/)
+    asked++
+    return true
+  }
+  const save = v.createCanvasSave(async () => ({ error: '不可写' }), () => {})
+  save.open(1, doc([]))
+  save.change(doc([card('t', 'text', { text: '未写入' })]))
+  win.close()
+  await new Promise((r) => setTimeout(r, 25))
+  assert.deepEqual([asked, win.closed()], [1, 1])
 })
