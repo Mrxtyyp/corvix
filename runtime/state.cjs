@@ -18,6 +18,7 @@ function open(root) {
     db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,workspace TEXT UNIQUE,body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,digest TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS chat(task TEXT NOT NULL REFERENCES tasks(id),seq INTEGER NOT NULL,id TEXT NOT NULL,op TEXT,at INTEGER NOT NULL,kind TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(task,seq),UNIQUE(task,id));
       CREATE TABLE IF NOT EXISTS leases(workspace TEXT PRIMARY KEY REFERENCES tasks(workspace),generation INTEGER NOT NULL,owner TEXT UNIQUE);
     `)
     requireThat(db.prepare('PRAGMA quick_check').get().quick_check === 'ok')
@@ -45,7 +46,8 @@ function open(root) {
       '占用代次不匹配',
     )
   }
-  function save(t, cmd, lease) {
+  // rows：同一事务里追加的对话记录。对话只追加、不改写，任务正文里不存全文。
+  function save(t, cmd, lease, rows = []) {
     db.exec('BEGIN IMMEDIATE')
     try {
       if (cmd) db.prepare('INSERT INTO commands VALUES (?,?)').run(cmd.id, cmd.digest)
@@ -74,16 +76,28 @@ function open(root) {
       } else if (t.op) own(t)
       t.rev++
       db.prepare('UPDATE tasks SET body=? WHERE id=?').run(JSON.stringify(t), t.id)
+      for (const r of rows)
+        db.prepare('INSERT INTO chat SELECT ?, COALESCE(MAX(seq),0)+1, ?, ?, ?, ?, ? FROM chat WHERE task=?').run(
+          t.id, r.id, r.op ?? null, r.at, r.kind, JSON.stringify(r.body), t.id,
+        )
       db.exec('COMMIT')
     } catch (error) {
       rollback(db)
       throw error
     }
   }
+  // 对话记录，按发生顺序。after：只取这个序号之后的。
+  function chat(task, after = 0) {
+    return db
+      .prepare('SELECT seq,id,op,at,kind,body FROM chat WHERE task=? AND seq>? ORDER BY seq')
+      .all(task, after)
+      .map((r) => ({ ...r, body: JSON.parse(r.body) }))
+  }
   return {
     all,
     get,
     save,
+    chat,
     own,
     db,
     seen: (id) => db.prepare('SELECT digest FROM commands WHERE id=?').get(id)?.digest,
@@ -161,7 +175,8 @@ function assessment(t, version = t.versions.length) {
         : '待验证'
     return { item, status, list }
   })
-  const passed = results.every((e) => e.status === '通过')
+  // 项目对话可以还没有验收条件：没有条件不等于全部通过。
+  const passed = results.length > 0 && results.every((e) => e.status === '通过')
   const old =
     t.evidence.some((e) => e.version < version || (e.version === version && legacyManual(e))) ||
     t.decisions.some((e) => e.version < version)
@@ -175,6 +190,8 @@ function repoState(t, { passed, results, old, decision, readOnly }) {
   if (decision) return decision.label
   const reviews = t.reviews ?? []
   if (reviews.some((r) => r.status === 'sending')) return '复核中'
+  // 还没写验收条件的对话：只说有没有改动，不进入复核和验收的状态。
+  if (t.mode === 'chat' && !results.length) return t.changed ? '有改动' : '对话中'
   if (passed) return '待验收'
   if (results.some((c) => c.status === '不通过')) return '检查失败'
   if (old) return '已过期 · 需重验'
@@ -185,7 +202,7 @@ function repoState(t, { passed, results, old, decision, readOnly }) {
   if (current.some((r) => r.findings.some((f) => f.severity === 'blocker'))) return '待返工'
   if (t.changed && !current.length) return '待复核'
   if (t.changed || t.evidence.length) return '待验证'
-  return '待开始'
+  return t.mode === 'chat' ? '对话中' : '待开始'
 }
 function view(t, history = 0) {
   const v = t.versions.at(-1)
