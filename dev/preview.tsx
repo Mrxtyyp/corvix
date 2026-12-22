@@ -1,5 +1,5 @@
 // 界面预览：用假数据模拟调度器，在浏览器里查看各个场景。只用于开发，不进构建产物。
-// 场景：empty | running | review | approve | stale | stale-failed | history | accept | unknown
+// 场景：empty | running | review | approve | stale | stale-failed | history | accept | unknown | agent | agent-command
 // 参数：delay=毫秒，打开仓库的模拟延迟
 import type { Data, Task } from '../src/model'
 
@@ -215,6 +215,38 @@ function make(): Data {
       operations: [implementOp, { ...implementOp, id: 'op-r', kind: 'rework', version: 2, ended: at(60) }],
     })
   }
+  // 内置智能体提出补丁，等待批准。
+  if (scene === 'agent' || scene === 'agent-command')
+    t = task({
+      state: '执行中',
+      locked: true,
+      reviews: [],
+      operations: [],
+      versions: [task().versions[0]],
+      events: events.slice(0, 6),
+      op: {
+        id: 'op-a',
+        kind: 'implement',
+        phase: '执行中',
+        generation: 1,
+        version: 1,
+        pid: 52001,
+        tool: { name: 'agent', path: '内置智能体', version: 'OpenRouter · deepseek/deepseek-v4.1-flash-1214' },
+        pending:
+          scene === 'agent'
+            ? {
+                id: 'pd-1',
+                kind: 'patch',
+                at: at(5),
+                summary: '给导出增加可选备注列，默认关闭时保持旧模板不变',
+                files: [
+                  { path: 'src/export.js', action: 'modify', bytes: 812, diff: '@@ 第 3 行起 @@\n-export function exportOrders(orders) {\n+export function exportOrders(orders, { withNote = false } = {}) {\n+  const header = withNote ? [...BASE, \'备注\'] : BASE' },
+                  { path: 'test/export.test.js', action: 'create', bytes: 214, diff: '@@ 第 1 行起 @@\n+import test from \'node:test\'\n+// 勾选备注时的用例' },
+                ],
+              }
+            : { id: 'pd-2', kind: 'command', at: at(3), cmd: 'npm', args: ['test'], cwd: '任务工作树', purpose: '运行现有测试，确认默认导出未变' },
+      } as any,
+    })
   // 旧版本复核仍有效、当前版本的新复核失败：过期提示必须还在。
   if (scene === 'stale-failed') {
     const v3hash = 'c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3'
