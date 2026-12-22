@@ -6,7 +6,8 @@ const { git } = require('./repo.cjs')
 const { requireThat: guard } = require('./repository.cjs')
 
 const sha = (data) => createHash('sha256').update(data).digest('hex')
-const DIFF_OPTIONS = ['--no-ext-diff', '--no-textconv', '--no-color', '--no-renames']
+// 子模块里有没提交的改动也要显示出来，不受仓库自己的忽略设置影响。
+const DIFF_OPTIONS = ['--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--ignore-submodules=none']
 // 新文件超过 1 MB 不生成差异正文（不进复核材料），但仍参与版本判断。
 const MAX_UNTRACKED = 1024 * 1024
 // 不超过 16 MB 的新文件按完整内容算摘要；更大的文件按大小、修改时间、变更时间和 inode 算摘要，任何写入都会改变它们。
@@ -44,6 +45,11 @@ function snapshot(dir, baseline, criteria) {
       const full = path.join(dir, file)
       const stat = fs.lstatSync(full, { bigint: true })
       const bytes = Number(stat.size)
+      // 链接按它指向哪里判断版本：换了目标就是新版本。
+      if (stat.isSymbolicLink()) {
+        const target = fs.readlinkSync(full)
+        return { file, bytes, sha: sha('link:' + target), skipped: '符号链接，指向 ' + target }
+      }
       if (!stat.isFile()) return { file, bytes, sha: sha('type:' + stat.mode), skipped: '非普通文件' }
       const digest = fileDigest(full, stat)
       if (bytes > MAX_UNTRACKED) return { file, bytes, ...digest, skipped: '超过 1 MB，不生成差异正文' }

@@ -93,12 +93,17 @@ function openFolder(input, home, dataRoot) {
   })()
   guard(!within(mine, real), '不能打开整个用户主目录或它的上级目录，范围太大。请选择具体的项目文件夹')
   guard(!within(real, dataRoot) && !within(dataRoot, real), '不能打开 Corvix 自己的数据目录')
+  const top0 = real.slice(mine.length + 1).split(path.sep)[0]
+  guard(!within(real, mine) || !(top0.startsWith('.') || top0 === 'Library'), '不能打开主目录里的隐藏目录或资源库，里面多是配置和凭据')
+  // 版本库内部：路径里有 .git，或 Git 认得它却没有工作区（裸仓库、单独存放的版本库目录）。
+  guard(!real.split(path.sep).some((x) => x.toLowerCase() === '.git'), '这是 Git 仓库的内部目录，不能打开。请选择仓库的根目录')
   const top = run(real, ['rev-parse', '--show-toplevel'], 15000)
   if (top.status === 0) {
     const root = fs.realpathSync.native(top.stdout.trim())
     guard(root === real, '这个文件夹在一个 Git 仓库里，请选择仓库的根目录：' + root)
     guard(!git(real, ['rev-parse', '--verify', '-q', 'HEAD'], { ok: [0, 1] }).trim(), '这是一个 Git 仓库，请直接打开')
   }
+  else guard(run(real, ['rev-parse', '--git-dir'], 15000).status !== 0, '这是 Git 仓库的内部目录，不能打开。请选择仓库的根目录')
   return { path: real, id: identity(real), plain: top.status === 0 ? '这个仓库还没有任何提交' : '这个文件夹不是 Git 仓库', branch: null, head: '', dirty: false, dirtyCount: 0 }
 }
 
@@ -148,15 +153,32 @@ function author(source, home) {
 }
 
 // 把工作树的当前内容算成一个 Git 树对象，不动真正的暂存区。遵守 .gitignore。
+// 从真正的暂存区复制一份开始，这样用 git mv 做的大小写改名等不会丢。
 function worktreeTree(dir, index) {
   const env = { GIT_INDEX_FILE: index }
   try {
-    git(dir, ['read-tree', 'HEAD'], { env })
+    const real = path.resolve(dir, git(dir, ['rev-parse', '--git-path', 'index']).trim())
+    if (fs.existsSync(real)) fs.copyFileSync(real, index, fs.constants.COPYFILE_EXCL)
+    else git(dir, ['read-tree', 'HEAD'], { env })
     git(dir, ['add', '-A', '--', '.'], { env, timeout: 60000 })
     return git(dir, ['write-tree'], { env }).trim()
   } finally {
     for (const f of [index, index + '.lock']) fs.rmSync(f, { force: true })
   }
+}
+const names = (raw) => raw.split('\0').filter(Boolean)
+// 树和当前分支头相比，改动了哪些路径（逐字，不合并改名）。
+const treeChanges = (dir, tree) => names(git(dir, ['diff-tree', '-r', '-z', '--no-renames', '--name-only', 'HEAD', tree]))
+// 改动里的子模块。
+const submodules = (dir, files) => {
+  const links = new Set(names(git(dir, ['ls-files', '--stage', '-z'])).filter((l) => l.startsWith('160000 ')).map((l) => l.slice(l.indexOf('\t') + 1)))
+  return files.filter((f) => links.has(f))
+}
+// 只改了大小写、Git 按不区分大小写没认出来的文件：按区分大小写再列一遍，多出来的就是。
+const caseRenames = (dir) => {
+  const list = (flag) => names(git(dir, ['-c', 'core.ignorecase=' + flag, 'ls-files', '--others', '--exclude-standard', '-z']))
+  const known = new Set(list('true'))
+  return list('false').filter((f) => !known.has(f))
 }
 // 把一个树提交到任务分支。只动 corvix/ 分支：当前必须在这个分支上，且分支头没有被别人改过。不跑钩子，不签名，不推送。
 // 内容和分支头相同时不产生空提交，直接返回分支头。
@@ -201,4 +223,4 @@ function resolveWorkspace(repo) {
   return real
 }
 
-module.exports = { git, author, worktreeTree, commitTree, openRepo, openFolder, createWorkspace, resolveWorkspace, countStatus, gitEnv }
+module.exports = { git, author, worktreeTree, treeChanges, submodules, caseRenames, commitTree, openRepo, openFolder, createWorkspace, resolveWorkspace, countStatus, gitEnv }

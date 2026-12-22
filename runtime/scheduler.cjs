@@ -829,7 +829,7 @@ function handleRepoOutput(t, msg, receipt) {
 const MODEL_ROWS = ['user', 'assistant', 'tool']
 // step：Codex 执行过的命令和文件改动，只给用户看。Codex 自己保存会话，不靠这里的历史。
 // partial：没说完的回复。重试时不带上；用户接着说新的话时，带上并注明不完整。
-const row = (t, kind, body, id = uuid()) => ({ id, kind, body: redaction.scrubFields(body, redactAll(), redaction.rowText), at: Date.now(), op: t.op?.id })
+const row = (t, kind, body, id = uuid()) => ({ id, kind, body: redaction.scrubFields(body, redaction.cleaner(knownSecrets()), redaction.rowText), at: Date.now(), op: t.op?.id })
 const note = (t, text, tone) => row(t, 'note', { text: String(text).slice(0, 2000), tone })
 
 function handleChatOutput(t, msg) {
@@ -905,7 +905,8 @@ function chatHistory(t) {
     else list.push({ id: r.id, message: r.body })
   }
   settle()
-  return list.map((x) => ({ ...x, message: redaction.scrubFields(x.message, redactAll(), redaction.rowText) }))
+  const clean = redaction.cleaner(knownSecrets())
+  return list.map((x) => ({ ...x, message: redaction.scrubFields(x.message, clean, redaction.rowText) }))
 }
 
 // 回复里带计划时，把代码块换成可以采用的计划卡片。
@@ -931,7 +932,7 @@ function codexRows(t, after) {
 const CHAT_ITEMS = 300
 function chatView(t) {
   if (chatCache?.task !== t.id) chatCache = { task: t.id, last: 0, total: 0, items: [], tail: null }
-  const scrub = redactAll()
+  const scrub = redaction.cleaner(knownSecrets())
   const cut = (s, n) => (s.length > n ? s.slice(0, n) + '…' : s)
   for (const r of store.chat(t.id, chatCache.last)) {
     chatCache.last = r.seq
@@ -1093,6 +1094,14 @@ function commitStep(t, req) {
   const files = [...new Set([...snap.layers.map((l) => l.file), ...snap.untracked.map((u) => u.file)])]
   const risky = files.filter((f) => excludedFile(path.basename(f)))
   guard(!risky.length, '改动里有凭据类文件，不能自动提交：' + risky.slice(0, 3).join('、') + '。请移走，或加进 .gitignore 后重新核实')
+  // 暂存区和磁盘上不一样时，提交哪一份都会丢掉另一份：请用户先统一。
+  const layers = (name) => new Set(snap.layers.filter((l) => l.layer === name).map((l) => l.file))
+  const split = [...layers('已暂存')].filter((f) => layers('未暂存').has(f))
+  guard(!split.length, '暂存区和工作区的内容不一样，不能自动提交：' + split.slice(0, 3).join('、') + '。请用 git add 或 git restore --staged 统一后重新核实')
+  const linked = checkpoint.submodules(t.repo.workspace, files)
+  guard(!linked.length, '改动涉及子模块，内容进不了这次提交，不能自动提交：' + linked.slice(0, 3).join('、') + '。请先处理子模块，再重新核实')
+  const recased = checkpoint.caseRenames(t.repo.workspace)
+  guard(!recased.length, '有文件只改了名称的大小写，Git 没有认出来：' + recased.slice(0, 3).join('、') + '。请用 git mv 改名后重新核实')
   // 套在里面的另一个 Git 仓库只会被记成一个引用，内容不会进提交。
   const nested = files.filter((f) => f.endsWith('/'))
   guard(!nested.length, '改动里有另一个 Git 仓库，不能自动提交：' + nested.slice(0, 3).join('、') + '。请移走，或加进 .gitignore 后重新核实')
@@ -1108,6 +1117,10 @@ function commitStep(t, req) {
   }
   const tree = checkpoint.worktreeTree(t.repo.workspace, path.join(root, 'index-' + uuid()))
   guard(same().hash === v.hash, '提交前工作树又有变化，请重新核实')
+  // 最后核对一遍：要提交的改动路径，和验收时列出的逐字一致。
+  const listed = [...new Set([...snap.layers.filter((l) => l.layer !== '已提交').map((l) => l.file), ...snap.untracked.map((u) => u.file)])].sort()
+  const staged = checkpoint.treeChanges(t.repo.workspace, tree).sort()
+  guard(JSON.stringify(listed) === JSON.stringify(staged), '要提交的文件和验收时列出的不一致，没有提交。请重新核实')
   const body = [step.goal, '', ...step.conditions.map((c) => '- ' + c.text)].join('\n')
   return { step, commit: checkpoint.commitTree(t.repo, tree, who, step.title + '\n\n' + body) }
 }
@@ -1687,7 +1700,7 @@ function createRepoTask(req, cmd) {
   selected = id
   epoch++
 }
-const openPlain = (p) => checkpoint.openFolder(p, process.env.CORVIX_USER_HOME, root)
+const openPlain = (p) => checkpoint.openFolder(p, process.env.CORVIX_USER_HOME, path.dirname(root))
 function readConditions(list) {
   guard(Array.isArray(list) && list.length >= 1 && list.length <= 10, '验收条件需要 1 到 10 条')
   return list.map((c, i) => ({ id: 'C' + (i + 1), text: text(c, 300, '验收条件') }))

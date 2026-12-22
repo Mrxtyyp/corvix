@@ -137,10 +137,12 @@ test('服务明确拒绝流式：改用普通方式，之后不再尝试；换�
   assert.deepEqual(seen.map((b) => b.stream).slice(3), [true, false])
 })
 
-test('真正的请求错误：普通方式也被拒绝，原因照实显示', async (t) => {
+test('和流式无关的请求错误：不重发，原因照实显示', async (t) => {
   const { w, seen } = await openChat(t, () => ({ status: 400, text: '{"error":{"message":"context too long"}}' }))
   await say(w, '一')
-  assert.equal(seen.length, 2)
+  assert.equal(seen.length, 1, '和流式无关的错误不重发')
+  await say(w, '二')
+  assert.equal(seen.at(-1).stream, true, '也不会改用普通方式')
   assert.match(items(w, 'note').map((x) => x.text).join('|'), /HTTP 400 · .*context too long/)
 })
 
@@ -189,3 +191,17 @@ test('单个任务和复核不用流式', async (t) => {
   await until(() => w.task().reviews.at(-1).status === 'done')
   assert.equal(seen.at(-1).stream, false)
 })
+
+for (const [name, tail, drop] of [['没有结束标记', [], false], ['连接中断', [100], true], ['长度上限', [piece({}, 'length', { usage }), DONE], false]])
+  test('R 复核反例：回复停在密钥中间（' + name + '），显示、历史、日志和下一次请求里都没有那半截', async (t) => {
+    const ctx = await openChat(t, (b, n) => (n === 1 ? { sse: [...[...('正常的话，密钥是 ' + ctx.key.slice(0, -1))].map((c) => piece({ content: c })), 150, ...tail], drop } : { content: '好' }))
+    const { w, h, key, seen } = ctx
+    await say(w, '说说')
+    assert.deepEqual([items(w, 'assistant').at(-1).text.trim(), items(w, 'assistant').at(-1).tone], ['正常的话，密钥是', 'partial'])
+    await say(w, '继续')
+    assert.match(seen[1].messages[2].content, /^正常的话，密钥是/)
+    const half = key.slice(0, 12)
+    assert.ok(![JSON.stringify(w.data), JSON.stringify(w.lives), ...seen.map((b) => JSON.stringify(b))].some((x) => x.includes(half)))
+    for (const d of fs.readdirSync(path.join(h.root, 'runs'))) for (const f of fs.readdirSync(path.join(h.root, 'runs', d)).filter((x) => x !== 'home')) assert.ok(!fs.readFileSync(path.join(h.root, 'runs', d, f)).includes(half), f)
+    for (const f of ['state.db', 'state.db-wal']) if (fs.existsSync(path.join(h.root, f))) assert.ok(!fs.readFileSync(path.join(h.root, f)).includes(half), f)
+  })

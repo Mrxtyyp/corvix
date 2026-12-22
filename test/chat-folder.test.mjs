@@ -123,4 +123,31 @@ test('哪些能当普通文件夹打开：没提交过的仓库可以；正常�
   fs.symlinkSync(home, link)
   assert.throws(() => openFolder(link, home, h.root), /范围太大/)
   assert.throws(() => openFolder(path.join(h.root, 'samples'), home, h.root), /数据目录/)
+  // 版本库内部：直接选、经链接选、裸仓库、单独存放的版本库目录。
+  const inside = /Git 仓库的内部目录/
+  const meta = path.join(home, 'meta')
+  fs.symlinkSync(path.join(repo, '.git'), meta)
+  const bare = path.join(home, 'bare')
+  execFileSync('git', ['init', '-q', '--bare', bare])
+  const split = path.join(home, 'split')
+  execFileSync('git', ['init', '-q', '--separate-git-dir', path.join(home, 'store'), split])
+  for (const p of [path.join(repo, '.git'), path.join(repo, '.git', 'objects'), meta, path.join(meta, 'objects'), bare, path.join(bare, 'objects'), path.join(home, 'store')]) {
+    assert.throws(() => openFolder(p, home, h.root), inside, p)
+    await w.command('open-repo', { path: p, plain: true }, /Git 仓库/)
+    assert.equal(w.data.opened, null)
+  }
+  // 主目录里的隐藏目录、资源库。
+  for (const d of ['.ssh', '.config', 'Library']) {
+    fs.mkdirSync(path.join(home, d, 'x'), { recursive: true })
+    assert.throws(() => openFolder(path.join(home, d, 'x'), home, h.root), /隐藏目录或资源库/, d)
+  }
+  // 同级的其他数据档，直接选或经链接选。
+  const other = path.join(path.dirname(h.root), 'development')
+  fs.mkdirSync(other)
+  const link2 = path.join(home, 'link2')
+  fs.symlinkSync(other, link2)
+  for (const p of [other, link2, path.dirname(h.root)]) await w.command('open-repo', { path: p, plain: true }, /数据目录/)
+  const n = w.data.tasks.length
+  await w.command('new', { item: 'chat', path: other }, /./)
+  assert.equal(w.data.tasks.length, n, '没有建出对话')
 })

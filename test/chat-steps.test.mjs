@@ -252,28 +252,93 @@ test('没有计划的对话和单个任务：验收仍然不提交', async (t) =
   assert.equal(git(w.task().repo.workspace, 'rev-parse', 'HEAD'), head)
 })
 
-test('暂存区里原来就有内容、大小写改名、删除和可执行位：提交的就是工作树当前的样子', async (t) => {
-  const { w } = await setup(t)
+// 开始第 1 步，等后台扫描到指定的改动后核实。
+async function stepOne(t) {
+  const ctx = await setup(t)
+  const { w } = ctx
   await w.command('chat-plan', { steps: STEPS })
   await start(w, 'S1')
   const wt = w.task().repo.workspace
+  const change = async (act) => {
+    const n = w.task().versions.length
+    act()
+    await until(() => w.task().versions.length > n)
+    await new Promise((r) => setTimeout(r, 1300))
+    await verify(w)
+  }
+  return { ...ctx, wt, change, tree: () => git(wt, '-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', 'HEAD').split('\n') }
+}
+
+test('R 复核反例：git mv 的大小写改名、删除、可执行位都照原样提交，路径逐字一致', async (t) => {
+  const { w, wt, change, tree } = await stepOne(t)
+  await change(() => {
+    git(wt, 'mv', 'orders.csv', 'Orders.csv')
+    fs.writeFileSync(path.join(wt, 'run.sh'), '#!/bin/sh\n', { mode: 0o755 })
+    fs.writeFileSync(path.join(wt, 'staged.txt'), '暂存过\n')
+    git(wt, 'add', 'staged.txt')
+  })
+  await accept(w)
+  assert.equal(git(wt, 'status', '--porcelain'), '')
+  assert.ok(tree().includes('Orders.csv') && !tree().includes('orders.csv'))
+  assert.deepEqual(fs.readdirSync(wt).filter((f) => f !== '.git').sort(), tree().sort(), '提交里的路径和磁盘上逐字相同')
+  assert.equal(git(wt, 'show', 'HEAD:staged.txt'), '暂存过')
+  assert.match(git(wt, 'ls-tree', 'HEAD', 'run.sh'), /^100755/)
+})
+
+test('R 复核反例：暂存区和磁盘不一样、只改大小写没用 git mv：都不提交，内容原样留着', async (t) => {
+  const { w, wt, change } = await stepOne(t)
+  const head = git(wt, 'rev-parse', 'HEAD')
+  await change(() => {
+    fs.writeFileSync(path.join(wt, 'a.txt'), '暂存时\n')
+    git(wt, 'add', 'a.txt')
+    fs.writeFileSync(path.join(wt, 'a.txt'), '后来\n')
+  })
+  await accept(w, /暂存区和工作区的内容不一样，不能自动提交：a\.txt/)
+  assert.equal(git(wt, 'show', ':a.txt'), '暂存时')
+  await change(() => fs.rmSync(path.join(wt, 'a.txt')))
+  await accept(w, /暂存区和工作区的内容不一样/)
+  assert.equal(git(wt, 'show', ':a.txt'), '暂存时', '只在暂存区里的内容还在')
+  await change(() => git(wt, 'rm', '-q', '--cached', 'a.txt'))
+  fs.renameSync(path.join(wt, 'orders.csv'), path.join(wt, 'tmp'))
+  fs.renameSync(path.join(wt, 'tmp'), path.join(wt, 'Orders.csv'))
+  if (fs.existsSync(path.join(wt, 'orders.csv'))) {
+    await new Promise((r) => setTimeout(r, 1500))
+    await verify(w)
+    await accept(w, /只改了名称的大小写，Git 没有认出来：Orders\.csv/)
+    fs.renameSync(path.join(wt, 'Orders.csv'), path.join(wt, 'tmp'))
+    fs.renameSync(path.join(wt, 'tmp'), path.join(wt, 'orders.csv'))
+  }
+  assert.equal(git(wt, 'rev-parse', 'HEAD'), head)
+})
+
+test('R 复核反例：链接换了目标就是新版本；子模块有改动时不提交', async (t) => {
+  const { w, wt, change } = await stepOne(t)
+  await change(() => fs.symlinkSync('alpha', path.join(wt, 'link')))
   const n = w.task().versions.length
-  fs.writeFileSync(path.join(wt, 'staged.txt'), '暂存时的内容\n')
-  git(wt, 'add', 'staged.txt')
-  fs.writeFileSync(path.join(wt, 'staged.txt'), '后来又改过\n')
-  fs.writeFileSync(path.join(wt, 'gone.txt'), 'x\n')
-  git(wt, 'add', 'gone.txt')
-  fs.rmSync(path.join(wt, 'gone.txt'))
-  fs.writeFileSync(path.join(wt, 'run.sh'), '#!/bin/sh\n', { mode: 0o755 })
-  const orders = fs.readdirSync(wt).find((f) => f === 'orders.csv')
-  fs.renameSync(path.join(wt, orders), path.join(wt, 'Orders.csv'))
+  fs.rmSync(path.join(wt, 'link'))
+  fs.symlinkSync('bravo', path.join(wt, 'link'))
   await until(() => w.task().versions.length > n)
-  await new Promise((r) => setTimeout(r, 1500))
+  await accept(w, /验收条件/)
+  assert.match(w.task().versions.at(-1).untracked.find((u) => u.file === 'link').skipped, /指向 bravo/)
   await verify(w)
   await accept(w)
-  assert.equal(git(wt, 'status', '--porcelain'), '', '提交后工作树和暂存区都是干净的')
-  assert.equal(git(wt, 'show', 'HEAD:staged.txt'), '后来又改过')
-  assert.match(git(wt, 'ls-tree', 'HEAD', 'run.sh'), /^100755/)
-  assert.ok(!git(wt, 'ls-tree', '--name-only', 'HEAD').split('\n').includes('gone.txt'))
-  assert.equal(git(wt, 'ls-tree', '--name-only', 'HEAD').split('\n').filter((f) => /orders/i.test(f)).length, 1)
+  assert.equal(git(wt, 'cat-file', '-p', 'HEAD:link'), 'bravo')
+  // 第 2 步：任务分支里已经有一个子模块，里面有没提交的改动。
+  const sub = path.join(wt, 'sub')
+  const inner = (...a) => git(sub, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a)
+  git(wt, 'init', '-q', 'sub')
+  fs.writeFileSync(path.join(sub, 'a.txt'), '1\n')
+  inner('add', '.')
+  inner('commit', '-qm', 'one')
+  git(wt, 'add', 'sub')
+  git(wt, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'add sub')
+  await new Promise((r) => setTimeout(r, 1500))
+  await start(w, 'S2')
+  const head = git(wt, 'rev-parse', 'HEAD')
+  await change(() => fs.writeFileSync(path.join(sub, 'a.txt'), '2\n'))
+  fs.writeFileSync(path.join(sub, 'a.txt'), '3\n')
+  await new Promise((r) => setTimeout(r, 1500))
+  await accept(w, /改动涉及子模块，内容进不了这次提交，不能自动提交：sub/)
+  assert.equal(git(wt, 'rev-parse', 'HEAD'), head)
+  assert.equal(w.task().plan[1].status, 'doing')
 })

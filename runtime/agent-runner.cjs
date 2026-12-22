@@ -268,8 +268,11 @@ async function main() {
     shownAt = Date.now()
     print({ live: { id, text: hide(stream.holdBack(acc.content(), known)).slice(-20000), thinking: acc.thinking() } })
   }
+  // 没说完的回复：末尾可能停在密钥中间，按逐字显示时同样的办法扣掉那几个字。
+  const tail = (content) => hide(stream.holdBack(content, known))
   const partial = (content) => {
-    if (chat) print({ turn: { id: randomUUID(), kind: 'partial', body: { role: 'assistant', content } } })
+    const safe = tail(content)
+    if (chat && safe.trim()) print({ turn: { id: randomUUID(), kind: 'partial', body: { role: 'assistant', content: safe } } })
   }
   const takeQueued = () => {
     for (const q of queued.splice(0)) push('user', { role: 'user', content: hide(q.text) }, q.id)
@@ -332,7 +335,7 @@ async function main() {
       } else text = await res.text()
     } catch (e) {
       // 断在半路：已经收到的正文留给用户看，标为不完整。
-      if (acc.content()) partial(hide(acc.content()))
+      if (acc.content()) partial(acc.content())
       // 请求可能已经发出：结果一律记为未确认，不自动重发。
       record({ turn: turns, unconfirmed: true })
       if (stopping) {
@@ -357,8 +360,9 @@ async function main() {
     }
     clearTimeout(timer)
     if (stopping) break
-    // 有的服务不支持流式：明确拒绝时（没有处理，也不会计费）改用普通方式再发一次，这个对话之后都用普通方式。
-    if (streaming && [400, 404, 405, 415, 422, 501].includes(res.status)) {
+    // 有的服务不支持流式：只有它明确说是流式参数的问题，才改用普通方式再发一次，这个对话之后都用普通方式。
+    // 别的错误（例如上下文太长）照原样报告，不重发。
+    if (streaming && [400, 404, 405, 415, 422, 501].includes(res.status) && /\bstream(ing|_options)?\b/i.test(text)) {
       streaming = false
       record({ turn: turns, status: res.status, plain: true })
       continue
@@ -370,7 +374,7 @@ async function main() {
     if (body) {
       const { error, finish } = acc.out
       if (error || finish === 'error' || !finish) {
-        if (acc.content()) partial(hide(acc.content()))
+        if (acc.content()) partial(acc.content())
         failure = error ? '模型服务中途报错 · ' + hide(String(error.message ?? JSON.stringify(error))).slice(0, 240) : '回复没有正常结束就断开了。' + UNSURE
         break
       }
@@ -399,6 +403,7 @@ async function main() {
     }
     // 工具调用缺编号、编号重复或格式不对：结果没法和调用配对，带回去会让后面的每一次请求都失败。整组不执行，也不进历史。
     const cut = body.choices[0].finish_reason === 'length'
+    if (cut && typeof msg.content === 'string') msg.content = tail(msg.content)
     if (!cut && msg.tool_calls?.length && !validCalls(msg.tool_calls, messages)) {
       record({ turn: turns, assistant: msg, rejected: true })
       if (msg.content) partial(msg.content)
