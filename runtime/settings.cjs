@@ -1,14 +1,14 @@
 // 设置：开发执行者和独立复核者各自的接入方式，以及模型服务配置。
 // 只保存非敏感字段（settings.json，0600）。API Key 只在钥匙串里，这里只记“绑定在哪个条目、绑定时的主机”。
 // 每次输入新密钥都用一个新条目（keyRef），配置写盘成功后才切换并删除旧条目；读取时主机对不上就不给密钥。
-// 环境变量 CORVIX_REVIEW_* 齐全时优先，设置页把复核者显示为“由环境变量提供”。
+// 设置里选的复核者优先；没选时才用启动命令里的环境变量 CORVIX_REVIEW_*。
 const fs = require('node:fs')
 const path = require('node:path')
 const { randomBytes } = require('node:crypto')
 
 const FILE = 'settings.json'
 const TOOLS = ['codex', 'claude']
-const DEFAULTS = { version: 1, executor: { kind: 'cli', tool: 'codex' }, reviewer: null, profiles: [], trash: [] }
+const DEFAULTS = { version: 1, executor: { kind: 'cli', tool: 'codex' }, reviewer: null, profiles: [], trash: [], rev: { executor: null, reviewer: null } }
 
 const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 const hostOf = (u) => {
@@ -19,11 +19,34 @@ const hostOf = (u) => {
   }
 }
 
+// 原来选过、但现在认不出来（引用的服务没了、内容损坏）。和“没选”分开：不能悄悄换成默认工具或环境变量里的模型。
+const INVALID = { kind: 'invalid' }
+
 function load(root) {
+  const file = path.join(root, FILE)
+  let raw
   try {
-    return normalize(JSON.parse(fs.readFileSync(path.join(root, FILE), 'utf8')))
+    raw = fs.readFileSync(file, 'utf8')
+  } catch (e) {
+    // 只有文件还没建才是“从没设置过”。
+    if (e.code === 'ENOENT') return structuredClone(DEFAULTS)
+    return { ...structuredClone(DEFAULTS), executor: { ...INVALID }, reviewer: { ...INVALID } }
+  }
+  // 认不全的内容：留一份原样副本备查。
+  const keepCopy = () => {
+    try {
+      fs.writeFileSync(file + '.broken', raw, { mode: 0o600 })
+    } catch {}
+  }
+  try {
+    const parsed = JSON.parse(raw)
+    // 本程序写出的文件一定有这些字段；缺了就说明不是完整的设置，不能当成“没选过”。
+    if (parsed?.version !== DEFAULTS.version || !Array.isArray(parsed.profiles)) throw Error('设置内容不完整')
+    if (!('executor' in parsed) || !('reviewer' in parsed)) keepCopy()
+    return normalize(parsed)
   } catch {
-    return structuredClone(DEFAULTS)
+    keepCopy()
+    return { ...structuredClone(DEFAULTS), executor: { ...INVALID }, reviewer: { ...INVALID } }
   }
 }
 
@@ -54,8 +77,10 @@ function normalize(raw) {
     }))
   // 删除失败、等待重试的旧密钥条目名（非敏感）。
   s.trash = [...new Set((Array.isArray(raw?.trash) ? raw.trash : []).filter((r) => /^p-[a-f0-9]{8}-k-[a-f0-9]{8}$/.test(r)))].slice(0, 100)
-  s.executor = role(raw?.executor, s.profiles) ?? structuredClone(DEFAULTS.executor)
-  s.reviewer = role(raw?.reviewer, s.profiles)
+  // 只有明确写着 null 才是“没选复核者”；字段缺失或认不出来都算失效。执行者必须有一个，不能为空。
+  s.executor = role(raw?.executor, s.profiles) ?? { ...INVALID }
+  s.reviewer = raw?.reviewer === null ? null : (role(raw?.reviewer, s.profiles) ?? { ...INVALID })
+  for (const k of ['executor', 'reviewer']) s.rev[k] = /^[a-f0-9]{16}$/.test(raw?.rev?.[k]) ? raw.rev[k] : null
   return s
 }
 
@@ -81,7 +106,14 @@ function pickCheck(c) {
   }
 }
 
+// 某个角色实际生效的配置：选了什么，以及所选服务的地址、模型和密钥条目名（都不是密钥）。
+function signature(s, k) {
+  const r = s[k]
+  const p = r?.kind === 'api' ? s.profiles.find((x) => x.id === r.profile) : null
+  return JSON.stringify([r ?? null, p ? [p.baseUrl, p.model, p.keyRef ?? null, p.keyHost ?? null] : null])
+}
+const newRev = () => randomBytes(8).toString('hex')
 const newId = () => 'p-' + randomBytes(4).toString('hex')
 const newKeyRef = (id) => id + '-k-' + randomBytes(4).toString('hex')
 
-module.exports = { FILE, TOOLS, DEFAULTS, load, save, normalize, role, newId, newKeyRef }
+module.exports = { FILE, TOOLS, DEFAULTS, load, save, normalize, role, signature, newRev, newId, newKeyRef }

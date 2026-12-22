@@ -17,6 +17,7 @@ test('完整流程：读取 → .env 被排除 → 提出补丁 → 批准写入
   assert.equal(w.data.settings.profiles[0].check.tools, true)
   await w.command('preview', { item: 'implement' })
   assert.equal(w.task().preview.tool.name, 'agent')
+  assert.equal(w.task().preview.tool.model, 'agent-m')
   await w.command('approve')
   const ws = () => w.task().repo.workspace
   await until(() => w.task().op?.pending?.kind === 'patch')

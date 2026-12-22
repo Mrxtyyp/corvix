@@ -24,12 +24,9 @@ fi
 # 开发态把数据放在项目下的 installs/（不进 Git）。主进程启动时要求它已存在。
 mkdir -p installs
 
-missing=""
-[ -n "${CORVIX_REVIEW_BASE_URL:-}" ] || missing="$missing CORVIX_REVIEW_BASE_URL"
-[ -n "${CORVIX_REVIEW_API_KEY:-}" ] || missing="$missing CORVIX_REVIEW_API_KEY"
-[ -n "${CORVIX_REVIEW_MODEL:-}" ] || missing="$missing CORVIX_REVIEW_MODEL"
-if [ -n "$missing" ]; then
-  echo "提示：没有设置$missing。独立复核暂时不可用，其余功能正常。"
+# 复核者在设置页里选。启动命令里的 CORVIX_REVIEW_* 只在设置里没选复核者时使用，所以这里只提示，不拦截。
+if [ -z "${CORVIX_REVIEW_BASE_URL:-}" ] || [ -z "${CORVIX_REVIEW_API_KEY:-}" ] || [ -z "${CORVIX_REVIEW_MODEL:-}" ]; then
+  echo "提示：启动命令没有带复核配置，请在 Corvix 的设置页里选择独立复核者（已经选过就不用管）。"
 fi
 
 exec npm start

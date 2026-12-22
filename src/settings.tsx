@@ -3,13 +3,15 @@
 import { useEffect, useState } from 'react'
 import { Bot, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import { Badge, Modal } from './views'
-import { time, type CliTool, type Command, type Data, type Profile, type Role } from './model'
+import { time, type CliTool, type Command, type Data, type Profile, type Role, type Settings } from './model'
 
 const CLI_NAMES: Record<CliTool, string> = { codex: 'Codex', claude: 'Claude Code' }
 const STATUS: Record<string, string> = { runnable: '可运行', 'login-unknown': '已安装 · 未登录或登录未知', missing: '未找到' }
 
-type Mode = 'none' | 'cli' | 'api'
-const modeOf = (r: Role | null | undefined): Mode => (r ? r.kind : 'none')
+type Mode = 'none' | 'cli' | 'api' | 'invalid'
+// 设置视图里可能出现的角色：已选、已失效、来自启动命令，或没选
+type AnyRole = Settings['executor'] | Settings['reviewer']
+const modeOf = (r: AnyRole): Mode => (r ? r.kind : 'none')
 
 // 执行者与复核者来自同一工具或同一厂商时，复核的独立性会打折。只提示，不禁止。
 function sameSource(data: Data): string {
@@ -48,8 +50,9 @@ export function SettingsPage({ data, send, error, close }: { data: Data; send: C
 function RoleCard({ data, send, role }: { data: Data; send: Command; role: 'executor' | 'reviewer' }) {
   const s = data.settings!
   const current = s[role]
+  const env = role === 'reviewer' ? s.envReviewer : null
   const fromEnv = role === 'reviewer' && current?.kind === 'api' && 'origin' in current && current.origin === 'env'
-  const [mode, setMode] = useState<Mode>(modeOf(current as Role))
+  const [mode, setMode] = useState<Mode>(fromEnv ? 'none' : modeOf(current))
   const [tool, setTool] = useState<CliTool>(current?.kind === 'cli' && 'tool' in current ? current.tool : role === 'executor' ? 'codex' : 'claude')
   const [cliPath, setCliPath] = useState(current?.kind === 'cli' && 'path' in current ? (current.path ?? '') : '')
   const [cliModel, setCliModel] = useState(current?.kind === 'cli' && 'model' in current ? (current.model ?? '') : '')
@@ -68,69 +71,69 @@ function RoleCard({ data, send, role }: { data: Data; send: Command; role: 'exec
         {role === 'executor' ? <Bot /> : <ShieldCheck />}
         {title}
         <span className="end" />
-        <Badge text={describe(current as Role | null, data)} />
+        <Badge text={describe(current, data)} />
       </h3>
-      {fromEnv ? (
+      {current?.kind === 'invalid' && (
+        <p className="conflict">原来选的{title}已失效（对应的模型服务不在了，或设置文件损坏）。重新选一个并保存之前，不会{role === 'executor' ? '派发任务' : '发送复核'}，也不会自动换成别的模型。</p>
+      )}
+      {env && (
         <p className="muted">
-          复核者由环境变量 CORVIX_REVIEW_* 提供（{'baseUrl' in current! ? current.baseUrl : ''} · {'model' in current! ? current.model : ''}），这里只读。要在设置里改，先在启动命令里去掉这些变量。
+          启动命令里带了复核配置（{env.baseUrl} · {env.model}）。{fromEnv ? '设置里还没选复核者，现在用的是它；在这里选一个并保存后，就以设置为准。' : '现在以设置里选的为准，没有用它。'}
         </p>
-      ) : (
+      )}
+      <div className="row" role="radiogroup" aria-label={title + '的接入方式'}>
+        {role === 'reviewer' && <Radio name={role} value="none" mode={mode} set={setMode} label={env ? '用启动命令里的配置' : '不复核'} />}
+        <Radio name={role} value="cli" mode={mode} set={setMode} label="本机 CLI" />
+        <Radio name={role} value="api" mode={mode} set={setMode} label={role === 'executor' ? '模型服务（内置智能体）' : '模型服务（baseUrl + API Key）'} />
+      </div>
+      {mode === 'cli' && (
         <>
-          <div className="row" role="radiogroup" aria-label={title + '的接入方式'}>
-            {role === 'reviewer' && <Radio name={role} value="none" mode={mode} set={setMode} label="不复核" />}
-            <Radio name={role} value="cli" mode={mode} set={setMode} label="本机 CLI" />
-            <Radio name={role} value="api" mode={mode} set={setMode} label={role === 'executor' ? '模型服务（内置智能体）' : '模型服务（baseUrl + API Key）'} />
-          </div>
-          {mode === 'cli' && (
-            <>
-              <div className="row">
-                <select aria-label="工具" value={tool} onChange={(e) => setTool(e.target.value as CliTool)}>
-                  <option value="codex">Codex</option>
-                  <option value="claude">Claude Code</option>
-                </select>
-                <Badge text={status ? STATUS[status.status] + (status.version ? ' · ' + status.version : '') : '未检测'} />
-                <button className="end" onClick={() => send('settings', { action: 'detect' })}>
-                  <RefreshCw />
-                  重新检测
-                </button>
-              </div>
-              {status?.path && <p className="muted">路径 <code>{status.path}</code></p>}
-              {tool === 'claude' && status?.status === 'login-unknown' && <p className="muted">Claude Code 尚未登录：在终端运行 claude auth login 后重新检测。</p>}
-              {role === 'reviewer' && <p className="muted">{tool === 'claude' ? '只读复核：禁用全部内置工具、不加载 MCP；交给它的提示词就是预览内容，但你的 CLAUDE.md 等上下文可能仍被附带。' : '只读复核：Codex 在只读沙箱里运行，可以读取任务工作树里的文件。'}</p>}
-              <label className="field">
-                手动指定路径（可选）
-                <input value={cliPath} placeholder="留空则自动查找" onChange={(e) => setCliPath(e.target.value)} />
-              </label>
-              <label className="field">
-                模型（可选）
-                <input value={cliModel} placeholder="留空则用工具自己的默认模型" onChange={(e) => setCliModel(e.target.value)} />
-              </label>
-            </>
-          )}
-          {mode === 'api' &&
-            (s.profiles.length ? (
-              <div className="row">
-                <select aria-label="模型服务" value={profile} onChange={(e) => setProfile(e.target.value)}>
-                  {s.profiles.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} · {p.model}
-                    </option>
-                  ))}
-                </select>
-                {!s.profiles.find((p) => p.id === profile)?.keySet && <Badge text="未设置 API Key" />}
-              </div>
-            ) : (
-              <p className="muted">还没有模型服务，先在下方“模型服务”里新增一个。</p>
-            ))}
-          {mode === 'api' && role === 'executor' && <p className="muted">内置智能体通过工具读写任务工作树，每个补丁、每条命令都要你逐次批准。所选服务需要先做远程检测，确认支持工具调用。</p>}
-          {mode === 'api' && role === 'executor' && !s.profiles.find((p) => p.id === profile)?.check?.tools && profile && <Badge text="尚未确认支持工具调用" />}
-          <div className="actions inline">
-            <button className="primary" disabled={mode === 'api' && !profile} onClick={save}>
-              保存{title}
+          <div className="row">
+            <select aria-label="工具" value={tool} onChange={(e) => setTool(e.target.value as CliTool)}>
+              <option value="codex">Codex</option>
+              <option value="claude">Claude Code</option>
+            </select>
+            <Badge text={status ? STATUS[status.status] + (status.version ? ' · ' + status.version : '') : '未检测'} />
+            <button className="end" onClick={() => send('settings', { action: 'detect' })}>
+              <RefreshCw />
+              重新检测
             </button>
           </div>
+          {status?.path && <p className="muted">路径 <code>{status.path}</code></p>}
+          {tool === 'claude' && status?.status === 'login-unknown' && <p className="muted">Claude Code 尚未登录：在终端运行 claude auth login 后重新检测。</p>}
+          {role === 'reviewer' && <p className="muted">{tool === 'claude' ? '只读复核：禁用全部内置工具、不加载 MCP；交给它的提示词就是预览内容，但你的 CLAUDE.md 等上下文可能仍被附带。' : '只读复核：Codex 在只读沙箱里运行，可以读取任务工作树里的文件。'}</p>}
+          <label className="field">
+            手动指定路径（可选）
+            <input value={cliPath} placeholder="留空则自动查找" onChange={(e) => setCliPath(e.target.value)} />
+          </label>
+          <label className="field">
+            模型（可选）
+            <input value={cliModel} placeholder="留空则用工具自己的默认模型" onChange={(e) => setCliModel(e.target.value)} />
+          </label>
         </>
       )}
+      {mode === 'api' &&
+        (s.profiles.length ? (
+          <div className="row">
+            <select aria-label="模型服务" value={profile} onChange={(e) => setProfile(e.target.value)}>
+              {s.profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} · {p.model}
+                </option>
+              ))}
+            </select>
+            {!s.profiles.find((p) => p.id === profile)?.keySet && <Badge text="未设置 API Key" />}
+          </div>
+        ) : (
+          <p className="muted">还没有模型服务，先在下方“模型服务”里新增一个。</p>
+        ))}
+      {mode === 'api' && role === 'executor' && <p className="muted">内置智能体通过工具读写任务工作树，每个补丁、每条命令都要你逐次批准。所选服务需要先做远程检测，确认支持工具调用。</p>}
+      {mode === 'api' && role === 'executor' && !s.profiles.find((p) => p.id === profile)?.check?.tools && profile && <Badge text="尚未确认支持工具调用" />}
+      <div className="actions inline">
+        <button className="primary" disabled={mode === 'invalid' || (mode === 'api' && !profile)} onClick={save}>
+          保存{title}
+        </button>
+      </div>
     </section>
   )
 }
@@ -144,10 +147,11 @@ function Radio({ name, value, mode, set, label }: { name: string; value: Mode; m
   )
 }
 
-function describe(r: Role | null, data: Data): string {
+function describe(r: AnyRole, data: Data): string {
   if (!r) return '未设置'
+  if (r.kind === 'invalid') return '原选择已失效'
   if (r.kind === 'cli') return '本机 CLI · ' + CLI_NAMES[r.tool]
-  if ('origin' in r && (r as { origin: string }).origin === 'env') return '模型服务 · 环境变量'
+  if (!('profile' in r)) return '模型服务 · 启动命令'
   const p = data.settings?.profiles.find((x) => x.id === r.profile)
   return '模型服务 · ' + (p ? p.name : '已删除')
 }

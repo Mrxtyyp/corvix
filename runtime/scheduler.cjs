@@ -65,6 +65,10 @@ let tools = null,
   opened = null
 // 设置：执行者与复核者的接入方式、模型服务配置。密钥只在钥匙串，内存里缓存一份用于遮蔽。
 let settings = settingsStore.load(root)
+// 每个角色有一个版本号：实际配置每变一次就换一个新的随机值，切回原来的选择也不会恢复，所以旧预览不会复活。
+const ROLES = ['executor', 'reviewer']
+const signatures = () => Object.fromEntries(ROLES.map((k) => [k, settingsStore.signature(settings, k)]))
+let committed = signatures()
 let vaultCache = null
 function vault() {
   vaultCache ??= secretsStore.backend(process.env, path.basename(root).startsWith('test-'))
@@ -108,9 +112,15 @@ function knownSecrets() {
   return secretCache
 }
 const redactAll = () => redaction.scrubber(knownSecrets())
-const reviewFromEnv = () =>
-  !!(process.env.CORVIX_REVIEW_BASE_URL && process.env.CORVIX_REVIEW_MODEL && process.env.CORVIX_REVIEW_API_KEY)
-// 复核用的“环境变量形状”配置：环境变量齐全时用环境变量，否则用设置里选中的模型服务和钥匙串里的密钥。
+const envReviewer = () =>
+  process.env.CORVIX_REVIEW_BASE_URL && process.env.CORVIX_REVIEW_MODEL && process.env.CORVIX_REVIEW_API_KEY
+    ? { baseUrl: process.env.CORVIX_REVIEW_BASE_URL, model: process.env.CORVIX_REVIEW_MODEL }
+    : null
+// 每次启动一个新编号：环境变量里的密钥可能在两次启动之间换掉，所以用环境配置生成的预览不跨启动沿用。
+const BOOT = uuid()
+// 设置优先：设置里选了复核者就只用它，配置不全也只报错，不会悄悄换成别的模型。没选时才用环境变量。
+const reviewFromEnv = () => !settings.reviewer && !!envReviewer()
+// 复核用的“环境变量形状”配置：来自设置里选中的模型服务和钥匙串里的密钥；设置里没选复核者时来自环境变量。
 function reviewEnv() {
   if (reviewFromEnv()) return process.env
   const r = settings.reviewer
@@ -130,11 +140,13 @@ function settingsShape(bound) {
   return {
     executor: settings.executor,
     reviewer: reviewFromEnv()
-      ? { kind: 'api', origin: 'env', baseUrl: process.env.CORVIX_REVIEW_BASE_URL, model: process.env.CORVIX_REVIEW_MODEL }
+      ? { kind: 'api', origin: 'env', ...envReviewer() }
       : settings.reviewer && { ...settings.reviewer, origin: 'settings' },
     profiles: settings.profiles.map(({ keyRef, keyHost, ...p }) => ({ ...p, keySet: !!bound[p.id] })),
     // 解除绑定后没能从钥匙串删除、等待重试的旧密钥个数。
     pendingDelete: (settings.trash ?? []).length,
+    // 启动命令里带的复核配置（不含密钥）；只在设置里没选复核者时使用。
+    envReviewer: envReviewer(),
     clis: clis,
   }
 }
@@ -234,7 +246,6 @@ function settingsAction(req) {
     const value = req.value == null ? null : settingsStore.role(req.value, settings.profiles)
     guard(req.value == null || value, '无效的接入方式')
     guard(req.role === 'reviewer' || value, '开发执行者必须选一种接入方式')
-    guard(!(req.role === 'reviewer' && reviewFromEnv()), '复核者由环境变量提供，要在设置里改，请先去掉 CORVIX_REVIEW_* 环境变量')
     if (value?.kind === 'cli')
       for (const [field, v] of [['模型', value.model], ['路径', value.path]])
         guard(!v || !redaction.exposes(v, knownSecrets()), field + '里不能包含密钥')
@@ -272,10 +283,14 @@ function settingsAction(req) {
 function commitSettings(fresh) {
   try {
     settings = settingsStore.normalize(settings)
+    const next = signatures()
+    for (const k of ROLES) if (next[k] !== committed[k]) settings.rev[k] = settingsStore.newRev()
     settingsStore.save(root, settings)
+    committed = next
   } catch (e) {
     if (fresh) dropKey(fresh)
     settings = settingsStore.load(root)
+    committed = signatures()
     refreshSecrets()
     throw Error('设置没能保存，请重试。原来的配置保持不变')
   }
@@ -804,6 +819,9 @@ function agentTarget(tool) {
   if (!cfg.ok) return { ok: false, reason: cfg.reason }
   return { ok: true, url: cfg.url, model: tool.model, key }
 }
+// 预览时记下当时的角色版本和配置；批准前改选过执行者、路径或模型（哪怕又改回来），旧预览都作废。
+const roleBind = (k) => (settings.rev[k] ?? '-') + ' ' + settingsStore.signature(settings, k)
+const executorBind = () => roleBind('executor')
 // 按设置确认开发执行者可用。预览前重新检测，避免沿用过期的登录状态。
 function ensureExecutor() {
   const e = settings.executor
@@ -827,6 +845,7 @@ function ensureExecutor() {
       checkedAt: p.check.at,
     }
   }
+  guard(e?.kind !== 'invalid', '设置里原来选的开发执行者已失效，请在设置里重新选择')
   guard(e?.kind === 'cli', '请在设置里选择开发执行者')
   if (e.tool === 'claude') {
     const d = clis_.detect('claude', process.env, e.path)
@@ -845,7 +864,7 @@ function previewCodex(t, req, basis, item) {
   if (item === 'implement') {
     const tool = ensureExecutor()
     guard(!redaction.exposes(codex.prompt(t), knownSecrets()), '任务内容里出现了已保存的密钥，不能交给执行者')
-    t.preview = { ...basis, id: uuid(), kind: 'implement', prompt: codex.prompt(t), tool }
+    t.preview = { ...basis, id: uuid(), kind: 'implement', prompt: codex.prompt(t), tool, bind: executorBind() }
     event(t, '申请由 ' + clis_.NAMES[tool.name] + ' 实施 · ' + tool.version)
     return
   }
@@ -870,13 +889,18 @@ function previewCodex(t, req, basis, item) {
     findings: picked,
     prompt: codex.reworkPrompt(t, picked),
     tool,
+    bind: executorBind(),
   }
   event(t, '申请返工 · 新会话，已附所选 ' + picked.length + ' 个问题')
 }
 // 复核预览：按当前快照生成完整请求体，原样存进预览，供用户查看。
 // 当前的复核目标：模型服务（环境变量或设置），或本机 CLI（只读）。
+// bind 标明“这份配置是哪一份”：角色版本号加上实际配置（都不是密钥）。预览时记下，批准时必须相同。
 function reviewerTarget() {
   const r = settings.reviewer
+  if (r?.kind === 'invalid') return { ok: false, reason: '未配置复核服务：设置里原来选的复核者已失效，请在设置里重新选择' }
+  const p0 = r?.kind === 'api' ? settings.profiles.find((x) => x.id === r.profile) : null
+  const bind = roleBind('reviewer') + (r ? '' : ' env:' + BOOT)
   if (!reviewFromEnv() && r?.kind === 'cli')
     for (const v of [r.model, r.path])
       if (v && redaction.exposes(v, knownSecrets())) return { ok: false, reason: '复核者配置里出现了已保存的密钥，请在设置里改掉' }
@@ -889,11 +913,15 @@ function reviewerTarget() {
         ok: false,
         reason: r.tool === 'claude' ? 'Claude Code 尚未登录：在终端运行 claude auth login 后再申请复核' : 'Codex 登录状态未知：在终端运行 codex login 后再申请复核',
       }
-    return { ok: true, kind: 'cli', tool: r.tool, bin: d.path, model: r.model || '', url: 'cli:' + r.tool + ':' + d.path, host: name + '（本机 CLI）' }
+    return { ok: true, kind: 'cli', bind, tool: r.tool, bin: d.path, model: r.model || '', url: 'cli:' + r.tool + ':' + d.path, host: name + '（本机 CLI）' }
+  }
+  if (r?.kind === 'api') {
+    if (!p0) return { ok: false, reason: '未配置复核服务：设置里选的模型服务已不存在，请重新选择' }
+    if (!profileKey(p0)) return { ok: false, reason: '未配置复核服务：“' + p0.name + '”还没有可用的 API Key，请在设置里填写' }
   }
   const cfg = review.config(reviewEnv())
   if (!cfg.ok && !reviewFromEnv() && !r) return { ok: false, reason: '未配置复核服务：在设置里选择独立复核者，或设置 CORVIX_REVIEW_* 环境变量' }
-  return { ...cfg, kind: 'api' }
+  return { ...cfg, kind: 'api', bind }
 }
 // 复核请求正文：模型服务是 Chat Completions 请求体；本机 CLI 是由同一份材料拼成的提示词。
 function reviewBody(cfg, built) {
@@ -925,6 +953,7 @@ function previewReview(t, req, basis) {
     host: cfg.host,
     model: cfg.kind === 'cli' ? cfg.model || '工具默认' : cfg.model,
     reviewModel: cfg.model,
+    bind: cfg.bind,
     cli: cfg.kind === 'cli' ? { tool: cfg.tool, path: cfg.bin, disclosure: cliReview.disclosure(cfg.tool) } : undefined,
     selected: [...req.files],
     files: built.files,
@@ -940,7 +969,7 @@ function previewReview(t, req, basis) {
 function approveReview(t, p, cmd) {
   const cfg = reviewerTarget()
   guard(cfg.ok, cfg.reason)
-  guard(cfg.url === p.url && cfg.model === (p.reviewModel ?? p.model), '复核服务配置已变化，请重新预览')
+  guard(cfg.bind === p.bind && cfg.url === p.url && cfg.model === (p.reviewModel ?? p.model), '复核服务配置已变化，请重新预览')
   const snap = snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria)
   guard(snap.hash === p.hash, '许可已失效')
   const built = review.build({ task: t, snap, files: p.selected, model: cfg.model || 'cli' })
@@ -1207,6 +1236,8 @@ function action(req) {
       const a = agentTarget(p.tool)
       guard(a.ok, a.reason)
     }
+    // 上面先报具体原因；这里兜底，凡是改选过执行者的旧预览都作废。
+    if (type === 'approve' && ['implement', 'rework'].includes(p.kind)) guard(p.bind === executorBind(), '开发执行者的设置已变化，请重新预览')
     delete t.preview
     if (type === 'reject') {
       // 请求正文和提示词不进历史，只留摘要。取消复核时不会发出任何请求。

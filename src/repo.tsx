@@ -1004,7 +1004,8 @@ export function staleBanner(t: Task | undefined, history: boolean): string {
 // 设置里当前的开发执行者（只用于说明文字；每次操作实际用的工具以操作快照为准）。
 function executorLabel(data: Data): string {
   const e = data.settings?.executor
-  if (!e || (e.kind === 'cli' && e.tool === 'codex')) return 'Codex' + (data.tools?.version ? ' · ' + data.tools.version : '')
+  if (e?.kind === 'invalid') return '原选择已失效，请在设置里重新选择'
+  if (!e || (e.kind === 'cli' && e.tool === 'codex')) return 'Codex' + (data.tools?.version ? ' · ' + data.tools.version : '') + (e?.model ? ' · ' + e.model : '')
   if (e.kind === 'cli') return 'Claude Code' + (e.model ? ' · ' + e.model : '')
   const p = data.settings?.profiles.find((x) => x.id === e.profile)
   return '内置智能体' + (p ? ' · ' + p.name + ' · ' + p.model : '')

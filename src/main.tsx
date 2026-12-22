@@ -85,9 +85,9 @@ function App() {
   const ids = t?.conditions?.map((c) => c.id) ?? []
   // 设置里的执行者与复核者，用于界面文字。
   const ex = data.settings?.executor
-  const executor = ex?.kind === 'api' ? '内置智能体' : ex?.tool === 'claude' ? 'Claude Code' : 'Codex'
+  const executor = ex?.kind === 'invalid' ? '执行者待重选' : ex?.kind === 'api' ? '内置智能体' : ex?.tool === 'claude' ? 'Claude Code' : 'Codex'
   const rv = data.settings?.reviewer
-  const reviewerName = !rv ? '未设置' : rv.kind === 'cli' && 'tool' in rv ? (rv.tool === 'claude' ? 'Claude Code' : 'Codex') + ' 只读' : '模型服务'
+  const reviewerName = !rv ? '未设置' : rv.kind === 'invalid' ? '待重选' : rv.kind === 'cli' && 'tool' in rv ? (rv.tool === 'claude' ? 'Claude Code' : 'Codex') + ' 只读' : '模型服务'
   const results = !history && uncertain ? ids.map((item) => ({ item, status: '待核实' })) : t?.results || []
   const m: Model | undefined =
     t && v
