@@ -102,17 +102,18 @@ function meter() {
   }
   return {
     // step：{ input, cached, written, output, reasoning }，没报的是 null。paid 是服务报的费用，没有就按标准价折算。
-    add(step, { model = '', paid = null, size } = {}) {
+    // list：这一份用量涉及的模型；不止一个就分不清各占多少，不折算。
+    add(step, { models: list = [''], paid = null, size } = {}) {
       requests++
-      const id = String(model).slice(0, 200)
-      if (id && !models.includes(id)) models.push(id)
+      const ids = list.map((x) => String(x).slice(0, 200))
+      for (const id of ids) if (id && models.at(-1) !== id) models.push(id)
       limit += (count(step.input) ?? 0) + (count(step.output) ?? 0)
       add('input', step.input)
       add('output', step.output)
       // 没有输入总量，或者命中的比输入还多，都算不出比例。
       add('cached', count(step.input) !== null && step.cached <= step.input ? step.cached : null)
       add('reasoning', step.reasoning)
-      add('usd', paid ? paid.usd : listPrice(id, step, size))
+      add('usd', paid ? paid.usd : ids.length === 1 ? listPrice(ids[0], step, size) : null)
       sources.add(paid ? paid.source : 'list')
     },
     // chat completions 的一次回复。guess：没报用量时的估算，只有内置智能体给。
@@ -126,7 +127,7 @@ function meter() {
         output,
         reasoning: count(u?.completion_tokens_details?.reasoning_tokens),
       }
-      this.add(step, { model, paid: billed(u, url) })
+      this.add(step, { models: [model], paid: billed(u, url) })
       if (!guess || (input !== null && output !== null)) return
       // 展示时补上估算值，并标明是估算。
       guessed = true
@@ -161,7 +162,7 @@ function meter() {
         ...(guessed ? { estimated: true } : {}),
         ...(models.length ? { model: models.at(-1) } : {}),
         ...(models.length > 1 ? { models } : {}),
-        ...(usd === null ? {} : { usd, priced, ...(priced === 'list' ? { asOf: AS_OF } : {}) }),
+        ...(usd === null ? {} : { usd, priced, ...(sources.size > 1 ? { sources: [...sources] } : {}), ...(priced === 'list' ? { asOf: AS_OF } : {}) }),
       }
     },
   }
@@ -177,4 +178,9 @@ function settle(usage, tool) {
   return usd === null ? known : { ...known, usd, priced: 'list', asOf: AS_OF, ...(rough ? { rough: true } : {}) }
 }
 
-module.exports = { AS_OF, LONG, listPrice, billed, meter, settle }
+// 出错的回复要不要当成“可能已经执行并收费”：网关类错误（5xx）和 408 不知道上游做没做；其余 4xx 是明确拒绝。
+const unsureStatus = (status) => status >= 500 || status === 408
+// 连接都没建立起来，请求肯定没发出去。
+const neverSent = (e) => ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(String(e?.cause?.code || e?.code))
+
+module.exports = { unsureStatus, neverSent, AS_OF, LONG, listPrice, billed, meter, settle }

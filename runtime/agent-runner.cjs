@@ -15,7 +15,7 @@ const { scrubber, scrubFields, rowText, scrubLine, intact, exposes } = require('
 const { assistantTurn } = require('./review.cjs')
 const { PROMPT: PLAN_PROMPT } = require('./plan.cjs')
 const stream = require('./stream.cjs')
-const { meter } = require('./usage.cjs')
+const { meter, neverSent, unsureStatus } = require('./usage.cjs')
 
 const [op, role] = process.argv.slice(2)
 const print = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -340,8 +340,8 @@ async function main() {
       // 请求可能已经发出：结果一律记为未确认，不自动重发。
       record({ turn: turns, unconfirmed: true })
       const code = String(e.cause?.code || e.code || e.message)
-      const neverSent = !res && ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(code)
-      if (!neverSent) usage.miss()
+      const unsent = !res && neverSent(e)
+      if (!unsent) usage.miss()
       if (stopping) {
         say('error', '停止时' + UNSURE)
         break
@@ -357,7 +357,7 @@ async function main() {
       }
       failure = single.aborted
         ? `${acc.content() || acc.thinking() ? '服务超过' : '单次请求超过'} ${Math.round(limits.requestMs / 1000)} 秒没有${acc.content() || acc.thinking() ? '新内容' : '完成'}，已停止。${UNSURE}`
-        : '请求模型服务失败 · ' + code + (neverSent ? '' : '。' + UNSURE)
+        : '请求模型服务失败 · ' + code + (unsent ? '' : '。' + UNSURE)
       break
     }
     clearTimeout(timer)
@@ -373,6 +373,7 @@ async function main() {
       continue
     }
     if (res.status < 200 || res.status >= 300) {
+      if (unsureStatus(res.status)) usage.miss()
       failure = `模型服务返回 HTTP ${res.status} · ${hide(text).slice(0, 240)}`
       break
     }
@@ -516,8 +517,9 @@ async function main() {
     })
     if (exposes(body, known)) return null
     turns++
+    let res
     try {
-      const res = await fetch(url, {
+      res = await fetch(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
         body,
@@ -525,14 +527,17 @@ async function main() {
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(Math.min(limits.requestMs, Math.max(1, deadline - Date.now())))]),
       })
       const text = await res.text()
-      if (!res.ok) return null
+      if (!res.ok) {
+        if (unsureStatus(res.status)) usage.miss()
+        return null
+      }
       const json = JSON.parse(text)
       usage.chat(json.usage, { url, model, guess: {} })
       const out = json.choices?.[0]?.message?.content
       return typeof out === 'string' && out.trim() ? hide(out.trim()).slice(0, 12000) : null
-    } catch {
+    } catch (e) {
       record({ turn: turns, unconfirmed: true, summary: true })
-      usage.miss()
+      if (res || !neverSent(e)) usage.miss()
       return null
     }
   }

@@ -403,7 +403,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
     returned.set(t.id, unsent.id)
     setDraft(draft ? unsent.text + '\n\n' + draft : unsent.text)
   }, [unsent?.id])
-  const used = [...t.operations, ...(op ? [op] : [])].reduce((n, o) => ({ input: n.input + (o.usage?.input ?? 0), output: n.output + (o.usage?.output ?? 0) }), { input: 0, output: 0 })
+  const used = [...t.operations, ...(op ? [op] : [])].reduce((n, o) => ({ input: n.input + (o.usage?.input ?? 0), output: n.output + (o.usage?.output ?? 0), rough: n.rough || !!o.usage?.estimated }), { input: 0, output: 0, rough: false })
   const cost = totalMoney([...t.operations, op])
   const switcher = <Switcher m={m} data={data} disabled={blocked || !!op} />
   if (!target?.ok)
@@ -499,7 +499,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
       </div>
       <p className="small">
         {access === 'read' ? '只能看代码' : target.kind === 'codex' ? '在沙箱里直接改，越界时来问你' : '补丁和命令仍逐次批准'} · 发给 {target.host}
-        {used.input > 0 && ` · 已用 ${used.input.toLocaleString()} / ${used.output.toLocaleString()} tokens`}
+        {used.input > 0 && ` · 已用${used.rough ? '约' : ''} ${used.input.toLocaleString()} / ${used.output.toLocaleString()} tokens`}
         {cost && (
           <>
             {' · '}

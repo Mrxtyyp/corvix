@@ -1,4 +1,5 @@
 // 用量的显示：缓存命中率和金额。折算在 runtime/usage.cjs，这里只负责汇总和写法。
+type Source = 'billed' | 'byok' | 'list'
 export type Usage = {
   // null：服务没报
   input: number | null
@@ -13,7 +14,9 @@ export type Usage = {
   models?: string[]
   // 美元。来源见 runtime/usage.cjs
   usd?: number
-  priced?: 'billed' | 'byok' | 'list'
+  priced?: Source
+  // 一轮里有几种来源时全部列出
+  sources?: Source[]
   // 标准价的核对日期
   asOf?: string
   // 分不清长短上下文，按短档估算
@@ -41,17 +44,19 @@ const listed = (u: Usage) => '按 OpenAI 公布的标准价折算（' + (u.asOf 
 const ROUGH = '其中有的只知道整轮合计，按短上下文档估算，实际可能更高'
 const BILLED = 'OpenRouter 报的实际扣费'
 const BYOK = 'OpenRouter 收的手续费，加上它估算的上游费用。上游用的是你自己的 Key，以那边的账单为准'
-const label = (list: Usage[]) => (list.some((u) => u.priced === 'list' || !u.priced) ? '等值' : list.some((u) => u.priced === 'byok') ? '估算' : '扣费') + (list.some((u) => u.rough) ? '约 ' : ' ')
+const from = (list: Usage[]) => new Set(list.flatMap((u) => u.sources ?? [u.priced ?? 'list']))
+const label = (list: Usage[]) => (from(list).has('list') ? '等值' : from(list).has('byok') ? '估算' : '扣费') + (list.some((u) => u.rough) ? '约 ' : ' ')
 // 列出用到的每种来源。
 function explain(list: Usage[]): string[] {
-  const first = list.find((u) => u.priced === 'list')
-  const parts = [first && listed(first), list.some((u) => u.rough) && ROUGH, list.some((u) => u.priced === 'byok') && BYOK, list.some((u) => u.priced === 'billed') && BILLED].filter((x): x is string => !!x)
-  return parts.length > 1 && first && list.some((u) => u.priced !== 'list') ? ['合计里有几种来源：' + parts[0], ...parts.slice(1)] : parts
+  const kinds = from(list)
+  const first = list.find((u) => from([u]).has('list'))
+  const parts = [first && listed(first), list.some((u) => u.rough) && ROUGH, kinds.has('byok') && BYOK, kinds.has('billed') && BILLED].filter((x): x is string => !!x)
+  return kinds.size > 1 ? ['合计里有几种来源：' + parts[0], ...parts.slice(1)] : parts
 }
 // 一轮的金额。算不出就是 null。
 export function money(u?: Usage | null): Money | null {
   if (u?.usd == null) return null
-  const who = u.priced === 'list' && (u.models?.join('、') || u.model)
+  const who = u.priced === 'list' && ([...new Set(u.models)].join('、') || u.model)
   return { text: label([u]) + dollars(u.usd), title: [(who ? who + ' ' : '') + explain([u])[0], ...explain([u]).slice(1)].join('。') }
 }
 // 几轮加在一起。发出去过、已经结束、却算不出金额的轮数单独说明，不当成零；没发出去的不算。

@@ -70,6 +70,16 @@ test('一轮多次请求：都有才汇总，缺一次就整项留空；几种�
   assert.deepEqual(meter().total(), { input: 0, cached: null, output: 0, reasoning: null, requests: 0 })
 })
 
+test('换过模型又换回来，按顺序列出；一轮里有几种来源时都保留', () => {
+  const m = meter()
+  for (const x of ['A', 'A', 'B', 'A']) m.add({ input: 1, cached: 0, written: 0, output: 1 }, { models: [x] })
+  assert.deepEqual([m.total().models, m.total().model], [['A', 'B', 'A'], 'A'])
+  const both = run([reply()], [reply({ cost: undefined, prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 } }), 'openai/gpt-6.2-sol'])
+  assert.deepEqual(both.sources, ['billed', 'list'])
+  for (const x of ['几种来源', '标准价', '实际扣费']) assert.ok(ui.money(both).title.includes(x), x)
+  assert.equal(ui.money(both).text.startsWith('等值 '), true)
+})
+
 test('没报的数不当成实测：估算只用于上限和“约”，不算命中率和金额；明确的 0 照常', () => {
   const half = run([{ completion_tokens: 30, prompt_tokens_details: { cached_tokens: 100 } }, 'gpt-6.2-sol', { input: 200, output: 5 }])
   assert.deepEqual([half.input, half.output, half.cached, half.usd, half.estimated, half.limit], [200, 30, null, undefined, true, 230])
@@ -170,10 +180,56 @@ test('Codex 对话：用它报的实际模型折算；重复通知不重复计�
   const wrote = await seen('写入缓存')
   assert.deepEqual([wrote.input, wrote.cached], [12000, 4000])
   near(wrote.usd, 0.08)
+  // 改派前漏了一条：总数对，但那一条该按哪个模型算不知道，不报金额。
+  const lost = await seen('改派，漏一条')
+  assert.deepEqual([lost.input, lost.cached, lost.usd], [300, 180, undefined])
+  assert.deepEqual(lost.models, ['gpt-6.3-astra', 'gpt-6.2-sol'])
+  // 接续会话时漏了首条，但历史累计已知，合起来照样算对。
+  const skip = await seen('首条缺失')
+  assert.deepEqual([skip.input, skip.output], [200, 20])
+  near(skip.usd, 2 * one)
   // 漏了一条通知，两次合起来过了长上下文的线，分不清各是多少：不报金额。
   const gap = await seen('漏通知')
   assert.deepEqual([gap.input, gap.cached, gap.usd], [300100, 180, undefined])
 })
+
+test('Codex 新会话漏了第一条通知：从零算起，不当成旧会话的用量', async (t) => {
+  const h = harness(t, { vars: { FAKE_CODEX_APP: 'model:gpt-6.3-astra' } })
+  const w = h.launch()
+  await w.ready()
+  const repo = makeRepo(t)
+  await w.command('open-repo', { path: repo })
+  await w.command('new', { item: 'chat', path: repo })
+  await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  await say(w, '首条缺失')
+  const u = w.task().operations.at(-1).usage
+  assert.deepEqual([u.input, u.output, u.cached], [200, 20, 120])
+  near(u.usd, 0.001488)
+})
+
+for (const [name, second, want] of [
+  ['网关错误', { status: 504, text: 'gateway' }, { cached: null, usd: undefined, requests: 2, estimated: true }],
+  ['明确拒绝', { status: 429, text: 'slow down' }, { cached: 60, requests: 1, estimated: undefined }],
+])
+  test('第二次请求返回' + name + '：' + (want.requests === 2 ? '不把第一次的用量当成整轮' : '没有执行，第一次的照算'), async (t) => {
+    const usage = { prompt_tokens: 100, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 60, cache_write_tokens: 0 } }
+    let n = 0
+    const { w, mock } = await setup(t, [{ content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'list_dir', arguments: '{"path":"."}' } }] }], {
+      wrap: (serve) => (body) => {
+        const r = serve(body)
+        if (!JSON.parse(body).tools?.some((x) => x.function.name === 'finish')) return r
+        return ++n === 1 ? { ...r, text: JSON.stringify({ ...JSON.parse(r.text), usage }) } : second
+      },
+    })
+    await w.command('preview', { item: 'implement' })
+    await w.command('approve')
+    await until(() => w.task().operations.some((o) => o.ended))
+    assert.equal(n, 2, '不为了统计重发请求')
+    const u = w.task().operations.at(-1).usage
+    assert.equal(u.input, 100)
+    for (const [k, v] of Object.entries(want)) assert.equal(u[k], v, k)
+    assert.ok(mock.requests.length >= n)
+  })
 
 test('模型服务：缓存命中数进记录；回环地址报的 cost 不当成实际扣费', async (t) => {
   const usage = { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 30 }, cost: 9 }

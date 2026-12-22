@@ -81,6 +81,7 @@ export function serve(record) {
     if (mode === 'old-item') out({ method: 'item/completed', params: { threadId: thread.id, turnId: 'turn-old', item: item('agentMessage', { text: '旧轮次的回复', phase: 'final_answer' }) } })
     const hit = /记住(\S+)/.exec(line)
     if (hit) thread.memory = hit[1]
+    if (/首条缺失/.test(line)) usage({}, true)
     const first = usage(/写入缓存/.test(line) ? { inputTokens: 12000, cachedInputTokens: 4000, cacheWriteInputTokens: 7000 } : {})
     if (/重复通知/.test(line)) report(...first)
     if (/迟到/.test(line)) {
@@ -94,6 +95,7 @@ export function serve(record) {
       usage({ inputTokens: 100000 })
     }
     if (/改派/.test(line)) {
+      if (/漏一条/.test(line)) usage({}, true)
       out({ method: 'model/rerouted', params: { threadId: thread.id, turnId: turn.id, fromModel: 'a', toModel: 'gpt-6.2-sol', reason: 'highRiskCyberActivity' } })
       usage()
       if (/旧通知重放/.test(line)) report(...first)
