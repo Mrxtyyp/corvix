@@ -1,0 +1,250 @@
+// 内置智能体的本地工具（PRD F07–F09）。全部限定在任务工作树内：
+// - 读取：先解析真实路径再判断范围；默认排除版本库内部、凭据类文件、依赖和构建产物；越界、符号链接指向外部、
+//   不可读、过大、二进制都跳过并写明原因。
+// - 补丁：先生成待确认方案（含差异），批准后才写；写入前重读目标文件，内容变了或新文件重名就阻止。
+//   中途失败列出已写、未写、状态未知的文件，停止后续，不自动回滚。
+// - 命令：不经过 shell，只在工作树里运行，最小环境变量（不含代理、密钥），有超时和输出上限。
+const fs = require('node:fs')
+const path = require('node:path')
+const { createHash } = require('node:crypto')
+const { spawn } = require('node:child_process')
+
+const LIMITS = { file: 256 * 1024, list: 500, search: 200, output: 64 * 1024, timeout: 120000, patchFiles: 20 }
+const EXCLUDE_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'out', '.next', '.cache', 'coverage', 'target', '.venv', 'venv', '__pycache__'])
+const EXCLUDE_FILE = /^(\.env(\..*)?|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|\.npmrc|\.netrc|\.pypirc|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$/i
+
+const sha = (data) => createHash('sha256').update(data).digest('hex')
+
+// 把模型给的相对路径解析成工作树里的真实路径。allowMissing：新建文件时目标可以不存在，但父目录必须存在且在范围内。
+function resolveIn(workspace, rel, { allowMissing = false } = {}) {
+  if (typeof rel !== 'string' || !rel.trim() || rel.length > 1024) return { ok: false, reason: '路径无效' }
+  if (path.isAbsolute(rel)) return { ok: false, reason: '只接受工作树内的相对路径' }
+  const root = fs.realpathSync.native(workspace)
+  const joined = path.resolve(root, rel)
+  const inside = (p) => p === root || p.startsWith(root + path.sep)
+  if (!inside(joined)) return { ok: false, reason: '路径越出工作树' }
+  const parts = path.relative(root, joined).split(path.sep)
+  if (parts.some((p) => EXCLUDE_DIRS.has(p))) return { ok: false, reason: '默认排除的目录（版本库内部、依赖或构建产物）' }
+  if (EXCLUDE_FILE.test(parts.at(-1) ?? '')) return { ok: false, reason: '凭据类文件默认排除' }
+  let real
+  try {
+    real = fs.realpathSync.native(joined)
+  } catch {
+    if (!allowMissing) return { ok: false, reason: '文件不存在' }
+    let parent
+    try {
+      parent = fs.realpathSync.native(path.dirname(joined))
+    } catch {
+      return { ok: false, reason: '父目录不存在' }
+    }
+    if (!inside(parent)) return { ok: false, reason: '父目录通过符号链接指向工作树外' }
+    return { ok: true, abs: joined, rel: path.relative(root, joined), exists: false }
+  }
+  if (!inside(real)) return { ok: false, reason: '符号链接指向工作树外' }
+  return { ok: true, abs: real, rel: path.relative(root, real) || '.', exists: true }
+}
+
+function listDir(workspace, rel = '.') {
+  const r = resolveIn(workspace, rel)
+  if (!r.ok) return { error: r.reason }
+  if (!fs.statSync(r.abs).isDirectory()) return { error: '不是目录' }
+  const entries = []
+  let skipped = 0
+  for (const d of fs.readdirSync(r.abs, { withFileTypes: true })) {
+    if (EXCLUDE_DIRS.has(d.name) || EXCLUDE_FILE.test(d.name)) {
+      skipped++
+      continue
+    }
+    if (entries.length >= LIMITS.list) break
+    entries.push({ name: d.name, type: d.isDirectory() ? 'dir' : d.isSymbolicLink() ? 'link' : 'file' })
+  }
+  return { path: r.rel, entries, skipped }
+}
+
+function readText(abs) {
+  const st = fs.statSync(abs)
+  if (!st.isFile()) return { error: '不是普通文件' }
+  if (st.size > LIMITS.file) return { error: `文件过大（${st.size} 字节，上限 ${LIMITS.file}）` }
+  const buf = fs.readFileSync(abs)
+  if (buf.includes(0)) return { error: '二进制文件，跳过' }
+  return { text: buf.toString('utf8'), sha: sha(buf) }
+}
+
+function readFile(workspace, rel, start, end) {
+  const r = resolveIn(workspace, rel)
+  if (!r.ok) return { error: r.reason }
+  let x
+  try {
+    x = readText(r.abs)
+  } catch {
+    return { error: '文件不可读' }
+  }
+  if (x.error) return { error: x.error }
+  const lines = x.text.split('\n')
+  const from = Math.max(1, Number(start) || 1)
+  const to = Math.min(lines.length, Number(end) || lines.length)
+  return { path: r.rel, totalLines: lines.length, from, to, content: lines.slice(from - 1, to).join('\n') }
+}
+
+function walk(root, dir, out, budget) {
+  for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (budget.files <= 0) return
+    if (EXCLUDE_DIRS.has(d.name) || EXCLUDE_FILE.test(d.name) || d.isSymbolicLink()) continue
+    const abs = path.join(dir, d.name)
+    if (d.isDirectory()) walk(root, abs, out, budget)
+    else if (d.isFile()) {
+      budget.files--
+      out.push(abs)
+    }
+  }
+}
+
+function search(workspace, query, rel = '.') {
+  if (typeof query !== 'string' || !query || query.length > 200) return { error: '搜索词无效' }
+  const r = resolveIn(workspace, rel)
+  if (!r.ok) return { error: r.reason }
+  const root = fs.realpathSync.native(workspace)
+  const files = []
+  walk(root, fs.statSync(r.abs).isDirectory() ? r.abs : path.dirname(r.abs), files, { files: 5000 })
+  const hits = []
+  for (const abs of files) {
+    let x
+    try {
+      x = readText(abs)
+    } catch {
+      continue
+    }
+    if (x.error) continue
+    const lines = x.text.split('\n')
+    for (let i = 0; i < lines.length && hits.length < LIMITS.search; i++)
+      if (lines[i].includes(query)) hits.push({ path: path.relative(root, abs), line: i + 1, text: lines[i].slice(0, 300) })
+    if (hits.length >= LIMITS.search) break
+  }
+  return { query, hits, truncated: hits.length >= LIMITS.search }
+}
+
+// 简单的行差异：去掉相同的开头和结尾，中间部分整段标为删除和新增。够人工核对用。
+function lineDiff(before, after) {
+  const a = before == null ? [] : before.split('\n')
+  const b = after == null ? [] : after.split('\n')
+  let i = 0
+  while (i < a.length && i < b.length && a[i] === b[i]) i++
+  let j = 0
+  while (j < a.length - i && j < b.length - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++
+  const out = [`@@ 第 ${i + 1} 行起 @@`]
+  for (const l of a.slice(i, a.length - j)) out.push('-' + l)
+  for (const l of b.slice(i, b.length - j)) out.push('+' + l)
+  return out.join('\n')
+}
+
+// 生成待确认的补丁方案。files: [{ path, action: create|modify|delete, content? }]
+function planPatch(workspace, files) {
+  if (!Array.isArray(files) || !files.length || files.length > LIMITS.patchFiles) return { error: `补丁要包含 1 到 ${LIMITS.patchFiles} 个文件` }
+  const seen = new Set()
+  const plan = []
+  for (const f of files) {
+    const action = f?.action
+    if (!['create', 'modify', 'delete'].includes(action)) return { error: '补丁动作只能是 create、modify、delete' }
+    const r = resolveIn(workspace, f.path, { allowMissing: action === 'create' })
+    if (!r.ok) return { error: `${f.path}：${r.reason}` }
+    if (seen.has(r.rel)) return { error: `${r.rel}：同一个文件在补丁里出现了两次` }
+    seen.add(r.rel)
+    if (action === 'create' && r.exists) return { error: `${r.rel}：文件已存在，不能新建` }
+    if (action !== 'delete' && (typeof f.content !== 'string' || Buffer.byteLength(f.content) > LIMITS.file))
+      return { error: `${r.rel}：内容缺失或超过 ${LIMITS.file} 字节` }
+    let before = null
+    let beforeSha = null
+    if (action !== 'create') {
+      const x = readText(r.abs)
+      if (x.error) return { error: `${r.rel}：${x.error}` }
+      before = x.text
+      beforeSha = x.sha
+    }
+    const after = action === 'delete' ? null : f.content
+    plan.push({ path: r.rel, action, beforeSha, diff: lineDiff(before, after), after, bytes: after == null ? 0 : Buffer.byteLength(after) })
+  }
+  return { plan }
+}
+
+// 应用已批准的补丁。逐个文件写，写前重读核对；任何一步失败就停止。
+function applyPatch(workspace, plan) {
+  const results = []
+  let stopped = false
+  for (const f of plan) {
+    if (stopped) {
+      results.push({ path: f.path, status: 'not-written', reason: '前面的文件失败，已停止' })
+      continue
+    }
+    const r = resolveIn(workspace, f.path, { allowMissing: f.action === 'create' })
+    if (!r.ok) {
+      results.push({ path: f.path, status: 'not-written', reason: r.reason })
+      stopped = true
+      continue
+    }
+    if (f.action === 'create' ? r.exists : !r.exists || readText(r.abs).sha !== f.beforeSha) {
+      results.push({ path: f.path, status: 'not-written', reason: f.action === 'create' ? '同名文件已出现' : '文件在批准后被改动过，已阻止覆盖' })
+      stopped = true
+      continue
+    }
+    try {
+      if (f.action === 'delete') fs.unlinkSync(r.abs)
+      else {
+        const tmp = r.abs + '.corvix-tmp-' + process.pid
+        fs.writeFileSync(tmp, f.after, { flag: 'wx' })
+        fs.renameSync(tmp, r.abs)
+      }
+      results.push({ path: f.path, status: 'written' })
+    } catch (e) {
+      results.push({ path: f.path, status: 'unknown', reason: '写入出错，状态未知 · ' + (e.code || e.message) })
+      stopped = true
+    }
+  }
+  return { results, stopped }
+}
+
+// 运行已批准的命令：argv 形式，不经 shell；只在工作树里；最小环境。
+function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout = LIMITS.timeout, redact = (s) => s } = {}) {
+  return new Promise((resolve) => {
+    const started = Date.now()
+    let out = ''
+    let err = ''
+    let timedOut = false
+    let child
+    try {
+      child = spawn(cmd, args, {
+        cwd: fs.realpathSync.native(workspace),
+        env: { PATH: PATH || '/usr/bin:/bin', HOME: home, LANG: 'en_US.UTF-8', CI: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: true,
+      })
+    } catch (e) {
+      return resolve({ code: null, error: '无法启动 · ' + (e.code || e.message), durationMs: 0 })
+    }
+    const cap = (acc, c) => (acc.length < LIMITS.output ? acc + c : acc)
+    child.stdout.on('data', (c) => (out = cap(out, c)))
+    child.stderr.on('data', (c) => (err = cap(err, c)))
+    const timer = setTimeout(() => {
+      timedOut = true
+      try {
+        process.kill(-child.pid, 'SIGTERM')
+      } catch {}
+    }, timeout)
+    child.on('error', (e) => {
+      clearTimeout(timer)
+      resolve({ code: null, error: '无法启动 · ' + (e.code || e.message), durationMs: Date.now() - started })
+    })
+    child.on('close', (code, signal) => {
+      clearTimeout(timer)
+      resolve({
+        code,
+        signal,
+        timedOut,
+        durationMs: Date.now() - started,
+        stdout: redact(out).slice(0, LIMITS.output),
+        stderr: redact(err).slice(0, LIMITS.output),
+      })
+    })
+  })
+}
+
+module.exports = { LIMITS, resolveIn, listDir, readFile, search, planPatch, applyPatch, runCommand, lineDiff, sha }
