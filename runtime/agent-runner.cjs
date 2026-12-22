@@ -8,7 +8,7 @@ const path = require('node:path')
 const readline = require('node:readline')
 const { randomUUID } = require('node:crypto')
 const tools = require('./agent-tools.cjs')
-const { scrubber } = require('./redact.cjs')
+const { scrubber, exposes } = require('./redact.cjs')
 
 const [op, role] = process.argv.slice(2)
 const print = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -67,7 +67,7 @@ async function main() {
   const lines = readline.createInterface({ input: process.stdin })[Symbol.asyncIterator]()
   const first = await lines.next()
   const cfg = JSON.parse(first.value)
-  const { workspace, prompt, url, model, key, runDir, home, userPath, secrets = [] } = cfg
+  const { workspace, prompt, url, model, key, runDir, home, userPath, secrets = [], refuse } = cfg
   const limits = { turns: 40, wallMs: 30 * 60 * 1000, ...(cfg.limits || {}) }
   if (fs.realpathSync.native(process.cwd()) !== fs.realpathSync.native(workspace)) throw Error('工作目录与任务工作树不符')
   fs.mkdirSync(runDir, { recursive: true, mode: 0o700 })
@@ -125,6 +125,12 @@ async function main() {
   }
 
   print({ started: process.pid })
+  if (refuse) {
+    say('error', '没有发出任何请求 · ' + refuse)
+    print({ done: { code: 1, signal: null, sessionId: '', lastMessage: '', stopped: false, failed: true } })
+    process.exitCode = 1
+    return process.exit()
+  }
   say('session', '内置智能体会话 ' + sessionId + ' · ' + model, { sessionId })
   const messages = [
     { role: 'system', content: SYSTEM },
@@ -141,12 +147,18 @@ async function main() {
       failure = '超过时长上限，已暂停。可以“继续实施”开一个新会话接着做'
       break
     }
+    const outgoing = JSON.stringify({ model, messages, tools: TOOL_DEFS, tool_choice: 'auto', stream: false })
+    // 出站前最后一道检查：请求正文里出现任何已知密钥就停止，不发送。
+    if (exposes(outgoing, [key, ...secrets])) {
+      failure = '待发请求里出现了已知密钥，已停止，没有发送'
+      break
+    }
     let res
     try {
       res = await fetch(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
-        body: JSON.stringify({ model, messages, tools: TOOL_DEFS, tool_choice: 'auto', stream: false }),
+        body: outgoing,
         redirect: 'error',
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]),
       })

@@ -116,3 +116,33 @@ test('服务不支持工具调用：拒绝用内置智能体实施', async (t) =
   assert.equal(w.data.settings.profiles[0].check.tools, false)
   await w.command('preview', { item: 'implement' }, /支持工具调用/)
 })
+
+test('R 复核反例：工具调用检测严格核对——缺编号、参数不对、后续回答为空，都只能用于复核', async (t) => {
+  const { createRequire } = await import('node:module')
+  const review = createRequire(import.meta.url)('../runtime/review.cjs')
+  for (const [name, first, second] of [
+    ['缺编号', { content: null, tool_calls: [{ type: 'function', function: { name: 'echo_number', arguments: '{"n":7}' } }] }, { content: 'ok' }],
+    ['参数不是 JSON', { content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'echo_number', arguments: '{n:7' } }] }, { content: 'ok' }],
+    ['后续回答为空', call('echo_number', { n: 7 }), { content: '   ' }],
+  ]) {
+    const mock = await mockReview(t, (body) => ({ text: chat(JSON.parse(body).messages.some((m) => m.role === 'tool') ? second : first) }))
+    const r = await review.probeTools({ url: mock.base + '/chat/completions', model: 'm', key: 'sk-probe-12345678' })
+    assert.equal(r.tools, false, name)
+  }
+})
+
+test('R 复核反例：预览后改了模型服务的模型：批准被拒，不发任何请求', async (t) => {
+  const { mock, w } = await setup(t, [call('finish', { summary: 'x' })])
+  await w.command('preview', { item: 'implement' })
+  const id = w.data.settings.profiles[0].id
+  await w.command('settings', { action: 'save-profile', profile: { id, name: '模拟服务', baseUrl: w.data.settings.profiles[0].baseUrl, model: 'other-m' } })
+  const before = agentRequests(mock).length
+  await w.command('approve', {}, /预览后变了/)
+  assert.equal(agentRequests(mock).length, before)
+})
+
+test('R 复核反例：任务目标里出现已保存的密钥：拒绝建任务', async (t) => {
+  const { key, w, repo } = await setup(t, [])
+  await w.command('open-repo', { path: repo })
+  await w.command('new', { item: 'repo', path: repo, title: 't', goal: '请用这个 key：' + key, conditions: ['c'] }, /出现了已保存的密钥/)
+})

@@ -10,8 +10,20 @@ const { createHash } = require('node:crypto')
 const { spawn } = require('node:child_process')
 
 const LIMITS = { file: 256 * 1024, list: 500, search: 200, output: 64 * 1024, timeout: 120000, patchFiles: 20 }
+// 名称比较一律不分大小写（macOS 默认卷不区分大小写，.GIT 就是 .git）。
 const EXCLUDE_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'out', '.next', '.cache', 'coverage', 'target', '.venv', 'venv', '__pycache__'])
-const EXCLUDE_FILE = /^(\.env(\..*)?|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|\.npmrc|\.netrc|\.pypirc|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$/i
+// .env 开头的一律排除（.env、.env.local、.envrc、.env-example……）。
+const EXCLUDE_FILE = /^(\.env.*|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|\.npmrc|\.netrc|\.pypirc|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$/i
+const excludedDir = (name) => EXCLUDE_DIRS.has(String(name).toLowerCase())
+const excludedFile = (name) => EXCLUDE_FILE.test(String(name))
+// 一串路径分段里：任何一级目录被排除，或最后一级文件名被排除，都算排除。
+function excludedPath(parts) {
+  if (parts.slice(0, -1).some(excludedDir)) return '默认排除的目录（版本库内部、依赖或构建产物）'
+  const last = parts.at(-1) ?? ''
+  if (excludedDir(last)) return '默认排除的目录（版本库内部、依赖或构建产物）'
+  if (excludedFile(last)) return '凭据类文件默认排除'
+  return ''
+}
 
 const sha = (data) => createHash('sha256').update(data).digest('hex')
 
@@ -23,9 +35,9 @@ function resolveIn(workspace, rel, { allowMissing = false } = {}) {
   const joined = path.resolve(root, rel)
   const inside = (p) => p === root || p.startsWith(root + path.sep)
   if (!inside(joined)) return { ok: false, reason: '路径越出工作树' }
-  const parts = path.relative(root, joined).split(path.sep)
-  if (parts.some((p) => EXCLUDE_DIRS.has(p))) return { ok: false, reason: '默认排除的目录（版本库内部、依赖或构建产物）' }
-  if (EXCLUDE_FILE.test(parts.at(-1) ?? '')) return { ok: false, reason: '凭据类文件默认排除' }
+  // 先查模型给的路径本身。
+  const asked = excludedPath(path.relative(root, joined).split(path.sep))
+  if (asked) return { ok: false, reason: asked }
   let real
   try {
     real = fs.realpathSync.native(joined)
@@ -38,9 +50,16 @@ function resolveIn(workspace, rel, { allowMissing = false } = {}) {
       return { ok: false, reason: '父目录不存在' }
     }
     if (!inside(parent)) return { ok: false, reason: '父目录通过符号链接指向工作树外' }
-    return { ok: true, abs: joined, rel: path.relative(root, joined), exists: false }
+    // 新建文件：再按真实父目录查一次（父目录可能是指向排除目录的别名）。
+    const target = path.join(parent, path.basename(joined))
+    const viaParent = excludedPath(path.relative(root, target).split(path.sep))
+    if (viaParent) return { ok: false, reason: viaParent }
+    return { ok: true, abs: target, rel: path.relative(root, target), exists: false }
   }
   if (!inside(real)) return { ok: false, reason: '符号链接指向工作树外' }
+  // 再查解析后的真实路径：工作树内指向排除文件或目录的别名同样拒绝。
+  const resolved = excludedPath(path.relative(root, real).split(path.sep).filter(Boolean))
+  if (resolved) return { ok: false, reason: resolved + '（经链接解析后）' }
   return { ok: true, abs: real, rel: path.relative(root, real) || '.', exists: true }
 }
 
@@ -51,7 +70,7 @@ function listDir(workspace, rel = '.') {
   const entries = []
   let skipped = 0
   for (const d of fs.readdirSync(r.abs, { withFileTypes: true })) {
-    if (EXCLUDE_DIRS.has(d.name) || EXCLUDE_FILE.test(d.name)) {
+    if (excludedDir(d.name) || excludedFile(d.name)) {
       skipped++
       continue
     }
@@ -89,7 +108,7 @@ function readFile(workspace, rel, start, end) {
 function walk(root, dir, out, budget) {
   for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
     if (budget.files <= 0) return
-    if (EXCLUDE_DIRS.has(d.name) || EXCLUDE_FILE.test(d.name) || d.isSymbolicLink()) continue
+    if (excludedDir(d.name) || excludedFile(d.name) || d.isSymbolicLink()) continue
     const abs = path.join(dir, d.name)
     if (d.isDirectory()) walk(root, abs, out, budget)
     else if (d.isFile()) {

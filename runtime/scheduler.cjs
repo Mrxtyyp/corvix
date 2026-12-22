@@ -687,16 +687,16 @@ function dispatch(id, token) {
     store.save(t)
     log(t, 'spawn')
     if (isRepo && op.tool?.name === 'agent') {
-      const p = settings.profiles.find((x) => x.id === op.tool.profile)
-      const key = p ? vault().get(p.id) : null
-      const cfg = p && key ? review.config({ CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: p.model, CORVIX_REVIEW_API_KEY: key }) : { ok: false }
+      // 派发时再核一次接收目标；对不上就让智能体直接报错结束，不发任何请求。
+      const a = agentTarget(op.tool)
       child.stdin.write(
         JSON.stringify({
           workspace: t.repo.workspace,
           prompt: op.prompt,
-          url: cfg.ok ? cfg.url : '',
+          refuse: a.ok ? undefined : a.reason,
+          url: a.ok ? a.url : '',
           model: op.tool.model,
-          key: key || '',
+          key: a.ok ? a.key : '',
           runDir: path.join(root, 'runs', op.id),
           home: path.join(root, 'runs', op.id, 'home'),
           userPath: process.env.CORVIX_USER_PATH || '/usr/bin:/bin',
@@ -769,6 +769,18 @@ function recover() {
     }
   }
 }
+// 内置智能体的接收目标：必须与预览时冻结的完全一致（地址、模型、密钥条目、检测时间），否则不发任何请求。
+function agentTarget(tool) {
+  const p = settings.profiles.find((x) => x.id === tool?.profile)
+  if (!p) return { ok: false, reason: '模型服务已被删除，请重新预览' }
+  if (p.baseUrl !== tool.baseUrl || p.model !== tool.model || p.keyRef !== tool.keyRef || p.check?.at !== tool.checkedAt || !p.check?.tools)
+    return { ok: false, reason: '模型服务的地址、模型、密钥或检测结果在预览后变了，请重新检测并预览' }
+  const key = profileKey(p)
+  if (!key) return { ok: false, reason: '模型服务的密钥不可用（未绑定或绑定主机不符）' }
+  const cfg = review.config({ CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: p.model, CORVIX_REVIEW_API_KEY: key })
+  if (!cfg.ok) return { ok: false, reason: cfg.reason }
+  return { ok: true, url: cfg.url, model: tool.model, key }
+}
 // 按设置确认开发执行者可用。预览前重新检测，避免沿用过期的登录状态。
 function ensureExecutor() {
   const e = settings.executor
@@ -777,13 +789,20 @@ function ensureExecutor() {
   if (e?.kind === 'api') {
     const p = settings.profiles.find((x) => x.id === e.profile)
     guard(p, '设置里选的模型服务已不存在，请重新选择开发执行者')
-    let key = null
-    try {
-      key = vault().get(p.id)
-    } catch {}
-    guard(key, '这个模型服务还没有绑定 API Key，请在设置里输入')
+    guard(profileKey(p), '这个模型服务还没有绑定 API Key，或绑定时的主机与现在的地址不一致，请在设置里重新输入')
     guard(p.check?.ok && p.check?.tools, '先在设置里对“' + p.name + '”做远程检测，确认它支持工具调用后才能用内置智能体')
-    return { name: 'agent', path: '内置智能体', version: p.name + ' · ' + p.model, model: p.model, profile: p.id }
+    // 冻结本次的接收目标：地址、模型、密钥绑定条目、检测时间。批准和派发时都要与当前设置一致。
+    return {
+      name: 'agent',
+      path: '内置智能体',
+      version: p.name + ' · ' + p.model,
+      model: p.model,
+      profile: p.id,
+      baseUrl: p.baseUrl,
+      host: p.host,
+      keyRef: p.keyRef,
+      checkedAt: p.check.at,
+    }
   }
   guard(e?.kind === 'cli', '请在设置里选择开发执行者')
   if (e.tool === 'claude') {
@@ -802,6 +821,7 @@ function ensureExecutor() {
 function previewCodex(t, req, basis, item) {
   if (item === 'implement') {
     const tool = ensureExecutor()
+    guard(!redaction.exposes(codex.prompt(t), knownSecrets()), '任务内容里出现了已保存的密钥，不能交给执行者')
     t.preview = { ...basis, id: uuid(), kind: 'implement', prompt: codex.prompt(t), tool }
     event(t, '申请由 ' + clis_.NAMES[tool.name] + ' 实施 · ' + tool.version)
     return
@@ -996,6 +1016,8 @@ function createRepoTask(req, cmd) {
   const goal = text(req.goal, 2000, '任务目标')
   guard(Array.isArray(req.conditions) && req.conditions.length >= 1 && req.conditions.length <= 10, '验收条件需要 1 到 10 条')
   const conditions = req.conditions.map((c, i) => ({ id: 'C' + (i + 1), text: text(c, 300, '验收条件') }))
+  // 任务内容会原样发给执行者（包括外部模型服务）：出现任何已保存的密钥就拒绝建任务。
+  guard(!redaction.exposes([title, goal, ...conditions.map((c) => c.text)].join('\n'), knownSecrets()), '任务标题、目标或验收条件里出现了已保存的密钥，请删掉后再建任务')
   guard(identity(root) === rootId, '数据目录身份已改变')
   const id = uuid()
   const repo = createWorkspace(source, root, id, req.baseRef ?? 'HEAD')
@@ -1151,6 +1173,10 @@ function action(req) {
     )
     guard(!req.alias || path.basename(root).startsWith('test-'))
     checkWorkspace(t, req.alias)
+    if (type === 'approve' && p.tool?.name === 'agent') {
+      const a = agentTarget(p.tool)
+      guard(a.ok, a.reason)
+    }
     delete t.preview
     if (type === 'reject') {
       // 请求正文和提示词不进历史，只留摘要。取消复核时不会发出任何请求。
