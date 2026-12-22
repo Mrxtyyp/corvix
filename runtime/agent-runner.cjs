@@ -339,6 +339,9 @@ async function main() {
       if (acc.content()) partial(acc.content())
       // 请求可能已经发出：结果一律记为未确认，不自动重发。
       record({ turn: turns, unconfirmed: true })
+      const code = String(e.cause?.code || e.code || e.message)
+      const neverSent = !res && ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(code)
+      if (!neverSent) usage.miss()
       if (stopping) {
         say('error', '停止时' + UNSURE)
         break
@@ -352,15 +355,16 @@ async function main() {
         failure = e.message + '。' + UNSURE
         break
       }
-      const code = String(e.cause?.code || e.code || e.message)
-      const neverSent = !res && ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(code)
       failure = single.aborted
         ? `${acc.content() || acc.thinking() ? '服务超过' : '单次请求超过'} ${Math.round(limits.requestMs / 1000)} 秒没有${acc.content() || acc.thinking() ? '新内容' : '完成'}，已停止。${UNSURE}`
         : '请求模型服务失败 · ' + code + (neverSent ? '' : '。' + UNSURE)
       break
     }
     clearTimeout(timer)
-    if (stopping) break
+    if (stopping) {
+      usage.miss()
+      break
+    }
     // 有的服务不支持流式：只有它明确说不支持流式参数，才改用普通方式再发一次，这个对话之后都用普通方式。
     // 别的错误（例如上下文太长）照原样报告，不重发。
     if (streaming && [400, 404, 405, 415, 422, 501].includes(res.status) && stream.refused(text)) {
@@ -376,6 +380,8 @@ async function main() {
       const { error, finish } = acc.out
       if (error || finish === 'error' || !finish) {
         if (acc.content()) partial(acc.content())
+        if (acc.out.usage) usage.chat(acc.out.usage, { url, model, guess: {} })
+        else usage.miss()
         failure = error ? '模型服务中途报错 · ' + hide(String(error.message ?? JSON.stringify(error))).slice(0, 240) : '回复没有正常结束就断开了。' + UNSURE
         break
       }
@@ -384,6 +390,7 @@ async function main() {
         body = JSON.parse(text)
       } catch {
         failure = '模型服务返回的不是 JSON'
+        usage.miss()
         break
       }
     if (chat && !streaming && chat.stream !== false) {
@@ -520,11 +527,12 @@ async function main() {
       const text = await res.text()
       if (!res.ok) return null
       const json = JSON.parse(text)
-      usage.chat(json.usage, { url, model })
+      usage.chat(json.usage, { url, model, guess: {} })
       const out = json.choices?.[0]?.message?.content
       return typeof out === 'string' && out.trim() ? hide(out.trim()).slice(0, 12000) : null
     } catch {
       record({ turn: turns, unconfirmed: true, summary: true })
+      usage.miss()
       return null
     }
   }

@@ -74,6 +74,8 @@ export type Op = {
   usage?: Usage
   stopping?: boolean
   approved?: number
+  // 真正派发出去的时间；没派发就没有
+  consumed?: number
   ended?: number
   // 项目对话：排队的插话、最近一步
   queued?: { id: string; text: string }[]

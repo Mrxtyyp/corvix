@@ -1,7 +1,7 @@
 // 项目对话的界面：打开项目 → 同意接收方 → 多轮对话。改代码时的补丁和命令仍在这里逐次批准，
 // 改完去“变更与复核”，条件写好后去“验收”，流程和单个任务相同。
 import { commandText, field, pairResults } from './runs'
-import { hitRate, money, totalMoney } from './usage'
+import { hitRate, money, tokens, totalMoney } from './usage'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Check, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
 import { Modal } from './views'
@@ -183,7 +183,7 @@ function Welcome({ t }: { t: Task }) {
 
 function Usage({ op }: { op: Op }) {
   // Codex 会报实际用的模型；旧记录没有，就写设置里指定的。
-  const model = op.usage?.model || op.tool?.model
+  const model = op.usage?.models?.join(' → ') || op.usage?.model || op.tool?.model
   const who = op.tool?.name === 'agent' ? op.tool.model : 'Codex' + (model ? ' ' + model : '')
   const hit = hitRate([op.usage])
   const cost = money(op.usage)
@@ -192,9 +192,9 @@ function Usage({ op }: { op: Op }) {
     <p className="usage">
       <span>{who}</span>
       {s > 0 && <span>{s < 60 ? s.toFixed(1) + ' 秒' : Math.floor(s / 60) + ' 分 ' + Math.round(s % 60) + ' 秒'}</span>}
-      {!!op.usage?.input && <span>输入 {op.usage.input.toLocaleString()}</span>}
+      {!!op.usage?.input && <span>输入 {tokens(op.usage.input, op.usage.estimated)}</span>}
       {hit && <span title="这一轮的输入里，命中缓存的比例">缓存命中 {hit}</span>}
-      {!!op.usage?.output && <span>输出 {op.usage.output.toLocaleString()}</span>}
+      {!!op.usage?.output && <span>输出 {tokens(op.usage.output, op.usage.estimated)}</span>}
       {cost && <span title={cost.title}>{cost.text}</span>}
       {op.phase !== '正常退出' && <span className="mark yellow">{op.phase}</span>}
     </p>
@@ -404,7 +404,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
     setDraft(draft ? unsent.text + '\n\n' + draft : unsent.text)
   }, [unsent?.id])
   const used = [...t.operations, ...(op ? [op] : [])].reduce((n, o) => ({ input: n.input + (o.usage?.input ?? 0), output: n.output + (o.usage?.output ?? 0) }), { input: 0, output: 0 })
-  const cost = totalMoney([...t.operations, op].map((o) => o?.usage))
+  const cost = totalMoney([...t.operations, op])
   const switcher = <Switcher m={m} data={data} disabled={blocked || !!op} />
   if (!target?.ok)
     return (

@@ -18,7 +18,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { diffLines, lineCount, openFirst } from './diff'
-import { hitRate, money } from './usage'
+import { hitRate, money, tokens } from './usage'
 import { reviewOf } from './panes'
 import { Badge, Modal } from './views'
 import { time, type Command, type Data, type Finding, type Model, type ReviewRecord, type Task } from './model'
@@ -370,7 +370,7 @@ function toolPermission(tool: ToolSnap): string {
 }
 function toolCost(tool: ToolSnap): string {
   if (tool?.name === 'claude') return '使用你自己的 Claude Code 登录，用量计入你的 Claude 订阅或 API 账户'
-  if (tool?.name === 'agent') return '按所选模型服务计费'
+  if (tool?.name === 'agent') return '按所选模型服务计费，费用未知'
   return '使用你自己的 Codex 登录，用量计入你的订阅'
 }
 function RunSummary({ t }: { t: Task }) {
@@ -396,14 +396,14 @@ function RunSummary({ t }: { t: Task }) {
         </dd>
         <dt>用量</dt>
         <dd>
-          {run.usage ? `输入 ${run.usage.input?.toLocaleString() ?? '?'}${hit ? '（缓存命中 ' + hit + '）' : ''} · 输出 ${run.usage.output?.toLocaleString() ?? '?'} tokens` : '未知'}
+          {run.usage ? `输入 ${tokens(run.usage.input, run.usage.estimated)}${hit ? '（缓存命中 ' + hit + '）' : ''} · 输出 ${tokens(run.usage.output, run.usage.estimated)} tokens` : '未知'}
           {cost && (
             <>
               {' · '}
               <span title={cost.title}>{cost.text}</span>
             </>
           )}
-          <span className="muted"> · {toolCost(run.tool)}</span>
+          {!(cost && run.tool?.name === 'agent') && <span className="muted"> · {toolCost(run.tool)}</span>}
         </dd>
       </dl>
       {run.lastMessage && (
@@ -524,7 +524,7 @@ function ReviewCard({ m, r, go }: { m: Model; r: ReviewRecord; go: (i: number) =
       <p className="muted">
         {time(r.at)} 发往 {r.host} · {r.files.length} 个文件 · 请求 {kb(r.sentBytes)}
         {r.truncated && ' · 部分内容已截断'}
-        {r.usage && ` · 输入 ${r.usage.input?.toLocaleString() ?? '?'}，输出 ${r.usage.output?.toLocaleString() ?? '?'} tokens`}
+        {r.usage && ` · 输入 ${tokens(r.usage.input)}，输出 ${tokens(r.usage.output)} tokens`}
         {hit && ' · 缓存命中 ' + hit} · {cost ? <span title={cost.title}>{cost.text}</span> : '金额未知'}
       </p>
       {r.status === 'done' && !r.findings?.length && <p>没有发现问题。</p>}

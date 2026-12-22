@@ -14,7 +14,7 @@ const { spawn } = require('node:child_process')
 const { scrubber, scrubLine, intact } = require('./redact.cjs')
 const { conversationText } = require('./codex.cjs')
 const { holdBack } = require('./stream.cjs')
-const { meter } = require('./usage.cjs')
+const { LONG, meter } = require('./usage.cjs')
 
 const [op, role] = process.argv.slice(2)
 const print = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -38,6 +38,8 @@ const QUIET = [
   'hook/completed',
 ]
 const CMD_MAX = 8000
+// 累计用量里逐项核对的数
+const COUNTED = ['inputTokens', 'cachedInputTokens', 'cacheWriteInputTokens', 'outputTokens', 'reasoningOutputTokens']
 
 main().catch((e) => {
   print({ event: { type: 'error', text: 'Codex 对话出错 · ' + e.message } })
@@ -98,6 +100,24 @@ async function main() {
   // 金额按每次请求折算；actual 是 Codex 说它实际在用的模型，中途可能改派。
   const spent = meter()
   let actual = ''
+  // 见过的累计数。通知可能重复或迟到，只认比已确认的更大的。
+  const seen = []
+  const tally = (total, last) => {
+    const base = usage.now ?? usage.from
+    const step = minus(total, base)
+    const parts = COUNTED.map((k) => step[k]).filter((x) => x !== undefined)
+    if (parts.every((x) => x === 0)) return
+    if (!parts.every((x) => x >= 0)) {
+      // 变小了：见过的就是迟到的旧通知，忽略；没见过的分不清是重置还是迟到，这一轮的命中率和金额不当成确定值。
+      if (!seen.some((x) => COUNTED.every((k) => x[k] === total[k]))) spent.doubt()
+      return
+    }
+    // 中间漏了通知时，增加的部分包含好几次请求；合起来都没到长上下文的线就不影响折算，否则分不清档位。
+    const size = step.inputTokens === last.inputTokens || step.inputTokens <= LONG ? step.inputTokens : null
+    spent.add({ input: step.inputTokens, cached: step.cachedInputTokens, written: step.cacheWriteInputTokens, output: step.outputTokens, reasoning: step.reasoningOutputTokens }, { model: actual, size })
+    usage.now = total
+    seen.push(total)
+  }
   let lastError = ''
 
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
@@ -232,14 +252,12 @@ async function main() {
       if (p.threadId !== threadId) return
       const { total, last } = p.tokenUsage
       // 接续会话时先收到一次历史累计；那是之前几轮的，不算进这一轮。
-      if (!turnId) usage.from = total
-      else if (p.turnId === turnId) {
+      if (!turnId) {
+        usage.from = total
+        seen.push(total)
+      } else if (p.turnId === turnId) {
         usage.from ??= minus(total, last)
-        // 同一份累计可能重复通知，只算增加的部分。
-        const step = minus(total, usage.now ?? usage.from)
-        if (step.inputTokens || step.outputTokens)
-          spent.add({ input: step.inputTokens, cached: step.cachedInputTokens, output: step.outputTokens, reasoning: step.reasoningOutputTokens }, { model: actual, size: last.inputTokens })
-        usage.now = total
+        tally(total, last)
       }
       return
     }
@@ -366,6 +384,7 @@ async function main() {
       if (reason) say('session', reason + '。已新开会话，并带上之前的对话')
       threadId = ''
       usage.from = usage.now = null
+      seen.length = 0
       opened = await ask('thread/start', common, (r) => (threadId = r.thread?.id ?? ''))
       if (!threadId) throw Error('Codex 没有返回会话编号，没有发送消息')
       check(opened)

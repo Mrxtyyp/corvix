@@ -47,8 +47,8 @@ export function Overview({ m, data, reviewer, go, plan, goal }: { m: Model; data
   const reviews = (t.reviews ?? []).filter((r) => !history || reviewOf(m, r)).reverse()
   const commits = history ? [] : (t.plan ?? []).filter((s) => s.commit)
   const baseline = baselineOf(m)
-  const spent = [...t.operations, t.op].map((o) => o?.usage)
-  const hit = hitRate(spent)
+  const spent = [...t.operations, t.op]
+  const hit = hitRate(spent.map((o) => o?.usage))
   const cost = totalMoney(spent)
   const used = [...t.operations, ...(t.op ? [t.op] : [])].reduce((a, o) => [a[0] + (o.usage?.input ?? 0), a[1] + (o.usage?.output ?? 0)], [0, 0])
   const repo = t.repo

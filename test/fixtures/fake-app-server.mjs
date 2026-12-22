@@ -42,10 +42,12 @@ export function serve(record) {
     for (const c of text.match(/.{1,2}/gsu) ?? []) out({ method: 'item/agentMessage/delta', params: { threadId: thread.id, turnId: turn.id, itemId: i.id, delta: c } })
     completed(i)
   }
-  const usage = () => {
-    const last = { totalTokens: 110, inputTokens: 100, cachedInputTokens: 60, cacheWriteInputTokens: 0, outputTokens: 10, reasoningOutputTokens: 2 }
+  const report = (total, last) => out({ method: 'thread/tokenUsage/updated', params: { threadId: thread.id, turnId: turn.id, tokenUsage: { total, last, modelContextWindow: 1000 } } })
+  const usage = (more = {}, quiet = false) => {
+    const last = { totalTokens: 110, inputTokens: 100, cachedInputTokens: 60, cacheWriteInputTokens: 0, outputTokens: 10, reasoningOutputTokens: 2, ...more }
     thread.total = Object.fromEntries(Object.entries(last).map(([k, v]) => [k, (thread.total?.[k] ?? 0) + v]))
-    out({ method: 'thread/tokenUsage/updated', params: { threadId: thread.id, turnId: turn.id, tokenUsage: { total: thread.total, last, modelContextWindow: 1000 } } })
+    if (!quiet) report(thread.total, last)
+    return [thread.total, last]
   }
   const save = (status) => {
     thread.turns = [...(thread.turns ?? []).filter((x) => x.id !== turn.id), { id: turn.id, status, items: [{ type: 'userMessage', id: 'u-' + turn.id }] }]
@@ -79,11 +81,22 @@ export function serve(record) {
     if (mode === 'old-item') out({ method: 'item/completed', params: { threadId: thread.id, turnId: 'turn-old', item: item('agentMessage', { text: '旧轮次的回复', phase: 'final_answer' }) } })
     const hit = /记住(\S+)/.exec(line)
     if (hit) thread.memory = hit[1]
-    usage()
-    if (/重复通知/.test(line)) out({ method: 'thread/tokenUsage/updated', params: { threadId: thread.id, turnId: turn.id, tokenUsage: { total: thread.total, last: thread.total, modelContextWindow: 1000 } } })
+    const first = usage(/写入缓存/.test(line) ? { inputTokens: 12000, cachedInputTokens: 4000, cacheWriteInputTokens: 7000 } : {})
+    if (/重复通知/.test(line)) report(...first)
+    if (/迟到/.test(line)) {
+      const second = usage()
+      report(...first)
+      report(...second)
+    }
+    if (/重置/.test(line)) report({ ...first[0], inputTokens: first[0].inputTokens - 1 }, first[1])
+    if (/漏通知/.test(line)) {
+      usage({ inputTokens: 200000 }, true)
+      usage({ inputTokens: 100000 })
+    }
     if (/改派/.test(line)) {
       out({ method: 'model/rerouted', params: { threadId: thread.id, turnId: turn.id, fromModel: 'a', toModel: 'gpt-6.2-sol', reason: 'highRiskCyberActivity' } })
       usage()
+      if (/旧通知重放/.test(line)) report(...first)
     }
     if (/失败/.test(line)) {
       out({ method: 'error', params: { threadId: thread.id, turnId: turn.id, willRetry: true, error: { message: '连接断开' } } })
