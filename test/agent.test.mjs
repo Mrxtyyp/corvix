@@ -173,7 +173,10 @@ test('R 复核反例：命令超时结束整个进程组（含后台子进程）
   await decideOn(w, 'approve')
   await waitPending(w, 'limit')
   assert.match(w.task().op.pending.reason, /时长上限/)
-  assert.ok(w.task().events.some((e) => e.title.includes('（超时）')))
+  assert.ok(w.task().events.some((e) => e.title.includes('（总时长已到，已终止）')))
+  const cut = w.task().op.decisions.at(-1).results[0]
+  assert.equal(cut.timedOut, true)
+  assert.equal(cut.groupGone, true)
   await decideOn(w, 'reject')
   await until(() => !w.task().op)
   await new Promise((r) => setTimeout(r, 3500))

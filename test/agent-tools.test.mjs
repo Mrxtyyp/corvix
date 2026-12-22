@@ -155,3 +155,23 @@ test('清理前临时文件被换成别人的：不删；改写保留原文件�
   assert.equal(r.results[0].status, 'unknown')
   assert.equal(fs.readFileSync(tmp, 'utf8'), '别人的文件')
 })
+
+test('R 第二次复审反例：命令只能用剩余时长，不向上补足；已经到点就不启动', async (t) => {
+  const { ws } = workspace(t)
+  const mark = path.join(ws, 'mark.txt')
+  const run = (deadline) => tools.runCommand(ws, { cmd: '/bin/sh', args: ['-c', 'sleep 0.6; echo x > mark.txt'] }, { home: ws, deadline })
+  const cut = await run(Date.now() + 250)
+  assert.equal(cut.timedOut, true)
+  assert.equal(cut.groupGone, true)
+  assert.match(cut.note, /总时长已到/)
+  await new Promise((r) => setTimeout(r, 600))
+  assert.equal(fs.existsSync(mark), false, '被终止后不会再写')
+  let started = false
+  const never = await tools.runCommand(ws, { cmd: '/usr/bin/touch', args: ['mark.txt'] }, { home: ws, deadline: Date.now() - 1, onStart: () => (started = true) })
+  assert.equal(never.notStarted, true)
+  assert.equal(started, false)
+  assert.equal(fs.existsSync(mark), false)
+  const ok = await run(Date.now() + 20000)
+  assert.equal(ok.timedOut, false)
+  assert.equal(fs.existsSync(mark), true)
+})

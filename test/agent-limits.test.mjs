@@ -90,3 +90,30 @@ test('没人批准直到时长到期后选择停止：结束，只有一次请�
   assert.equal(agentRequests(mock).length, 1)
   assert.equal(fs.existsSync(file(w)), false)
 })
+
+for (const [name, wait, written] of [
+  ['早批准', 0, true],
+  ['临近截止才批准', 3500, false],
+])
+  test('R 第二次复审反例：命令要 0.7 秒才写文件，总时长 4 秒，' + name + '：' + (written ? '正常写入' : '到点终止，不写入，暂停后停止仍只有一次请求'), async (t) => {
+    const slow = call('run_command', { cmd: '/bin/sh', args: ['-c', 'sleep 0.7; echo x > n.txt'], purpose: '延迟写入' })
+    const { mock, w } = await start(t, [slow], { env: limits({ wallMs: 4000 }) })
+    await waitPending(w, 'command')
+    const { id, at } = w.task().op.pending
+    await new Promise((r) => setTimeout(r, Math.max(0, at + wait - Date.now())))
+    await decideOn(w, 'approve')
+    if (written) await until(() => !w.task().op)
+    else await waitPending(w, 'limit')
+    await quiet()
+    assert.equal(fs.existsSync(file(w)), written)
+    if (written) return
+    const result = w.task().op.decisions.find((d) => d.id === id).results[0]
+    assert.ok(result.timedOut || result.status === 'not-run', JSON.stringify(result))
+    assert.match(result.reason, /总时长已到/)
+    assert.equal(agentRequests(mock).length, 1)
+    await decideOn(w, 'reject')
+    await until(() => !w.task().op)
+    await quiet()
+    assert.equal(agentRequests(mock).length, 1)
+    assert.equal(fs.existsSync(file(w)), false)
+  })

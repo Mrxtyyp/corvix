@@ -321,9 +321,13 @@ async function killGroup(pgid) {
 }
 
 // 运行已批准的命令：argv 形式，不经 shell；只在工作树里；最小环境；自成进程组，超时或取消时结束整个组并核实。
-function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout = LIMITS.timeout, redact = (s) => s, onStart } = {}) {
+function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout = LIMITS.timeout, deadline = Infinity, redact = (s) => s, onStart } = {}) {
   return new Promise((resolve) => {
     const startedAt = Date.now()
+    // 最长只能跑到 deadline（本次运行的总时长截止点），不向上补足；已经到点就不启动。
+    const left = Math.min(timeout, deadline - startedAt)
+    if (left <= 0) return resolve({ code: null, notStarted: true, error: '本次运行的总时长已到，命令没有启动', startedAt, endedAt: startedAt, durationMs: 0, groupGone: true })
+    const byDeadline = left < timeout
     let out = ''
     let err = ''
     let timedOut = false
@@ -346,7 +350,7 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
     const timer = setTimeout(() => {
       timedOut = true
       killing = killGroup(child.pid)
-    }, timeout)
+    }, left)
     child.on('error', (e) => {
       clearTimeout(timer)
       resolve({ code: null, error: '无法启动 · ' + (e.code || e.message), startedAt, endedAt: Date.now(), durationMs: Date.now() - startedAt, groupGone: true })
@@ -360,6 +364,7 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
         code,
         signal,
         timedOut,
+        ...(timedOut && byDeadline ? { note: '本次运行的总时长已到，命令被终止，可能只完成了一部分' } : {}),
         groupGone,
         startedAt,
         endedAt,

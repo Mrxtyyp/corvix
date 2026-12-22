@@ -165,7 +165,10 @@ async function main() {
       print({ pending: { id, ...info } })
       const d = await decide(id, deadline - Date.now())
       if (d.stopped) return { halted: true }
-      if (!d.expired) return { id, approved: d.approved }
+      // 批准到得太晚（总时长已到）也不执行，和没人决定一样先暂停。
+      const late = d.expired || (d.approved && Date.now() >= deadline)
+      if (!late) return { id, approved: d.approved }
+      print({ outcome: { id, results: [{ status: 'not-run', reason: '决定时本次运行的总时长已到，没有执行' }] } })
       if (!(await holdAtLimit('达到时长上限', what))) return { halted: true }
     }
   }
@@ -356,16 +359,16 @@ async function main() {
         path: userPath,
         home,
         redact: hide,
-        timeout: Math.min(tools.LIMITS.timeout, Math.max(1000, deadline - Date.now())),
+        deadline,
         onStart: (pid) => {
           commandGroup = pid
           print({ group: pid })
         },
       })
       commandGroup = null
-      print({ outcome: { id: d.id, results: [{ code: r.code, signal: r.signal ?? null, timedOut: !!r.timedOut, groupGone: r.groupGone, startedAt: r.startedAt, endedAt: r.endedAt }] } })
+      print({ outcome: { id: d.id, results: [{ code: r.code, signal: r.signal ?? null, timedOut: !!r.timedOut, ...(r.notStarted ? { status: 'not-run', reason: r.error } : r.note ? { reason: r.note } : {}), groupGone: r.groupGone, startedAt: r.startedAt, endedAt: r.endedAt }] } })
       print({ checkpoint: true })
-      say('command', `命令结束 · 退出码 ${r.code ?? '无'}${r.timedOut ? '（超时）' : ''} · ${Math.round((r.durationMs ?? 0) / 100) / 10} 秒 · ${[a.cmd, ...args].join(' ')}`)
+      say('command', r.notStarted ? r.error : `命令结束 · 退出码 ${r.code ?? '无'}${r.timedOut ? (r.note ? '（总时长已到，已终止）' : '（超时）') : ''} · ${Math.round((r.durationMs ?? 0) / 100) / 10} 秒 · ${[a.cmd, ...args].join(' ')}`)
       if (!r.groupGone) {
         // 命令的进程组没能确认全部退出：停止本次运行，交给调度器按“状态未知”处理。
         failure = '命令的进程组没能确认全部退出，已停止，请人工核实'

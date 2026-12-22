@@ -1081,7 +1081,7 @@ function AgentPending({ m }: { m: Model }) {
           <dd>{p.purpose}</dd>
           <dt>限制</dt>
           <dd className="muted">
-            不经过 shell；环境变量只有 PATH、HOME（临时目录）、LANG、CI；最长 {Math.round((p.timeoutMs ?? 120000) / 1000)} 秒，超时结束整个进程组。
+            不经过 shell；环境变量只有 PATH、HOME（临时目录）、LANG、CI；最长 {Math.round((p.timeoutMs ?? 120000) / 1000)} 秒，且不超过本次运行剩余的时长，到时结束整个进程组。
             注意：这不是文件系统沙箱，sh、node、npm 脚本等解释器能做的事，这条命令都能做。
           </dd>
         </dl>
