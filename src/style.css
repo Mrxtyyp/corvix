@@ -1269,7 +1269,7 @@ select:disabled {
 select::picker-icon {
   content: '';
   position: sticky;
-  right: 0;
+  right: 12px;
   flex: none;
   align-self: stretch;
   width: 14px;
