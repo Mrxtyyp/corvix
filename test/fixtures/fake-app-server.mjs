@@ -3,11 +3,13 @@
 //   记住X / 是什么   会话记忆        写 文件 内容    改工作树（只读沙箱下被拒）
 //   越界            申请沙箱外执行    慢             开始一条慢命令，等插话或中断
 //   失败            这一轮失败        表单           发出 Corvix 不支持的请求
+//   并发            同时申请两次沙箱外执行
 // FAKE_CODEX_APP（或记录文件旁边的 app-mode 文件，方便测试中途切换）：
-//   reviewer 审批人被改写      wide 沙箱被放宽      net 只读但能联网      roots 多了可写目录
+//   reviewer 审批人被改写      wide 沙箱被放宽      net 只读但能联网      roots:[…] 返回这些可写目录
 //   lost 会话接不上            swap 接续时返回另一个会话                  nolist 不支持查询历史轮次
 //   crash 受理后、存盘前退出    crash-saved 存盘后退出
 //   thread-ask / turn-ask / item-ask 审批请求里的会话 / 轮次 / 步骤编号不对
+//   second-done 并发两个审批时，第二个步骤随即结束  shown-done 审批展示后步骤才结束
 //   old-item 本轮开始后混入旧轮次的回复              old-done 回执之前先到旧轮次的结束通知
 import fs from 'node:fs'
 import path from 'node:path'
@@ -95,6 +97,17 @@ export function serve(record) {
         return { aggregatedOutput: '' }
       })
     }
+    if (/并发/.test(line)) {
+      const list = ['一', '二'].map((x) => item('commandExecution', { command: "/bin/zsh -lc 'touch /tmp/cx-" + x + "'", cwd: process.cwd(), status: 'inProgress' }))
+      list.forEach(started)
+      const answers = list.map((i) => ask('item/commandExecution/requestApproval', { itemId: i.id, kind: 'command', command: i.command, cwd: i.cwd, reason: '并发', startedAtMs: 0, environmentId: null }))
+      const finish = (i) => completed({ ...i, status: 'declined', exitCode: null })
+      if (mode === 'second-done') finish(list[1])
+      if (mode === 'shown-done') setTimeout(() => finish(list[0]), 400)
+      thread.answers = (await Promise.all(answers)).map((r) => r.decision)
+      if (mode !== 'second-done') finish(list[1])
+      if (mode !== 'shown-done') finish(list[0])
+    }
     if (/表单/.test(line)) {
       const a = await ask('mcpServer/elicitation/request', { message: 'x' })
       const b = await ask('item/permissions/requestApproval', { permissions: {} })
@@ -121,7 +134,7 @@ export function serve(record) {
       sandbox: {
         type: mode === 'wide' ? 'dangerFullAccess' : p.sandbox === 'read-only' ? 'readOnly' : 'workspaceWrite',
         networkAccess: mode === 'net',
-        ...(p.sandbox === 'read-only' ? {} : { writableRoots: mode === 'roots' ? ['/Users/other'] : [] }),
+        ...(p.sandbox === 'read-only' ? {} : { writableRoots: mode.startsWith('roots:') ? JSON.parse(mode.slice(6)) : [] }),
       },
     })
     if (m.method === 'initialize') return ok({ userAgent: 'fake' })

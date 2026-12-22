@@ -780,6 +780,11 @@ function handleRepoOutput(t, msg, receipt) {
     op.pending = safe
     log(t, 'agent-pending', { kind: msg.pending.kind, pending: msg.pending.id })
   }
+  // 对应的步骤已经结束：撤回还在等待的请求，迟到的决定会因为编号对不上被拒绝。
+  if (typeof msg.withdrawn === 'string' && op.pending?.id === msg.withdrawn) {
+    delete op.pending
+    log(t, 'agent-withdrawn', { pending: msg.withdrawn })
+  }
   // 命令的进程组：记下来，核实退出时一并检查。
   if (Number.isSafeInteger(msg.group) && msg.group > 1) op.groups = [...new Set([...(op.groups ?? []), msg.group])].slice(-50)
   // 补丁或命令的执行结果：挂到对应的决定记录上。

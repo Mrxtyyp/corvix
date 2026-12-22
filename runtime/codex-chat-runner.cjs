@@ -1,7 +1,7 @@
 // Codex 的多轮对话（A8b）。由调度器以独立进程组启动，每轮一个进程：启动 codex app-server，接上或新建会话，发一条消息，等这一轮结束。
 // 标准输入：第一行是配置；之后每行是用户的决定、插话或新保存的密钥。标准输入关闭等于调度器断开，按停止处理。
 // 标准输出：逐行 JSON —— started / event / turn（对话记录）/ seen（核实过上一轮在会话里）/ delivered（这一轮已受理）/
-//   settled（Codex 报告这一轮结束，会话已保存）/ pending（等待决定）/ checkpoint / done。
+//   settled（Codex 报告这一轮结束，会话已保存）/ pending（等待决定）/ withdrawn（步骤已结束，撤回等待）/ checkpoint / done。
 // 收到的每条消息都核对属于哪个会话、哪一轮：不是当前这一轮的，通知忽略，审批拒绝。
 // 权限按每一轮指定：只读讨论用只读沙箱、从不升级；允许改代码用工作树可写沙箱、断网，要越出沙箱时才来问用户。
 // 审批一律由用户本人决定：协议的默认值可能是“自动审查”，所以每次都显式指定 user，并核对返回值。
@@ -85,6 +85,7 @@ async function main() {
 
   let threadId = ''
   let turnId = ''
+  let over = false
   let stopping = false
   let finishTurn
   const finished = new Promise((r) => (finishTurn = r))
@@ -161,16 +162,25 @@ async function main() {
     }
     cancel('调度器已断开')
   })()
-  // 一次只问一个，前一个有了决定再问下一个。
-  const approve = (info) =>
+  // 一次只问一个，前一个有了决定再问下一个。审批只在对应的步骤还在进行时有效：
+  // 排到它时先核对，等待期间步骤或这一轮结束就撤回，拿到决定后再核对一次，迟到的批准不会放行。
+  let askedItem = null
+  const active = (itemId) => !stopping && !over && items.has(itemId)
+  const withdraw = (itemId) => {
+    if (!asking || (itemId != null && askedItem !== itemId)) return
+    print({ withdrawn: asking })
+    answer?.({ approved: false })
+  }
+  const approve = (info, itemId) =>
     (queue = queue.then(async () => {
-      if (stopping || access !== 'write') return false
+      if (access !== 'write' || !active(itemId)) return false
       asking = randomUUID()
+      askedItem = itemId
       const wait = new Promise((r) => (answer = r))
       print({ pending: { id: asking, ...info } })
       const d = await wait
-      answer = asking = null
-      return d.approved && !stopping
+      answer = asking = askedItem = null
+      return d.approved && active(itemId)
     }))
 
   async function onRequest(m) {
@@ -191,7 +201,7 @@ async function main() {
       }
       const net = p.networkApprovalContext ? hide(JSON.stringify(p.networkApprovalContext)).slice(0, 300) : undefined
       // 等待期间可能新保存了密钥：放行前再核对一次。
-      return reply({ decision: (await approve({ kind: 'escalate', cmd, cwd: p.cwd ?? workspace, reason: hide(String(p.reason ?? '')).slice(0, 1000), note: net })) && intact(cmd, known) ? 'accept' : 'decline' })
+      return reply({ decision: (await approve({ kind: 'escalate', cmd, cwd: p.cwd ?? workspace, reason: hide(String(p.reason ?? '')).slice(0, 1000), note: net }, p.itemId)) && intact(cmd, known) ? 'accept' : 'decline' })
     }
     if (m.method === 'item/fileChange/requestApproval') {
       const files = (items.get(p.itemId)?.changes ?? []).map((c) => ({ path: c.path, action: ACTION[c.kind?.type] ?? 'modify', bytes: Buffer.byteLength(c.diff ?? ''), diff: c.diff ?? '' }))
@@ -199,7 +209,7 @@ async function main() {
         say('error', '已自动拒绝一次沙箱外写入：改动内容无法完整显示')
         return reply({ decision: 'decline' })
       }
-      return reply({ decision: (await approve({ kind: 'escalate', files, reason: hide(String(p.reason ?? '')).slice(0, 1000) })) && intact(files, known) ? 'accept' : 'decline' })
+      return reply({ decision: (await approve({ kind: 'escalate', files, reason: hide(String(p.reason ?? '')).slice(0, 1000) }, p.itemId)) && intact(files, known) ? 'accept' : 'decline' })
     }
     // 其余请求一律不放行：MCP 表单、额外权限、旧版审批、交互提问。
     say('session', 'Codex 请求了 Corvix 不支持的操作，已拒绝 · ' + m.method)
@@ -230,6 +240,7 @@ async function main() {
     }
     if (m.method === 'item/completed') {
       items.delete(p.item.id)
+      withdraw(p.item.id)
       complete(p.item)
     }
     if (m.method === 'error') {
@@ -237,6 +248,8 @@ async function main() {
       if (p.willRetry) say('command', 'Codex 正在重试 · ' + lastError)
     }
     if (m.method === 'turn/completed') {
+      over = true
+      withdraw()
       print({ settled: true })
       finishTurn(p.turn)
     }
@@ -260,7 +273,16 @@ async function main() {
   const write = access === 'write'
   const common = { cwd: workspace, sandbox: write ? 'workspace-write' : 'read-only', approvalPolicy: write ? 'on-request' : 'never', approvalsReviewer: 'user', developerInstructions: instructions, ...(model ? { model } : {}) }
   // 管理策略可能改写我们的要求。审批人不是用户，或返回的范围比要求的宽（联网、工作树以外可写），就不发消息。
-  const inside = (p) => typeof p === 'string' && (p === workspace || p.startsWith(workspace + path.sep))
+  // 按真实目录判断归属：含上级目录段、经符号链接指到外面、或解析不了的，都不算在工作树内。
+  const inside = (p) => {
+    if (typeof p !== 'string' || !path.isAbsolute(p)) return false
+    try {
+      const real = fs.realpathSync.native(p)
+      return real === workspace || real.startsWith(workspace + path.sep)
+    } catch {
+      return false
+    }
+  }
   const check = (o) => {
     if (o.approvalsReviewer !== 'user') throw Error('Codex 没有接受“由用户审批”，已停止，没有发送消息')
     const box = o.sandbox ?? {}
@@ -310,7 +332,7 @@ async function main() {
           if (had) {
             print({ seen: true })
             left = rows.filter((r) => r.seq > unsure.seq && !(r.kind === 'assistant' && r.op === unsure.op))
-          } else if (unsure) say('session', '上一条消息没有存进 Codex 会话，这次一起补上')
+          } else if (unsure) say('session', '上一条消息没有存进 Codex 会话，这次一起补上。中途断开时插过的话也可能会再带一次')
           message = conversationText(left.filter((r) => !(r.kind === 'assistant' && r.op === echo)), !!unsure)
         }
       }

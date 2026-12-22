@@ -236,16 +236,69 @@ test('等待批准时保存了命令里的密钥：只能拒绝，沙箱外的�
 const mode = (h, m) => fs.writeFileSync(path.join(h.dir, 'app-mode'), m)
 const notes = (w) => items(w, 'note').map((x) => x.text).join('|')
 
-test('R 复核反例：返回的可写目录超出工作树，不发送消息', async (t) => {
+test('R 复核反例：返回的可写目录按真实位置判断，越出工作树就不发送消息', async (t) => {
   const { h, w, rpc } = await open(t)
   await w.command('chat-access', { access: 'write' })
-  mode(h, 'roots')
-  await say(w, '你好')
-  assert.match(notes(w), /沙箱与要求不符（workspaceWrite，\/Users\/other）/)
-  assert.equal(rpc('turn/start').length, 0)
-  mode(h, '')
-  await say(w, undefined, { retry: true })
-  assert.deepEqual(rpc('turn/start').map((p) => p.input[0].text), ['你好'], '没送达的那条照样补上')
+  const wt = w.task().repo.workspace
+  const outside = path.join(path.dirname(wt), 'beside')
+  fs.mkdirSync(outside)
+  fs.mkdirSync(path.join(wt, 'src'))
+  fs.symlinkSync(outside, path.join(wt, 'link'))
+  const bad = { 外部目录: outside, 含上级目录段: wt + '/../beside', 指到外面的链接: path.join(wt, 'link'), 相对路径: 'src', 不存在: path.join(wt, 'none') }
+  for (const [name, dir] of Object.entries(bad)) {
+    mode(h, 'roots:' + JSON.stringify([path.join(wt, 'src'), dir]))
+    await say(w, name)
+    assert.match(items(w, 'note').at(-2).text, /沙箱与要求不符/, name)
+    assert.equal(rpc('turn/start').length, 0, name)
+  }
+  mode(h, 'roots:' + JSON.stringify([wt, path.join(wt, 'src')]))
+  await say(w, '正常')
+  assert.equal(rpc('turn/start').length, 1)
+  assert.match(rpc('turn/start')[0].input[0].text, /^外部目录\n\n[\s\S]*正常$/, '没送达的那几条照样补上')
+})
+
+const answers = (h) => Object.values(JSON.parse(fs.readFileSync(path.join(h.dir, 'threads.json'), 'utf8')))[0].answers
+test('并发审批：一个一个问，决定各管各的', async (t) => {
+  const { h, w } = await open(t)
+  await w.command('chat-access', { access: 'write' })
+  await w.command('chat-send', { text: '并发' })
+  await waitPending(w, 'escalate')
+  const first = w.task().op.pending
+  assert.match(first.cmd, /cx-一/)
+  await decideOn(w, 'reject')
+  await until(() => w.task().op?.pending && w.task().op.pending.id !== first.id)
+  assert.match(w.task().op.pending.cmd, /cx-二/)
+  await w.command('agent-decide', { pending: first.id, decision: 'approve' }, /已处理或已失效/)
+  await decideOn(w, 'approve')
+  await idle(w)
+  assert.deepEqual(answers(h), ['decline', 'accept'])
+})
+
+test('R 复核反例：排队期间步骤已经结束，不再拿给用户，也不会放行', async (t) => {
+  const { h, w } = await open(t)
+  await w.command('chat-access', { access: 'write' })
+  mode(h, 'second-done')
+  await w.command('chat-send', { text: '并发' })
+  await waitPending(w, 'escalate')
+  await decideOn(w, 'approve')
+  await idle(w)
+  assert.deepEqual(answers(h), ['accept', 'decline'])
+  assert.equal(w.task().operations.at(-1).decisions.length, 1, '第二个没有出现过')
+})
+
+test('R 复核反例：展示之后步骤才结束，请求撤回，迟到的批准无效，不影响另一个', async (t) => {
+  const { h, w } = await open(t)
+  await w.command('chat-access', { access: 'write' })
+  mode(h, 'shown-done')
+  await w.command('chat-send', { text: '并发' })
+  await waitPending(w, 'escalate')
+  const first = w.task().op.pending.id
+  await until(() => w.task().op?.pending?.id !== first)
+  await w.command('agent-decide', { pending: first, decision: 'approve' }, /已处理或已失效/)
+  await waitPending(w, 'escalate')
+  await decideOn(w, 'approve')
+  await idle(w)
+  assert.deepEqual(answers(h), ['decline', 'accept'])
 })
 
 test('R 复核反例：接续时返回另一个会话，不向它发任何消息', async (t) => {
