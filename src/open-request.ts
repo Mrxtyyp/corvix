@@ -29,6 +29,13 @@ export const adopt = (s: Selection, opened?: Opened | null): Selection => {
   return o && s.path !== o.path ? { ...s, path: o.path } : s
 }
 
+// 项目对话可以从有未提交改动的仓库开始，但要用户确认过。确认只对这一次打开的结果有效：
+// 换了路径或重新打开（请求编号变了），都要重新确认。ack 是用户勾选时的请求编号。
+export const canChat = (s: Selection, opened: Opened | null | undefined, ack: string | null): boolean => {
+  const o = current(s, opened)
+  return !!o && s.path.trim() === o.path && (!o.dirty || ack === o.req)
+}
+
 // 能否用这个结果建任务：是这次请求的成功结果、工作区干净、输入框和结果是同一个路径。
 export const canCreate = (s: Selection, opened?: Opened | null): boolean => {
   const o = current(s, opened)

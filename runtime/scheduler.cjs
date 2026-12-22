@@ -25,9 +25,10 @@ const settingsStore = require('./settings.cjs')
 const clis_ = require('./clis.cjs')
 const cliReview = require('./cli-review.cjs')
 const secretsStore = require('./secrets.cjs')
+const { purgeRun } = require('./purge.cjs')
 const redaction = require('./redact.cjs')
 // 由 Codex 包装进程执行的操作类型。
-const CODEX_KINDS = ['implement', 'rework']
+const CODEX_KINDS = ['implement', 'rework', 'chat']
 const uuid = crypto.randomUUID
 function validateStartup() {
   let launch
@@ -76,9 +77,12 @@ function vault() {
 }
 // 钥匙串状态的缓存：启动后第一次用到时读取，设置变化后重读。界面刷新很频繁，不能每次都调 security。
 let secretCache = null
+// 当前对话的界面投影缓存，见 chatView。
+let chatCache = null
 let boundCache = {}
 function refreshSecrets() {
   const list = [process.env.CORVIX_REVIEW_API_KEY]
+  const refs = new Map()
   const bound = {}
   for (const p of settings.profiles) {
     let key = null
@@ -88,19 +92,118 @@ function refreshSecrets() {
     // 只有绑定时的主机与当前地址主机一致，才算“已设置”。遮蔽则不论主机，凡已存的密钥都遮。
     bound[p.id] = !!key && p.keyHost === p.host
     list.push(key)
+    if (key) refs.set(key, p.keyRef)
   }
   for (const ref of settings.trash ?? []) {
     try {
-      list.push(vault().get(ref))
+      const key = vault().get(ref)
+      list.push(key)
+      if (key) refs.set(key, ref)
     } catch {}
   }
   // 只增不减：本次启动后见过的密钥，换掉或删除后仍继续检查和遮蔽，迟到的回显也带不出去。
-  secretCache = [...new Set([...(secretCache ?? []), ...list.filter(Boolean)])]
+  const first = !secretCache
+  const fresh = list.filter((k) => k && !secretCache?.includes(k))
+  secretCache = [...new Set([...(secretCache ?? []), ...fresh])]
   boundCache = bound
+  chatCache = null
   // 正在运行的内置智能体也要认得新保存的密钥。只发给内置智能体，不发给外部 CLI。
   for (const r of running.values())
     if (r.agent && r.child?.stdin?.writable) r.child.stdin.write(JSON.stringify({ secrets: secretCache }) + '\n')
+  if (fresh.length) addTodo(fresh, refs)
+  // 启动时第一次读到的，放到后台处理；保存设置时的由 commitSettings 立即处理并报告结果。
+  if (first) sweepSoon()
 }
+// ---------- 事后清理 ----------
+// 刚认识的密钥可能早就作为普通文字留在历史、任务和执行日志里。“已知”（立即遮蔽）和“存量已清理完”分开记：
+// 没清理完的留在 todo 里，重新保存、操作结束、定时和重启后都会接着做，直到做完。密钥本身只在内存里。
+const todo = { keys: new Map(), store: false, dirs: new Set(), fixed: 0, dropped: 0, retryAt: 0 }
+const unfinished = (ref) => [...todo.keys.values()].includes(ref)
+const runsDir = () => path.join(root, 'runs')
+function addTodo(fresh, refs) {
+  const done = new Set(store.purged())
+  for (const k of fresh) if (!refs.get(k) || !done.has(refs.get(k))) todo.keys.set(k, refs.get(k) ?? null)
+  if (!todo.keys.size) return
+  todo.store = true
+  for (const name of fs.existsSync(runsDir()) ? fs.readdirSync(runsDir()) : []) todo.dirs.add(name)
+}
+function sweepStore() {
+  const keys = [...todo.keys.keys()]
+  const clean = redaction.cleaner(knownSecrets())
+  todo.fixed = todo.dropped = 0
+  const kind = (isTask) => (isTask ? redaction.taskText : redaction.rowText)
+  try {
+    store.purge(
+      (body) => redaction.traces(body, keys),
+      (body, isTask) => {
+        const out = redaction.scrubFields(body, clean, kind(isTask))
+        // 等待批准的内容被遮住后，界面就不能完整显示将要执行什么：只允许拒绝。
+        if (isTask && body.op?.pending && JSON.stringify(out.op.pending) !== JSON.stringify(body.op.pending)) out.op.masked = out.op.pending.id
+        const left = redaction.residue(out, keys, kind(isTask))
+        if (left.text) throw Error('正文里仍能读出密钥')
+        todo.fixed += left.fixed
+        if (body.reasoning_details && !out.reasoning_details) todo.dropped++
+        return out
+      },
+      (before, after, isTask) => {
+        const bones = ({ op, ...x }) => JSON.stringify(redaction.skeleton({ ...x, op: op && { ...op, masked: undefined } }, kind(isTask)))
+        return bones(before) === bones(after)
+      },
+    )
+    chatCache = null
+    if (store.flush()) todo.store = false
+  } catch (e) {
+    audit(root, { event: 'purge-error', stage: 'db', code: e.code ?? 'ERROR' })
+    return false
+  }
+  return true
+}
+// 清理一个日志目录。正在写的先跳过，等操作结束。
+function sweepDir(name) {
+  if (running.has(name)) return true
+  if (purgeRun(path.join(runsDir(), name), [...todo.keys.keys()], knownSecrets())) {
+    audit(root, { event: 'purge-error', stage: 'log', run: name })
+    return false
+  }
+  todo.dirs.delete(name)
+  return true
+}
+function sweepDone() {
+  if (!todo.keys.size || todo.store || todo.dirs.size) return
+  const refs = [...todo.keys.values()].filter(Boolean)
+  todo.keys.clear()
+  // 路径或编号里还有同样文字的，不登记为清理完，下次启动会再核对一遍。
+  if (!todo.fixed) for (const ref of refs) store.markPurged(ref)
+  // 换掉或解绑的旧密钥一直留到现在才删：清理完之前它是重启后继续清理的唯一依据。
+  const waiting = refs.filter((ref) => settings.trash?.includes(ref))
+  if (waiting.length) {
+    for (const ref of waiting) dropKey(ref)
+    commitSettings()
+  }
+}
+// 立即全部处理一遍，返回没能处理的项数。
+function sweepNow() {
+  if (!todo.keys.size) return 0
+  let failed = 0
+  if (todo.store && !sweepStore()) failed++
+  for (const name of [...todo.dirs]) if (!sweepDir(name)) failed++
+  sweepDone()
+  return failed
+}
+// 启动后在后台逐个处理，不挡界面。失败的留给定时重试。
+function sweepSoon() {
+  const names = [...todo.dirs]
+  const step = () => {
+    if (closing || outage || !todo.keys.size) return
+    if (todo.store && !sweepStore()) return
+    const name = names.shift()
+    if (name === undefined) return sweepDone()
+    if (todo.dirs.has(name)) sweepDir(name)
+    setImmediate(step)
+  }
+  setImmediate(step)
+}
+
 // 取某个模型服务的密钥：必须有绑定条目，且绑定时的主机就是当前地址的主机；否则不给，调用方停止。
 function profileKey(p) {
   if (!p?.keyRef || !p.keyHost || p.keyHost !== p.host) return null
@@ -162,7 +265,33 @@ function profileText(v, max, name) {
 }
 // 设置请求：不进请求摘要、不写审计。密钥只在内存里经过一次，直接交给钥匙串。
 function settingsAction(req) {
+  try {
+    applySettings(req)
+  } catch (e) {
+    // 设置本身的错误更重要，照原样告诉用户；清理照做，没做完的会自动重试。
+    sweepNow()
+    throw e
+  }
+  if (!todo.keys.size) return
+  const failed = sweepNow()
+  const { fixed, dropped } = todo
+  if (!todo.keys.size) todo.fixed = todo.dropped = 0
+  guard(!failed, '设置已保存，但有 ' + failed + ' 处旧记录还没能清理掉密钥。已记下，会自动重试；也可以检查数据目录后重新保存一次')
+  const tell = [
+    fixed && fixed + ' 处路径或编号里也有和密钥相同的文字，为避免损坏任务没有改写，请自行处理',
+    dropped && dropped + ' 段模型的思考记录里有这个密钥，没法只遮一部分，已整段移除',
+  ].filter(Boolean)
+  guard(!tell.length, '设置已保存。旧记录已清理：' + tell.join('；'))
+}
+function applySettings(req) {
   const a = req.action
+  // 对话运行时，它正在用的执行者和服务不能改：否则这一轮剩下的请求仍会发给原来的接收方。
+  if (chatBusy()) {
+    const e = settings.executor
+    const target = a === 'save-profile' ? req.profile?.id : req.profile
+    const inUse = (a === 'set-role' && req.role === 'executor') || (['save-profile', 'unbind-key', 'remove-profile'].includes(a) && e?.kind === 'api' && target === e.profile)
+    guard(!inUse, '有对话正在使用这个配置，请先停止它，或等这一轮结束再改')
+  }
   if (a === 'detect') {
     clis = {}
     for (const tool of settingsStore.TOOLS) {
@@ -243,6 +372,7 @@ function settingsAction(req) {
     const results = [...(settings.trash ?? [])].map(dropKey)
     commitSettings()
     guard(results.every(Boolean), '还有旧密钥没能从钥匙串删除，或无法核实是否已删除，请稍后再试')
+    guard(!settings.trash?.length, '还有旧密钥要等旧记录清理完才能删除，会自动处理')
     return
   }
   if (a === 'set-role') {
@@ -302,7 +432,13 @@ function commitSettings(fresh) {
 }
 // 删除不再引用的密钥条目。失败时记进待删除清单（只记条目名），返回 false，由调用方如实告诉用户。
 function dropKey(ref) {
+  // 旧记录还没清理完：先留在钥匙串里，记进待删除清单，清理完自动删除。
+  if (unfinished(ref)) {
+    settings.trash = [...new Set([...(settings.trash ?? []), ref])]
+    return true
+  }
   try {
+    store.forgetPurged(ref)
     vault().remove(ref)
     settings.trash = (settings.trash ?? []).filter((r) => r !== ref)
     return true
@@ -351,11 +487,29 @@ function closeIPC(stage, error) {
   }
   if (process.connected) process.disconnect()
 }
+// 给界面的任务：每次都用当前已知的密钥遮蔽正文，不依赖磁盘上的清理是否已经完成。
+// 同一个任务没变、已知密钥也没变时用缓存，避免每次刷新都重新处理大段差异。
+const projected = new Map()
+// 界面上显示的正文。投影和批准判断共用这一个函数，不会出现“显示遮过了、却还能批准”。
+const shown = (value) => redaction.scrubFields(value, redaction.cleaner(knownSecrets()), redaction.taskText)
+// 等待批准的内容被遮过：和实际将要执行的不一样，只能拒绝。
+const maskedPending = (op) => !!op?.pending && (op.masked === op.pending.id || JSON.stringify(shown(op.pending)) !== JSON.stringify(op.pending))
+function projection(t) {
+  const h = t.id === selected ? history : 0
+  const mark = [t.rev, h, knownSecrets().length].join('-')
+  const hit = projected.get(t.id)
+  if (hit?.mark === mark) return hit.value
+  const value = shown(view(t, h))
+  if (maskedPending(t.op)) value.op.masked = t.op.pending.id
+  projected.set(t.id, { mark, value })
+  return value
+}
 function send(id, error) {
   if (closing) return
   if (!process.connected) return closeIPC('before-send')
-  const tasks = store.all().map((t) => view(t, t.id === selected ? history : 0))
-  const data = { tasks, selected, history, epoch, outage, serial: ++serial, tools, opened, settings: settingsView() }
+  const all = store.all()
+  const tasks = all.map(projection)
+  const data = { tasks, selected, history, epoch, outage, serial: ++serial, tools, opened, settings: settingsView(), ...chatData(all) }
   try {
     process.send({ id, data, error }, (e) => {
       if (e) closeIPC('callback', e)
@@ -566,7 +720,8 @@ function reconcile(t, receipt, cmd) {
     if (receipt.done) {
       // Codex 自己的退出码与包装进程的退出码分开记录。
       op.toolExit = receipt.done.code
-      op.lastMessage = redactAll()(receipt.done.lastMessage ?? '')
+      // 对话的回复已经在对话记录里，不再重复保存。
+      if (op.kind !== 'chat') op.lastMessage = redactAll()(receipt.done.lastMessage ?? '')
       if (receipt.done.sessionId) op.session = receipt.done.sessionId
     }
     event(t, op.phase + ' · ' + (receipt.signal || receipt.code))
@@ -589,9 +744,18 @@ function reconcile(t, receipt, cmd) {
       event(t, result.item + (result.passed ? ' 检查通过' : ' 检查失败'), { version: op.version })
     }
   }
+  const rows = []
+  if (op.kind === 'chat') {
+    // 没来得及用上的插话退回输入框，不丢，也不自动重发。
+    if (op.queued?.length) t.chat.unsent = { id: op.id, text: op.queued.map((q) => q.text).join('\n\n') }
+    delete op.queued
+    delete op.step
+    delete op.pending
+    if (op.phase !== '正常退出') rows.push(note(t, op.phase === '已停止' ? '这一轮已停止' : '这一轮没有正常结束 · ' + op.phase, op.phase === '已停止' ? undefined : 'error'))
+  }
   event(t, receipt ? '进程组退出，已核对磁盘' : '进程组与磁盘已核实，原结果未知')
   log(t, 'reconciled', { hash: v.hash, exit: op.exit, wrote })
-  store.save(t, cmd, 'release')
+  store.save(t, cmd, 'release', rows)
 }
 function handleRepoOutput(t, msg, receipt) {
   const op = t.op
@@ -603,6 +767,10 @@ function handleRepoOutput(t, msg, receipt) {
   // 内置智能体提出补丁或命令，等待用户逐次批准。
   if (msg.pending && typeof msg.pending.id === 'string' && ['patch', 'command', 'conflict', 'limit'].includes(msg.pending.kind)) {
     op.pending = { ...msg.pending, at: Date.now() }
+    // 提出和到达之间刚好保存了新密钥：遮住，并且只允许拒绝。
+    const safe = shown(op.pending)
+    if (JSON.stringify(safe) !== JSON.stringify(op.pending)) op.masked = op.pending.id
+    op.pending = safe
     log(t, 'agent-pending', { kind: msg.pending.kind, pending: msg.pending.id })
   }
   // 命令的进程组：记下来，核实退出时一并检查。
@@ -612,6 +780,7 @@ function handleRepoOutput(t, msg, receipt) {
     const d = (op.decisions ?? []).find((x) => x.id === msg.outcome.id)
     if (d) d.results = redaction.deepScrub(msg.outcome.results ?? [], redactAll()).slice(0, 20)
   }
+  if (op.kind === 'chat') return handleChatOutput(t, msg)
   // 工作树可能变了：先刷新版本，再继续下一步。
   if (msg.checkpoint) {
     try {
@@ -640,6 +809,209 @@ function handleRepoOutput(t, msg, receipt) {
     })
   store.save(t)
 }
+// ---------- 项目对话 ----------
+// 对话全文存在任务库的 chat 表里，只追加。种类：user / assistant / tool（模型能看到）、summary（较早内容的摘要）、note（只给用户看）。
+const MODEL_ROWS = ['user', 'assistant', 'tool']
+// partial：没说完的回复。重试时不带上；用户接着说新的话时，带上并注明不完整。
+const row = (t, kind, body, id = uuid()) => ({ id, kind, body: redaction.scrubFields(body, redactAll(), redaction.rowText), at: Date.now(), op: t.op?.id })
+const note = (t, text, tone) => row(t, 'note', { text: String(text).slice(0, 2000), tone })
+
+function handleChatOutput(t, msg) {
+  const op = t.op
+  const rows = []
+  if (msg.turn && typeof msg.turn.id === 'string' && [...MODEL_ROWS, 'summary', 'partial'].includes(msg.turn.kind)) {
+    rows.push(row(t, msg.turn.kind, msg.turn.body, msg.turn.id))
+    if (op.queued) op.queued = op.queued.filter((q) => q.id !== msg.turn.id)
+    if (msg.turn.kind === 'assistant') delete op.step
+  }
+  if (msg.checkpoint) {
+    try {
+      scan(t)
+    } catch {}
+  }
+  const e = msg.event
+  if (e?.sessionId) op.session = e.sessionId
+  else if (e?.usage) op.usage = e.usage
+  // 查看、搜索、补丁、命令这些步骤，正文里已有对应的工具记录和结果；这里只留最近一步，用来显示进度。
+  else if (['command', 'file-change', 'stop'].includes(e?.type)) op.step = redactAll()(e.text).slice(0, 200)
+  else if (e && e.type !== 'message') rows.push(note(t, e.text, e.type === 'error' ? 'error' : undefined))
+  if (msg.error) rows.push(note(t, msg.error, 'error'))
+  store.save(t, undefined, undefined, rows)
+}
+
+// 发给模型的历史：从最近一次摘要指定的位置开始。所有内容用当前已知的密钥再遮蔽一遍，事后才保存的密钥也不会随历史发出。
+// 中断留下的半截工具调用补上“结果未知”，否则服务会拒绝后面的每一次请求。
+function chatHistory(t) {
+  const all = store.chat(t.id)
+  const summary = all.findLast((r) => r.kind === 'summary')
+  const from = summary ? all.findIndex((r) => r.id === summary.body.before) : 0
+  const list = summary ? [{ id: summary.id, message: { role: 'user', content: '之前对话的摘要（原文已省略）：\n' + summary.body.text } }] : []
+  let open = []
+  let unfinished = null
+  const settle = () => {
+    for (const id of open) list.push({ id: uuid(), message: { role: 'tool', tool_call_id: id, content: '{"interrupted":true,"note":"运行中断，这一步的结果未知，请先核对现状"}' } })
+    open = []
+  }
+  for (const r of all.slice(Math.max(0, from))) {
+    if (r.kind === 'partial') unfinished = r
+    if (!MODEL_ROWS.includes(r.kind)) continue
+    if (r.kind === 'user' && unfinished) {
+      settle()
+      list.push({ id: unfinished.id, message: { role: 'assistant', content: unfinished.body.content + '\n\n（这条回复没有说完就中断了）' } })
+    }
+    unfinished = null
+    // 早先版本可能存下缺编号的工具调用：去掉调用只留正文，没有正文就整条略过。
+    if (r.kind === 'assistant' && r.body.tool_calls?.length && !wellFormed(r.body.tool_calls, list)) {
+      settle()
+      if (r.body.content) list.push({ id: r.id, message: { role: 'assistant', content: r.body.content } })
+      continue
+    }
+    if (r.kind === 'tool') {
+      if (!open.includes(r.body.tool_call_id)) continue
+      open = open.filter((id) => id !== r.body.tool_call_id)
+    } else settle()
+    if (r.kind === 'assistant') open = (r.body.tool_calls ?? []).map((c) => c.id)
+    list.push({ id: r.id, message: r.body })
+  }
+  settle()
+  return list.map((x) => ({ ...x, message: redaction.scrubFields(x.message, redactAll(), redaction.rowText) }))
+}
+
+function wellFormed(calls, list) {
+  const seen = new Set(list.flatMap((x) => (x.message.tool_calls ?? []).map((c) => c.id)))
+  return calls.every((c) => typeof c.id === 'string' && c.id.trim() && !seen.has(c.id) && seen.add(c.id))
+}
+
+// 给界面的对话：只追加，所以按序号增量读取。工具结果只给开头一段，全文留在任务库里。
+const CHAT_ITEMS = 300
+function chatView(t) {
+  if (chatCache?.task !== t.id) chatCache = { task: t.id, last: 0, total: 0, items: [], tail: null }
+  const scrub = redactAll()
+  const cut = (s, n) => (s.length > n ? s.slice(0, n) + '…' : s)
+  for (const r of store.chat(t.id, chatCache.last)) {
+    chatCache.last = r.seq
+    chatCache.total++
+    const base = { id: r.id, kind: r.kind, at: r.at }
+    const b = redaction.scrubFields(r.body, scrub, redaction.rowText)
+    if (MODEL_ROWS.includes(r.kind) || r.kind === 'partial') chatCache.tail = { kind: r.kind, calls: !!b.tool_calls?.length }
+    if (r.kind === 'tool') chatCache.items.push({ ...base, call: b.tool_call_id, text: cut(String(b.content ?? ''), 2000) })
+    else if (r.kind === 'assistant')
+      chatCache.items.push({
+        ...base,
+        text: cut(String(b.content ?? ''), 40000),
+        calls: (b.tool_calls ?? []).map((c) => ({ id: c.id, name: String(c.function?.name ?? ''), args: cut(String(c.function?.arguments ?? ''), 400) })),
+      })
+    else if (r.kind === 'user') chatCache.items.push({ ...base, text: cut(String(b.content ?? ''), 40000) })
+    else if (r.kind === 'partial') chatCache.items.push({ ...base, kind: 'assistant', tone: 'partial', text: cut(String(b.content ?? ''), 40000) })
+    else chatCache.items.push({ ...base, text: b.text, tone: b.tone })
+  }
+  chatCache.items = chatCache.items.slice(-CHAT_ITEMS)
+  const { tail, items, total } = chatCache
+  // 最后一条不是助手的完整回复，说明上一轮没有正常结束，可以不发新消息直接重试。
+  return { task: t.id, items, earlier: total - items.length, retry: !t.op && !!tail && (tail.kind !== 'assistant' || tail.calls) }
+}
+// 对话的接收方：按当前设置里的开发执行者。bind 变了（换了服务、模型、Key 或执行者）就要重新同意。
+function chatTarget() {
+  const e = settings.executor
+  if (e?.kind !== 'api') return { ok: false, reason: '项目对话目前只支持模型服务（baseUrl+API）。请在设置里把开发执行者改成模型服务；Codex 的多轮对话还在开发' }
+  const p = settings.profiles.find((x) => x.id === e.profile)
+  if (!p) return { ok: false, reason: '设置里选的模型服务已不存在，请重新选择开发执行者' }
+  if (!secretCache) refreshSecrets()
+  if (!boundCache[p.id]) return { ok: false, reason: '“' + p.name + '”还没有绑定 API Key，请在设置里输入' }
+  if (!p.check?.ok || !p.check?.tools) return { ok: false, reason: '先在设置里对“' + p.name + '”做远程检测，确认它支持工具调用' }
+  return { ok: true, name: p.name, host: p.host, model: p.model, bind: sha(executorBind()).slice(0, 24) }
+}
+function chatData(all) {
+  const t = all.find((x) => x.id === selected && x.mode === 'chat')
+  return { chatTarget: redaction.deepScrub(chatTarget(), redactAll()), chat: t ? chatView(t) : null }
+}
+// 有对话正在运行，或已经受理、马上要派发。
+const chatBusy = () => store.all().some((t) => t.mode === 'chat' && t.op && (running.has(t.op.id) || !t.op.consumed))
+function chatText(value) {
+  const s = text(value, 20000, '消息')
+  guard(!redaction.exposes(s, knownSecrets()), '消息里出现了已保存的密钥，请删掉后再发')
+  return s
+}
+// 运行中插话：交给正在运行的智能体，在下一次请求前加进对话。没来得及用上的，结束后退回给用户。
+function chatSteer(t, req, cmd) {
+  const op = t.op
+  guard(op.kind === 'chat' && op.id === req.op && op.generation === req.generation, '占用已改变')
+  guard(!op.stopping, '正在停止，请等这一轮结束后再发')
+  const child = running.get(op.id)?.child
+  guard(child?.stdin?.writable, '这一轮还没开始或已经结束，请稍后再发')
+  guard((op.queued ?? []).length < 10, '排队的消息太多，请等它们处理完')
+  const item = { id: req.id, text: chatText(req.text) }
+  op.queued = [...(op.queued ?? []), item]
+  store.save(t, cmd)
+  child.stdin.write(JSON.stringify({ user: item }) + '\n')
+}
+function chatSend(t, req, cmd) {
+  guard(!(t.reviews ?? []).some((r) => r.status === 'sending'), '复核请求还在进行中')
+  guard(!t.preview, '还有一个待确认的请求，请先处理')
+  refresh(t)
+  guard(!view(t).readOnly, t.issue || '任务当前只读')
+  const target = chatTarget()
+  guard(target.ok, target.reason)
+  guard(t.chat.grant?.bind === target.bind, '还没有同意把这个对话发给 ' + target.host + '，请先确认')
+  const rows = []
+  let value
+  if (req.retry === true) guard(chatView(t).retry, '上一轮已经正常结束，没有可以重试的内容')
+  else if (req.review) {
+    guard(t.chat.access === 'write', '返工要改代码，请先切换到“允许改代码”')
+    const { review: r, picked } = pickFindings(t, req, t.versions.at(-1).hash)
+    value = chatText(codex.findingsText(picked))
+    rows.push(note(t, '交回复核问题 · 来自 ' + r.model + ' 对 v1.' + r.version + ' 的复核'))
+  } else value = chatText(req.text)
+  const tool = ensureExecutor()
+  if (value) {
+    rows.push(row(t, 'user', { role: 'user', content: value }, req.id))
+    if (!t.chat.titled) {
+      t.title = value.split('\n')[0].slice(0, 40)
+      t.chat.titled = true
+    }
+  }
+  delete t.chat.unsent
+  const v = t.versions.at(-1)
+  t.op = { id: uuid(), kind: 'chat', version: t.versions.length, criteria: t.criteria, hash: v.hash, tool, access: t.chat.access, approved: Date.now(), phase: '已批准', fault: '' }
+  store.save(t, cmd, 'acquire', rows)
+  log(t, 'approved', { chat: true })
+  const op = t.op
+  setImmediate(() => {
+    if (process.connected) wrap(() => dispatch(t.id, op))
+  })
+}
+// 对话的设置：同意接收方、切换权限、补写目标和验收条件。都要在没有运行时进行。
+function chatConfigure(t, req, cmd) {
+  const rows = []
+  if (req.type === 'chat-grant') {
+    const target = chatTarget()
+    guard(target.ok, target.reason)
+    guard(req.bind === target.bind, '接收方刚刚变了，请重新核对后再同意')
+    t.chat.grant = { bind: target.bind, host: target.host, model: target.model, at: Date.now() }
+    rows.push(note(t, '已同意把这个对话的消息和读到的文件发给 ' + target.host + ' · ' + target.model))
+  } else if (req.type === 'chat-access') {
+    guard(['read', 'write'].includes(req.access), '无效的权限')
+    if (t.chat.access === req.access) return
+    t.chat.access = req.access
+    rows.push(note(t, req.access === 'write' ? '已允许改代码：每个补丁、每条命令仍要逐次批准' : '已切回只读讨论'))
+  } else {
+    const goal = text(req.goal, 2000, '目标')
+    const conditions = readConditions(req.conditions)
+    guard(!redaction.exposes([goal, ...conditions.map((c) => c.text)].join('\n'), knownSecrets()), '目标或验收条件里出现了已保存的密钥，请删掉')
+    guard(!(t.reviews ?? []).some((r) => r.status === 'sending'), '复核请求还在进行中')
+    t.goal = goal
+    t.conditions = conditions
+    // 条件变了，之前的复核和核实都属于旧版本。
+    t.criteria++
+    delete t.preview
+    scan(t)
+    event(t, '目标和验收条件已更新 · ' + conditions.length + ' 条')
+    rows.push(note(t, '目标和验收条件已更新 · ' + conditions.length + ' 条'))
+  }
+  store.save(t, cmd, undefined, rows)
+}
+const CHAT_CONFIG = ['chat-grant', 'chat-access', 'chat-conditions']
+
 function handleOutput(taskId, token, line, receipt) {
   const t = current(taskId, token)
   const msg = JSON.parse(line)
@@ -662,14 +1034,19 @@ function dispatch(id, token) {
   const op = t.op
   guard(op.phase === '已批准' && op.fault === token.fault)
   checkRoot(launch.profile, root)
-  const v = t.versions[op.version - 1]
   scan(t)
+  // 对话消息不针对某个版本：发出前工作树有新变化时，按最新版本登记。
+  if (op.kind === 'chat' && !t.issue) {
+    op.version = t.versions.length
+    op.hash = t.versions.at(-1).hash
+  }
   if (t.issue || t.versions.length !== op.version) {
     op.phase = '授权失效'
     event(t, '派发前版本变化，授权作废')
     store.save(t, null, 'release')
     return
   }
+  const v = t.versions[op.version - 1]
   op.phase = '已登记派发'
   op.consumed = Date.now()
   event(t, '许可已消费，记录派发意图')
@@ -711,6 +1088,8 @@ function dispatch(id, token) {
     .on('line', (line) => wrap(() => handleOutput(id, op, line, receipt)))
   child.on('close', (code, signal) => {
     running.delete(op.id)
+    // 运行期间保存过密钥：现在日志不再写入，可以清理了。
+    if (todo.dirs.has(op.id) && sweepDir(op.id)) sweepDone()
     // 断连后只留真实退出旁证，不再提交结果、释放占用或回发投影。
     if (closing) return log(t, 'exit', { code, signal })
     wrap(() => {
@@ -734,6 +1113,7 @@ function dispatch(id, token) {
         JSON.stringify({
           workspace: t.repo.workspace,
           prompt: op.prompt,
+          chat: op.kind === 'chat' ? { access: op.access, history: chatHistory(t) } : undefined,
           refuse: a.ok ? undefined : a.reason,
           url: a.ok ? a.url : '',
           model: op.tool.model,
@@ -876,18 +1256,7 @@ function previewCodex(t, req, basis, item) {
     event(t, '申请由 ' + executorName(tool) + ' 实施 · ' + tool.version)
     return
   }
-  const r = (t.reviews ?? []).find((x) => x.id === req.review)
-  guard(r && r.status === 'done', '找不到可用的复核结果')
-  guard(r.hash === basis.hash, '这条复核属于旧版本，请先对当前版本重新复核')
-  guard(Array.isArray(req.findings) && req.findings.length >= 1, '请至少勾选一个问题')
-  guard(new Set(req.findings).size === req.findings.length, '勾选的问题有重复')
-  // 解析时已保证同一次复核里编号唯一；这里再核一次，任何编号匹配到不止一条就拒绝。
-  const picked = req.findings.map((id) => {
-    const hits = r.findings.filter((f) => f.id === id)
-    guard(hits.length <= 1, '复核结果里的问题编号不唯一，不能用于返工')
-    return hits[0]
-  })
-  guard(picked.every(Boolean), '勾选的问题不在这条复核里')
+  const { review: r, picked } = pickFindings(t, req, basis.hash)
   const tool = ensureExecutor()
   t.preview = {
     ...basis,
@@ -900,6 +1269,22 @@ function previewCodex(t, req, basis, item) {
     bind: executorBind(),
   }
   event(t, '申请返工 · 新会话，已附所选 ' + picked.length + ' 个问题')
+}
+// 核对用户勾选的复核问题：必须来自当前版本的有效复核。
+function pickFindings(t, req, hash) {
+  const r = (t.reviews ?? []).find((x) => x.id === req.review)
+  guard(r && r.status === 'done', '找不到可用的复核结果')
+  guard(r.hash === hash, '这条复核属于旧版本，请先对当前版本重新复核')
+  guard(Array.isArray(req.findings) && req.findings.length >= 1, '请至少勾选一个问题')
+  guard(new Set(req.findings).size === req.findings.length, '勾选的问题有重复')
+  // 解析时已保证同一次复核里编号唯一；这里再核一次，任何编号匹配到不止一条就拒绝。
+  const picked = req.findings.map((id) => {
+    const hits = r.findings.filter((f) => f.id === id)
+    guard(hits.length <= 1, '复核结果里的问题编号不唯一，不能用于返工')
+    return hits[0]
+  })
+  guard(picked.every(Boolean), '勾选的问题不在这条复核里')
+  return { review: r, picked }
 }
 // 复核预览：按当前快照生成完整请求体，原样存进预览，供用户查看。
 // 当前的复核目标：模型服务（环境变量或设置），或本机 CLI（只读）。
@@ -1068,14 +1453,15 @@ function createRepoTask(req, cmd) {
     '要建任务的仓库和界面上最近打开的仓库不一致，请重新打开后再建',
   )
   opened = { ...source, req: opened.req }
+  const chat = req.item === 'chat'
   guard(
-    !source.dirty,
+    !source.dirty || (chat && req.withoutChanges === true),
     '源仓库有 ' + source.dirtyCount + ' 处未提交改动。Corvix 只基于已提交的代码建工作树。只暂存（git add）不够：请先提交，或用 git stash 等方式移走改动，确认工作区干净后重新打开。',
   )
-  const title = text(req.title, 80, '任务标题')
-  const goal = text(req.goal, 2000, '任务目标')
-  guard(Array.isArray(req.conditions) && req.conditions.length >= 1 && req.conditions.length <= 10, '验收条件需要 1 到 10 条')
-  const conditions = req.conditions.map((c, i) => ({ id: 'C' + (i + 1), text: text(c, 300, '验收条件') }))
+  // 项目对话先聊再定：标题取自第一条消息，目标和验收条件可以在对话中补写。
+  const title = chat ? '新对话' : text(req.title, 80, '任务标题')
+  const goal = chat ? '' : text(req.goal, 2000, '任务目标')
+  const conditions = chat ? [] : readConditions(req.conditions)
   // 任务内容会原样发给执行者（包括外部模型服务）：出现任何已保存的密钥就拒绝建任务。
   guard(!redaction.exposes([title, goal, ...conditions.map((c) => c.text)].join('\n'), knownSecrets()), '任务标题、目标或验收条件里出现了已保存的密钥，请删掉后再建任务')
   guard(identity(root) === rootId, '数据目录身份已改变')
@@ -1097,13 +1483,18 @@ function createRepoTask(req, cmd) {
     decisions: [],
     reviews: [],
     changed: false,
+    ...(chat ? { mode: 'chat', chat: { access: 'read', grant: null } } : {}),
   }
   scan(t)
   guard(!t.issue, '工作树初始化失败 · ' + t.issue)
   event(t, '创建工作树 · 分支 ' + repo.branch + ' · 基线 ' + repo.baseline.slice(0, 7))
-  store.save(t, cmd)
+  store.save(t, cmd, undefined, chat && source.dirty ? [note(t, '源仓库有 ' + source.dirtyCount + ' 处未提交改动，不在这个对话里。对话从提交 ' + repo.baseline.slice(0, 7) + ' 开始')] : [])
   selected = id
   epoch++
+}
+function readConditions(list) {
+  guard(Array.isArray(list) && list.length >= 1 && list.length <= 10, '验收条件需要 1 到 10 条')
+  return list.map((c, i) => ({ id: 'C' + (i + 1), text: text(c, 300, '验收条件') }))
 }
 function action(req) {
   guard(req && req.protocol === 1 && typeof req.id === 'string' && /^[a-f0-9-]{36}$/.test(req.id), '无效请求')
@@ -1142,7 +1533,7 @@ function action(req) {
   }
   guard(!history, '历史版本只读')
   guard(!outage || type === 'stop', '数据库不可用')
-  if (type === 'new' && item === 'repo') return createRepoTask(req, cmd)
+  if (type === 'new' && ['repo', 'chat'].includes(item)) return createRepoTask(req, cmd)
   if (type === 'new') {
     guard(['order', 'refund'].includes(item))
     guard(identity(root) === rootId && identity(root + '/samples') === sampleId, '样例目录身份已改变')
@@ -1174,6 +1565,12 @@ function action(req) {
   }
   guard(req.task === selected, '任务已切换')
   const t = store.get(selected)
+  if (type === 'chat-send' || CHAT_CONFIG.includes(type)) {
+    guard(t.mode === 'chat', '这不是项目对话')
+    if (type === 'chat-send') return t.op ? chatSteer(t, req, cmd) : chatSend(t, req, cmd)
+    guard(!t.op, '对话正在运行，请等这一轮结束或先停止')
+    return chatConfigure(t, req, cmd)
+  }
   guard(req.version === t.versions.length || type === 'stop' || type === 'verify' || type === 'agent-decide', '版本已变化')
   if (type === 'agent-decide') {
     const op = t.op
@@ -1183,6 +1580,8 @@ function action(req) {
     const r = running.get(op.id)
     guard(r?.child?.stdin?.writable, '内置智能体已不在运行')
     const approved = req.decision === 'approve'
+    // 用最新的已知密钥现场判断，不依赖清理有没有成功：用户看到的内容被遮过，就不能批准。
+    guard(!approved || !maskedPending(op), '内容里出现了已保存的密钥，无法完整显示，只能拒绝')
     r.child.stdin.write(JSON.stringify({ decision: { id: op.pending.id, approved } }) + '\n')
     const what =
       op.pending.kind === 'patch'
@@ -1223,6 +1622,8 @@ function action(req) {
   if (fault && (type === 'preview' || type === 'approve')) checkRoot(launch.profile, root)
   if (type === 'preview' && t.type === 'repo') {
     guard(['implement', 'review', 'rework'].includes(item), '不支持此操作')
+    guard(t.mode !== 'chat' || item === 'review', '项目对话里请直接发消息；返工用“交回对话”')
+    guard(t.conditions.length, '还没有验收条件。请先写好目标和验收条件，再申请复核')
     // 复核请求在途时不再申请新操作，避免结果回来时对不上版本。
     guard(!(t.reviews ?? []).some((r) => r.status === 'sending'), '复核请求还在进行中')
     if (item === 'review') previewReview(t, req, basis)
@@ -1328,6 +1729,12 @@ const poll = setInterval(() => {
     changed = stopTimeouts()
   } catch (e) {
     return fail(e)
+  }
+  // 没清理完的继续做：预写日志马上重试，其余每分钟一次。
+  if (todo.keys.size && Date.now() > todo.retryAt) {
+    const failed = sweepNow()
+    todo.retryAt = Date.now() + (failed ? 60000 : 0)
+    if (!todo.keys.size) changed = true
   }
   if (!selected) {
     if (changed) send()

@@ -70,7 +70,11 @@ export type Op = {
   lastMessage?: string
   usage?: { input: number | null; cached: number | null; output: number | null }
   stopping?: boolean
+  approved?: number
   ended?: number
+  // 项目对话：排队的插话、最近一步
+  queued?: { id: string; text: string }[]
+  step?: string
   // 复核预览
   url?: string
   host?: string
@@ -81,6 +85,8 @@ export type Op = {
   body?: string
   cost?: string
   cli?: { tool: string; path: string; disclosure: string }
+  // 等待批准的内容里出现了刚保存的密钥，已被遮住，不能批准。值是那个请求的编号
+  masked?: string
   // 内置智能体等待批准的补丁或命令
   pending?: {
     id: string
@@ -102,8 +108,23 @@ export type Op = {
   review?: string
   findings?: Finding[]
 }
+// 项目对话里的一条记录。tool 的 call 对应 assistant 里 calls 的 id。
+export type ChatItem = {
+  id: string
+  kind: 'user' | 'assistant' | 'tool' | 'note' | 'summary'
+  at: number
+  text: string
+  tone?: string
+  call?: string
+  calls?: { id: string; name: string; args: string }[]
+}
+export type ChatTarget = { ok: true; name: string; host: string; model: string; bind: string } | { ok: false; reason: string }
 export type Task = {
   id: string
+  // 项目对话；没有这个字段的是先定目标的单个任务
+  mode?: 'chat'
+  chat?: { access: 'read' | 'write'; grant: { bind: string; host: string; model: string; at: number } | null; unsent?: { id: string; text: string } }
+  readOnly?: boolean
   title: string
   type: string
   state: string
@@ -164,6 +185,9 @@ export type Data = {
   tools?: Tools | null
   opened?: Opened | null
   settings?: Settings
+  // 当前选中的对话；接收方按设置里的开发执行者给出
+  chat?: { task: string; items: ChatItem[]; earlier: number; retry: boolean } | null
+  chatTarget?: ChatTarget
 }
 export type Command = (type: string, extra?: Record<string, unknown>) => void
 export type Model = {

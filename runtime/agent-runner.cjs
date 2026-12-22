@@ -4,13 +4,14 @@
 //   checkpoint（工作树可能变了，请调度器刷新版本）/ done。
 // 读取类工具直接执行；补丁和命令必须等到对应的批准才执行，每次批准只对这一个请求有效。
 // 停止信号、调度器断开（标准输入关闭）走同一套取消：不再发请求、结束等待、结束命令进程组并核实。
+// 项目对话（配置里带 chat）：带着历史继续聊。每条新消息都以 turn 输出，由调度器存进任务库；运行中的插话从标准输入送来。
 // 密钥只在内存里用于请求头和遮蔽；每次出站前检查请求正文里没有任何已知密钥。
 const fs = require('node:fs')
 const path = require('node:path')
 const readline = require('node:readline')
 const { randomUUID } = require('node:crypto')
 const tools = require('./agent-tools.cjs')
-const { scrubber, exposes } = require('./redact.cjs')
+const { scrubber, scrubFields, rowText, scrubLine, intact, exposes } = require('./redact.cjs')
 const { assistantTurn } = require('./review.cjs')
 
 const [op, role] = process.argv.slice(2)
@@ -25,6 +26,25 @@ const SYSTEM = [
   '- 完成时调用 finish，简要说明改了什么、怎么验证的、还有什么没做。',
   '不要提交、推送或切换分支。不要读取或输出任何密钥。用中文说明。',
 ].join('\n')
+
+// 项目对话的系统提示。只读讨论时不提供补丁和命令工具。
+const chatSystem = (access) =>
+  [
+    '你在和用户就一个本地 Git 项目对话，帮用户弄清需求、定下计划、一步步完成较大的改动。你在 Corvix 建的独立工作树里工作，不影响用户自己的工作区。',
+    '- 先看代码再下结论。需求不清楚就直接提问，不要猜。',
+    '- 任务较大时先给出分步计划，每步写清目标和怎么验证，等用户确认后再做。一次只做一步，做完说明改了什么、怎么验证的、建议下一步做什么。',
+    '- list_dir、read_file、search 只读，用来了解代码。较早的工具结果可能已省略，需要时重新读取。',
+    ...(access === 'write'
+      ? [
+          '- propose_patch 提出文件改动（给出每个文件的完整新内容），用户批准后才会写入，拒绝时先问清原因，不要重复提交同样的改动。',
+          '- run_command 提出要运行的检查命令（argv 形式，不经过 shell），用户批准后才会运行。',
+        ]
+      : ['- 现在是只读讨论，不能改文件，也不能运行命令。需要动手时，请用户在输入框旁边切换到“允许改代码”。']),
+    '- 不需要再调用工具时，直接回复用户，这一轮就结束了。',
+    '不要提交、推送或切换分支。不要读取或输出任何密钥。用中文回复。',
+  ].join('\n')
+const READ_TOOLS = ['list_dir', 'read_file', 'search']
+const WRITE_TOOLS = ['propose_patch', 'run_command']
 
 const TOOL_DEFS = [
   fn('list_dir', '列出工作树里一个目录的内容', { path: { type: 'string', description: '相对路径，默认 .' } }, []),
@@ -55,6 +75,26 @@ const TOOL_DEFS = [
   fn('finish', '结束任务并给出总结', { summary: { type: 'string' } }, ['summary']),
 ]
 
+// 每个调用都要有唯一的编号、类型和工具名，历史里也不能有同样的编号。
+function validCalls(calls, messages) {
+  if (!Array.isArray(calls)) return false
+  const seen = new Set(messages.flatMap((m) => (m.tool_calls ?? []).map((c) => c.id)))
+  return calls.every((c) => {
+    const ok = typeof c?.id === 'string' && c.id.trim() && !seen.has(c.id) && (c.type == null || c.type === 'function') && typeof c.function?.name === 'string' && c.function.name
+    seen.add(c?.id)
+    return ok
+  })
+}
+function isJson(text) {
+  if (text == null || text === '') return true
+  try {
+    JSON.parse(text)
+    return true
+  } catch {
+    return false
+  }
+}
+
 function fn(name, description, properties, required) {
   return { type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } }
 }
@@ -70,29 +110,40 @@ async function main() {
   const lines = readline.createInterface({ input: process.stdin })[Symbol.asyncIterator]()
   const first = await lines.next()
   const cfg = JSON.parse(first.value)
-  const { workspace, prompt, url, model, key, runDir, home, userPath, secrets = [], refuse } = cfg
+  const { workspace, prompt, url, model, key, runDir, home, userPath, secrets = [], refuse, chat } = cfg
   // 三项上限：轮数、token 总量、总时长。总时长从开始（或上次“继续”）算起，请求、命令、等待批准都计入；
   // 到达上限后的暂停不计时。requestMs 是单次请求的上限，与总时长分开。
-  const limits = { turns: 40, tokens: 500000, wallMs: 30 * 60 * 1000, requestMs: 180000, ...(cfg.limits || {}) }
+  // context：项目对话单次请求的上下文预算（估算的 token 数），超过就先压缩较早的内容。
+  let messages = []
+  const limits = { turns: 40, tokens: 500000, wallMs: 30 * 60 * 1000, requestMs: 180000, context: 100000, ...(cfg.limits || {}) }
   if (fs.realpathSync.native(process.cwd()) !== fs.realpathSync.native(workspace)) throw Error('工作目录与任务工作树不符')
   fs.mkdirSync(runDir, { recursive: true, mode: 0o700 })
   fs.mkdirSync(home, { recursive: true, mode: 0o700 })
   // 运行期间用户可能新增或更换密钥，调度器会补发；只增不减，换掉的旧密钥也继续遮蔽。
   const known = [key, ...secrets].filter(Boolean)
   const learn = (list) => {
-    for (const k of list) if (typeof k === 'string' && k && !known.includes(k)) known.push(k)
+    const fresh = list.filter((k) => typeof k === 'string' && k && !known.includes(k))
+    if (!fresh.length) return
+    known.push(...fresh)
+    // 之前作为普通文字进了对话的，也在内存里遮住，后面的请求才能接着发。
+    for (const m of messages) {
+      const next = scrubFields(m, hide, rowText)
+      for (const k of Object.keys(m)) if (!(k in next)) delete m[k]
+      Object.assign(m, next)
+    }
   }
   const hide = (text) => scrubber(known)(text)
   const log = fs.openSync(path.join(runDir, 'agent.jsonl'), 'a', 0o600)
-  const record = (x) => fs.writeSync(log, hide(JSON.stringify(x)) + '\n')
+  const record = (x) => fs.writeSync(log, scrubLine(JSON.stringify(x), hide) + '\n')
   const sessionId = 'agent-' + randomUUID()
   const say = (type, text, extra = {}) => print({ event: { type, text: hide(text).slice(0, 2000), ...extra } })
   let lastMessage = ''
   let stopping = false
   const finish = (code, failed, reason) => {
-    print({ done: { code, signal: stopping ? 'SIGTERM' : null, sessionId, lastMessage: hide(lastMessage).slice(0, 4000), stopped: stopping, failed: !!failed, reason } })
     process.exitCode = stopping ? 143 : (code ?? 1)
-    process.exit()
+    // 等这一行真正写出去再退出：前面可能有较长的对话内容还在管道里。
+    const done = { code, signal: stopping ? 'SIGTERM' : null, sessionId, lastMessage: hide(lastMessage).slice(0, 4000), stopped: stopping, failed: !!failed, reason }
+    process.stdout.write(JSON.stringify({ done }) + '\n', () => process.exit())
   }
 
   // ---- 取消：停止信号、调度器断开、命令进程组未能确认退出，统一走这里 ----
@@ -111,6 +162,8 @@ async function main() {
 
   // ---- 用户决定：按请求编号对应，每个编号只用一次 ----
   const decisions = new Map()
+  // 运行中的插话，排队等下一次请求前加进对话。
+  const queued = []
   ;(async () => {
     for await (const line of { [Symbol.asyncIterator]: () => lines }) {
       let m
@@ -120,6 +173,7 @@ async function main() {
         continue
       }
       if (Array.isArray(m?.secrets)) learn(m.secrets)
+      if (chat && typeof m?.user?.text === 'string') queued.push(m.user)
       if (m?.decision?.id) {
         decisions.set(m.decision.id, !!m.decision.approved)
         waiter?.()
@@ -144,6 +198,7 @@ async function main() {
   let turnBudget = limits.turns
   let finished = false
   let failure = null
+  const omitted = new Set()
   let turns = 0
 
   // 到达上限：暂停，等用户决定。继续 = 再给一份同样的额度；停止 = 结束本次运行。
@@ -185,10 +240,28 @@ async function main() {
     return finish(1, true, refuse)
   }
   say('session', '内置智能体会话 ' + sessionId + ' · ' + model, { sessionId })
-  const messages = [
-    { role: 'system', content: SYSTEM },
-    { role: 'user', content: prompt },
-  ]
+  messages = chat
+    ? [{ role: 'system', content: chatSystem(chat.access) }, ...chat.history.map((h) => h.message)]
+    : [
+        { role: 'system', content: SYSTEM },
+        { role: 'user', content: prompt },
+      ]
+  const allowed = chat ? [...READ_TOOLS, ...(chat.access === 'write' ? WRITE_TOOLS : [])] : TOOL_DEFS.map((d) => d.function.name)
+  const toolDefs = TOOL_DEFS.filter((d) => allowed.includes(d.function.name))
+  // 对话消息的编号：历史的由调度器给出，新消息在这里生成。整理摘要时用它标明从哪一条开始保留原文。
+  const ids = new Map(chat ? chat.history.map((h) => [h.message, h.id]) : [])
+  const push = (kind, message, id = randomUUID()) => {
+    messages.push(message)
+    if (!chat) return
+    ids.set(message, id)
+    print({ turn: { id, kind, body: message } })
+  }
+  const partial = (content) => {
+    if (chat) print({ turn: { id: randomUUID(), kind: 'partial', body: { role: 'assistant', content } } })
+  }
+  const takeQueued = () => {
+    for (const q of queued.splice(0)) push('user', { role: 'user', content: hide(q.text) }, q.id)
+  }
 
   const limitReason = () =>
     turns >= turnBudget
@@ -204,8 +277,13 @@ async function main() {
     const reason = limitReason()
     if (reason && !(await holdAtLimit(reason))) break
     if (stopping) break
+    if (chat) {
+      takeQueued()
+      await compact()
+      if (stopping) break
+    }
     turns++
-    const outgoing = JSON.stringify({ model, messages, tools: TOOL_DEFS, tool_choice: 'auto', stream: false })
+    const outgoing = JSON.stringify({ model, messages: messages.map(slim), tools: toolDefs, tool_choice: 'auto', stream: false })
     // 出站前最后一道检查：请求正文里出现任何已知密钥就停止，不发送。
     if (exposes(outgoing, known)) {
       failure = '待发请求里出现了已知密钥，已停止，没有发送'
@@ -224,7 +302,7 @@ async function main() {
         redirect: 'error',
         signal: AbortSignal.any([controller.signal, budget, single]),
       })
-      text = hide(await res.text())
+      text = await res.text()
     } catch (e) {
       // 请求可能已经发出：结果一律记为未确认，不自动重发。
       record({ turn: turns, unconfirmed: true })
@@ -246,7 +324,7 @@ async function main() {
     }
     if (stopping) break
     if (res.status < 200 || res.status >= 300) {
-      failure = `模型服务返回 HTTP ${res.status} · ${text.slice(0, 240)}`
+      failure = `模型服务返回 HTTP ${res.status} · ${hide(text).slice(0, 240)}`
       break
     }
     let body
@@ -258,23 +336,46 @@ async function main() {
     }
     usage.input += body.usage?.prompt_tokens ?? 0
     usage.output += body.usage?.completion_tokens ?? 0
-    const msg = body.choices?.[0]?.message
+    // 先解析，再遮蔽正文；字段名和调用编号不动。原文不进日志，也不展示。
+    const raw = body.choices?.[0]?.message
+    const msg = scrubFields(raw, hide, rowText)
+    // 参数里有已知密钥的调用不执行：遮蔽后的参数已经不是模型的原意，不能拿去给用户批准。
+    const tainted = new Set((Array.isArray(msg?.tool_calls) ? msg.tool_calls : []).filter((c, i) => c?.function?.arguments !== raw.tool_calls[i]?.function?.arguments).map((c) => c?.id))
     if (!msg) {
       failure = '模型服务返回里没有消息'
       break
     }
-    messages.push(assistantTurn(msg))
+    // 工具调用缺编号、编号重复或格式不对：结果没法和调用配对，带回去会让后面的每一次请求都失败。整组不执行，也不进历史。
+    const cut = body.choices[0].finish_reason === 'length'
+    if (!cut && msg.tool_calls?.length && !validCalls(msg.tool_calls, messages)) {
+      record({ turn: turns, assistant: msg, rejected: true })
+      if (msg.content) partial(msg.content)
+      failure = '模型返回的工具调用不完整（缺编号、编号重复或格式不对），没有执行'
+      break
+    }
+    // 参数不是合法 JSON 的工具调用不能原样带回，有的服务会因此拒绝后面的每一次请求。改成空参数，并在结果里说明。
+    const broken = new Set()
+    for (const call of msg.tool_calls ?? [])
+      if (!isJson(call.function?.arguments)) {
+        broken.add(call.id)
+        call.function = { ...call.function, arguments: '{}' }
+      }
     record({ turn: turns, assistant: msg })
+    // 被截断的回复：工具调用不完整，不进对话历史；正文单独记为“不完整”，不当成完整答复。
+    if (!cut) push('assistant', assistantTurn(msg))
+    else if (msg.content) partial(msg.content)
     if (msg.content) {
       lastMessage = msg.content
       say('message', msg.content)
     }
     // 输出被服务截断时，正文和工具参数都可能不完整：不执行工具，也不当成“已经做完”。
-    if (body.choices[0].finish_reason === 'length') {
+    if (cut) {
       failure = '模型的输出达到服务的长度上限，回复不完整，已停止'
       break
     }
     if (!msg.tool_calls?.length) {
+      // 回复期间用户又插了话：接着聊，不结束这一轮。
+      if (queued.length) continue
       finished = true
       break
     }
@@ -284,9 +385,13 @@ async function main() {
       try {
         argsIn = JSON.parse(call.function?.arguments || '{}')
       } catch {}
-      const result = await runTool(call.function?.name, argsIn)
+      const result = tainted.has(call.id)
+        ? { error: '参数里出现了已知密钥，已拒绝，没有执行。不要在参数里写入密钥' }
+        : broken.has(call.id)
+        ? { error: '工具参数不是合法的 JSON，没有执行，请重新调用' }
+        : await runTool(call.function?.name, argsIn)
       const content = hide(JSON.stringify(result)).slice(0, 64 * 1024)
-      messages.push({ role: 'tool', tool_call_id: call.id, content })
+      push('tool', { role: 'tool', tool_call_id: call.id, content })
       record({ turn: turns, tool: call.function?.name, result: content.slice(0, 4000) })
       if (call.function?.name === 'finish') {
         finished = true
@@ -302,7 +407,79 @@ async function main() {
   if (failure && !stopping) say('error', failure)
   return finish(stopping ? null : failure ? 1 : 0, !!failure, failure)
 
+  // ---- 上下文预算（只用于项目对话）：先省略较早的工具结果，仍超出时把较早的对话整理成摘要。原文都留在任务库里。 ----
+  function slim(m) {
+    return omitted.has(m) ? { ...m, content: '{"omitted":true,"note":"较早的工具结果已省略，需要时请重新读取"}' } : m
+  }
+  function estimate(list) {
+    // 粗略估算：平均 3 个字节算 1 个 token，偏保守。
+    return Math.ceil(list.reduce((n, m) => n + Buffer.byteLength(JSON.stringify(slim(m))), 0) / 3)
+  }
+  async function compact() {
+    if (estimate(messages) <= limits.context) return
+    // 一次压到预算的六成，避免每轮都改动前文。最近 6 个工具结果始终保留。
+    const goal = limits.context * 0.6
+    const results = messages.filter((m) => m.role === 'tool').slice(0, -6)
+    for (const m of results) {
+      if (estimate(messages) <= goal) return
+      omitted.add(m)
+    }
+    if (estimate(messages) <= limits.context) return
+    // 从倒数第二条用户消息开始保留原文，之前的整理成摘要。
+    const users = messages.filter((m) => m.role === 'user')
+    const keep = users.at(-2)
+    const at = keep ? messages.indexOf(keep) : -1
+    if (at <= 2 || !ids.get(keep)) return
+    const older = messages.slice(1, at).map((m) => `【${{ user: '用户', assistant: '助手', tool: '工具结果' }[m.role]}】` + clipText(slim(m))).join('\n')
+    say('session', '对话较长，正在把较早的部分整理成摘要')
+    const summary = await summarize(older.slice(-limits.context * 2))
+    if (!summary) return say('error', '摘要没有整理成功，这次按原样发送')
+    const text = '之前对话的摘要（原文已省略）：\n' + summary
+    print({ turn: { id: randomUUID(), kind: 'summary', body: { text: summary, before: ids.get(keep) } } })
+    messages.splice(1, at - 1, { role: 'user', content: text })
+  }
+  function clipText(m) {
+    const calls = (m.tool_calls ?? []).map((c) => c.function?.name + ' ' + String(c.function?.arguments ?? '').slice(0, 300)).join('；')
+    return (String(m.content ?? '').slice(0, 4000) + (calls ? '（调用 ' + calls + '）' : '')).trim()
+  }
+  async function summarize(older) {
+    const body = JSON.stringify({
+      model,
+      stream: false,
+      messages: [
+        { role: 'system', content: '把下面这段开发对话整理成给接手者看的摘要，用中文，不超过 1500 字。写清：用户的目标和约束、已经定下的决定、改过哪些文件、验证结果、没做完的事和未决问题。只写对话里有的内容。' },
+        { role: 'user', content: older },
+      ],
+    })
+    if (exposes(body, known)) return null
+    turns++
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+        body,
+        redirect: 'error',
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(Math.min(limits.requestMs, Math.max(1, deadline - Date.now())))]),
+      })
+      const text = await res.text()
+      if (!res.ok) return null
+      const json = JSON.parse(text)
+      usage.input += json.usage?.prompt_tokens ?? 0
+      usage.output += json.usage?.completion_tokens ?? 0
+      const out = json.choices?.[0]?.message?.content
+      return typeof out === 'string' && out.trim() ? hide(out.trim()).slice(0, 12000) : null
+    } catch {
+      record({ turn: turns, unconfirmed: true, summary: true })
+      return null
+    }
+  }
+
+  function late(what) {
+    say('error', what + '里出现了刚保存的密钥，没有执行')
+    return { error: what + '里出现了已知密钥，没有执行。不要在内容里写入密钥' }
+  }
   async function runTool(name, a) {
+    if (!allowed.includes(name)) return { error: WRITE_TOOLS.includes(name) ? '现在是只读讨论，不能改文件或运行命令。请用户切换到“允许改代码”' : '未知工具：' + name }
     if (name === 'list_dir') {
       say('command', '查看目录 · ' + (a.path || '.'))
       return tools.listDir(workspace, a.path || '.')
@@ -322,9 +499,9 @@ async function main() {
         say('error', '补丁无效 · ' + p.error)
         return { error: p.error }
       }
-      const files = p.plan.map((f) => ({ path: f.path, action: f.action, bytes: f.bytes, diff: hide(f.diff) }))
-      // 遮蔽改变了差异内容时，界面看到的就不是将写入的内容：拒绝这个补丁。
-      if (p.plan.some((f, i) => files[i].diff !== f.diff)) return { error: '补丁内容里出现了已知密钥，已拒绝' }
+      const files = p.plan.map((f) => ({ path: f.path, action: f.action, bytes: f.bytes, diff: f.diff }))
+      // 界面会遮住的内容，用户看不到将要写入什么：拒绝这个补丁。
+      if (!intact(files, known)) return { error: '补丁内容里出现了已知密钥，已拒绝' }
       say('file-change', '提出补丁，等待批准 · ' + p.plan.map((f) => f.action + ' ' + f.path).join('、'))
       const d = await ask({ kind: 'patch', summary: hide(String(a.summary ?? '')).slice(0, 500), files }, '这个补丁还没有得到批准，没有写入')
       if (d.halted) return { halted: true }
@@ -332,6 +509,8 @@ async function main() {
         say('stop', '补丁未获批准，工作区未改动')
         return { rejected: true, note: '用户拒绝了这个补丁，工作区未改动' }
       }
+      // 等待批准期间可能新保存了密钥：真正写入前按原计划再核对一次。
+      if (!intact(files, known)) return late('补丁')
       const done = tools.applyPatch(workspace, p.plan)
       print({ outcome: { id: d.id, results: done.results } })
       print({ checkpoint: true })
@@ -349,12 +528,13 @@ async function main() {
       const args = (a.args ?? []).map(String)
       if (args.length > tools.LIMITS.args) return { error: `参数有 ${args.length} 个，超过 ${tools.LIMITS.args} 个，请拆分` }
       if ([a.cmd, ...args].some((x) => x.length > 2000)) return { error: '单个参数过长' }
+      if (!intact([a.cmd, ...args], known)) return { error: '命令里出现了已知密钥，已拒绝' }
       say('command', '提出命令，等待批准 · ' + [a.cmd, ...args].join(' '))
       const d = await ask(
         {
           kind: 'command',
-          cmd: hide(a.cmd),
-          args: args.map(hide),
+          cmd: a.cmd,
+          args,
           cwd: fs.realpathSync.native(workspace),
           timeoutMs: tools.LIMITS.timeout,
           purpose: hide(String(a.purpose ?? '')).slice(0, 300),
@@ -366,6 +546,7 @@ async function main() {
         say('stop', '命令未获批准，未运行')
         return { rejected: true, status: '未运行', note: '用户拒绝了这条命令' }
       }
+      if (!intact([a.cmd, ...args], known)) return late('命令')
       const r = await tools.runCommand(workspace, { cmd: a.cmd, args }, {
         path: userPath,
         home,

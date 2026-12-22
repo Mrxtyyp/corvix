@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import { AlertTriangle, Bot, FolderGit2, Menu, PanelRight, Plus, RefreshCw, Settings as Gear, ShieldCheck } from 'lucide-react'
+import { AlertTriangle, Bot, FolderGit2, Menu, MessageSquare, PanelRight, Plus, RefreshCw, Settings as Gear, ShieldCheck } from 'lucide-react'
 import { Badge } from './views'
 import { NewTask, RepoApproval, RepoInspector, RepoTask, staleBanner } from './repo'
+import { ChatGoal, ChatTab, NewChat } from './chat'
 import { SettingsPage } from './settings'
 import { type Data, type Model, type Command } from './model'
 import logo from './logo.svg'
@@ -19,7 +20,7 @@ function App() {
   const [drawer, toggle] = useState(false)
   const [side, show] = useState(true)
   const [tab, go] = useState(0)
-  const [creating, create] = useState(false)
+  const [creating, create] = useState<'' | 'task' | 'chat'>('')
   const [configuring, configure] = useState(false)
   const latest = useRef({ serial: 0, epoch: 0, request: '' })
   const tasks = data?.tasks.filter((r) => r.type === 'repo') ?? []
@@ -70,10 +71,11 @@ function App() {
     )
   const history = !!data.history && !!t
   const failure = lost ? '调度失联 · 当前仅显示已保存状态，请退出并重开核实。' : data.outage
-  const open = () => {
+  const open = (kind: 'task' | 'chat') => {
     toggle(false)
-    create(true)
+    create(kind)
   }
+  const chat = t?.mode === 'chat'
   const select = (task: string, h = 0) => {
     toggle(false)
     if (task !== t?.id) go(0)
@@ -109,12 +111,18 @@ function App() {
           <img src={logo} />
           CORVIX<span>鸦序</span>
         </div>
-        <button className="primary" disabled={!!failure} onClick={open}>
-          <Plus />
-          新建任务
-        </button>
+        <div className="entry">
+          <button className="primary" disabled={!!failure} title="打开项目，用多轮对话完成较大的任务" onClick={() => open('chat')}>
+            <MessageSquare />
+            项目对话
+          </button>
+          <button disabled={!!failure} title="目标和验收条件已经清楚的小任务" onClick={() => open('task')}>
+            <Plus />
+            新建任务
+          </button>
+        </div>
         <div className="row muted">
-          任务 <span className="end">{tasks.length}</span>
+          对话与任务 <span className="end">{tasks.length}</span>
         </div>
         <div className="tasks">
           {tasks.map((r) => (
@@ -126,7 +134,7 @@ function App() {
             >
               <strong>{r.title}</strong>
               <div className="row small muted">
-                <FolderGit2 />
+                {r.mode === 'chat' ? <MessageSquare /> : <FolderGit2 />}
                 {r.repo.source?.split('/').pop()}
               </div>
               <div className="row">
@@ -185,7 +193,7 @@ function App() {
         </header>
         {t && (
           <nav>
-            {['执行', '变更与复核', '验收'].map((label, i) => (
+            {[chat ? '对话' : '执行', '变更与复核', '验收'].map((label, i) => (
               <button key={label} className={tab === i ? 'active' : ''} onClick={() => go(i)}>
                 {label}
                 {i === 1 && <span className="count">{unverified ? '待核实' : reviewCount}</span>}
@@ -224,26 +232,45 @@ function App() {
         {!m ? (
           <div className="empty">
             <img src={logo} />
-            <h2>打开一个本地 Git 仓库，开始第一个任务</h2>
+            <h2>打开一个本地项目，开始工作</h2>
             <p>
               Corvix 会在仓库里建一个独立的工作树给执行者实施，你的工作区保持原样。改完先交给另一个模型复核，再由你逐条验收。
             </p>
-            <button className="primary" disabled={!!failure} onClick={open}>
-              <Plus />
-              新建任务
-            </button>
+            <div className="row">
+              <button className="primary" disabled={!!failure} onClick={() => open('chat')}>
+                <MessageSquare />
+                项目对话
+              </button>
+              <button disabled={!!failure} onClick={() => open('task')}>
+                <Plus />
+                新建任务
+              </button>
+            </div>
+            <p>较大或还没想清楚的任务用“项目对话”，目标和验收条件已经清楚的小任务用“新建任务”。</p>
           </div>
         ) : (
           <div className={'workspace ' + (side ? '' : 'single')}>
-            <div className="center" key={[t?.id, n, tab, history, unverified].join('-')}>
-              <RepoTask m={m} tab={tab} go={go} />
-            </div>
-            {side && <RepoInspector m={m} go={go} data={data} />}
+            {chat && tab === 0 ? (
+              // 对话页不随版本变化重建，否则每写入一次补丁就会丢掉滚动位置。
+              <div className="center chat" key={t?.id}>
+                <ChatTab m={m} data={data} error={error} configure={() => configure(true)} />
+              </div>
+            ) : (
+              <div className="center" key={[t?.id, n, tab, history, unverified].join('-')}>
+                <RepoTask m={m} tab={tab} go={go} />
+              </div>
+            )}
+            {side && (
+              <RepoInspector m={m} go={go} data={data}>
+                {chat && <ChatGoal m={m} key={t?.id} />}
+              </RepoInspector>
+            )}
             {m.t.preview && !m.locked && <RepoApproval m={m} />}
           </div>
         )}
       </main>
-      {creating && <NewTask data={data} send={send} close={() => create(false)} />}
+      {creating === 'task' && <NewTask data={data} send={send} close={() => create('')} />}
+      {creating === 'chat' && <NewChat data={data} send={send} close={() => create('')} />}
       {configuring && <SettingsPage data={data} send={send} error={error} close={() => configure(false)} />}
     </div>
   )

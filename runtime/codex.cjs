@@ -94,15 +94,24 @@ function prompt(task) {
   ].join('\n')
 }
 
-// 返工一律开新会话（exec resume 会退回只读沙箱），所以要把原需求和选中的问题完整带上。
-function reworkPrompt(task, findings) {
-  const conditions = task.conditions.map((c) => c.id + '. ' + c.text).join('\n')
-  const items = findings
+// 复核问题的文字清单，返工提示词和项目对话共用。
+function listFindings(findings) {
+  return findings
     .map((f, i) => {
       const where = f.file ? `（${f.file}${f.line ? ':' + f.line : ''}）` : ''
       return `${i + 1}. [${f.severity}] ${f.title}${where}\n   ${f.detail || '无补充说明'}`
     })
     .join('\n')
+}
+// 在项目对话里交回复核问题：上下文都在对话里，只写问题和要求。
+function findingsText(findings) {
+  return ['独立复核指出了下面这些问题，请修复：', '', listFindings(findings), '', '只处理这些问题。完成后逐条说明怎么处理的；没有处理的，说明原因。'].join('\n')
+}
+
+// 返工一律开新会话（exec resume 会退回只读沙箱），所以要把原需求和选中的问题完整带上。
+function reworkPrompt(task, findings) {
+  const conditions = task.conditions.map((c) => c.id + '. ' + c.text).join('\n')
+  const items = listFindings(findings)
   return [
     '你在 Corvix 为这个任务建立的独立 Git 工作树里工作。这是一次返工，当前目录里已经有上一轮的改动。',
     '',
@@ -183,4 +192,4 @@ function normalize(line) {
   }
 }
 
-module.exports = { BUNDLED, FORBIDDEN, locate, env, detect, execArgs, prompt, reworkPrompt, normalize }
+module.exports = { BUNDLED, FORBIDDEN, locate, env, detect, execArgs, prompt, reworkPrompt, findingsText, normalize }

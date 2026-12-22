@@ -1,5 +1,6 @@
 // 界面预览：用假数据模拟调度器，在浏览器里查看各个场景。只用于开发，不进构建产物。
 // 场景：empty | running | review | approve | stale | stale-failed | history | accept | unknown | agent | agent-command
+//       chat | chat-new | chat-patch | chat-setup（项目对话：聊到一半、还没同意接收方、等待批准补丁、还没配好模型服务）
 // 参数：delay=毫秒，打开仓库的模拟延迟
 import type { Data, Task } from '../src/model'
 
@@ -248,6 +249,54 @@ function make(): Data {
             : { id: 'pd-2', kind: 'command', at: at(3), cmd: 'npm', args: ['test'], cwd: '任务工作树', purpose: '运行现有测试，确认默认导出未变' },
       } as any,
     })
+  // 项目对话。
+  if (scene.startsWith('chat')) {
+    const running = scene === 'chat' || scene === 'chat-patch'
+    const empty = scene === 'chat-new' || scene === 'chat-setup'
+    const bind = 'b'.repeat(24)
+    t = task({
+      mode: 'chat',
+      title: empty ? '新对话' : '订单导出想支持自定义列，先看看现在怎么实现的',
+      goal: '',
+      conditions: [],
+      results: [],
+      state: running ? '执行中' : '对话中',
+      locked: running,
+      reviews: [],
+      operations: [],
+      versions: [task().versions[0]],
+      events: events.slice(0, 2),
+      chat: { access: scene === 'chat-patch' ? 'write' : 'read', grant: empty ? null : { bind, host: 'openrouter.ai', model: 'deepseek/deepseek-v4.1-flash-1214', at: at(900) } },
+      op: running
+        ? ({
+            id: 'op-c', kind: 'chat', phase: '执行中', generation: 1, version: 1, pid: 52001, approved: at(14), step: scene === 'chat' ? '读取文件 · src/columns.js' : undefined,
+            tool: { name: 'agent', path: '内置智能体', version: 'OpenRouter' }, usage: { input: 48210, cached: null, output: 5120 },
+            queued: scene === 'chat' ? [{ id: 'q1', text: '列名要支持中英文两套' }] : [],
+            pending: scene === 'chat-patch' ? { id: 'pd-1', kind: 'patch', at: at(5), summary: '把列定义抽成 columns.js', files: [{ path: 'src/columns.js', action: 'create', bytes: 214, diff: "@@ 第 1 行起 @@\n+export const COLUMNS = [\n+  { key: 'id', title: '订单号' },\n+  { key: 'qty', title: '数量' },\n+]" }] } : undefined,
+          } as any)
+        : undefined,
+    } as any)
+    const reply = '现在的导出写死了两列，在 `src/export.js` 里拼字符串。建议分三步：\n\n1. **抽出列定义**：新建 `src/columns.js`，默认仍是两列，旧模板输出不变\n2. **支持选列**：`exportOrders` 接收列的键名和顺序\n3. **接到界面**：导出弹窗里加列选择\n\n每步怎么验证：\n- 第 1 步：现有测试全部通过，再加一条逐字比对\n- 第 2 步：覆盖空列、重复列和未知列\n\n```js\nexportOrders(orders, { columns: [\'id\', \'note\'] })\n```\n\n有一点要先确认：未知的列名是报错，还是忽略？'
+    data.chatTarget = scene === 'chat-setup' ? { ok: false, reason: '项目对话目前只支持模型服务（baseUrl+API）。请在设置里把开发执行者改成模型服务；Codex 的多轮对话还在开发' } : { ok: true, name: 'OpenRouter', host: 'openrouter.ai', model: 'deepseek/deepseek-v4.1-flash-1214', bind }
+    data.chat = {
+      task: t.id,
+      earlier: 0,
+      retry: false,
+      items: empty
+        ? []
+        : [
+            { id: 'n1', kind: 'note', at: at(900), text: '已同意把这个对话的消息和读到的文件发给 openrouter.ai · deepseek/deepseek-v4.1-flash-1214' },
+            { id: 'u1', kind: 'user', at: at(880), text: '订单导出想支持自定义列，先看看现在怎么实现的，给我一个分步计划。' },
+            { id: 'a1', kind: 'assistant', at: at(870), text: '我先看一下导出相关的代码。', calls: [{ id: 'c1', name: 'search', args: '{"query":"exportOrders"}' }, { id: 'c2', name: 'read_file', args: '{"path":"src/export.js"}' }, { id: 'c3', name: 'read_file', args: '{"path":"config/.env"}' }] },
+            { id: 'r1', kind: 'tool', at: at(869), call: 'c1', text: '{"query":"exportOrders","hits":[{"path":"src/export.js","line":1}]}' },
+            { id: 'r2', kind: 'tool', at: at(868), call: 'c2', text: '{"path":"src/export.js","content":"export function exportOrders(orders) {…"}' },
+            { id: 'r3', kind: 'tool', at: at(868), call: 'c3', text: '{"error":"凭据类文件默认排除"}' },
+            { id: 'a2', kind: 'assistant', at: at(850), text: reply },
+            { id: 'u2', kind: 'user', at: at(60), text: '未知列名直接报错。先做第 1 步。' },
+            { id: 'a3', kind: 'assistant', at: at(20), text: '好，先做第 1 步。', calls: [{ id: 'c4', name: scene === 'chat-patch' ? 'propose_patch' : 'read_file', args: scene === 'chat-patch' ? '{"summary":"把列定义抽成 columns.js"' : '{"path":"src/columns.js"}' }] },
+          ],
+    }
+  }
   // 旧版本复核仍有效、当前版本的新复核失败：过期提示必须还在。
   if (scene === 'stale-failed') {
     const v3hash = 'c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3'
