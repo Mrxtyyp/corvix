@@ -237,7 +237,25 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
       }
     }
   }
-  // 上次的进程可能还在收图：看它的心跳，停了再下结论。
+  // 上次的进程可能还在收图。心跳新鲜，或者进程还在，就继续等：电脑刚睡醒时心跳是旧的，但它还活着。
+  // 编号可能被别的程序用上，所以只信到生成时限加一点余量为止。
+  const LONGEST = 15 * 60 * 1000
+  function alive(dir, run) {
+    const file = path.join(dir, 'alive')
+    const st = fs.statSync(file, { throwIfNoEntry: false })
+    if (!st) return false
+    if (Date.now() - st.mtimeMs < 8000) return true
+    if (Date.now() - (run.began ?? 0) > LONGEST) return false
+    try {
+      const pid = Number(fs.readFileSync(file, 'utf8'))
+      // 0 和负数对系统来说是“一组进程”，会被误当成还在。
+      if (!Number.isInteger(pid) || pid < 2) return false
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
   function check(id, run) {
     const dir = workOf(id, run.id)
     const state = { now: 'checking', child: null }
@@ -245,8 +263,7 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
     const look = () => {
       if (closed) return clearInterval(timer)
       const done = readJson(path.join(dir, 'result.json'))
-      const alive = fs.statSync(path.join(dir, 'alive'), { throwIfNoEntry: false })
-      if (!done && alive && Date.now() - alive.mtimeMs < 8000) return
+      if (!done && alive(dir, run)) return
       clearInterval(timer)
       live.delete(run.id)
       const job = run.job ?? readJson(path.join(dir, 'job.json'))?.job
