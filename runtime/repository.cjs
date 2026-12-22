@@ -20,10 +20,16 @@ class GuardError extends Error {}
 function requireThat(ok, reason = '目录身份待核实') {
   if (!ok) throw new GuardError(reason)
 }
+// 目录身份：inode 加创建时间（纳秒）。不含设备号：macOS 每次开机都可能给同一个卷分配不同的设备号，
+// 带上它，重启电脑后所有目录都会被误判成“已被换掉”。
 function identity(dir) {
   const s = fs.lstatSync(dir, { bigint: true })
   requireThat(s.isDirectory() && s.uid === BigInt(process.getuid()))
-  return [s.dev, s.ino, s.birthtimeNs].join('-')
+  return [s.ino, s.birthtimeNs].join('-')
+}
+// 旧版本写下的身份是“设备号-inode-创建时间”，去掉设备号再比较；其他内容原样返回。
+function stableId(id) {
+  return typeof id === 'string' ? id.replace(/^\d+-(\d+-\d+)$/, '$1') : id
 }
 function single(file) {
   const stat = fs.lstatSync(file)
@@ -181,4 +187,4 @@ function inspect(root, repo, criteria) {
       fs.readFileSync(dir + '/package-lock.json', 'utf8') === lock,
   }
 }
-module.exports = { init, inspect, stamp, resolve, audit, sha, identity, requireThat, GuardError }
+module.exports = { init, inspect, stamp, resolve, audit, sha, identity, stableId, requireThat, GuardError }

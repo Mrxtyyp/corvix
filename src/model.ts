@@ -37,7 +37,7 @@ export type ReviewRecord = {
   stale: boolean
 }
 export type Tools = { status: 'missing' | 'login-unknown' | 'runnable'; path?: string; version?: string; reason?: string }
-export type Opened = { path: string; branch: string | null; head: string; dirty: boolean; dirtyCount: number; req?: string | null }
+export type Opened = { path: string; branch: string | null; head: string; dirty: boolean; dirtyCount: number; req?: string | null; plain?: string }
 export type Evidence = {
   item: string
   passed: boolean
@@ -63,14 +63,18 @@ export type Op = {
   patch?: string
   // 真实仓库任务
   prompt?: string
-  tool?: { path: string; version: string }
+  tool?: { path: string; version: string; name?: string; model?: string; host?: string }
   session?: string
   exit?: number | null
   toolExit?: number | null
   lastMessage?: string
   usage?: { input: number | null; cached: number | null; output: number | null }
   stopping?: boolean
+  approved?: number
   ended?: number
+  // 项目对话：排队的插话、最近一步
+  queued?: { id: string; text: string }[]
+  step?: string
   // 复核预览
   url?: string
   host?: string
@@ -80,18 +84,70 @@ export type Op = {
   truncated?: boolean
   body?: string
   cost?: string
+  cli?: { tool: string; path: string; disclosure: string }
+  // 等待批准的内容里出现了刚保存的密钥，已被遮住，不能批准。值是那个请求的编号
+  masked?: string
+  // 内置智能体等待批准的补丁或命令
+  pending?: {
+    id: string
+    // escalate：Codex 申请越出沙箱
+    kind: 'patch' | 'command' | 'conflict' | 'limit' | 'escalate'
+    at: number
+    results?: { path?: string; status?: string; reason?: string }[]
+    reason?: string
+    note?: string
+    turns?: number
+    tokens?: number
+    timeoutMs?: number
+    summary?: string
+    files?: { path: string; action: 'create' | 'modify' | 'delete'; bytes: number; diff: string }[]
+    cmd?: string
+    args?: string[]
+    cwd?: string
+    purpose?: string
+  }
   review?: string
   findings?: Finding[]
 }
+// 分步计划里的一步。
+export type PlanStep = { title: string; goal: string; conditions: { id: string; text: string }[] }
+export type Step = PlanStep & { id: string; status: 'todo' | 'doing' | 'done'; commit?: string | null; at?: number; until?: number }
+// 项目对话里的一条记录。tool 的 call 对应 assistant 里 calls 的 id。
+export type ChatItem = {
+  id: string
+  kind: 'user' | 'assistant' | 'tool' | 'note' | 'summary' | 'step'
+  at: number
+  text: string
+  tone?: string
+  call?: string
+  calls?: { id: string; name: string; args: string }[]
+  // assistant：回复里带的分步计划
+  plan?: { steps?: PlanStep[]; error?: string }
+  // step：Codex 执行过的命令、文件改动等
+  name?: string
+  title?: string
+  status?: string
+  exit?: number | null
+  files?: { path: string; action: string }[]
+}
+// 正在输出的回复。编号和随后入库的那条相同
+export type Live = { task: string; id: string; text: string; thinking: boolean }
+export type ChatTarget = { ok: true; kind: 'api' | 'codex'; name: string; host: string; model: string; bind: string } | { ok: false; reason: string }
 export type Task = {
   id: string
+  // 项目对话；没有这个字段的是先定目标的单个任务
+  mode?: 'chat'
+  chat?: { access: 'read' | 'write'; grant: { bind: string; host: string; model: string; at: number } | null; unsent?: { id: string; text: string }; author?: string | null; planFrom?: string }
+  plan?: Step[]
+  readOnly?: boolean
   title: string
   type: string
   state: string
   goal?: string
   conditions?: { id: string; text: string }[]
   reviews?: ReviewRecord[]
-  repo: { baseline: string; source?: string; workspace?: string; branch?: string }
+  // plain：不是 Git 仓库的普通文件夹，只能对话
+  repo: { plain?: boolean; baseline: string; source?: string; workspace?: string; branch?: string }
   rev: number
   versions: Version[]
   events: { seq: number; title: string; version: number; at: number; output?: boolean; op?: string; kind?: string; final?: boolean }[]
@@ -109,6 +165,32 @@ export type Task = {
   results: { item: string; status: string }[]
   passed: boolean
 }
+export type CliTool = 'codex' | 'claude'
+export type Role = { kind: 'cli'; tool: CliTool; path?: string; model?: string } | { kind: 'api'; profile: string }
+export type Profile = {
+  id: string
+  name: string
+  baseUrl: string
+  model: string
+  host: string
+  keySet: boolean
+  check?: { ok: boolean; tools?: boolean; at: number; stage: string; message: string }
+}
+export type CliStatus = Tools & { tool: CliTool; at?: number }
+export type Settings = {
+  // invalid：原来选过，但引用的服务不在了或设置损坏，要重新选
+  executor: Role | { kind: 'invalid' }
+  reviewer:
+    | { kind: 'invalid'; origin: 'settings' }
+    | (Role & { origin: 'settings' })
+    | { kind: 'api'; origin: 'env'; baseUrl: string; model: string }
+    | null
+  // 启动命令里带的复核配置；设置里没选复核者时才用
+  envReviewer: { baseUrl: string; model: string } | null
+  profiles: Profile[]
+  pendingDelete?: number
+  clis: Partial<Record<CliTool, CliStatus>> | null
+}
 export type Data = {
   selected?: string
   history: number
@@ -118,6 +200,10 @@ export type Data = {
   serial: number
   tools?: Tools | null
   opened?: Opened | null
+  settings?: Settings
+  // 当前选中的对话；接收方按设置里的开发执行者给出
+  chat?: { task: string; items: ChatItem[]; earlier: number; retry: boolean } | null
+  chatTarget?: ChatTarget
 }
 export type Command = (type: string, extra?: Record<string, unknown>) => void
 export type Model = {
@@ -131,13 +217,15 @@ export type Model = {
   locked: boolean
   results: Task['results']
   state: string
+  // 当前设置的开发执行者名称，用于按钮和说明文字
+  executor: string
 }
 declare global {
   interface Window {
     workbench: {
       command: (msg: object) => void
       subscribe: (
-        cb: (msg: { id?: string; data?: Data; error?: string; lost?: boolean }) => void,
+        cb: (msg: { id?: string; data?: Data; error?: string; lost?: boolean; live?: Live }) => void,
       ) => () => void
     }
   }

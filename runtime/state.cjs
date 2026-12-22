@@ -1,6 +1,6 @@
 const { DatabaseSync } = require('node:sqlite')
 const fs = require('node:fs')
-const { requireThat } = require('./repository.cjs')
+const { requireThat, stableId } = require('./repository.cjs')
 function open(root) {
   const file = root + '/state.db'
   for (const suffix of ['', '-shm', '-wal', '-journal']) {
@@ -14,12 +14,22 @@ function open(root) {
     '任务库缺失',
   )
   const db = new DatabaseSync(file)
-  db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
-    CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,workspace TEXT UNIQUE,body TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,digest TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS leases(workspace TEXT PRIMARY KEY REFERENCES tasks(workspace),generation INTEGER NOT NULL,owner TEXT UNIQUE);
-  `)
-  requireThat(db.prepare('PRAGMA quick_check').get().quick_check === 'ok')
+  try {
+    // secure_delete：改写或删除的内容在文件里清零，事后清理密钥时不留旧页。
+    db.exec(`PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+      CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,workspace TEXT UNIQUE,body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,digest TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS chat(task TEXT NOT NULL REFERENCES tasks(id),seq INTEGER NOT NULL,id TEXT NOT NULL,op TEXT,at INTEGER NOT NULL,kind TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(task,seq),UNIQUE(task,id));
+      CREATE TABLE IF NOT EXISTS purged(ref TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS leases(workspace TEXT PRIMARY KEY REFERENCES tasks(workspace),generation INTEGER NOT NULL,owner TEXT UNIQUE);
+    `)
+    requireThat(db.prepare('PRAGMA quick_check').get().quick_check === 'ok')
+    migrateIdentity(db)
+  } catch (error) {
+    // 打不开就关掉连接，不留着锁挡住别人。
+    db.close()
+    throw error
+  }
   function all() {
     return db
       .prepare('SELECT body FROM tasks ORDER BY rowid DESC')
@@ -38,7 +48,8 @@ function open(root) {
       '占用代次不匹配',
     )
   }
-  function save(t, cmd, lease) {
+  // rows：同一事务里追加的对话记录。对话只追加、不改写，任务正文里不存全文。
+  function save(t, cmd, lease, rows = []) {
     db.exec('BEGIN IMMEDIATE')
     try {
       if (cmd) db.prepare('INSERT INTO commands VALUES (?,?)').run(cmd.id, cmd.digest)
@@ -67,20 +78,93 @@ function open(root) {
       } else if (t.op) own(t)
       t.rev++
       db.prepare('UPDATE tasks SET body=? WHERE id=?').run(JSON.stringify(t), t.id)
+      for (const r of rows)
+        db.prepare('INSERT INTO chat SELECT ?, COALESCE(MAX(seq),0)+1, ?, ?, ?, ?, ? FROM chat WHERE task=?').run(
+          t.id, r.id, r.op ?? null, r.at, r.kind, JSON.stringify(r.body), t.id,
+        )
       db.exec('COMMIT')
     } catch (error) {
-      if (db.isTransaction) db.exec('ROLLBACK')
+      rollback(db)
       throw error
     }
+  }
+  // 对话记录，按发生顺序。after：只取这个序号之后的。
+  function chat(task, after = 0) {
+    return db
+      .prepare('SELECT seq,id,op,at,kind,body FROM chat WHERE task=? AND seq>? ORDER BY seq')
+      .all(task, after)
+      .map((r) => ({ ...r, body: JSON.parse(r.body) }))
+  }
+  // 清理已有记录：只改命中的行，不动顺序、编号、版本号和占用。取得写锁后再读，避免盖掉刚写入的内容。
+  // same(前, 后) 核对除文字内容外完全一致，任何一条对不上就整体回滚。
+  function purge(hit, clean, same) {
+    const found = () => [
+      db.prepare('SELECT id, body FROM tasks').all().filter((r) => hit(r.body)),
+      db.prepare('SELECT task, seq, body FROM chat').all().filter((r) => hit(r.body)),
+    ]
+    if (!found().some((x) => x.length)) return
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const [tasks, rows] = found()
+      const next = (r, isTask) => {
+        const before = JSON.parse(r.body)
+        const after = clean(before, isTask)
+        requireThat(same(before, after, isTask), '清理会改动记录结构，已放弃')
+        return JSON.stringify(after)
+      }
+      for (const r of tasks) db.prepare('UPDATE tasks SET body=? WHERE id=?').run(next(r, true), r.id)
+      for (const r of rows) db.prepare('UPDATE chat SET body=? WHERE task=? AND seq=?').run(next(r, false), r.task, r.seq)
+      db.exec('COMMIT')
+    } catch (error) {
+      rollback(db)
+      throw error
+    }
+  }
+  // 清空预写日志，里面可能还有旧内容。有别的连接在读时清不掉，返回 false，要稍后再试。
+  function flush() {
+    return db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy === 0
   }
   return {
     all,
     get,
     save,
+    chat,
+    purge,
+    flush,
+    // 已经清理完存量数据的密钥条目。只记钥匙串里的条目名，不记密钥。
+    purged: () => db.prepare('SELECT ref FROM purged').all().map((r) => r.ref),
+    markPurged: (ref) => db.prepare('INSERT OR IGNORE INTO purged VALUES (?)').run(ref),
+    forgetPurged: (ref) => db.prepare('DELETE FROM purged WHERE ref=?').run(ref),
     own,
     db,
     seen: (id) => db.prepare('SELECT digest FROM commands WHERE id=?').get(id)?.digest,
   }
+}
+// 旧任务库里的目录身份带设备号，重启电脑后会失效：一次性换成不带设备号的格式。占用关系和代次不变。
+// 锁外只判断有没有旧记录；真正要改的内容取得写锁后重新读，避免用旧正文盖掉别的进程刚提交的状态。
+function migrateIdentity(db) {
+  const isOld = (r) => stableId(r.workspace) !== r.workspace
+  if (!db.prepare('SELECT workspace FROM tasks').all().some(isOld)) return
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    db.exec('PRAGMA defer_foreign_keys=ON')
+    for (const r of db.prepare('SELECT id, workspace, body FROM tasks').all().filter(isOld)) {
+      const t = JSON.parse(r.body)
+      for (const k of ['dir', 'git', 'sourceId']) if (t.repo?.[k]) t.repo[k] = stableId(t.repo[k])
+      db.prepare('UPDATE tasks SET workspace=?, body=? WHERE id=?').run(stableId(r.workspace), JSON.stringify(t), r.id)
+      db.prepare('UPDATE leases SET workspace=? WHERE workspace=?').run(stableId(r.workspace), r.workspace)
+    }
+    db.exec('COMMIT')
+  } catch (error) {
+    rollback(db)
+    throw error
+  }
+}
+// 不依赖 db.isTransaction：Node 22.14 没有这个属性，会漏掉回滚。事务已经自动结束时 ROLLBACK 会报错，忽略即可，保留原来的错误。
+function rollback(db) {
+  try {
+    db.exec('ROLLBACK')
+  } catch {}
 }
 function event(t, title, extra = {}) {
   t.events.push({
@@ -128,7 +212,8 @@ function assessment(t, version = t.versions.length) {
         : '待验证'
     return { item, status, list }
   })
-  const passed = results.every((e) => e.status === '通过')
+  // 项目对话可以还没有验收条件：没有条件不等于全部通过。
+  const passed = results.length > 0 && results.every((e) => e.status === '通过')
   const old =
     t.evidence.some((e) => e.version < version || (e.version === version && legacyManual(e))) ||
     t.decisions.some((e) => e.version < version)
@@ -142,6 +227,8 @@ function repoState(t, { passed, results, old, decision, readOnly }) {
   if (decision) return decision.label
   const reviews = t.reviews ?? []
   if (reviews.some((r) => r.status === 'sending')) return '复核中'
+  // 还没写验收条件的对话：只说有没有改动，不进入复核和验收的状态。
+  if (t.mode === 'chat' && !results.length) return t.changed ? '有改动' : t.plan?.length && t.plan.every((s) => s.status === 'done') ? '计划完成' : '对话中'
   if (passed) return '待验收'
   if (results.some((c) => c.status === '不通过')) return '检查失败'
   if (old) return '已过期 · 需重验'
@@ -152,7 +239,7 @@ function repoState(t, { passed, results, old, decision, readOnly }) {
   if (current.some((r) => r.findings.some((f) => f.severity === 'blocker'))) return '待返工'
   if (t.changed && !current.length) return '待复核'
   if (t.changed || t.evidence.length) return '待验证'
-  return '待开始'
+  return t.mode === 'chat' ? '对话中' : '待开始'
 }
 function view(t, history = 0) {
   const v = t.versions.at(-1)

@@ -1,10 +1,11 @@
-// 由调度器以独立进程组启动。只做三件事：启动 Codex、逐行转发并留存输出、把停止信号转给 Codex。
+// 由调度器以独立进程组启动。只做三件事：启动执行者 CLI（Codex 或 Claude Code）、逐行转发并留存输出、把停止信号转给它。
 // 命令行里带操作编号，调度器停止前靠它核对进程身份。
 const fs = require('node:fs')
 const path = require('node:path')
 const readline = require('node:readline')
 const { spawn } = require('node:child_process')
 const { normalize, execArgs } = require('./codex.cjs')
+const claude = require('./claude.cjs')
 const { scrubber, scrubLine } = require('./redact.cjs')
 
 const [op, role] = process.argv.slice(2)
@@ -21,7 +22,8 @@ async function main() {
   let input = ''
   process.stdin.setEncoding('utf8')
   for await (const chunk of process.stdin) input += chunk
-  const { workspace, prompt, bin, runDir, env, secrets = [] } = JSON.parse(input)
+  const { workspace, prompt, bin, runDir, env, secrets = [], tool = 'codex', model = '' } = JSON.parse(input)
+  if (!['codex', 'claude'].includes(tool)) throw Error('不支持的执行者')
   // 已知密钥只留在本进程内存里用于遮蔽，不进入 Codex 的环境变量。
   // 原始日志逐行解码后遮蔽再编码，事件、错误输出和最后一条消息写出前都先遮蔽（字面和转义形式都查）。
   const hide = scrubber(secrets)
@@ -30,7 +32,8 @@ async function main() {
   const raw = fs.openSync(path.join(runDir, 'stdout.jsonl'), 'a', 0o600)
   const errors = fs.openSync(path.join(runDir, 'stderr.log'), 'a', 0o600)
 
-  const child = spawn(bin, execArgs({ workspace }), {
+  const argv = tool === 'claude' ? claude.args({ model }) : execArgs({ workspace, model })
+  const child = spawn(bin, argv, {
     cwd: workspace,
     env,
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -58,14 +61,17 @@ async function main() {
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
     const safe = scrubLine(line, hide)
     fs.writeSync(raw, safe + '\n')
-    const event = normalize(safe)
-    if (event?.text) event.text = hide(event.text)
-    if (event?.type === 'message' && (event.final || !lastFinal)) {
-      lastMessage = event.text.slice(0, 4000)
-      lastFinal = !!event.final
+    const events = tool === 'claude' ? claude.normalize(safe) : [normalize(safe)]
+    for (const event of events) {
+      if (!event) continue
+      if (event.text) event.text = hide(event.text)
+      if (event.type === 'message' && (event.final || !lastFinal)) {
+        lastMessage = event.text.slice(0, 4000)
+        lastFinal = !!event.final
+      }
+      if (event.sessionId) sessionId = event.sessionId
+      print({ event })
     }
-    if (event?.sessionId) sessionId = event.sessionId
-    if (event) print({ event })
   })
   readline.createInterface({ input: child.stderr }).on('line', (line) => fs.writeSync(errors, hide(line) + '\n'))
 

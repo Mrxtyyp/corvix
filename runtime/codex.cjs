@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
+const { PROMPT: PLAN_PROMPT } = require('./plan.cjs')
 
 // ChatGPT 桌面应用自带的官方 CLI。它通常不在 PATH 里。
 const BUNDLED = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'
@@ -70,8 +71,8 @@ function detect(source = process.env, fallback = BUNDLED) {
 
 // 不再用 -o 让 Codex 自己写最后一条消息：那个文件会先以明文落盘，再由我们改写，中间有窗口。
 // 最后一条消息改由包装进程从已遮蔽的事件流里取。
-function execArgs({ workspace }) {
-  const args = ['exec', '--json', '-C', workspace, '-s', 'workspace-write', '-']
+function execArgs({ workspace, model }) {
+  const args = ['exec', '--json', '-C', workspace, '-s', 'workspace-write', ...(model ? ['-m', model] : []), '-']
   if (args.some((a) => FORBIDDEN.includes(a))) throw Error('启动参数包含禁止项')
   return args
 }
@@ -94,15 +95,57 @@ function prompt(task) {
   ].join('\n')
 }
 
-// 返工一律开新会话（exec resume 会退回只读沙箱），所以要把原需求和选中的问题完整带上。
-function reworkPrompt(task, findings) {
-  const conditions = task.conditions.map((c) => c.id + '. ' + c.text).join('\n')
-  const items = findings
+// 项目对话的说明，作为开发者指令交给 Codex；权限由每一轮的沙箱保证，这里只是告诉它现状。
+function chatInstructions(access, plain) {
+  if (plain)
+    return [
+      '你在和用户就一个本地文件夹对话，帮用户看懂内容、理清思路。它不是 Git 仓库，这个对话只能看，不能修改任何文件。',
+      '- 先看内容再下结论。需求不清楚就直接提问，不要猜。',
+      '- 需要改文件时，告诉用户先在这个文件夹里建 Git 仓库并提交一次，再重新打开。',
+      '- 不要读取或输出任何密钥。用中文回复。',
+    ].join('\n')
+  return [
+    '你在和用户就一个本地 Git 项目对话，帮用户弄清需求、定下计划、一步步完成较大的改动。当前目录是 Corvix 为这个对话建立的独立 Git 工作树，不影响用户自己的工作区。',
+    '- 先看代码再下结论。需求不清楚就直接提问，不要猜。',
+    PLAN_PROMPT,
+    access === 'write'
+      ? '- 现在允许改代码：只修改当前目录里的文件。需要联网或写到目录以外时，会由用户逐次批准；被拒绝就说明情况，不要换别的办法绕过。'
+      : '- 现在是只读讨论，不能改文件。需要动手时，请用户在输入框旁边切换到“允许改代码”。',
+    '- 不要执行 git commit、git push，也不要切换或新建分支。改动保持未提交状态，留给用户复核。',
+    '- 不要读取或输出任何密钥。用中文回复。',
+  ].join('\n')
+}
+
+// 交给 Codex 会话的文字，由它还没看过的对话记录拼成：末尾连续的用户消息是这次要说的，再之前的（例如中间换成模型服务聊过）作为背景。
+// broken：上一轮中途断开过，提醒它先看现状，避免把做过的事再做一遍。
+const CONTEXT_MAX = 60000
+function conversationText(rows, broken = false) {
+  let i = rows.length
+  while (i > 0 && rows[i - 1].kind === 'user') i--
+  const say = (rows.slice(i).map((r) => r.text).join('\n\n') || '请继续刚才没有完成的部分。') + (broken ? '\n\n（上一轮中途断开了，可能已经做过一部分。请先核对工作树现状，不要重复做过的事。）' : '')
+  if (!i) return say
+  const before = rows.slice(0, i).map((r) => (r.kind === 'user' ? '【用户】' : '【助手】') + r.text).join('\n\n')
+  return '下面是这个对话里你还没看到的部分，供你了解背景：\n\n' + (before.length > CONTEXT_MAX ? '（更早的部分已省略）…' + before.slice(-CONTEXT_MAX) : before) + '\n\n以上是背景。用户现在说：\n\n' + say
+}
+
+// 复核问题的文字清单，返工提示词和项目对话共用。
+function listFindings(findings) {
+  return findings
     .map((f, i) => {
       const where = f.file ? `（${f.file}${f.line ? ':' + f.line : ''}）` : ''
       return `${i + 1}. [${f.severity}] ${f.title}${where}\n   ${f.detail || '无补充说明'}`
     })
     .join('\n')
+}
+// 在项目对话里交回复核问题：上下文都在对话里，只写问题和要求。
+function findingsText(findings) {
+  return ['独立复核指出了下面这些问题，请修复：', '', listFindings(findings), '', '只处理这些问题。完成后逐条说明怎么处理的；没有处理的，说明原因。'].join('\n')
+}
+
+// 返工一律开新会话（exec resume 会退回只读沙箱），所以要把原需求和选中的问题完整带上。
+function reworkPrompt(task, findings) {
+  const conditions = task.conditions.map((c) => c.id + '. ' + c.text).join('\n')
+  const items = listFindings(findings)
   return [
     '你在 Corvix 为这个任务建立的独立 Git 工作树里工作。这是一次返工，当前目录里已经有上一轮的改动。',
     '',
@@ -183,4 +226,4 @@ function normalize(line) {
   }
 }
 
-module.exports = { BUNDLED, FORBIDDEN, locate, env, detect, execArgs, prompt, reworkPrompt, normalize }
+module.exports = { BUNDLED, FORBIDDEN, locate, env, detect, execArgs, prompt, reworkPrompt, chatInstructions, conversationText, findingsText, normalize }

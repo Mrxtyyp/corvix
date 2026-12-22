@@ -1,5 +1,7 @@
 // 界面预览：用假数据模拟调度器，在浏览器里查看各个场景。只用于开发，不进构建产物。
-// 场景：empty | running | review | approve | stale | stale-failed | history | accept | unknown
+// 场景：empty | running | review | approve | stale | stale-failed | history | accept | unknown | agent | agent-command
+//       chat | chat-new | chat-patch | chat-setup（项目对话：聊到一半、还没同意接收方、等待批准补丁、还没配好模型服务）
+//       chat-codex | chat-codex-new（用 Codex 对话：申请越出沙箱、还没同意接收方）
 // 参数：delay=毫秒，打开仓库的模拟延迟
 import type { Data, Task } from '../src/model'
 
@@ -148,6 +150,23 @@ function make(): Data {
     tasks: [],
     tools: { status: 'runnable', path: '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex', version: 'codex-cli 0.179.0' },
     opened: { path: '/Users/demo/code/order-service', branch: 'main', head: 'a1b2c3d4e5f6', dirty: false, dirtyCount: 0 },
+    settings: {
+      executor: { kind: 'cli', tool: 'codex' },
+      reviewer: { kind: 'api', profile: 'p-0a1b2c3d', origin: 'settings' },
+      envReviewer: { baseUrl: 'https://openrouter.ai/api/v1', model: 'env-model' },
+      profiles: [
+        {
+          id: 'p-0a1b2c3d',
+          name: 'OpenRouter',
+          baseUrl: 'https://openrouter.ai/api/v1',
+          model: 'deepseek/deepseek-v4.1-flash-1214',
+          host: 'openrouter.ai',
+          keySet: true,
+          check: { ok: true, at: at(3600), stage: '文本响应', message: '收到回复：OK' },
+        },
+      ],
+      clis: null,
+    },
   }
   if (scene === 'empty') return data
   let t = task()
@@ -199,6 +218,94 @@ function make(): Data {
       operations: [implementOp, { ...implementOp, id: 'op-r', kind: 'rework', version: 2, ended: at(60) }],
     })
   }
+  // 内置智能体提出补丁，等待批准。
+  if (scene === 'agent' || scene === 'agent-command')
+    t = task({
+      state: '执行中',
+      locked: true,
+      reviews: [],
+      operations: [],
+      versions: [task().versions[0]],
+      events: events.slice(0, 6),
+      op: {
+        id: 'op-a',
+        kind: 'implement',
+        phase: '执行中',
+        generation: 1,
+        version: 1,
+        pid: 52001,
+        tool: { name: 'agent', path: '内置智能体', version: 'OpenRouter · deepseek/deepseek-v4.1-flash-1214' },
+        pending:
+          scene === 'agent'
+            ? {
+                id: 'pd-1',
+                kind: 'patch',
+                at: at(5),
+                summary: '给导出增加可选备注列，默认关闭时保持旧模板不变',
+                files: [
+                  { path: 'src/export.js', action: 'modify', bytes: 812, diff: '@@ 第 3 行起 @@\n-export function exportOrders(orders) {\n+export function exportOrders(orders, { withNote = false } = {}) {\n+  const header = withNote ? [...BASE, \'备注\'] : BASE' },
+                  { path: 'test/export.test.js', action: 'create', bytes: 214, diff: '@@ 第 1 行起 @@\n+import test from \'node:test\'\n+// 勾选备注时的用例' },
+                ],
+              }
+            : { id: 'pd-2', kind: 'command', at: at(3), cmd: 'npm', args: ['test'], cwd: '任务工作树', purpose: '运行现有测试，确认默认导出未变' },
+      } as any,
+    })
+  // 项目对话。
+  if (scene.startsWith('chat')) {
+    const codex = scene.startsWith('chat-codex')
+    const running = scene === 'chat' || scene === 'chat-patch' || scene === 'chat-codex'
+    const empty = scene === 'chat-new' || scene === 'chat-setup' || scene === 'chat-codex-new'
+    const bind = 'b'.repeat(24)
+    t = task({
+      mode: 'chat',
+      title: empty ? '新对话' : '订单导出想支持自定义列，先看看现在怎么实现的',
+      goal: '',
+      conditions: [],
+      results: [],
+      state: running ? '执行中' : '对话中',
+      locked: running,
+      reviews: [],
+      operations: [],
+      versions: [task().versions[0]],
+      events: events.slice(0, 2),
+      chat: { access: scene === 'chat-patch' || scene === 'chat-codex' ? 'write' : 'read', grant: empty ? null : { bind, host: 'openrouter.ai', model: 'deepseek/deepseek-v4.1-flash-1214', at: at(900) } },
+      op: running
+        ? ({
+            id: 'op-c', kind: 'chat', phase: '执行中', generation: 1, version: 1, pid: 52001, approved: at(14), step: scene === 'chat' ? '读取文件 · src/columns.js' : undefined,
+            tool: { name: 'agent', path: '内置智能体', version: 'OpenRouter' }, usage: { input: 48210, cached: null, output: 5120 },
+            queued: scene === 'chat' ? [{ id: 'q1', text: '列名要支持中英文两套' }] : [],
+            pending: scene === 'chat-codex' ? { id: 'pd-2', kind: 'escalate', at: at(4), cmd: "/bin/zsh -lc 'npm install papaparse'", cwd: '/Users/demo/Applications/CorvixData/local/worktrees/1c2f9a0b', reason: '安装依赖需要访问 npm，沙箱里没有网络。是否允许？' } : scene === 'chat-patch' ? { id: 'pd-1', kind: 'patch', at: at(5), summary: '把列定义抽成 columns.js', files: [{ path: 'src/columns.js', action: 'create', bytes: 214, diff: "@@ 第 1 行起 @@\n+export const COLUMNS = [\n+  { key: 'id', title: '订单号' },\n+  { key: 'qty', title: '数量' },\n+]" }] } : undefined,
+          } as any)
+        : undefined,
+    } as any)
+    const reply = '现在的导出写死了两列，在 `src/export.js` 里拼字符串。建议分三步：\n\n1. **抽出列定义**：新建 `src/columns.js`，默认仍是两列，旧模板输出不变\n2. **支持选列**：`exportOrders` 接收列的键名和顺序\n3. **接到界面**：导出弹窗里加列选择\n\n每步怎么验证：\n- 第 1 步：现有测试全部通过，再加一条逐字比对\n- 第 2 步：覆盖空列、重复列和未知列\n\n```js\nexportOrders(orders, { columns: [\'id\', \'note\'] })\n```\n\n有一点要先确认：未知的列名是报错，还是忽略？'
+    data.chatTarget = scene === 'chat-setup' ? { ok: false, reason: '项目对话目前只支持模型服务（baseUrl+API）。请在设置里把开发执行者改成模型服务；Codex 的多轮对话还在开发' } : codex ? { ok: true, kind: 'codex', name: 'Codex', host: 'OpenAI', model: 'Codex · 默认模型', bind } : { ok: true, kind: 'api', name: 'OpenRouter', host: 'openrouter.ai', model: 'deepseek/deepseek-v4.1-flash-1214', bind }
+    data.chat = {
+      task: t.id,
+      earlier: 0,
+      retry: false,
+      items: empty
+        ? []
+        : [
+            { id: 'n1', kind: 'note', at: at(900), text: '已同意把这个对话的消息和读到的文件发给 openrouter.ai · deepseek/deepseek-v4.1-flash-1214' },
+            { id: 'u1', kind: 'user', at: at(880), text: '订单导出想支持自定义列，先看看现在怎么实现的，给我一个分步计划。' },
+            { id: 'a1', kind: 'assistant', at: at(870), text: '我先看一下导出相关的代码。', calls: [{ id: 'c1', name: 'search', args: '{"query":"exportOrders"}' }, { id: 'c2', name: 'read_file', args: '{"path":"src/export.js"}' }, { id: 'c3', name: 'read_file', args: '{"path":"config/.env"}' }] },
+            { id: 'r1', kind: 'tool', at: at(869), call: 'c1', text: '{"query":"exportOrders","hits":[{"path":"src/export.js","line":1}]}' },
+            { id: 'r2', kind: 'tool', at: at(868), call: 'c2', text: '{"path":"src/export.js","content":"export function exportOrders(orders) {…"}' },
+            { id: 'r3', kind: 'tool', at: at(868), call: 'c3', text: '{"error":"凭据类文件默认排除"}' },
+            { id: 'a2', kind: 'assistant', at: at(850), text: reply },
+            ...(codex
+              ? ([
+                  { id: 's1', kind: 'step', at: at(840), name: 'command', title: "rg -n 'exportOrders' src", status: 'completed', exit: 0, text: 'src/export.js:1:export function exportOrders(orders) {' },
+                  { id: 's2', kind: 'step', at: at(830), name: 'file', title: 'src/columns.js', status: 'completed', files: [{ path: 'src/columns.js', action: 'create' }], text: "+export const COLUMNS = ['id', 'qty']" },
+                  { id: 's3', kind: 'step', at: at(820), name: 'command', title: 'npm test', status: 'failed', exit: 1, text: '1 failing' },
+                ] as any)
+              : []),
+            { id: 'u2', kind: 'user', at: at(60), text: '未知列名直接报错。先做第 1 步。' },
+            { id: 'a3', kind: 'assistant', at: at(20), text: '好，先做第 1 步。', calls: [{ id: 'c4', name: scene === 'chat-patch' ? 'propose_patch' : 'read_file', args: scene === 'chat-patch' ? '{"summary":"把列定义抽成 columns.js"' : '{"path":"src/columns.js"}' }] },
+          ],
+    }
+  }
   // 旧版本复核仍有效、当前版本的新复核失败：过期提示必须还在。
   if (scene === 'stale-failed') {
     const v3hash = 'c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3'
@@ -229,6 +336,7 @@ function make(): Data {
     })
   data.tasks = [t, task({ id: 'a7b8c9d0-0000-4000-8000-000000000002', title: '修复登录超时', state: '已验收', repo: { ...t.repo, source: '/Users/demo/code/account', branch: 'corvix/a7b8c9d0' } })]
   data.selected = t.id
+  if (scene === 'settings-invalid' && data.settings) data.settings = { ...data.settings, reviewer: { kind: 'invalid', origin: 'settings' } }
   // 历史版本：查看 v1.1，复核记录属于 v1.2，不能混进来。
   if (scene === 'history') data.history = 1
   return data
@@ -257,6 +365,31 @@ window.workbench = {
           return emit(req.id, '不是 Git 仓库：' + path)
         }
         data = { ...data, opened: { branch: 'main', head: 'a1b2c3d4e5f6', dirty: false, dirtyCount: 0, path, req: req.id } }
+        return emit(req.id)
+      }
+      // 设置：只模拟显示，不碰钥匙串。
+      if (req.type === 'settings') {
+        const st = data.settings!
+        if (req.action === 'detect')
+          data = {
+            ...data,
+            settings: {
+              ...st,
+              clis: {
+                codex: { tool: 'codex', status: 'runnable', path: '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex', version: 'codex-cli 0.179.0' },
+                claude: { tool: 'claude', status: 'login-unknown', path: '/Users/demo/.nvm/versions/node/v22.14.0/bin/claude', version: 'claude 2.1.351 (Claude Code)' },
+              },
+            },
+          }
+        else if (req.action === 'set-role')
+          data = { ...data, settings: { ...st, [req.role]: req.value && { ...req.value, ...(req.role === 'reviewer' ? { origin: 'settings' } : {}) } } }
+        else if (req.action === 'save-profile') {
+          if (/^http:\/\/(?!127\.0\.0\.1|localhost)/.test(req.profile.baseUrl)) return emit(req.id, '复核服务地址必须是 https，或本机回环地址上的 http')
+          const id = req.profile.id ?? 'p-' + Math.random().toString(16).slice(2, 10)
+          const host = new URL(req.profile.baseUrl).host
+          const next = { id, name: req.profile.name, baseUrl: req.profile.baseUrl, model: req.profile.model, host, keySet: !!req.key || !!st.profiles.find((p) => p.id === id)?.keySet }
+          data = { ...data, settings: { ...st, profiles: [...st.profiles.filter((p) => p.id !== id), next] } }
+        } else return emit(req.id, '预览页只模拟显示，不执行「' + req.action + '」')
         return emit(req.id)
       }
       if (req.type === 'select') {

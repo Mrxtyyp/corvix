@@ -1,6 +1,6 @@
 // 真实仓库任务的界面：选仓库建任务 → Codex 实施 → 选文件外发复核 → 勾选问题返工 → 过期提示 → 逐条人工验收。
 // 所有写操作都先生成预览，用户在弹窗里看清楚“发给谁、发什么、在哪里改”后，单次批准才执行。
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import {
   Bot,
   Check,
@@ -36,15 +36,10 @@ const REVIEW_STATUS: Record<ReviewRecord['status'], string> = {
 const kb = (n: number) => (n < 1024 ? n + ' B' : (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB（' + n + ' 字节）')
 const conditionText = (t: Task, id: string) => t.conditions?.find((c) => c.id === id)?.text ?? ''
 
-// ---------- 新建任务 ----------
+// ---------- 选仓库 ----------
 
-export function NewTask({ data, send, close }: { data: Data; send: Command; close: () => void }) {
-  // 路径输入和打开请求的规则见 open-request.ts：手动编辑会作废正在等待或已返回的打开结果。
-  const [sel, setSel] = useState(() => pick.initial(data.opened?.path ?? ''))
-  const [title, setTitle] = useState('')
-  const [goal, setGoal] = useState('')
-  const [conditions, setConditions] = useState<string[]>([''])
-  const tools = data.tools
+// 选择并打开一个本地仓库，新建任务和项目对话共用。
+export function PickRepo({ data, send, sel, setSel, title, plain, children }: { data: Data; send: Command; sel: pick.Selection; setSel: Dispatch<SetStateAction<pick.Selection>>; title: string; plain?: boolean; children?: ReactNode }) {
   const path = sel.path
   const opened = pick.current(sel, data.opened)
   // 这次请求的结果回来时，把输入框规范成仓库的真实路径。
@@ -54,64 +49,93 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
   const ask = (type: string, extra: Record<string, unknown> = {}) => {
     const id = crypto.randomUUID()
     setSel((s) => pick.ask(s, id))
-    send(type, { id, ...extra })
+    // plain：允许打开不是 Git 仓库的文件夹（只用于项目对话）。
+    send(type, { id, ...extra, ...(plain ? { plain: true } : {}) })
   }
+  return (
+    <section className="form">
+      <h3>
+        <FolderOpen />
+        {title}
+      </h3>
+      <div className="row">
+        <button onClick={() => ask('pick-repo')}>
+          <FolderOpen />
+          {plain ? '选择文件夹…' : '选择仓库…'}
+        </button>
+        <input
+          className="grow"
+          aria-label={plain ? '文件夹路径' : '仓库路径'}
+          placeholder={plain ? '或者粘贴文件夹的绝对路径' : '或者粘贴仓库根目录的绝对路径'}
+          value={path}
+          onChange={(e) => setSel((s) => pick.edit(s, e.target.value))}
+        />
+        <button disabled={!path.trim()} onClick={() => ask('open-repo', { path: path.trim() })}>
+          打开
+        </button>
+      </div>
+      {sel.asked && !opened && <p className="muted">等待打开结果。取消了选择或打开失败时（原因显示在页面顶部），请重新选择或粘贴路径后打开。</p>}
+      {!sel.asked && !!path.trim() && <p className="conflict">请点“打开”核对这个仓库后再继续。</p>}
+      {opened && (
+        <dl>
+          <dt>{opened.plain ? '文件夹' : '仓库'}</dt>
+          <dd>
+            <code>{opened.path}</code>
+          </dd>
+          {opened.plain ? (
+            <>
+              <dt>类型</dt>
+              <dd>
+                <Badge text="普通文件夹 · 只能对话" />
+              </dd>
+            </>
+          ) : (
+            <>
+              <dt>分支</dt>
+              <dd>
+                {opened.branch ?? '分离 HEAD'} @ <code>{opened.head.slice(0, 7)}</code>
+              </dd>
+            </>
+          )}
+          {!opened.plain && <dt>工作区</dt>}
+          {!opened.plain && <dd>{opened.dirty ? <Badge text={'有 ' + opened.dirtyCount + ' 处未提交改动'} /> : <Badge text="干净" />}</dd>}
+        </dl>
+      )}
+      {children}
+    </section>
+  )
+}
+
+// ---------- 新建任务 ----------
+
+export function NewTask({ data, send, close }: { data: Data; send: Command; close: () => void }) {
+  // 路径输入和打开请求的规则见 open-request.ts：手动编辑会作废正在等待或已返回的打开结果。
+  const [sel, setSel] = useState(() => pick.initial(data.opened?.path ?? ''))
+  const [title, setTitle] = useState('')
+  const [goal, setGoal] = useState('')
+  const [conditions, setConditions] = useState<string[]>([''])
+  const tools = data.tools
+  const opened = pick.current(sel, data.opened)
   const filled = conditions.map((c) => c.trim()).filter(Boolean)
   const ready =
     pick.canCreate(sel, data.opened) && !!title.trim() && title.length <= 80 && !!goal.trim() && goal.length <= 2000 &&
     filled.length >= 1 && filled.length <= 10 && conditions.every((c) => c.length <= 300)
   return (
     <Modal title="新建任务" close={close}>
-      <section className="form">
-        <h3>
-          <FolderOpen />
-          1 · 选择本地 Git 仓库
-        </h3>
-        <div className="row">
-          <button onClick={() => ask('pick-repo')}>
-            <FolderOpen />
-            选择仓库…
-          </button>
-          <input
-            className="grow"
-            aria-label="仓库路径"
-            placeholder="或者粘贴仓库根目录的绝对路径"
-            value={path}
-            onChange={(e) => setSel((s) => pick.edit(s, e.target.value))}
-          />
-          <button disabled={!path.trim()} onClick={() => ask('open-repo', { path: path.trim() })}>
-            打开
-          </button>
-        </div>
-        {sel.asked && !opened && <p className="muted">等待打开结果。取消了选择或打开失败时（原因显示在页面顶部），请重新选择或粘贴路径后打开。</p>}
-        {!sel.asked && !!path.trim() && <p className="conflict">请点“打开”核对这个仓库后再建任务。</p>}
-        {opened && (
-          <dl>
-            <dt>仓库</dt>
-            <dd>
-              <code>{opened.path}</code>
-            </dd>
-            <dt>分支</dt>
-            <dd>
-              {opened.branch ?? '分离 HEAD'} @ <code>{opened.head.slice(0, 7)}</code>
-            </dd>
-            <dt>工作区</dt>
-            <dd>
-              {opened.dirty ? <Badge text={'有 ' + opened.dirtyCount + ' 处未提交改动 · 只读'} /> : <Badge text="干净" />}
-            </dd>
-          </dl>
-        )}
+      <PickRepo data={data} send={send} sel={sel} setSel={setSel} title="1 · 选择本地 Git 仓库">
         {opened?.dirty && (
           <p className="conflict">
             Corvix 只基于已提交的代码建任务工作树。请先在源仓库提交这些改动，或用 git stash 等方式移走，让工作区恢复干净，再重新打开。建好之后，你在源仓库继续改代码不影响任务。
           </p>
         )}
-      </section>
+      </PickRepo>
       <section className="form">
         <h3>
           <Bot />
-          执行者 · Codex
+          执行者 · {executorLabel(data)}
         </h3>
+        {data.settings && data.settings.executor.kind === 'cli' && data.settings.executor.tool === 'codex' ? (
+        <>
         <div className="row">
           {!tools ? (
             <Badge text="未检测" />
@@ -128,6 +152,10 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
         </div>
         {tools?.status === 'login-unknown' && <p className="muted">请先在终端运行 codex login。建任务不受影响，申请实施时会再检测一次。</p>}
         {tools?.status === 'missing' && <p className="muted">没找到 Codex。安装 ChatGPT 桌面应用自带的 Codex，或设置 CORVIX_CODEX_PATH。</p>}
+        </>
+        ) : (
+          <p className="muted">执行者在“设置”里选择和检测；申请实施时会再检测一次。</p>
+        )}
       </section>
       <section className="form">
         <h3>
@@ -143,7 +171,7 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
           <textarea
             value={goal}
             maxLength={2000}
-            placeholder="写清需求和约束，Codex 会原样收到"
+            placeholder="写清需求和约束，执行者会原样收到"
             onChange={(e) => setGoal(e.target.value)}
           />
         </label>
@@ -223,7 +251,7 @@ function Brief({ t }: { t: Task }) {
 }
 
 const OUTPUT_PREFIX: Record<string, string> = {
-  message: 'Codex',
+  message: '执行者',
   command: '命令',
   usage: '用量',
   error: '错误',
@@ -265,7 +293,7 @@ function Events({ t, n, history }: Pick<Model, 't' | 'n' | 'history'>) {
       <article>
         <h3>
           <Terminal />
-          Codex 输出 <span className="end small">实时 · 只读</span>
+          执行输出 <span className="end small">实时 · 只读</span>
         </h3>
         <pre ref={output} className="console">
           {out.length
@@ -287,7 +315,7 @@ function lastRun(t: Task) {
   return [...t.operations].reverse().find((o) => (o.kind === 'implement' || o.kind === 'rework') && o.ended)
 }
 
-function RunActions({ m }: { m: Model }) {
+export function RunActions({ m }: { m: Model }) {
   const { t, history, locked, send, failure } = m
   if (history || failure.startsWith('调度失联')) return null
   const op = t.op
@@ -321,12 +349,27 @@ function RunActions({ m }: { m: Model }) {
     <div className="actions inline">
       <button className="primary" onClick={() => send('preview', { item: 'implement' })}>
         <Play />
-        {run ? '让 Codex 继续实施' : '由 Codex 实施'}
+        {run ? '让 ' + m.executor + ' 继续实施' : '由 ' + m.executor + ' 实施'}
       </button>
     </div>
   )
 }
 
+
+// 执行者说明按本次操作记下的工具快照生成，不跟随后来的设置变化。
+type ToolSnap = { name?: string; model?: string } | undefined
+const toolName = (tool: ToolSnap) => (tool?.name === 'claude' ? 'Claude Code' : tool?.name === 'agent' ? '内置智能体' : 'Codex')
+function toolPermission(tool: ToolSnap): string {
+  if (tool?.name === 'claude')
+    return '只请求 Read、Edit、Write、Glob、Grep 五个内置工具，不含命令工具；编辑自动批准（acceptEdits 只对工作目录内自动批准），需要审批的调用直接拒绝；不提交、不推送。这不是操作系统级沙箱：组织的托管策略、额外工作目录可能放宽限制'
+  if (tool?.name === 'agent') return '读取限于任务工作树；每个补丁、每条命令都要你逐次批准；不提交、不推送'
+  return 'workspace-write 沙箱 · 不提交 · 不推送 · 不跳过任何确认'
+}
+function toolCost(tool: ToolSnap): string {
+  if (tool?.name === 'claude') return '使用你自己的 Claude Code 登录，用量计入你的 Claude 订阅或 API 账户'
+  if (tool?.name === 'agent') return '按所选模型服务计费，费用未知'
+  return '使用你自己的 Codex 登录，用量计入你的订阅'
+}
 function RunSummary({ t }: { t: Task }) {
   const run = lastRun(t)
   if (!run) return null
@@ -340,7 +383,7 @@ function RunSummary({ t }: { t: Task }) {
       <dl>
         <dt>退出码</dt>
         <dd>
-          Codex {run.toolExit ?? '未知'} · 包装进程 {run.exit ?? '未知'}
+          {toolName(run.tool)} {run.toolExit ?? '未知'} · 包装进程 {run.exit ?? '未知'}
         </dd>
         <dt>会话</dt>
         <dd>
@@ -349,12 +392,12 @@ function RunSummary({ t }: { t: Task }) {
         <dt>用量</dt>
         <dd>
           {run.usage ? `输入 ${run.usage.input ?? '?'}（缓存 ${run.usage.cached ?? '?'}）· 输出 ${run.usage.output ?? '?'} tokens` : '未知'}
-          <span className="muted"> · 费用未知，计入你的 Codex 订阅</span>
+          <span className="muted"> · {toolCost(run.tool)}</span>
         </dd>
       </dl>
       {run.lastMessage && (
         <>
-          <p className="muted">Codex 的最后一条说明（它的自述，不等于验收通过）：</p>
+          <p className="muted">{toolName(run.tool)} 的最后一条说明（它的自述，不等于验收通过）：</p>
           <pre className="console short">{run.lastMessage}</pre>
         </>
       )}
@@ -453,7 +496,8 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
 // 复核记录是否属于正在查看的版本（当前版本或所选历史版本）。
 const ofVersion = (r: ReviewRecord, v: { hash: string }) => r.hash === v.hash
 
-function ReviewCard({ m, r }: { m: Model; r: ReviewRecord }) {
+function ReviewCard({ m, r, go }: { m: Model; r: ReviewRecord; go: (i: number) => void }) {
+  const chat = m.t.mode === 'chat'
   const [picked, setPicked] = useState<string[]>([])
   const usable = r.status === 'done' && !r.stale && !m.locked && !m.history && !!r.findings?.length
   const own = ofVersion(r, m.v)
@@ -509,10 +553,14 @@ function ReviewCard({ m, r }: { m: Model; r: ReviewRecord }) {
           <button
             className="primary"
             disabled={!picked.length}
-            onClick={() => m.send('preview', { item: 'rework', review: r.id, findings: picked })}
+            onClick={() => {
+              if (!chat) return m.send('preview', { item: 'rework', review: r.id, findings: picked })
+              m.send('chat-send', { review: r.id, findings: picked })
+              go(0)
+            }}
           >
             <RotateCcw />
-            发回 Codex 返工（已选 {picked.length} 个）
+            {chat ? '交回对话修改' : '发回 ' + m.executor + ' 返工'}（已选 {picked.length} 个）
           </button>
         </div>
       )}
@@ -521,7 +569,7 @@ function ReviewCard({ m, r }: { m: Model; r: ReviewRecord }) {
   )
 }
 
-function ReviewTab({ m }: { m: Model }) {
+function ReviewTab({ m, go }: { m: Model; go: (i: number) => void }) {
   const { t, v } = m
   // 默认勾选已跟踪文件的改动，新文件默认不选。版本一变就重置。
   const initial = useMemo(() => new Set(v.diff.map((d) => d.file)), [v.hash])
@@ -538,7 +586,8 @@ function ReviewTab({ m }: { m: Model }) {
   // 差异、意见按所看的版本对齐。其他版本的复核单独分区，只在当前版本页列出，历史页不混入。
   const own = reviews.filter((r) => ofVersion(r, v))
   const others = m.history ? [] : reviews.filter((r) => !ofVersion(r, v))
-  const canReview = !m.history && !m.locked && !m.unverified && !sending
+  const ready = !!t.conditions?.length
+  const canReview = !m.history && !m.locked && !m.unverified && !sending && ready
   return (
     <>
       <div className="row">
@@ -558,6 +607,7 @@ function ReviewTab({ m }: { m: Model }) {
       ) : (
         <Changes m={m} selected={selected} toggle={toggle} />
       )}
+      {!ready && !m.history && <p className="conflict">还没有验收条件。先在右侧检视栏写好目标和验收条件，再申请复核。</p>}
       {canReview && (
         <div className="actions inline">
           <button
@@ -571,7 +621,7 @@ function ReviewTab({ m }: { m: Model }) {
         </div>
       )}
       {own.map((r) => (
-        <ReviewCard m={m} r={r} key={r.id} />
+        <ReviewCard m={m} r={r} go={go} key={r.id} />
       ))}
       {!own.length && (
         <p className="muted">
@@ -584,7 +634,7 @@ function ReviewTab({ m }: { m: Model }) {
         <>
           <h3 className="muted">其他版本的复核（只能查看，不计入当前版本）</h3>
           {others.map((r) => (
-            <ReviewCard m={m} r={r} key={r.id} />
+            <ReviewCard m={m} r={r} go={go} key={r.id} />
           ))}
         </>
       )}
@@ -596,6 +646,8 @@ function ReviewTab({ m }: { m: Model }) {
 
 function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void }) {
   const { t, n, results, send, locked, history } = m
+  // 分步对话里正在做的这一步：验收后自动提交到任务分支。
+  const step = t.plan?.find((s) => s.status === 'doing')
   const [modal, set] = useState('')
   const [note, write] = useState('')
   const [reference, setReference] = useState('')
@@ -624,7 +676,7 @@ function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void }) {
         <code className="end">v1.{n}</code>
       </div>
       <p className="muted">
-        验收只认你在当前版本上的人工核实。Codex 的自述和复核意见只作参考；代码一变，之前的核实全部属于旧版本。
+        验收只认你在当前版本上的人工核实。执行者的自述和复核意见只作参考；代码一变，之前的核实全部属于旧版本。
       </p>
       {results.map(({ item, status }) => {
         const rows = m.unverified ? [] : t.evidence.filter((e) => e.item === item && e.version === n)
@@ -685,23 +737,47 @@ function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void }) {
             <RotateCcw />
             退回：去复核或返工
           </button>
-          <button disabled={t.passed} onClick={() => set('risk')}>
-            带风险结束
-          </button>
+          {!step && (
+            <button disabled={t.passed} onClick={() => set('risk')}>
+              带风险结束
+            </button>
+          )}
           <button className="primary" disabled={!t.passed} onClick={() => set('accept')}>
             <Check />
             确认验收
           </button>
         </div>
       )}
-      {!history && <p className="muted">验收只保存你的决定，不会提交、合并或推送代码。任务分支 {t.repo.branch} 由你自己处理。</p>}
+      {!history && (
+        <p className="muted">
+          {step
+            ? '验收后，这一步的改动会自动提交到任务分支 ' + t.repo.branch + '，不合并，不推送。'
+            : '验收只保存你的决定，不会提交、合并或推送代码。任务分支 ' + t.repo.branch + ' 由你自己处理。'}
+        </p>
+      )}
       {modal && !locked && (
         <Modal
           title={modal === 'accept' ? '确认本版验收' : modal === 'risk' ? '带风险结束' : '核实 ' + modal}
           close={() => set('')}
         >
           {modal === 'accept' ? (
-            <p>保存 v1.{n} 的逐条核实记录和你的决定。</p>
+            <>
+              <p>保存 v1.{n} 的逐条核实记录和你的决定。</p>
+              {step && (
+                <dl>
+                  <dt>提交到</dt>
+                  <dd>
+                    <code>{t.repo.branch}</code>，只在本机，不合并，不推送
+                  </dd>
+                  <dt>提交说明</dt>
+                  <dd>{step.title}</dd>
+                  <dt>提交身份</dt>
+                  <dd>{t.chat?.author ?? <span className="conflict">没有读到。请在源仓库设置 user.name 和 user.email</span>}</dd>
+                  <dt>内容</dt>
+                  <dd>这一版的全部改动，含新文件（{m.v.diff.length + (m.v.untracked?.length ?? 0)} 项）</dd>
+                </dl>
+              )}
+            </>
           ) : modal === 'risk' ? (
             <p>仍有条件没有通过。保存缺口并结束，不会标记为通过。</p>
           ) : (
@@ -743,14 +819,15 @@ function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void }) {
             <button onClick={() => set('')}>取消</button>
             <button
               className="primary"
-              disabled={ids.includes(modal) && !canRecord}
+              disabled={(ids.includes(modal) && !canRecord) || (modal === 'accept' && !!step && !t.chat?.author)}
               onClick={() => {
                 if (ids.includes(modal)) send('manual', { item: modal, note, reference, verdict })
-                else send(modal)
+                // 分步验收要提交代码：把弹窗里显示的提交身份一起带上，和实际不一致时调度器会拒绝。
+                else send(modal, modal === 'accept' && step ? { author: t.chat?.author } : {})
                 set('')
               }}
             >
-              确认记录
+              {modal === 'accept' && step ? '确认验收并提交' : '确认记录'}
             </button>
           </div>
         </Modal>
@@ -768,7 +845,11 @@ export function RepoApproval({ m }: { m: Model }) {
   if (p.kind === 'review')
     return (
       <Modal title="确认外发复核" close={reject}>
-        <p>下面的内容会原样发给复核服务。不包含 Codex 的会话记录、任何凭据或本地工具。</p>
+        {p.cli ? (
+          <p className="conflict">{p.cli.disclosure}</p>
+        ) : (
+          <p>下面的内容会原样发给复核服务。不包含执行者的会话记录、任何凭据或本地工具。</p>
+        )}
         <dl>
           <dt>接收方</dt>
           <dd>
@@ -822,12 +903,14 @@ export function RepoApproval({ m }: { m: Model }) {
       </Modal>
     )
   const rework = p.kind === 'rework'
+  const who = toolName(p.tool)
   return (
-    <Modal title={rework ? '确认返工（新会话）' : '确认由 Codex 实施'} close={reject}>
+    <Modal title={rework ? '确认返工（新会话）' : '确认由 ' + who + ' 实施'} close={reject}>
       <p>
         {rework
-          ? 'Codex 会开一个新会话，只收到下面勾选的问题和原需求。'
-          : 'Codex 会在任务工作树里按下面的提示词工作，完成后停下，改动保持未提交。'}
+          ? who + ' 会开一个新会话，只收到下面勾选的问题和原需求。'
+          : who + ' 会在任务工作树里按下面的提示词工作，完成后停下，改动保持未提交。'}
+        {p.tool?.name === 'claude' && ' 不加载你的 MCP、设置文件和技能，并显式关闭 hooks（组织托管的 hooks 不受这个开关控制）。'}
       </p>
       <dl>
         <dt>执行者</dt>
@@ -844,10 +927,18 @@ export function RepoApproval({ m }: { m: Model }) {
         <dd>
           v1.{n} · {v.hash.slice(0, 12)}
         </dd>
+        {p.tool?.name === 'agent' && (
+          <>
+            <dt>接收方</dt>
+            <dd>
+              {p.tool.host} · {p.tool.model} · 会自动读取工作树内允许的文件并发给这个服务
+            </dd>
+          </>
+        )}
         <dt>权限</dt>
-        <dd>workspace-write 沙箱 · 不提交 · 不推送 · 不跳过任何确认</dd>
+        <dd>{toolPermission(p.tool)}</dd>
         <dt>费用</dt>
-        <dd>使用你自己的 Codex 登录，用量计入你的订阅</dd>
+        <dd>{toolCost(p.tool)}</dd>
       </dl>
       {rework && (
         <ul className="plain">
@@ -876,11 +967,12 @@ export function RepoApproval({ m }: { m: Model }) {
 // ---------- 页面与检视栏 ----------
 
 export function RepoTask({ m, tab, go }: { m: Model; tab: number; go: (i: number) => void }) {
-  if (tab === 1) return <ReviewTab m={m} />
+  if (tab === 1) return <ReviewTab m={m} go={go} />
   if (tab === 2) return <RepoAcceptance m={m} go={go} />
   return (
     <>
       <Brief t={m.t} />
+      <AgentPending m={m} />
       <RunActions m={m} />
       <RunSummary t={m.t} />
       <Events {...m} />
@@ -888,31 +980,35 @@ export function RepoTask({ m, tab, go }: { m: Model; tab: number; go: (i: number
   )
 }
 
-export function RepoInspector({ m, go, data }: { m: Model; go: (i: number) => void; data: Data }) {
+export function RepoInspector({ m, go, data, top, children }: { m: Model; go: (i: number) => void; data: Data; top?: ReactNode; children?: ReactNode }) {
   const { t, v, n, history, state, results } = m
   const count = results.filter((e) => e.status === '通过').length
   const total = results.length || 1
   return (
     <aside className="inspector">
-      <section>
-        <h3>
-          <ClipboardCheck />
-          验收条件 <span className="end small">{count} / {results.length}</span>
-        </h3>
-        <div className="meter">
-          <div style={{ width: (count / total) * 100 + '%' }} />
-        </div>
-        {results.map((c) => (
-          <button className="criterion" onClick={() => go(2)} key={c.item}>
-            <div className="row">
-              <code className="accent">{c.item}</code>
-              <ChevronRight className="end" />
-            </div>
-            <p>{conditionText(t, c.item)}</p>
-            <Badge text={c.status} />
-          </button>
-        ))}
-      </section>
+      {top}
+      {!t.repo.plain && (
+        <section>
+          <h3>
+            <ClipboardCheck />
+            验收条件 <span className="end small">{count} / {results.length}</span>
+          </h3>
+          <div className="meter">
+            <div style={{ width: (count / total) * 100 + '%' }} />
+          </div>
+          {results.map((c) => (
+            <button className="criterion" onClick={() => go(2)} key={c.item}>
+              <div className="row">
+                <code className="accent">{c.item}</code>
+                <ChevronRight className="end" />
+              </div>
+              <p>{conditionText(t, c.item)}</p>
+              <Badge text={c.status} />
+            </button>
+          ))}
+          {children}
+        </section>
+      )}
       <section>
         <h3>
           <GitBranch />
@@ -921,24 +1017,28 @@ export function RepoInspector({ m, go, data }: { m: Model; go: (i: number) => vo
         <dl>
           <dt>状态</dt>
           <dd>{state}</dd>
-          <dt>源仓库</dt>
+          <dt>{t.repo.plain ? '文件夹' : '源仓库'}</dt>
           <dd>
             <code>{t.repo.source}</code>
           </dd>
-          <dt>工作树</dt>
-          <dd>
-            <code>{t.repo.workspace}</code>
-          </dd>
-          <dt>分支</dt>
-          <dd>
-            {t.repo.branch} · 基线 {t.repo.baseline.slice(0, 7)}
-          </dd>
-          <dt>HEAD</dt>
-          <dd>{m.unverified ? '待核实' : (v.ref || '分离 HEAD') + ' @ ' + v.head.slice(0, 7)}</dd>
-          <dt>快照</dt>
-          <dd>{m.unverified ? '待核实' : 'v1.' + n + ' · ' + v.hash.slice(0, 10)}</dd>
-          <dt>Codex</dt>
-          <dd>{data.tools ? (data.tools.status === 'runnable' ? data.tools.version : data.tools.status === 'login-unknown' ? '登录未知' : '未找到') : '申请实施时检测'}</dd>
+          {!t.repo.plain && (
+            <>
+              <dt>工作树</dt>
+              <dd>
+                <code>{t.repo.workspace}</code>
+              </dd>
+              <dt>分支</dt>
+              <dd>
+                {t.repo.branch} · 基线 {t.repo.baseline.slice(0, 7)}
+              </dd>
+              <dt>HEAD</dt>
+              <dd>{m.unverified ? '待核实' : (v.ref || '分离 HEAD') + ' @ ' + v.head.slice(0, 7)}</dd>
+              <dt>快照</dt>
+              <dd>{m.unverified ? '待核实' : 'v1.' + n + ' · ' + v.hash.slice(0, 10)}</dd>
+            </>
+          )}
+          <dt>执行者</dt>
+          <dd>{executorLabel(data)}</dd>
           {!history && t.op && (
             <>
               <dt>占用代次</dt>
@@ -957,10 +1057,148 @@ export function RepoInspector({ m, go, data }: { m: Model; go: (i: number) => vo
 // 新增的复核中、失败、结果未知、未能解析的记录，都不算当前版本已有有效复核，不能让提示消失。
 export function staleBanner(t: Task | undefined, history: boolean): string {
   if (!t || history || t.type !== 'repo') return ''
-  const reviews = t.reviews ?? []
+  // 分步对话：两步之间没有要复核的内容；前面各步的复核已经随那一步验收，不算在这一步头上。
+  if (t.mode === 'chat' && !t.conditions?.length) return ''
+  const past = Math.max(0, ...(t.plan ?? []).map((s) => s.until ?? 0))
+  const reviews = (t.reviews ?? []).filter((r) => r.version > past)
   if (reviews.some((r) => !r.stale && r.status === 'done')) return ''
   const old = reviews.filter((r) => r.stale && r.status === 'done').at(-1)
   if (!old) return ''
   const pending = reviews.some((r) => !r.stale && r.status === 'sending') ? '当前版本的复核正在进行，结果回来之前，' : ''
   return `代码已变化：${pending}已有的复核属于旧版本 v1.${old.version}，只能查看。请对当前版本完成复核后再返工或验收。`
+}
+
+// 设置里当前的开发执行者（只用于说明文字；每次操作实际用的工具以操作快照为准）。
+function executorLabel(data: Data): string {
+  const e = data.settings?.executor
+  if (e?.kind === 'invalid') return '原选择已失效，请在设置里重新选择'
+  if (!e || (e.kind === 'cli' && e.tool === 'codex')) return 'Codex' + (data.tools?.version ? ' · ' + data.tools.version : '') + (e?.model ? ' · ' + e.model : '')
+  if (e.kind === 'cli') return 'Claude Code' + (e.model ? ' · ' + e.model : '')
+  const p = data.settings?.profiles.find((x) => x.id === e.profile)
+  return '内置智能体' + (p ? ' · ' + p.name + ' · ' + p.model : '')
+}
+
+// 内置智能体提出的补丁或命令：逐次批准，批准只对这一个请求有效。
+const ACTION: Record<string, string> = { create: '新增', modify: '修改', delete: '删除' }
+export function AgentPending({ m }: { m: Model }) {
+  const p = m.t.op?.pending
+  if (!p || m.history) return null
+  const decide = (decision: 'approve' | 'reject') => m.send('agent-decide', { pending: p.id, decision })
+  const title = {
+    patch: '内置智能体提出补丁，等待你批准',
+    command: '内置智能体要运行命令，等待你批准',
+    conflict: '补丁没能全部写入，已暂停，等你决定',
+    limit: '内置智能体达到上限，已暂停，等你决定',
+    escalate: p.files ? 'Codex 想改沙箱外的文件，等你批准' : 'Codex 想在沙箱外执行命令，等你批准',
+  }[p.kind]
+  const pause = p.kind === 'conflict' || p.kind === 'limit'
+  const masked = m.t.op?.masked === p.id
+  return (
+    <article className="pending">
+      <h3>
+        <ShieldCheck />
+        {title}
+        <span className="end" />
+        <code>{time(p.at)}</code>
+      </h3>
+      {p.kind === 'escalate' && (
+        <>
+          {p.reason && <p>{p.reason}</p>}
+          {p.cmd && <pre className="console">{p.cmd}</pre>}
+          {p.note && <p className="muted">涉及的网络访问：{p.note}</p>}
+          <p className="conflict">
+            批准后，这次操作不受沙箱限制：可以联网，也可以读写工作树以外的文件。看不懂就拒绝，它会说明情况。
+            {p.cwd && (
+              <>
+                <br />
+                目录 <code>{p.cwd}</code>
+              </>
+            )}
+          </p>
+        </>
+      )}
+      {(p.kind === 'patch' || (p.kind === 'escalate' && p.files)) && (
+        <>
+          {p.summary && <p>{p.summary}</p>}
+          {p.files?.map((f) => (
+            <details key={f.path} open={f.action !== 'modify' || (p.files?.length ?? 0) <= 3}>
+              <summary>
+                <Badge text={ACTION[f.action]} /> <code>{f.path}</code>
+                {f.action === 'delete' && <strong className="sev-text blocker"> 将删除这个文件</strong>}
+                <span className="small"> {f.bytes} 字节</span>
+              </summary>
+              <pre className="diff">
+                {f.diff.split('\n').map((l, i) => (
+                  <span key={i} className={l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : 'hunk'}>
+                    {l + '\n'}
+                  </span>
+                ))}
+              </pre>
+            </details>
+          ))}
+          {p.kind === 'patch' && <p className="muted">这里是将要写入的完整差异（超过展示上限的补丁会被直接拒绝，不会截断）。批准后才写入；写入前会重读目标文件，已被改动就阻止覆盖。拒绝不会改动工作区。</p>}
+        </>
+      )}
+      {p.kind === 'command' && (
+        <dl>
+          <dt>程序</dt>
+          <dd>
+            <code>{p.cmd}</code>
+          </dd>
+          <dt>参数（{p.args?.length ?? 0} 个）</dt>
+          <dd>
+            {p.args?.length ? (
+              <ol className="plain">
+                {p.args.map((a, i) => (
+                  <li key={i}>
+                    <code>{JSON.stringify(a)}</code>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              '无'
+            )}
+          </dd>
+          <dt>目录</dt>
+          <dd>
+            <code>{p.cwd}</code>
+          </dd>
+          <dt>用途</dt>
+          <dd>{p.purpose}</dd>
+          <dt>限制</dt>
+          <dd className="muted">
+            不经过 shell；环境变量只有 PATH、HOME（临时目录）、LANG、CI；最长 {Math.round((p.timeoutMs ?? 120000) / 1000)} 秒，且不超过本次运行剩余的时长，到时结束整个进程组。
+            注意：这不是文件系统沙箱，sh、node、npm 脚本等解释器能做的事，这条命令都能做。
+          </dd>
+        </dl>
+      )}
+      {p.kind === 'conflict' && (
+        <>
+          <ul className="plain">
+            {p.results?.map((r, i) => (
+              <li key={i}>
+                <code>{r.path}</code> · {r.status === 'written' ? '已写入' : r.status === 'unknown' ? '状态未知' : '未写入'}
+                {r.reason && <span className="muted"> · {r.reason}</span>}
+              </li>
+            ))}
+          </ul>
+          <p className="muted">已写入的文件不会自动回滚。继续：把这些结果告诉模型，由它决定下一步；停止：结束本次运行。</p>
+        </>
+      )}
+      {p.kind === 'limit' && (
+        <>
+          <p>{p.reason}。继续会再给一份同样的额度（轮数、token、时长）；停止会结束本次运行。你决定之前，不会再向模型服务发请求。</p>
+          {p.note && <p className="conflict">{p.note}</p>}
+        </>
+      )}
+      <div className="actions inline">
+        <button onClick={() => decide('reject')}>{pause ? '停止' : '拒绝'}</button>
+        {masked && <span className="small conflict">内容里出现了已保存的密钥，无法完整显示，只能拒绝</span>}
+        <button className="primary" disabled={masked} onClick={() => decide('approve')}>
+          <Check />
+          {pause ? '继续' : '仅批准这一次'}
+        </button>
+      </div>
+    </article>
+  )
 }

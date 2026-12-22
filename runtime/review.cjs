@@ -186,7 +186,115 @@ async function send({ url, body, env = process.env, timeout = 120000 }) {
   }
 }
 
+// 检测用的单次请求。发送前对最终正文检查全部已保存的密钥：服务可能在上一条回复里回显了别的服务的密钥，不能再带出去。
+// 响应头和正文放在同一段里等，正文迟迟不来也算超时，不会误报成格式错误。返回 { error, message } 或 { status, text }，text 是原文，展示前必须遮蔽。
+async function probeRequest({ url, key, keys, payload, timeout }) {
+  const body = JSON.stringify(payload)
+  if (exposes(body, keys())) return { error: 'exposed', message: '服务的回复里出现了已保存的密钥，已停止检测，没有继续发送' }
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+      body,
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeout),
+    })
+    return { status: res.status, text: await res.text() }
+  } catch (e) {
+    if (e.name === 'TimeoutError') return { error: 'timeout', message: `超过 ${Math.round(timeout / 1000)} 秒没有完成，请求可能已经送达并计费` }
+    return { error: 'network', message: String(e.cause?.code || e.code || e.message) }
+  }
+}
+
+// 远程检测：发一条不含任何项目内容的固定样例，看服务能否鉴权、能否按 Chat Completions 返回文本。
+// 只在用户确认目标和可能费用后调用。返回 { ok, stage, message }，message 已遮蔽且有长度上限。
+// 请求里不设输出上限，和真实请求保持一致：会先思考再作答的模型，上限太小时只剩思考、没有正文，会被误判成不可用；
+// 有的服务还不接受 max_tokens 这个字段。
+// known 是取得全部已保存密钥的函数。检测期间用户可能新增或更换密钥，所以每次发送和展示前都现取；
+// 检测中见过的旧密钥也继续检查，不因为换掉就放行。
+function liveKeys(key, known) {
+  const seen = new Set()
+  return () => {
+    for (const k of [key, ...(known?.() ?? [])]) if (k) seen.add(k)
+    return [...seen]
+  }
+}
+async function probe({ url, model, key, known, timeout = 60000 }) {
+  const keys = liveKeys(key, known)
+  const redact = (x) => scrubber(keys())(x)
+  const r = await probeRequest({ url, key, keys, timeout, payload: { model, stream: false, messages: [{ role: 'user', content: '只回复两个字母：OK' }] } })
+  if (r.error) return { ok: false, stage: r.error === 'exposed' ? '安全检查' : '连接', message: clip(redact(r.message), 300) }
+  const text = redact(r.text)
+  if (r.status === 401 || r.status === 403) return { ok: false, stage: '鉴权', message: `HTTP ${r.status} · ${clip(text, 240)}` }
+  if (r.status < 200 || r.status >= 300) return { ok: false, stage: '响应', message: `HTTP ${r.status} · ${clip(text, 240)}` }
+  let choice
+  try {
+    choice = deepScrub(JSON.parse(r.text), redact)?.choices?.[0]
+  } catch {}
+  if (!choice?.message || typeof choice.message !== 'object')
+    return { ok: false, stage: '格式', message: '返回的不是 Chat Completions 格式：' + clip(text.trim(), 200) }
+  const content = choice.message.content
+  if (typeof content !== 'string' || !content.trim())
+    return { ok: false, stage: '文本响应', message: '服务已响应，但回复里没有正文（结束原因：' + clip(choice.finish_reason ?? '未说明', 40) + '）' }
+  return { ok: true, stage: '文本响应', message: '收到回复：' + clip(content, 60) }
+}
+
+// 把模型上一轮的消息放回对话。会思考的模型要求在多轮工具调用里原样带回思考内容，否则会中断思路，有的服务直接报错。
+// 只带回服务自己返回过的字段：没返回就不加，不认识这些字段的服务不受影响。
+const REASONING = ['reasoning', 'reasoning_content', 'reasoning_details']
+function assistantTurn(msg) {
+  const turn = { role: 'assistant', content: msg.content ?? null }
+  if (msg.tool_calls) turn.tool_calls = msg.tool_calls
+  for (const k of REASONING) if (msg[k] != null) turn[k] = msg[k]
+  return turn
+}
+
+// 工具调用检测（F06）：第一步看模型能否发起工具调用，第二步看能否接收工具结果并继续回答。
+// 样例只有一个虚构的 echo_number 工具，不含项目内容。
+async function probeTools({ url, model, key, known, timeout = 60000 }) {
+  const keys = liveKeys(key, known)
+  const redact = (x) => scrubber(keys())(x)
+  keys()
+  const tool = {
+    type: 'function',
+    function: { name: 'echo_number', description: '原样返回一个整数', parameters: { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'] } },
+  }
+  const ask = async (messages, stage) => {
+    const fail = (message, at = stage) => ({ fail: { ok: false, tools: false, stage: at, message } })
+    const r = await probeRequest({ url, key, keys, timeout, payload: { model, stream: false, tools: [tool], tool_choice: 'auto', messages } })
+    if (r.error === 'exposed') return fail(r.message, '安全检查')
+    if (r.error) return fail('连接失败 · ' + clip(redact(r.message), 200))
+    if (r.status < 200 || r.status >= 300) return fail(`HTTP ${r.status} · ${clip(redact(r.text), 200)}`)
+    try {
+      // 保留原文，思考内容要原样带回；带回之前由 probeRequest 检查密钥。
+      return { msg: JSON.parse(r.text)?.choices?.[0]?.message }
+    } catch {
+      return fail('返回的不是 JSON')
+    }
+  }
+  const first = [{ role: 'user', content: '请调用 echo_number 工具，参数 n 为 7。' }]
+  const a = await ask(first, '工具调用')
+  if (a.fail) return a.fail
+  const call = a.msg?.tool_calls?.[0]
+  if (call?.function?.name !== 'echo_number') return { ok: true, tools: false, stage: '工具调用', message: '模型没有发起工具调用：只能用于复核，不能做内置开发' }
+  // 严格核对：要有调用编号，参数要是合法 JSON 且就是样例里的 n = 7。
+  let callArgs = null
+  try {
+    callArgs = JSON.parse(call.function.arguments ?? '')
+  } catch {}
+  if (typeof call.id !== 'string' || !call.id || call.type !== 'function' || callArgs?.n !== 7)
+    return { ok: true, tools: false, stage: '工具调用', message: '工具调用格式不完整（缺调用编号、类型不对或参数不对）：只能用于复核' }
+  const b = await ask([...first, assistantTurn(a.msg), { role: 'tool', tool_call_id: call.id, content: '{"n":7}' }], '工具结果回传')
+  if (b.fail) return b.fail
+  if (typeof b.msg?.content !== 'string' || !b.msg.content.trim() || b.msg?.tool_calls?.length)
+    return { ok: true, tools: false, stage: '工具结果回传', message: '模型没有在收到工具结果后给出有效回答：只能用于复核' }
+  return { ok: true, tools: true, stage: '工具结果回传', message: '支持工具调用和结果回传，可以用于内置开发' }
+}
+
 module.exports = {
+  probe,
+  probeTools,
+  assistantTurn,
   config,
   materials,
   build,
