@@ -14,7 +14,7 @@ const { spawn } = require('node:child_process')
 const { scrubber, scrubLine, intact } = require('./redact.cjs')
 const { conversationText } = require('./codex.cjs')
 const { holdBack } = require('./stream.cjs')
-const { LONG, meter } = require('./usage.cjs')
+const { threadUsage } = require('./usage.cjs')
 
 const [op, role] = process.argv.slice(2)
 const print = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -38,8 +38,6 @@ const QUIET = [
   'hook/completed',
 ]
 const CMD_MAX = 8000
-// 累计用量里逐项核对的数
-const COUNTED = ['inputTokens', 'cachedInputTokens', 'cacheWriteInputTokens', 'outputTokens', 'reasoningOutputTokens']
 
 main().catch((e) => {
   print({ event: { type: 'error', text: 'Codex 对话出错 · ' + e.message } })
@@ -51,7 +49,7 @@ async function main() {
   if (role !== 'worker' || !/^[a-f0-9-]{36}$/.test(op ?? '')) throw Error('启动参数无效')
   const lines = readline.createInterface({ input: process.stdin })[Symbol.asyncIterator]()
   const cfg = JSON.parse((await lines.next()).value)
-  const { workspace, bin, env, runDir, access, thread, rows, all, unsure, echo, instructions, model = '', secrets = [] } = cfg
+  const { workspace, bin, env, runDir, access, thread, rows, all, unsure, echo, lastTurn = '', instructions, model = '', secrets = [] } = cfg
   if (fs.realpathSync.native(process.cwd()) !== workspace) throw Error('工作目录与任务工作树不符')
   const known = [...secrets]
   const hide = (s) => scrubber(known)(s)
@@ -96,34 +94,8 @@ async function main() {
   // 正在输出的回复：编号和随后入库的那条相同，界面据此替换。
   const writing = new Map()
   let shownAt = 0
-  const usage = { from: null, now: null }
-  // 金额按每次请求折算；actual 是 Codex 说它实际在用的模型，中途可能改派。
-  const spent = meter()
-  let actual = ''
-  // 见过的累计数。通知可能重复、迟到或漏掉，只认比已确认的更大的。
-  const seen = []
-  // 上次确认之后用过的模型
-  let since = new Set()
-  const tally = (total, last) => {
-    const base = usage.now ?? usage.from
-    const step = minus(total, base)
-    const parts = COUNTED.map((k) => step[k]).filter((x) => x !== undefined)
-    if (parts.every((x) => x === 0)) return
-    if (!parts.every((x) => x >= 0)) {
-      // 变小了：见过的就是迟到的旧通知，忽略；没见过的分不清是重置还是迟到，这一轮的命中率和金额不当成确定值。
-      if (!seen.some((x) => COUNTED.every((k) => x[k] === total[k]))) spent.doubt()
-      return
-    }
-    // 增加的部分和最近一次对不上，说明漏了通知，里面不止一次请求：
-    // 合起来都没到长上下文的线、模型也没换过，折算不受影响；否则分不清哪些按哪个价，只留 token 数。
-    const single = COUNTED.every((k) => step[k] === last[k])
-    const size = single || step.inputTokens <= LONG ? step.inputTokens : null
-    const models = single ? [actual] : [...since]
-    spent.add({ input: step.inputTokens, cached: step.cachedInputTokens, written: step.cacheWriteInputTokens, output: step.outputTokens, reasoning: step.reasoningOutputTokens }, { models, size })
-    usage.now = total
-    seen.push(total)
-    since = new Set([actual])
-  }
+  // 用量通知和模型改派按到达顺序记下来，整轮结束再算，见 usage.cjs 的 threadUsage。
+  let spent = { events: [], history: [], fresh: false }
   let lastError = ''
 
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
@@ -257,18 +229,9 @@ async function main() {
     if (m.method === 'thread/tokenUsage/updated') {
       if (p.threadId !== threadId) return
       const { total, last } = p.tokenUsage
-      // 接续会话时会收到一次历史累计，是之前几轮的，不算进这一轮，只当起点。它可能在这一轮开始之后才到。
-      if (!turnId || p.turnId !== turnId) {
-        if (!usage.now && (!usage.from || COUNTED.every((k) => !(total[k] < usage.from[k])))) usage.from = total
-        seen.push(total)
-      } else {
-        if (!usage.from) {
-          // 接续的会话没先告诉我们历史累计：只能倒推，前面有没有漏掉的请求不知道。
-          usage.from = minus(total, last)
-          if (COUNTED.some((k) => usage.from[k])) spent.doubt()
-        }
-        tally(total, last)
-      }
+      // 接续会话时会收到之前轮次的累计，可能在这一轮开始之后才到。
+      if (turnId && p.turnId === turnId) spent.events.push({ total, last })
+      else spent.history.push({ turn: p.turnId, total })
       return
     }
     if (!mine(p)) return
@@ -280,7 +243,7 @@ async function main() {
       shownAt = Date.now()
       return print({ live: { id: w.id, text: hide(holdBack(w.text, known)).slice(-20000), thinking: false } })
     }
-    if (m.method === 'model/rerouted' && p.toModel) since.add((actual = String(p.toModel)))
+    if (m.method === 'model/rerouted' && p.toModel) spent.events.push({ model: String(p.toModel) })
     if (m.method === 'item/started') {
       items.set(p.item.id, p.item)
       if (p.item.type === 'commandExecution') say('command', '执行命令 · ' + plain(p.item.command))
@@ -336,8 +299,7 @@ async function main() {
     }
   }
   const check = (o) => {
-    actual = String(o.model ?? '')
-    since = new Set([actual])
+    spent.events.push({ model: String(o.model ?? '') })
     if (o.approvalsReviewer !== 'user') throw Error('Codex 没有接受“由用户审批”，已停止，没有发送消息')
     const box = o.sandbox ?? {}
     const ok = box.networkAccess === false && (box.type === 'readOnly' || (write && box.type === 'workspaceWrite' && Array.isArray(box.writableRoots) && box.writableRoots.every(inside)))
@@ -394,10 +356,7 @@ async function main() {
     if (!opened) {
       if (reason) say('session', reason + '。已新开会话，并带上之前的对话')
       threadId = ''
-      // 新会话从零开始，漏掉第一条通知也能算对。
-      usage.from = Object.fromEntries(COUNTED.map((k) => [k, 0]))
-      usage.now = null
-      seen.length = 0
+      spent = { events: [], history: [], fresh: true }
       opened = await ask('thread/start', common, (r) => (threadId = r.thread?.id ?? ''))
       if (!threadId) throw Error('Codex 没有返回会话编号，没有发送消息')
       check(opened)
@@ -432,7 +391,8 @@ async function main() {
   }
   // 中断时还没做完的步骤，没有完成通知，补记为“已中断”。
   for (const i of items.values()) if (['commandExecution', 'fileChange'].includes(i.type)) complete(i, 'interrupted')
-  if (usage.now) say('usage', '本轮用量', { usage: spent.total() })
+  const used = threadUsage({ ...spent, previous: lastTurn })
+  if (used) say('usage', '本轮用量', { usage: used })
   if (failure && !stopping) say('error', 'Codex 本轮失败 · ' + failure)
   // 关闭输入，Codex 会自行退出；3 秒内没退出再发停止信号。
   if (!gone) child.stdin.end()
@@ -445,7 +405,6 @@ async function main() {
 }
 
 const ACTION = { add: 'create', delete: 'delete', update: 'modify' }
-const minus = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] - (b?.[k] ?? 0)]))
 // Codex 用登录 shell 包了一层，界面上只显示里面的命令。解不开的原样显示。
 function plain(command) {
   const s = String(command ?? '')

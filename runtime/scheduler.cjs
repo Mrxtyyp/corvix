@@ -1465,6 +1465,8 @@ function dispatch(id, token) {
           all: codexRows(t, 0),
           unsure: t.chat.thread?.unsure ?? null,
           echo: t.chat.thread?.echo ?? null,
+          // 这个会话最近一次受理的轮次，用来确认它报的历史累计
+          lastTurn: t.operations.findLast((o) => o.kind === 'chat' && o.session === t.chat.thread?.id && o.turn)?.turn ?? '',
           instructions: codex.chatInstructions(op.access, !!t.repo.plain),
           secrets: knownSecrets(),
         }) + '\n',

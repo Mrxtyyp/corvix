@@ -43,6 +43,7 @@ export function serve(record) {
     completed(i)
   }
   const report = (total, last) => out({ method: 'thread/tokenUsage/updated', params: { threadId: thread.id, turnId: turn.id, tokenUsage: { total, last, modelContextWindow: 1000 } } })
+  const history = () => out({ method: 'thread/tokenUsage/updated', params: { threadId: thread.id, turnId: thread.turns?.at(-1)?.id ?? 'old', tokenUsage: { total: thread.total, last: thread.total, modelContextWindow: 1000 } } })
   const usage = (more = {}, quiet = false) => {
     const last = { totalTokens: 110, inputTokens: 100, cachedInputTokens: 60, cacheWriteInputTokens: 0, outputTokens: 10, reasoningOutputTokens: 2, ...more }
     thread.total = Object.fromEntries(Object.entries(last).map(([k, v]) => [k, (thread.total?.[k] ?? 0) + v]))
@@ -81,8 +82,15 @@ export function serve(record) {
     if (mode === 'old-item') out({ method: 'item/completed', params: { threadId: thread.id, turnId: 'turn-old', item: item('agentMessage', { text: '旧轮次的回复', phase: 'final_answer' }) } })
     const hit = /记住(\S+)/.exec(line)
     if (hit) thread.memory = hit[1]
+    const before = { turn: thread.turns?.at(-1)?.id, total: thread.total }
     if (/首条缺失/.test(line)) usage({}, true)
     const first = usage(/写入缓存/.test(line) ? { inputTokens: 12000, cachedInputTokens: 4000, cacheWriteInputTokens: 7000 } : {})
+    // 本轮用量先到，历史累计后到
+    if (thread.late) {
+      out({ method: 'thread/tokenUsage/updated', params: { threadId: thread.id, turnId: before.turn, tokenUsage: { total: before.total, last: before.total, modelContextWindow: 1000 } } })
+      delete thread.late
+    }
+    if (/下次历史晚到/.test(line)) thread.late = true
     if (/重复通知/.test(line)) report(...first)
     if (/迟到/.test(line)) {
       const second = usage()
@@ -174,7 +182,8 @@ export function serve(record) {
       if (!thread || mode === 'lost') return out({ id: m.id, error: { code: -32600, message: 'no rollout found' } })
       if (mode === 'swap') thread = { id: 'thread-other', memory: '别人的秘密' }
       ok(opened(m.params))
-      if (thread.total) out({ method: 'thread/tokenUsage/updated', params: { threadId: thread.id, turnId: 'old', tokenUsage: { total: thread.total, last: thread.total, modelContextWindow: 1000 } } })
+      // 和真实的一样：历史累计带的是上一轮的编号。
+      if (thread.total && !thread.late) history()
       return
     }
     if (m.method === 'thread/turns/list') {

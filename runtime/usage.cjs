@@ -97,7 +97,9 @@ function meter() {
     if (count(value) === null) known[key] = false
     else sum[key] += value
   }
+  // 数不完整：命中率和金额不当成确定值，token 数标成“约”。
   const unsure = () => {
+    guessed = true
     known.cached = known.reasoning = known.usd = false
   }
   return {
@@ -113,7 +115,7 @@ function meter() {
       // 没有输入总量，或者命中的比输入还多，都算不出比例。
       add('cached', count(step.input) !== null && step.cached <= step.input ? step.cached : null)
       add('reasoning', step.reasoning)
-      add('usd', paid ? paid.usd : ids.length === 1 ? listPrice(ids[0], step, size) : null)
+      add('usd', paid ? paid.usd : new Set(ids).size === 1 ? listPrice(ids[0], step, size) : null)
       sources.add(paid ? paid.source : 'list')
     },
     // chat completions 的一次回复。guess：没报用量时的估算，只有内置智能体给。
@@ -141,10 +143,9 @@ function meter() {
     // 请求可能已经发出，但没收到用量：数和金额都不完整。
     miss() {
       requests++
-      guessed = true
       unsure()
     },
-    // 收到了分不清先后的累计数。
+    // 收到的累计数对不上。
     doubt: unsure,
     get tokens() {
       return limit
@@ -168,6 +169,63 @@ function meter() {
   }
 }
 
+// Codex 对话一轮的用量。它只通知会话的累计数，可能重复、迟到、漏掉或乱序，所以整轮收完再算。
+//   events    按到达顺序：{ total, last } 是本轮的累计和最近一次请求，{ model } 是开始时的模型和之后的改派
+//   history   别的轮次的累计 { turn, total }，接续会话时会收到
+//   previous  这个会话上一轮的编号，用来确认哪条历史累计才是本轮的起点
+//   fresh     新开的会话，从零开始
+// 对不上的地方不猜：token 数标成“约”，命中率和金额留空。
+const PARTS = ['inputTokens', 'cachedInputTokens', 'cacheWriteInputTokens', 'outputTokens', 'reasoningOutputTokens']
+const minus = (a, b) => Object.fromEntries(PARTS.map((k) => [k, a[k] - (b[k] ?? 0)]))
+const same = (a, b) => PARTS.every((k) => (a[k] ?? 0) === (b[k] ?? 0))
+const covers = (a, b) => PARTS.every((k) => (a[k] ?? 0) >= (b[k] ?? 0))
+const size = (x) => x.inputTokens + x.outputTokens
+function threadUsage({ events, history = [], previous = '', fresh = false }) {
+  // 每个累计数只留第一次到达的那条，记下当时已经出现过哪些模型。
+  const models = []
+  const marks = []
+  for (const e of events) {
+    if (e.model !== undefined) models.push(e.model)
+    else if (!marks.some((x) => same(x.total, e.total))) marks.push({ ...e, at: marks.length, upto: models.length })
+  }
+  if (!marks.length) return null
+  // 累计数只增不减，从小到大就是真实顺序，与到达顺序无关。
+  marks.sort((a, b) => size(a.total) - size(b.total))
+  const m = meter()
+  // 起点：新会话是零；接续的会话以上一轮的末值为准，没有就从第一条倒推。
+  const zero = Object.fromEntries(PARTS.map((k) => [k, 0]))
+  const back = minus(marks[0].total, marks[0].last)
+  const confirmed = history.filter((x) => previous && x.turn === previous).sort((a, b) => size(b.total) - size(a.total))[0]?.total
+  let base = fresh ? zero : (confirmed ?? back)
+  // 倒推出来的起点，只有正好是零或等于某条历史累计，才能确定前面没有漏掉请求。
+  if (!fresh && base === back && !same(back, zero) && !history.some((x) => same(x.total, back))) m.doubt()
+  if (!covers(marks[0].total, base)) {
+    base = back
+    m.doubt()
+  }
+  const only = new Set(models).size === 1
+  let before = -1
+  let used = 0
+  for (const x of marks) {
+    const step = minus(x.total, base)
+    // 每一步都应该不小于它自己报的最近一次请求，否则中间重置过或者数不对。
+    if (!covers(x.total, base) || !covers(step, x.last)) m.doubt()
+    const single = same(step, x.last)
+    const inOrder = x.at > before
+    // 只有一次请求、又按顺序到达的，用当时的模型；否则可能跨了几个模型，全部列出，由 meter 判断能不能折算。
+    const ids = only ? [models[0]] : single && inOrder ? [models[x.upto - 1]] : inOrder ? models.slice(Math.max(0, used - 1), x.upto) : models
+    // 漏了通知时一步里不止一次请求：合起来没到长上下文的线就不影响折算，否则分不清档位。
+    m.add(
+      { input: step.inputTokens, cached: step.cachedInputTokens, written: x.total.cacheWriteInputTokens === undefined ? null : step.cacheWriteInputTokens, output: step.outputTokens, reasoning: step.reasoningOutputTokens },
+      { models: ids, size: single || step.inputTokens <= LONG ? step.inputTokens : null },
+    )
+    base = x.total
+    before = Math.max(before, x.at)
+    used = Math.max(used, x.upto)
+  }
+  return m.total()
+}
+
 // Codex 单个任务只报整轮合计，也不说用了哪个模型：设置里指定过模型才折算。
 // 合计没超过长上下文的线，每次请求就都没超过；超过了分不清，按短档估算并标明，实际可能更高。
 function settle(usage, tool) {
@@ -183,4 +241,4 @@ const unsureStatus = (status) => status >= 500 || status === 408
 // 连接都没建立起来，请求肯定没发出去。
 const neverSent = (e) => ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(String(e?.cause?.code || e?.code))
 
-module.exports = { unsureStatus, neverSent, AS_OF, LONG, listPrice, billed, meter, settle }
+module.exports = { unsureStatus, neverSent, threadUsage, AS_OF, LONG, listPrice, billed, meter, settle }

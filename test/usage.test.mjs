@@ -8,7 +8,7 @@ import { setup } from './helpers/agent.mjs'
 import { say } from './helpers/chat.mjs'
 import { harness, makeRepo, until } from './helpers/harness.mjs'
 
-const { AS_OF, LONG, billed, listPrice, meter, settle } = createRequire(import.meta.url)('../runtime/usage.cjs')
+const { AS_OF, LONG, billed, listPrice, meter, settle, threadUsage } = createRequire(import.meta.url)('../runtime/usage.cjs')
 const out = await build({ entryPoints: [path.resolve(import.meta.dirname, '../src/usage.ts')], bundle: true, format: 'esm', write: false, platform: 'neutral' })
 const ui = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].contents).toString('base64'))
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, a + ' ≠ ' + b)
@@ -188,10 +188,48 @@ test('Codex 对话：用它报的实际模型折算；重复通知不重复计�
   const skip = await seen('首条缺失')
   assert.deepEqual([skip.input, skip.output], [200, 20])
   near(skip.usd, 2 * one)
+  // 接续时本轮的通知先到、还漏了第一条，历史累计最后才到：以上一轮的末值为起点重算。
+  await seen('下次历史晚到')
+  const behind = await seen('首条缺失')
+  assert.deepEqual([behind.input, behind.output, behind.cached, behind.estimated], [200, 20, 120, undefined])
+  near(behind.usd, 2 * one)
   // 漏了一条通知，两次合起来过了长上下文的线，分不清各是多少：不报金额。
   const gap = await seen('漏通知')
   assert.deepEqual([gap.input, gap.cached, gap.usd], [300100, 180, undefined])
 })
+
+// 每次请求：输入 100、命中 60、写入 0、输出 10。n 是累计了几次。
+const at = (n) => ({ inputTokens: 100 * n, cachedInputTokens: 60 * n, cacheWriteInputTokens: 0, outputTokens: 10 * n, reasoningOutputTokens: 0 })
+const got = (n) => ({ total: at(n), last: at(1) })
+const A = { model: 'gpt-6.3-astra' }
+const B = { model: 'gpt-6.2-sol' }
+const [a, b] = [0.000744, 0.000186]
+for (const [name, args, input, usd, more = {}] of [
+  ['接续：本轮先到且漏了第一条，历史后到', { events: [A, got(6)], history: [{ turn: 'p', total: at(4) }], previous: 'p' }, 200, 2 * a],
+  ['接续：较早的历史先到，上一轮的后到', { events: [A, got(3)], history: [{ turn: 'x', total: at(1) }, { turn: 'p', total: at(2) }], previous: 'p' }, 100, a],
+  ['接续：同一条历史重复', { events: [A, got(3)], history: [{ turn: 'p', total: at(2) }, { turn: 'p', total: at(2) }], previous: 'p' }, 100, a],
+  ['接续：不知道上一轮编号，但倒推正好对上历史', { events: [A, got(3)], history: [{ turn: 'x', total: at(2) }] }, 100, a],
+  ['接续：没有历史通知，只能倒推', { events: [A, got(3)] }, 100, undefined, { estimated: true, cached: null }],
+  ['接续：只收到更早的历史，中间差一次说不清', { events: [A, got(4)], history: [{ turn: 'x', total: at(2) }], previous: 'p' }, 100, undefined, { estimated: true, cached: null }],
+  ['接续：上一轮还没有用量', { events: [A, got(1)] }, 100, a],
+  ['新会话：本轮通知乱序，中间那条最后到', { events: [A, got(1), got(3), got(2)], fresh: true }, 300, 3 * a, { estimated: undefined }],
+  ['接续后改派：历史晚到不影响各按各的价', { events: [A, got(3), B, got(4)], history: [{ turn: 'p', total: at(2) }], previous: 'p' }, 200, a + b, { models: [A.model, B.model] }],
+  ['漏了改派前的一条：只留 token 数', { events: [A, got(1), B, got(3)], fresh: true }, 300, undefined, { models: [A.model, B.model] }],
+  ['漏了中间那个模型的：换回来也照实列', { events: [A, got(1), B, A, got(3)], fresh: true }, 300, undefined, { models: [A.model, B.model, A.model], model: A.model }],
+  ['有改派时乱序到达：分不清属于哪个模型', { events: [A, got(1), B, got(3), got(2)], fresh: true }, 300, undefined],
+  ['上一轮的末值比本轮还大：不可信', { events: [A, got(2)], history: [{ turn: 'p', total: at(5) }], previous: 'p' }, 100, undefined, { estimated: true }],
+  ['旧版没有写入缓存这一项', { events: [A, { total: { ...at(1), cacheWriteInputTokens: undefined }, last: { ...at(1), cacheWriteInputTokens: undefined } }], fresh: true }, 100, undefined],
+])
+  test('Codex 一轮用量 · ' + name, () => {
+    const u = threadUsage(args)
+    assert.equal(u.input, input)
+    assert.equal(u.output, input / 10)
+    if (usd === undefined) assert.equal(u.usd, undefined)
+    else near(u.usd, usd)
+    for (const [k, v] of Object.entries(more)) assert.deepEqual(u[k], v, k)
+  })
+
+test('Codex 一轮用量 · 没有通知就没有用量', () => assert.equal(threadUsage({ events: [A] }), null))
 
 test('Codex 新会话漏了第一条通知：从零算起，不当成旧会话的用量', async (t) => {
   const h = harness(t, { vars: { FAKE_CODEX_APP: 'model:gpt-6.3-astra' } })
