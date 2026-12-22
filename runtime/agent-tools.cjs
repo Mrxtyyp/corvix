@@ -81,6 +81,19 @@ function listDir(workspace, rel = '.') {
   return { path: r.rel, entries, skipped }
 }
 
+// 给界面的目录树用：范围和 listDir 相同，目录排在前面，如实说明有多少项没列出来。
+function browse(workspace, rel = '.') {
+  const r = resolveIn(workspace, rel)
+  if (!r.ok) return { error: r.reason }
+  if (!fs.statSync(r.abs).isDirectory()) return { error: '不是目录' }
+  const all = fs.readdirSync(r.abs, { withFileTypes: true })
+  const kept = all.filter((d) => !excludedDir(d.name) && !excludedFile(d.name))
+  const list = kept
+    .map((d) => ({ name: d.name, type: d.isDirectory() ? 'dir' : d.isSymbolicLink() ? 'link' : 'file' }))
+    .sort((a, b) => (a.type === 'dir') === (b.type === 'dir') ? (a.name < b.name ? -1 : 1) : a.type === 'dir' ? -1 : 1)
+  return { entries: list.slice(0, LIMITS.list), more: Math.max(0, list.length - LIMITS.list), skipped: all.length - kept.length }
+}
+
 function readText(abs) {
   const st = fs.statSync(abs)
   if (!st.isFile()) return { error: '不是普通文件' }
@@ -376,4 +389,4 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
   })
 }
 
-module.exports = { LIMITS, excludedFile, resolveIn, listDir, readFile, search, planPatch, applyPatch, runCommand, killGroup, groupAlive, lineDiff, sha }
+module.exports = { LIMITS, excludedFile, resolveIn, listDir, browse, readFile, search, planPatch, applyPatch, runCommand, killGroup, groupAlive, lineDiff, sha }

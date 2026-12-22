@@ -49,9 +49,14 @@ export function NewChat({ data, send, close }: { data: Data; send: Command; clos
 
 // 没发出去的草稿按对话保存，切换任务或页签不丢。
 const drafts = new Map<string, string>()
+// 从文件树里提到一个文件：接在草稿后面。
+export function mentionFile(task: string, path: string) {
+  const now = drafts.get(task) ?? ''
+  drafts.set(task, now + (now && !/\s$/.test(now) ? ' ' : '') + '`' + path + '` ')
+}
 const returned = new Map<string, string>()
 
-export function ChatTab({ m, data, live, error, configure }: { m: Model; data: Data; live?: Live; error: string; configure: () => void }) {
+export function ChatTab({ m, data, live, error, mentioned, configure }: { m: Model; data: Data; live?: Live; error: string; mentioned: number; configure: () => void }) {
   const { t, send, history, failure } = m
   const chat = data.chat?.task === t.id ? data.chat : null
   const items = chat?.items ?? []
@@ -131,7 +136,7 @@ export function ChatTab({ m, data, live, error, configure }: { m: Model; data: D
       {history ? (
         <p className="muted middle">正在查看历史版本。切回当前版本后才能继续对话。</p>
       ) : (
-        <Composer key={t.id} m={m} data={data} error={error} granted={granted} blocked={!!failure || unknown || t.readOnly === true} configure={configure} />
+        <Composer key={t.id} m={m} data={data} error={error} mentioned={mentioned} granted={granted} blocked={!!failure || unknown || t.readOnly === true} configure={configure} />
       )}
     </>
   )
@@ -258,7 +263,7 @@ function Working({ op, thinking }: { op: NonNullable<Task['op']>; thinking: bool
   )
 }
 
-function Composer({ m, data, error, granted, blocked, configure }: { m: Model; data: Data; error: string; granted: boolean; blocked: boolean; configure: () => void }) {
+function Composer({ m, data, error, mentioned, granted, blocked, configure }: { m: Model; data: Data; error: string; mentioned: number; granted: boolean; blocked: boolean; configure: () => void }) {
   const { t, send } = m
   const target = data.chatTarget
   const op = t.op
@@ -268,6 +273,14 @@ function Composer({ m, data, error, granted, blocked, configure }: { m: Model; d
     drafts.set(t.id, s)
     setText(s)
   }
+  const box = useRef<HTMLTextAreaElement>(null)
+  const seen = useRef(mentioned)
+  useEffect(() => {
+    if (seen.current === mentioned) return
+    seen.current = mentioned
+    setText(drafts.get(t.id) ?? '')
+    box.current?.focus()
+  }, [mentioned])
   // 消息真正进了对话（或排上队）才清空输入框；没发成功就留着。
   const landed = !!sent && (data.chat?.items.some((x) => x.id === sent) || op?.queued?.some((q) => q.id === sent))
   useEffect(() => {
@@ -336,6 +349,7 @@ function Composer({ m, data, error, granted, blocked, configure }: { m: Model; d
   return (
     <div className="composer">
       <textarea
+        ref={box}
         aria-label="消息"
         value={draft}
         maxLength={20000}

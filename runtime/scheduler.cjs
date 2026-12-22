@@ -20,7 +20,7 @@ const { parse, argsFor, checkRoot } = require('./faults.cjs')
 const { openRepo, createWorkspace, resolveWorkspace } = require('./repo.cjs')
 const checkpoint = require('./repo.cjs')
 const plans = require('./plan.cjs')
-const { excludedFile } = require('./agent-tools.cjs')
+const { excludedFile, browse, readFile } = require('./agent-tools.cjs')
 const snapshots = require('./snapshot.cjs')
 const codex = require('./codex.cjs')
 const review = require('./review.cjs')
@@ -1929,7 +1929,42 @@ function action(req) {
   store.save(t, cmd)
 }
 recover()
-process.on('message', (req) => wrap(() => action(req), req.id))
+// 界面看目录和文件：只读，不改任务、不写库、不记日志，结果单独发回，不进投影。
+// 范围和模型的读取工具一致；文件名或内容里有已保存的密钥时遮住。
+function viewFiles(req) {
+  if (closing || !process.connected) return
+  const out = { id: String(req.id).slice(0, 64), task: String(req.task).slice(0, 64), kind: req.kind, path: req.path }
+  try {
+    guard(req.protocol === 1 && ['list', 'read'].includes(req.kind) && typeof req.path === 'string' && req.path.length <= 1024, '无效请求')
+    const t = store.get(req.task)
+    guard(t?.type === 'repo', '无效请求')
+    resolveWorkspace(t.repo)
+    const clean = redaction.cleaner(knownSecrets())
+    const found = req.kind === 'list' ? browse(t.repo.workspace, req.path || '.') : readFile(t.repo.workspace, req.path)
+    guard(!found.error, found.error)
+    if (req.kind === 'list')
+      Object.assign(out, found, {
+        entries: found.entries.map((e) => {
+          const name = clean(e.name)
+          return name === e.name ? e : { name, type: 'hidden' }
+        }),
+      })
+    else {
+      const content = clean(found.content)
+      Object.assign(out, { content, lines: found.totalLines, masked: content !== found.content })
+    }
+  } catch (e) {
+    out.error = e.code ? '读取失败 · ' + e.code : redaction.cleaner(knownSecrets())(e.message)
+  }
+  try {
+    process.send({ files: out }, (e) => {
+      if (e) closeIPC('callback', e)
+    })
+  } catch (e) {
+    closeIPC('throw', e)
+  }
+}
+process.on('message', (req) => (req?.type === 'files' ? viewFiles(req) : wrap(() => action(req), req.id)))
 process.once('disconnect', () => closeIPC())
 // 停止超时：仍在运行、已请求停止、超过期限的真实仓库任务，标为状态未知并保留占用。
 function stopTimeouts() {
