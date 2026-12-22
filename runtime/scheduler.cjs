@@ -94,11 +94,12 @@ function refreshSecrets() {
       list.push(vault().get(ref))
     } catch {}
   }
-  secretCache = list.filter(Boolean)
+  // 只增不减：本次启动后见过的密钥，换掉或删除后仍继续检查和遮蔽，迟到的回显也带不出去。
+  secretCache = [...new Set([...(secretCache ?? []), ...list.filter(Boolean)])]
   boundCache = bound
-  // 正在运行的内置智能体也要认得新保存的密钥。别的执行进程启动后就关闭了输入，不会收到。
+  // 正在运行的内置智能体也要认得新保存的密钥。只发给内置智能体，不发给外部 CLI。
   for (const r of running.values())
-    if (r.child?.stdin?.writable) r.child.stdin.write(JSON.stringify({ secrets: secretCache }) + '\n')
+    if (r.agent && r.child?.stdin?.writable) r.child.stdin.write(JSON.stringify({ secrets: secretCache }) + '\n')
 }
 // 取某个模型服务的密钥：必须有绑定条目，且绑定时的主机就是当前地址的主机；否则不给，调用方停止。
 function profileKey(p) {
@@ -698,7 +699,7 @@ function dispatch(id, token) {
     env: { HOME: root, TMPDIR: root, PATH: '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' },
   })
   const receipt = {}
-  running.set(op.id, { child, fault: token.fault, task: t.id })
+  running.set(op.id, { child, fault: token.fault, task: t.id, agent: isRepo && op.tool?.name === 'agent' })
   child.on('error', () => {
     receipt.failed = true
   })

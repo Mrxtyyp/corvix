@@ -2,7 +2,9 @@
 // 模拟服务按这两条规矩行事：输出上限太小就只给思考、不给正文；没带回思考内容就报 400。
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
 import { createRequire } from 'node:module'
+import path from 'node:path'
 import test from 'node:test'
 import { agentRequests, call, start } from './helpers/agent.mjs'
 import { harness, mockReview, until } from './helpers/harness.mjs'
@@ -208,4 +210,56 @@ test('内置智能体运行期间新保存的密钥：回显时会被遮蔽，�
   await until(() => !w.task().op)
   assert.equal(agentRequests(mock).length, 2)
   assert.ok(!mock.requests.some((r) => r.body.includes(later)))
+})
+
+test('R 复核反例：识别出的混合转义，在提示、投影和落盘里都不留近似明文', async (t) => {
+  const redact = createRequire(import.meta.url)('../runtime/redact.cjs')
+  const env = 'sk-env\\-mixed-' + randomUUID()
+  const near = env.replaceAll('\\', '')
+  for (const x of [mixed(env), '前缀 ' + mixed(env), JSON.stringify({ a: mixed(env) }), near]) {
+    const out = redact.scrubber([env])(x)
+    assert.ok(!out.includes(env) && !out.includes(near), out)
+  }
+  for (const status of [200, 401]) {
+    const mock = await mockReview(t, () => ({ status, text: status === 200 ? reply({ content: '说明 ' + mixed(env) }) : '拒绝 ' + mixed(env) }))
+    const h = harness(t, { env: { CORVIX_REVIEW_BASE_URL: mock.base, CORVIX_REVIEW_MODEL: 'm', CORVIX_REVIEW_API_KEY: env } })
+    const w = h.launch()
+    await w.ready()
+    await w.command('settings', { action: 'save-profile', profile: { name: '甲', baseUrl: mock.base, model: 'm' }, key: 'sk-first-' + randomUUID() })
+    await w.command('settings', { action: 'check-profile', profile: w.data.settings.profiles[0].id, confirm: true })
+    await until(() => w.data.settings.profiles[0].check.stage !== '检测中')
+    for (const s of [JSON.stringify(w.data), fs.readFileSync(path.join(h.root, 'settings.json'), 'utf8'), ...mock.requests.map((r) => r.body)])
+      assert.ok(!s.includes(near) && !s.replaceAll('\\', '').includes(near), String(status))
+  }
+})
+
+test('R 复核反例：检测期间换过的密钥，旧值和新值都不会被带进最后一次请求', async (t) => {
+  for (const at of [1, 2])
+    for (const which of ['旧值', '中间值', '新值']) {
+      const values = { 旧值: 'sk-b1-' + randomUUID(), 中间值: 'sk-b2-' + randomUUID(), 新值: 'sk-b3-' + randomUUID() }
+      let release
+      const gate = new Promise((r) => (release = r))
+      const mock = await mockReview(t, async (raw, count) => {
+        const b = JSON.parse(raw)
+        const n = b.messages.filter((m) => m.role === 'assistant').length
+        if (count === at) await gate
+        return { text: reply({ ...probeAnswer(b, n).message, ...(b.tools && !n ? { reasoning_content: '看到 ' + values[which] } : {}) }) }
+      })
+      const w = harness(t).launch()
+      await w.ready()
+      const save = (id, name, key) => w.command('settings', { action: 'save-profile', profile: { id, name, baseUrl: mock.base, model: 'm' }, key })
+      await save(undefined, '甲', 'sk-a-' + randomUUID())
+      await save(undefined, '乙', values.旧值)
+      const id = (name) => w.data.settings.profiles.find((p) => p.name === name).id
+      const check = () => w.data.settings.profiles.find((p) => p.name === '甲').check
+      await w.command('settings', { action: 'check-profile', profile: id('甲'), confirm: true })
+      await until(() => mock.requests.length === at)
+      await save(id('乙'), '乙', values.中间值)
+      await save(id('乙'), '乙', values.新值)
+      release()
+      await until(() => check().stage !== '检测中')
+      assert.equal(check().stage, '安全检查', at + which)
+      assert.equal(mock.requests.length, 2, at + which)
+      await w.close()
+    }
 })

@@ -30,13 +30,19 @@ function layers(text) {
 }
 // 全部解开后再去掉反斜杠，只比较剩下的字符。用来兜住不规范的混合转义；太短的不比，免得误伤。
 const core = (forms) => forms.at(-1).replaceAll('\\', '')
+// 密钥去掉反斜杠后的写法：和原值只差几个反斜杠，出现了同样算泄漏。没有反斜杠的密钥返回 null。
+function bare(key) {
+  if (!key.includes('\\')) return null
+  const own = core(layers(key).forms)
+  return own.length >= 8 ? own : null
+}
 
 // 文本里是否能读出任一密钥：任何一层里字面出现，或去掉反斜杠后仍然一致。无法核实时也算，宁可停下。
 function exposes(text, keys) {
   const s = String(text ?? '')
   const list = keys.filter(Boolean)
   if (!list.length) return false
-  if (list.some((k) => s.includes(k))) return true
+  if (list.some((k) => s.includes(k) || (bare(k) && s.includes(bare(k))))) return true
   if (!s.includes('\\')) return false
   const { forms, settled } = layers(s)
   if (!settled) return true
@@ -49,9 +55,11 @@ function exposes(text, keys) {
 }
 
 // 生成遮蔽函数。没有可能泄露的文本原样返回；能读出密钥的，解到能认出的那一层再替换成 ***；始终对不上位置的，整段换成 ***。
+// 返回前一律用 exposes 再核一遍（含去掉反斜杠的写法），不把“解码后对不上”当成已经遮蔽。
 function scrubber(keys) {
   const list = keys.filter(Boolean)
-  const literal = (s) => list.reduce((acc, k) => acc.replaceAll(k, '***'), s)
+  const forms = list.flatMap((k) => (bare(k) ? [k, bare(k)] : [k]))
+  const literal = (s) => forms.reduce((acc, k) => acc.replaceAll(k, '***'), s)
   return (text) => {
     let cur = literal(String(text ?? ''))
     if (!exposes(cur, list)) return cur
