@@ -188,9 +188,11 @@ async function send({ url, body, env = process.env, timeout = 120000 }) {
 
 // 远程检测：发一条不含任何项目内容的固定样例，看服务能否鉴权、能否按 Chat Completions 返回文本。
 // 只在用户确认目标和可能费用后调用。返回 { ok, stage, message }，message 已遮蔽且有长度上限。
-async function probe({ url, model, key, timeout = 30000 }) {
+// 请求里不设输出上限，和真实请求保持一致：会先思考再作答的模型，上限太小时只剩思考、没有正文，会被误判成不可用；
+// 有的服务还不接受 max_tokens 这个字段。
+async function probe({ url, model, key, timeout = 60000 }) {
   const redact = scrubber([key])
-  const body = JSON.stringify({ model, stream: false, max_tokens: 8, messages: [{ role: 'user', content: '只回复两个字母：OK' }] })
+  const body = JSON.stringify({ model, stream: false, messages: [{ role: 'user', content: '只回复两个字母：OK' }] })
   let res
   try {
     res = await fetch(url, {
@@ -208,17 +210,31 @@ async function probe({ url, model, key, timeout = 30000 }) {
   if (res.status === 401 || res.status === 403)
     return { ok: false, stage: '鉴权', message: `HTTP ${res.status} · ${clip(text, 240)}` }
   if (res.status < 200 || res.status >= 300) return { ok: false, stage: '响应', message: `HTTP ${res.status} · ${clip(text, 240)}` }
-  let content
+  let choice
   try {
-    content = deepScrub(JSON.parse(text), redact)?.choices?.[0]?.message?.content
+    choice = deepScrub(JSON.parse(text), redact)?.choices?.[0]
   } catch {}
-  if (typeof content !== 'string') return { ok: false, stage: '格式', message: '返回的不是 Chat Completions 格式：' + clip(text, 200) }
+  if (!choice?.message || typeof choice.message !== 'object')
+    return { ok: false, stage: '格式', message: '返回的不是 Chat Completions 格式：' + clip(text.trim(), 200) }
+  const content = choice.message.content
+  if (typeof content !== 'string' || !content.trim())
+    return { ok: false, stage: '文本响应', message: '服务已响应，但回复里没有正文（结束原因：' + clip(choice.finish_reason ?? '未说明', 40) + '）' }
   return { ok: true, stage: '文本响应', message: '收到回复：' + clip(content, 60) }
+}
+
+// 把模型上一轮的消息放回对话。会思考的模型要求在多轮工具调用里原样带回思考内容，否则会中断思路，有的服务直接报错。
+// 只带回服务自己返回过的字段：没返回就不加，不认识这些字段的服务不受影响。
+const REASONING = ['reasoning', 'reasoning_content', 'reasoning_details']
+function assistantTurn(msg) {
+  const turn = { role: 'assistant', content: msg.content ?? null }
+  if (msg.tool_calls) turn.tool_calls = msg.tool_calls
+  for (const k of REASONING) if (msg[k] != null) turn[k] = msg[k]
+  return turn
 }
 
 // 工具调用检测（F06）：第一步看模型能否发起工具调用，第二步看能否接收工具结果并继续回答。
 // 样例只有一个虚构的 echo_number 工具，不含项目内容。
-async function probeTools({ url, model, key, timeout = 30000 }) {
+async function probeTools({ url, model, key, timeout = 60000 }) {
   const redact = scrubber([key])
   const tool = {
     type: 'function',
@@ -230,7 +246,7 @@ async function probeTools({ url, model, key, timeout = 30000 }) {
       res = await fetch(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
-        body: JSON.stringify({ model, stream: false, max_tokens: 64, tools: [tool], tool_choice: 'auto', messages }),
+        body: JSON.stringify({ model, stream: false, tools: [tool], tool_choice: 'auto', messages }),
         redirect: 'error',
         signal: AbortSignal.timeout(timeout),
       })
@@ -257,7 +273,7 @@ async function probeTools({ url, model, key, timeout = 30000 }) {
   } catch {}
   if (typeof call.id !== 'string' || !call.id || call.type !== 'function' || callArgs?.n !== 7)
     return { ok: true, tools: false, stage: '工具调用', message: '工具调用格式不完整（缺调用编号、类型不对或参数不对）：只能用于复核' }
-  const b = await ask([...first, { role: 'assistant', content: a.msg.content ?? null, tool_calls: a.msg.tool_calls }, { role: 'tool', tool_call_id: call.id, content: '{"n":7}' }], '工具结果回传')
+  const b = await ask([...first, assistantTurn(a.msg), { role: 'tool', tool_call_id: call.id, content: '{"n":7}' }], '工具结果回传')
   if (b.fail) return b.fail
   if (typeof b.msg?.content !== 'string' || !b.msg.content.trim() || b.msg?.tool_calls?.length)
     return { ok: true, tools: false, stage: '工具结果回传', message: '模型没有在收到工具结果后给出有效回答：只能用于复核' }
@@ -267,6 +283,7 @@ async function probeTools({ url, model, key, timeout = 30000 }) {
 module.exports = {
   probe,
   probeTools,
+  assistantTurn,
   config,
   materials,
   build,

@@ -11,6 +11,7 @@ const readline = require('node:readline')
 const { randomUUID } = require('node:crypto')
 const tools = require('./agent-tools.cjs')
 const { scrubber, exposes } = require('./redact.cjs')
+const { assistantTurn } = require('./review.cjs')
 
 const [op, role] = process.argv.slice(2)
 const print = (msg) => process.stdout.write(JSON.stringify(msg) + '\n')
@@ -257,14 +258,16 @@ async function main() {
       failure = '模型服务返回里没有消息'
       break
     }
-    messages.push({ role: 'assistant', content: msg.content ?? null, ...(msg.tool_calls ? { tool_calls: msg.tool_calls } : {}) })
+    messages.push(assistantTurn(msg))
     record({ turn: turns, assistant: msg })
     if (msg.content) {
       lastMessage = msg.content
       say('message', msg.content)
     }
     if (!msg.tool_calls?.length) {
-      finished = true
+      // 输出被服务截断时，不能当成“已经做完”。
+      if (body.choices[0].finish_reason === 'length') failure = '模型的输出达到服务的长度上限，回复不完整，已停止'
+      else finished = true
       break
     }
     for (const call of msg.tool_calls) {

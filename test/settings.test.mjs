@@ -344,7 +344,7 @@ test('远程检测：必须先确认；发出的样例不含项目内容；结�
   assert.equal(check.stage, '工具调用')
   assert.equal(mock.requests.length, 2)
   const body = JSON.parse(mock.requests[0].body)
-  assert.deepEqual(Object.keys(body).sort(), ['max_tokens', 'messages', 'model', 'stream'])
+  assert.deepEqual(Object.keys(body).sort(), ['messages', 'model', 'stream'])
   for (const r of mock.requests) assert.ok(!r.body.includes('notes.txt') && !r.body.includes('orders'))
 })
 
