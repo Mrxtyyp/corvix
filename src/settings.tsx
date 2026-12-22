@@ -169,7 +169,7 @@ function Profiles({ data, send }: { data: Data; send: Command }) {
       {!profiles.length && <p className="muted">兼容 Chat Completions 的服务，例如 OpenRouter、DeepSeek、本机 Ollama。</p>}
       {!!data.settings!.pendingDelete && (
         <p className="conflict">
-          有 {data.settings!.pendingDelete} 个已解除绑定的旧密钥没能从钥匙串删除（不会再被使用）。
+          有 {data.settings!.pendingDelete} 个已解除绑定的旧密钥还没确认从钥匙串删除（不会再被使用）。
           <button className="end" onClick={() => send('settings', { action: 'purge-keys' })}>
             重试删除旧密钥
           </button>

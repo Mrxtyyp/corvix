@@ -22,22 +22,40 @@ function backend(env = process.env, testProfile = false) {
   return keychain(env.CORVIX_USER_HOME)
 }
 
-function keychain(home) {
+// security 用 44 表示“找不到条目”（errSecItemNotFound）。钥匙串文件不存在时也返回 44，
+// 所以只有默认钥匙串本身可访问时，44 才能当成“确认不存在”。
+const NOT_FOUND = 44
+
+// exec 只为测试注入：参数 (args, input)，返回 { status, stdout }；超时或无法启动时 status 为 null。
+function keychain(home, exec) {
   if (!home) throw Error('缺少用户目录，无法访问钥匙串')
-  const run = (args, input) =>
-    spawnSync(SECURITY, args, {
-      input,
-      env: { HOME: home, PATH: '/usr/bin:/bin' },
-      encoding: 'utf8',
-      timeout: 15000,
-    })
+  const run =
+    exec ??
+    ((args, input) =>
+      spawnSync(SECURITY, args, {
+        input,
+        env: { HOME: home, PATH: '/usr/bin:/bin' },
+        encoding: 'utf8',
+        timeout: 15000,
+      }))
+  const reachable = () => {
+    const r = run(['default-keychain'])
+    const file = r.status === 0 ? String(r.stdout ?? '').trim().replace(/^"|"$/g, '') : ''
+    return !!file && fs.existsSync(file)
+  }
   return {
+    // present：确认存在；absent：确认不存在；unknown：超时、拒绝访问、无法启动等，无法核实。
+    lookup(id) {
+      const r = run(['find-generic-password', '-a', ACCOUNT, '-s', check(id)])
+      if (r.status === 0) return 'present'
+      return r.status === NOT_FOUND && reachable() ? 'absent' : 'unknown'
+    },
     get(id) {
       const r = run(['find-generic-password', '-a', ACCOUNT, '-s', check(id), '-w'])
       return r.status === 0 ? r.stdout.replace(/\n$/, '') : null
     },
     has(id) {
-      return run(['find-generic-password', '-a', ACCOUNT, '-s', check(id)]).status === 0
+      return this.lookup(id) === 'present'
     },
     set(id, value) {
       guardValue(value)
@@ -47,7 +65,10 @@ function keychain(home) {
     },
     remove(id) {
       run(['delete-generic-password', '-a', ACCOUNT, '-s', check(id)])
-      if (this.has(id)) throw Error('没能从钥匙串删除这个密钥')
+      // 不看删除命令自己的返回，只认事后核实：确认不存在才算删掉，查不到状态按没删掉处理。
+      const state = this.lookup(id)
+      if (state === 'present') throw Error('没能从钥匙串删除这个密钥')
+      if (state === 'unknown') throw Error('无法核实密钥是否已从钥匙串删除')
     },
   }
 }
@@ -57,8 +78,10 @@ function fileStore(file) {
   const read = () => {
     try {
       return JSON.parse(fs.readFileSync(file, 'utf8'))
-    } catch {
-      return {}
+    } catch (e) {
+      // 只有文件还没建才算“没有条目”；读不了、内容损坏都要报错，不能当成不存在。
+      if (e.code === 'ENOENT') return {}
+      throw e
     }
   }
   const write = (all) => fs.writeFileSync(file, JSON.stringify(all), { mode: 0o600 })
@@ -88,4 +111,4 @@ function guardValue(value) {
     throw Error('API Key 格式不对：应为 8–512 位可见字符，不能含空格或引号')
 }
 
-module.exports = { backend, service, VALUE }
+module.exports = { backend, keychain, service, VALUE }

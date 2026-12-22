@@ -226,7 +226,7 @@ function settingsAction(req) {
   if (a === 'purge-keys') {
     const results = [...(settings.trash ?? [])].map(dropKey)
     commitSettings()
-    guard(results.every(Boolean), '还有旧密钥没能从钥匙串删除，请稍后再试')
+    guard(results.every(Boolean), '还有旧密钥没能从钥匙串删除，或无法核实是否已删除，请稍后再试')
     return
   }
   if (a === 'set-role') {
@@ -292,7 +292,7 @@ function dropKey(ref) {
 // 删除后如有失败：把待删除清单写盘，并告诉用户“绑定已解除，但旧密钥还在钥匙串里”。
 function settleDrops(ok) {
   commitSettings()
-  guard(ok, '绑定已解除，但旧密钥没能从钥匙串删除。已记下，可在设置里点“重试删除旧密钥”')
+  guard(ok, '绑定已解除，但旧密钥没能从钥匙串删除，或无法核实是否已删除。已记下，可在设置里点“重试删除旧密钥”')
 }
 const running = new Map()
 const log = (t, kind, extra = {}) =>
