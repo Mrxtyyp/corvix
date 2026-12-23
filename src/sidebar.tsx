@@ -5,6 +5,7 @@ import { tone } from './views'
 import type { Command, Task, Theme } from './model'
 import logo from './logo.svg'
 import logoInk from './logo-ink.svg'
+import { AccountEntry } from './account'
 
 // 最近一次有动静的时间。
 const activeAt = (t: Task) => Math.max(t.events.at(-1)?.at ?? 0, t.op?.approved ?? 0, t.operations.at(-1)?.ended ?? 0)
@@ -106,6 +107,7 @@ export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, ag
           </section>
         ))}
       </nav>
+      <AccountEntry />
       <div className="foot">
         <div className="segment" role="group" aria-label="界面主题">
           {(['blade', 'ink'] as const).map((k) => (

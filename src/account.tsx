@@ -1,0 +1,107 @@
+import { useEffect, useState } from 'react'
+import { CircleUserRound, ExternalLink, RefreshCw } from 'lucide-react'
+import { Modal } from './views'
+import './account.css'
+
+type Offer = { id: string; points: number }
+type User = { id: number; name: string; credits: number; models: Offer[] }
+export type AccountReply = { site?: string; error?: string; code?: string; until?: number; user?: User; installed?: boolean; signedOut?: boolean; revoked?: boolean; busy?: boolean; providers?: { google: boolean; github: boolean } }
+
+export function AccountEntry() {
+  const [opened, show] = useState(false)
+  const [result, set] = useState<AccountReply>({})
+  const [loading, load] = useState(false)
+  const [offer, select] = useState<Offer>()
+  const [error, warn] = useState('')
+  const [providers, setProviders] = useState<AccountReply['providers']>()
+  const { user, site, code } = result
+  const call = async (op: string, input?: unknown) => {
+    if (loading || !window.workbench.account) return
+    load(true)
+    warn('')
+    try {
+      const next = await window.workbench.account(op, input)
+      if (next.busy || op === 'open') return warn(next.error ?? '')
+      if (next.error && (op === 'install' || op === 'logout')) return warn(next.error)
+      set(next)
+      if (!next.user && !next.code && ['status', 'logout'].includes(op)) {
+        const flags = await window.workbench.account('providers')
+        setProviders(flags.providers)
+      }
+      select(undefined)
+    } catch {
+      warn('账号服务暂时不可用。仍可使用本地功能。')
+    } finally {
+      load(false)
+    }
+  }
+  useEffect(() => {
+    if (!opened || !code || loading || error) return
+    const timer = setTimeout(() => void call('poll'), 5000)
+    return () => clearTimeout(timer)
+  }, [opened, code, loading, error])
+  // 不在应用启动时查询远端账号，保留离线工作能力。
+  if (!window.workbench.account) return null
+  return <>
+    <button className="account-entry" title="账号与积分" onClick={() => { show(true); select(undefined); void call('status') }}>
+      <CircleUserRound /><span>{user?.name || '登录 / 注册'}</span><small>{user ? user.credits + ' 积分' : 'Corvix 账号'}</small>
+    </button>
+    {opened && <Modal title={user ? '账号与积分' : code ? '浏览器授权' : '登录 Corvix'} close={() => show(false)}>
+      <div className="account-box">
+        {site && <small>官网 · {site}</small>}
+        {(error || result.error) && <p role="alert">{error || result.error}</p>}
+        {user ? <>
+          <div className="row"><strong>{user.name}</strong><span className="end">{user.credits} 积分</span>
+            <button className="quiet" disabled={loading} aria-label="刷新账号" onClick={() => void call('status')}><RefreshCw /></button></div>
+          <p>登录有效期为 30 天。账户不会同步你的项目、画布、对话或自备模型密钥。</p>
+          <h3>官方对话模型</h3>
+          {!user.models.length && <p className="muted">暂未开放。你仍可以在“模型与工具”使用自己的服务或本机 CLI。</p>}
+          {user.models.map((m) => <div key={m.id} className="row">
+            <code>{m.id}</code><span>{m.points} 积分 / 请求</span>
+            <button className="end" disabled={loading} onClick={() => select(m)}>加入模型列表</button>
+          </div>)}
+          {offer && <section>
+            <p>将为本设备保存 {offer.id} 的专用授权。使用时，消息、技能和读取的文件会经过 Corvix 转发给上游模型。每次请求扣 {offer.points} 积分，一次对话可能请求多次。远程检测最多发送 3 次请求，也会扣分。</p>
+            <div className="actions"><button onClick={() => select(undefined)}>取消</button><button className="primary" disabled={loading} onClick={() => void call('install', { ...offer, uid: user.id })}>确认添加，不立即调用</button></div>
+          </section>}
+          {result.installed && <p role="status">已添加。请到“模型与工具”核对服务并按需执行远程检测。</p>}
+          <div className="actions">
+            <button disabled={loading} onClick={() => void call('logout')}>退出登录</button>
+            <button disabled={loading} className="primary end" onClick={() => void call('open', 'account')}>兑换积分与查看流水 <ExternalLink /></button>
+          </div>
+        </> : code ? <>
+          <p>请在官网登录或注册，再输入这台 Mac 的一次性授权码。</p>
+          <strong className="pair-code">{code}</strong>
+          <small>10 分钟内有效。不要向他人提供授权码。</small>
+          <div className="actions"><button disabled={loading} onClick={() => void call('cancel')}>取消</button>
+            <button disabled={loading} onClick={() => void call('poll')}>我已授权</button>
+            <button disabled={loading} className="primary end" onClick={() => void call('open', 'device')}>打开官网授权 <ExternalLink /></button></div>
+        </> : <>
+          {result.signedOut && <p role="status">{result.revoked ? '已退出，当前设备的官方模型授权已失效。' : '本机已退出，未能确认服务器撤销。请在官网撤销桌面会话。'}</p>}
+          <form className="account-login" onSubmit={(e) => {
+            e.preventDefault()
+            const form = e.currentTarget
+            const values = new FormData(form)
+            const password = form.elements.namedItem('password') as HTMLInputElement
+            password.value = ''
+            void call('login', { login: values.get('login'), password: values.get('password') })
+          }}>
+            <label>用户名或邮箱<input autoFocus required name="login" autoComplete="username" placeholder="请输入官网注册的用户名或邮箱" maxLength={254} /></label>
+            <label>密码<input required name="password" autoComplete="current-password" type="password" placeholder="请输入密码" maxLength={256} /></label>
+            <button className="primary" type="submit" disabled={loading}>{loading ? '连接中…' : '登录'}</button>
+          </form>
+          <div className="row">
+            <small>还没有账号？</small><button className="link" disabled={loading} onClick={() => void call('open', 'register')}>前往官网注册 <ExternalLink /></button>
+            <button className="link end" disabled={loading} onClick={() => void call('start')}>浏览器授权登录</button>
+          </div>
+          <div className="account-providers">{(['google', 'github'] as const).map((p) => (
+            <button key={p} disabled={loading || !providers?.[p]} onClick={() => void call('start', p)}>
+              {p === 'google' ? 'Google' : 'GitHub'}{providers?.[p] ? ' 登录' : ' · 暂未开放'}
+            </button>
+          ))}</div>
+          <small>登录后可管理积分和官方模型。无需登录即可使用本地画布和项目。</small>
+        </>}
+      </div>
+    </Modal>}
+  </>
+}

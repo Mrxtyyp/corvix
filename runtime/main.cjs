@@ -1,4 +1,5 @@
-const { app, BrowserWindow, ipcMain, session, Menu, dialog, nativeTheme, protocol } = require('electron')
+const { app, BrowserWindow, ipcMain, session, Menu, dialog, nativeTheme, protocol, shell } = require('electron')
+const { createAccount } = require('./account.cjs')
 const { fork } = require('node:child_process')
 const { pathToFileURL } = require('node:url')
 const path = require('node:path')
@@ -152,13 +153,34 @@ async function start() {
     'skills',
     'canvas',
   ])
+  const localFrame = (event) => event.sender === win.webContents &&
+    event.senderFrame === win.webContents.mainFrame && event.senderFrame.url === pathToFileURL(entry).href
+  const account = createAccount({
+    root, isolated,
+    site: isolated ? process.env?.CORVIX_TEST_ACCOUNT_SITE : undefined,
+    openExternal: (url) => shell.openExternal(url),
+    install: (profile, key) => new Promise((resolve, reject) => {
+      if (!worker?.connected || lost) return reject(Error('调度器未就绪'))
+      const id = require('node:crypto').randomUUID()
+      const prior = latest?.settings?.profiles.find((p) => p.name === profile.name && p.baseUrl === profile.baseUrl)
+      const finish = (error) => {
+        clearTimeout(timer)
+        worker.off('message', receive)
+        worker.off('exit', disconnected)
+        if (error) reject(Error('未收到模型配置成功的回执'))
+        else resolve()
+      }
+      const receive = (msg) => { if (msg.id === id) finish(msg.error) }
+      const disconnected = () => finish(true)
+      const timer = setTimeout(disconnected, 15000)
+      worker.on('message', receive)
+      worker.once('exit', disconnected)
+      worker.send({ protocol: 1, id, type: 'settings', action: 'save-profile', profile: { ...profile, id: prior?.id }, key })
+    }),
+  })
+  ipcMain.handle('account', (event, op, input) => localFrame(event) ? account(op, input) : { error: '拒绝非本机窗口请求' })
   ipcMain.on('command', async (event, req) => {
-    if (
-      event.sender !== win.webContents ||
-      event.senderFrame !== win.webContents.mainFrame ||
-      event.senderFrame.url !== pathToFileURL(entry).href
-    )
-      return
+    if (!localFrame(event)) return
     // 真实任务要带目标和验收条件，上限 8 KB；对话消息最长 2 万字，单独放宽。
     if (!req || !allowed.has(req.type) || JSON.stringify(req).length > (req.type === 'canvas' ? (req.kind === 'paste' ? 36 * 1024 * 1024 : 4.5 * 1024 * 1024) : req.type === 'skills' ? 600000 : ['chat-send', 'chat-plan', 'agent-profile', 'settings'].includes(req.type) ? 65536 : 8192)) return
     if (lost) return post({ lost })

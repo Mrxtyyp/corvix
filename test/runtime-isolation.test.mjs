@@ -66,7 +66,7 @@ async function desktop({ runtime, install, packaged }, args) {
   }
   const electron = {
     protocol: { registerSchemesAsPrivileged: (list) => steps.push('register ' + list.map((x) => x.scheme)), handle: (scheme) => steps.push('handle ' + scheme) },
-    app, nativeTheme: {}, Menu: { setApplicationMenu: noop, buildFromTemplate: noop }, ipcMain: { on: noop },
+    app, nativeTheme: {}, Menu: { setApplicationMenu: noop, buildFromTemplate: noop }, ipcMain: { on: noop, handle: noop },
     session: { defaultSession: {
       setPermissionRequestHandler: noop, setPermissionCheckHandler: noop,
       enableNetworkEmulation: noop, webRequest: { onBeforeRequest: noop },

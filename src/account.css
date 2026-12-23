@@ -1,0 +1,16 @@
+.account-entry { flex: none; margin: 4px 12px; gap: 10px; justify-content: flex-start; }
+.account-entry span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-entry small { color: var(--muted); margin-left: auto; }
+.account-box { display: grid; gap: 15px; margin-top: 16px; line-height: 1.7; overflow-wrap: anywhere; }
+.account-box .actions { margin: 5px 0 0; flex-wrap: wrap; }
+.account-box p { margin: 0; }
+.account-box small { color: var(--muted); }
+.account-box .row { flex-wrap: wrap; }
+.account-box .pair-code { padding: 13px; border: var(--line); border-radius: 9px; font: bold 30px ui-monospace, monospace; letter-spacing: .12em; text-align: center; user-select: text; }
+.account-box section { padding: 12px; border: var(--line); border-radius: 9px; }
+.account-entry { padding: 9px 12px; background: var(--cx-accent-subtle); }
+.account-login, .account-login label { display: grid; gap: 7px; }
+.account-login { gap: 14px; }
+.account-login input, .account-login button { min-height: 38px; }
+.account-login input { width: 100%; padding: 8px 11px; border: var(--line); border-radius: 7px; background: var(--base); color: var(--cx-text-primary); }
+.account-providers { padding-top: 15px; border-top: var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
