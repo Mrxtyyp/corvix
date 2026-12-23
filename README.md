@@ -101,6 +101,16 @@ Each chat starts read-only and requires recipient consent. Use a private space, 
 
 ![Agent center showing the selected architect role, its model, read-only project access, skills, instructions and chat history.](docs/assets/corvix-alpha-agents.png)
 
+### Task center
+
+Open 任务中心 → 新建协作. Enter a goal, constraints and one acceptance criterion per line. Pick an existing developer and optionally assign separate testing and architecture roles. Editing code requires a Git repository and write access. Creating the plan stays local. Check the recipients, permissions and message before approving each round. Costs may be unknown and a single turn may make multiple model requests.
+
+After delivery, select any new files to include with the diff and approve the parallel checks. Reviewers assigned to the same project can read the worktree, including files omitted from the message. Roles with an independent space receive no project mount. Reviewers reply separately. Check the evidence behind their reports before accepting. Use @ to ask a private question or forward a selected reply.
+
+Changing the worktree invalidates earlier conclusions. A failed developer run needs fresh approval and stays in the same round. The app validates the entire batch and stores it in a single local transaction before starting the checks. Once started, each request can succeed or fail independently. Set a limit of zero to three rework rounds. Each new delivery needs fresh checks. Acceptance only records your decision. On restart, check any outstanding operations. Corvix does not resend them automatically. Older private builds do not support team tasks. Keep them away from the new data directory.
+
+![Task center showing an export task, three assigned roles and a file awaiting review.](docs/assets/corvix-alpha-task-center.png)
+
 ### Using skills
 
 A skill is a folder whose `SKILL.md` says when to use it and what to do. The format follows the open [Agent Skills specification](https://agentskills.io/specification), so Codex and other tools can read it too.
@@ -122,6 +132,7 @@ A skill is a folder whose `SKILL.md` says when to use it and what to do. The for
 | Skills | `~/.agents/skills` changes only when you create, edit, install, update or remove a skill. Other tools share this folder. Removed skills move to the task data folder and are not deleted |
 | GitHub | `api.github.com` and `codeload.github.com` are contacted only when you install a skill or check for updates. No account information is sent |
 | API keys | Stored only in the macOS keychain. Saved keys are masked before anything reaches the task database, logs or interface |
+| Optional account | The session is stored in Keychain. Official models use credits per request. Signing in does not upload projects or boards |
 | Canvas | Boards and media stay on your Mac. Generation sends the card's prompt, parameters and connected reference images to the selected service. A batch may incur multiple charges |
 | Local data | Source builds use `installs/CorvixData/development/` inside the checkout. The private test app uses `CorvixData/local/` beside the app. The two stores are separate |
 
@@ -149,7 +160,7 @@ npm run build
 npm test
 ```
 
-On 2026-12-23, type checking, the build and all 574 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
+On 2026-12-23, type checking, the build and all 596 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
 
 After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately to check how the canvas handles lost submission acknowledgements and interrupted batches.
 

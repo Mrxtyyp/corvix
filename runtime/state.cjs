@@ -51,43 +51,50 @@ function open(root) {
   }
   // rows：同一事务里追加的对话记录。对话只追加、不改写，任务正文里不存全文。
   function save(t, cmd, lease, rows = []) {
+    saveBatch([{ t, lease, rows }], cmd)
+  }
+  // 一批协作共用一次批准。任一条写入失败，命令编号、任务、占用与消息全部回滚。
+  function saveBatch(batch, cmd) {
     db.exec('BEGIN IMMEDIATE')
     try {
       if (cmd) db.prepare('INSERT INTO commands VALUES (?,?)').run(cmd.id, cmd.digest)
-      if (!t.rev) {
-        db.prepare('INSERT INTO tasks VALUES (?,?,?)').run(t.id, t.repo.dir, '{}')
-        db.prepare('INSERT INTO leases VALUES (?,0,NULL)').run(t.repo.dir)
-      } else requireThat(get(t.id).rev === t.rev, '任务已更新')
-      if (lease === 'acquire') {
-        const row = db
-          .prepare(
-            'UPDATE leases SET owner=?, generation=generation+1 WHERE workspace=? AND owner IS NULL RETURNING generation',
-          )
-          .get(t.op.id, t.repo.dir)
-        requireThat(row, '工作树占用中')
-        t.op.generation = row.generation
-        t.generation = row.generation
-      } else if (lease === 'release') {
-        own(t)
-        db.prepare('UPDATE leases SET owner=NULL WHERE workspace=? AND owner=? AND generation=?').run(
-          t.repo.dir,
-          t.op.id,
-          t.op.generation,
-        )
-        t.operations.push(t.op)
-        delete t.op
-      } else if (t.op) own(t)
-      t.rev++
-      db.prepare('UPDATE tasks SET body=? WHERE id=?').run(JSON.stringify(t), t.id)
-      for (const r of rows)
-        db.prepare('INSERT INTO chat SELECT ?, COALESCE(MAX(seq),0)+1, ?, ?, ?, ?, ? FROM chat WHERE task=?').run(
-          t.id, r.id, r.op ?? null, r.at, r.kind, JSON.stringify(r.body), t.id,
-        )
+      for (const { t, lease, rows } of batch) write(t, lease, rows)
       db.exec('COMMIT')
     } catch (error) {
       rollback(db)
       throw error
     }
+  }
+  function write(t, lease, rows) {
+    if (!t.rev) {
+      db.prepare('INSERT INTO tasks VALUES (?,?,?)').run(t.id, t.repo.dir, '{}')
+      db.prepare('INSERT INTO leases VALUES (?,0,NULL)').run(t.repo.dir)
+    } else requireThat(get(t.id).rev === t.rev, '任务已更新')
+    if (lease === 'acquire') {
+      const row = db
+        .prepare(
+          'UPDATE leases SET owner=?, generation=generation+1 WHERE workspace=? AND owner IS NULL RETURNING generation',
+        )
+        .get(t.op.id, t.repo.dir)
+      requireThat(row, '工作树占用中')
+      t.op.generation = row.generation
+      t.generation = row.generation
+    } else if (lease === 'release') {
+      own(t)
+      db.prepare('UPDATE leases SET owner=NULL WHERE workspace=? AND owner=? AND generation=?').run(
+        t.repo.dir,
+        t.op.id,
+        t.op.generation,
+      )
+      t.operations.push(t.op)
+      delete t.op
+    } else if (t.op) own(t)
+    t.rev++
+    db.prepare('UPDATE tasks SET body=? WHERE id=?').run(JSON.stringify(t), t.id)
+    for (const r of rows)
+      db.prepare('INSERT INTO chat SELECT ?, COALESCE(MAX(seq),0)+1, ?, ?, ?, ?, ? FROM chat WHERE task=?').run(
+        t.id, r.id, r.op ?? null, r.at, r.kind, JSON.stringify(r.body), t.id,
+      )
   }
   // 对话记录，按发生顺序。after：只取这个序号之后的。
   function chat(task, after = 0) {
@@ -131,6 +138,7 @@ function open(root) {
     all,
     get,
     save,
+    saveBatch,
     chat,
     purge,
     flush,

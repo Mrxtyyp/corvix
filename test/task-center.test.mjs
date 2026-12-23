@@ -1,0 +1,498 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import collaboration from '../runtime/collaboration.cjs'
+import path from 'node:path'
+import test from 'node:test'
+import { call, openChat } from './helpers/chat.mjs'
+import { waitPending, decideOn } from './helpers/agent.mjs'
+import { git, harness, makeRepo, until } from './helpers/harness.mjs'
+import { ask, md, put } from './helpers/skills.mjs'
+
+const board = (w) => w.data.teams[0]
+const team = (w, action, extra, error) => w.command('team', {
+  teamId: board(w)?.id, teamRev: board(w)?.rev, action, ...extra,
+}, error)
+const approve = (w, error) => team(w, 'approve', { preview: board(w).preview.id }, error)
+const done = (w) => until(() => board(w).turns.length > 0 && board(w).turns.every((x) => !x.active))
+async function run(w, extra = {}) {
+  await team(w, 'prepare', extra)
+  await approve(w)
+  await done(w)
+}
+const delivered = { content: '订单导出已完成\n[交付]' }
+const passed = { content: '核对了验收条件\n[通过]' }
+const role = (b) => b.messages[0].content.split('职责为').at(-1).trim()
+async function setup(t, answer = (b) => role(b) === 'dev' ? delivered : passed, projectSkill = false) {
+  const source = makeRepo(t)
+  if (projectSkill) {
+    put(path.join(source, '.agents/skills'), 'review-order', { 'SKILL.md': md('review-order', { body: '核实订单样例标记' }) })
+    git(source, 'add', '.agents')
+    git(source, 'commit', '-qm', 'test: 加入项目技能样例')
+  }
+  const ctx = await openChat(t, answer, { repo: source })
+  const { w, repo, profile } = ctx
+  const skills = []
+  if (projectSkill) {
+    const item = (await ask(w, 'list')).list.find((x) => x.name === 'review-order')
+    await ask(w, 'toggle', { skill: item.id, on: true, hash: item.hash })
+    skills.push(item)
+  }
+  const people = {}
+  for (const name of ['dev', 'qa', 'arch']) {
+    await w.command('agent-profile', { action: 'save', profile: {
+      name, prompt: '职责为' + name, access: 'write', commands: true, directory: repo, skills,
+      executor: { kind: 'api', profile, model: 'chat-m' },
+    } })
+    const { id, rev } = w.data.agents.at(-1)
+    people[name] = { id, rev }
+  }
+  const plan = { title: '订单导出', goal: '导出订单明细', note: '不要合并', conditions: ['保留原顺序'], limit: 1, people }
+  const create = (extra, error) => team(w, 'create', { ...plan, ...extra }, error)
+  return { ...ctx, create, people }
+}
+
+test('计划先确认，测试和架构并行只读，返工仅带问题，重新复验后才可人工结束', async (t) => {
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  let first = true
+  const { w, create, seen } = await setup(t, async (b) => {
+    if (role(b) === 'dev') return delivered
+    await gate
+    if (role(b) === 'qa' && first) {
+      first = false
+      return { content: '缺少空订单用例\n[返工]' }
+    }
+    return { content: role(b) + ' 独立记录\n[通过]' }
+  })
+  await create()
+  assert.equal(board(w).status, '待开始')
+  await team(w, 'accept', {}, /尚未/)
+  await w.command('chat-send', { text: '绕过' }, /任务中心/)
+  await team(w, 'prepare')
+  assert.equal(seen.length, 0)
+  const old = board(w).preview
+  await approve(w)
+  await done(w)
+  assert.equal(board(w).stage, 'check', JSON.stringify(board(w)))
+  await team(w, 'approve', { preview: old.id }, /失效/)
+  await team(w, 'prepare')
+  assert.equal(board(w).preview.packets.length, 2)
+  await approve(w)
+  try {
+    await until(() => seen.length === 3)
+    assert.equal(board(w).turns.filter((x) => x.active).length, 2)
+    for (const r of seen.slice(1)) {
+      assert.deepEqual(r.tools.map((tool) => tool.function.name).sort(), ['list_dir', 'read_file', 'search'])
+      assert.match(r.messages.at(-1).content, /订单导出已完成/)
+      assert.doesNotMatch(JSON.stringify(r), /独立记录|缺少空订单用例/)
+    }
+    await team(w, 'close', {}, /任务状态/)
+  } finally { release() }
+  await done(w)
+  assert.equal(board(w).stage, 'repair')
+  await run(w)
+  assert.match(seen[3].messages.at(-1).content, /缺少空订单用例/)
+  assert.doesNotMatch(seen[3].messages.at(-1).content, /arch 独立记录/)
+  await run(w)
+  assert.equal(board(w).stage, 'accept')
+  await team(w, 'accept')
+  assert.equal(board(w).status, '已完成')
+  assert.equal(board(w).round, 2)
+  assert.equal(seen.length, 6)
+  await team(w, 'prepare', {}, /已结束/)
+})
+
+test('重复岗位、过期岗位、敏感字段、超出返工上限均拒绝；预览取消不发请求', async (t) => {
+  const { w, create, people, seen, key } = await setup(t)
+  await create({ people: { ...people, qa: people.dev } }, /不同/)
+  await create({ goal: key }, /密钥/)
+  await create({ limit: 4 }, /上限/)
+  await create()
+  await team(w, 'prepare')
+  await team(w, 'cancel', { preview: board(w).preview.id })
+  assert.equal(board(w).preview, undefined)
+  await team(w, 'prepare')
+  await w.command('agent-profile', { action: 'toggle', agentId: people.dev.id, agentRev: people.dev.rev, enabled: false })
+  await approve(w, /已停用/)
+  assert.equal(seen.length, 0)
+})
+
+test('工作树漂移后不沿用派发许可或验收结论，未知消息不能冒充交付', async (t) => {
+  const { w, create, seen } = await setup(t)
+  await create()
+  const file = path.join(w.task().repo.workspace, 'orders.csv')
+  await team(w, 'prepare')
+  const prev = board(w).preview.id
+  fs.appendFileSync(file, 'B,2\n')
+  await team(w, 'approve', { preview: prev }, /变化|失效/)
+  assert.equal(seen.length, 0)
+  await run(w)
+  await team(w, 'prepare')
+  assert.ok(board(w).preview.packets.every((p) => p.text.includes('+B,2')))
+  await approve(w)
+  await done(w)
+  assert.equal(board(w).stage, 'accept')
+  fs.appendFileSync(file, 'C,3\n')
+  await team(w, 'accept', {}, /变化|尚未/)
+  assert.equal(board(w).stage, 'repair')
+})
+
+test('只读咨询可独立转发；重启留存时间线、清除预览，不自动重发', async (t) => {
+  const { w, h, create, seen } = await setup(t)
+  await create()
+  await team(w, 'ask', { role: 'qa', text: '还需要什么材料？' })
+  await approve(w)
+  await done(w)
+  assert.equal(board(w).stage, 'dev')
+  assert.equal(board(w).turns[0].summary, passed.content)
+  assert.doesNotMatch(JSON.stringify(seen[0]), /保留原顺序/)
+  await team(w, 'prepare')
+  const id = board(w).preview.id
+  await w.close()
+  const next = h.launch()
+  await next.ready()
+  assert.equal(board(next).turns.length, 1)
+  await team(next, 'approve', { preview: id }, /失效/)
+  assert.equal(seen.length, 1)
+})
+
+test('没有明确交付不能验收，仅可人工同轮重试，不自动调用', async (t) => {
+  const { w, create, seen } = await setup(t, () => ({ content: '以下为示例\n[通过]\n[交付]' }))
+  await create({ limit: 0 })
+  await run(w)
+  assert.equal(board(w).status, '失败')
+  assert.equal(board(w).stage, 'retry')
+  await team(w, 'accept', {}, /尚未/)
+  assert.equal(seen.length, 1)
+})
+
+
+test('开发补丁等待逐项批准，选中的新文件才会附带，模拟密钥文件永不外发', async (t) => {
+  const { w, create, seen } = await setup(t, (_, n) => n === 1 ? call('propose_patch', {
+    summary: '新增交付', files: [{ path: 'export.md', action: 'create', content: '选中的新文件正文' }],
+  }) : delivered)
+  await create()
+  const at = (f) => path.join(w.task().repo.workspace, f)
+  fs.writeFileSync(at('secrets.json'), '敏感文件测试标记')
+  await w.command('refresh')
+  await team(w, 'prepare')
+  await approve(w)
+  await waitPending(w, 'patch')
+  assert.equal(board(w).status, '待审批')
+  assert.ok(board(w).turns[0].pending)
+  assert.equal(fs.existsSync(at('export.md')), false)
+  await decideOn(w, 'approve')
+  await done(w)
+  assert.equal(fs.readFileSync(at('export.md'), 'utf8'), '选中的新文件正文')
+  await team(w, 'prepare')
+  assert.doesNotMatch(JSON.stringify(board(w).preview), /选中的新文件正文|敏感文件测试标记/)
+  await team(w, 'prepare', { files: [0, 1] })
+  for (const p of board(w).preview.packets) {
+    assert.match(p.text, /选中的新文件正文/)
+    assert.doesNotMatch(p.text, /敏感文件测试标记/)
+  }
+  assert.equal(seen.length, 2)
+})
+
+test('只读咨询自动拒绝 Codex 的越权请求，不提升到开发写权限', async (t) => {
+  const h = harness(t)
+  const w = h.launch()
+  await w.ready()
+  await w.command('agent-profile', { action: 'save', profile: {
+    name: '顾问', prompt: '只读咨询', access: 'read', executor: { kind: 'cli', tool: 'codex' },
+  } })
+  const { id, rev } = w.data.agents[0]
+  await team(w, 'create', { title: '独立项目', goal: '整理需求', conditions: ['提供摘要'], limit: 1, people: { dev: { id, rev } } })
+  await team(w, 'ask', { role: 'dev', text: '越界', access: 'write' })
+  await approve(w)
+  await done(w)
+  assert.equal(h.calls().find((x) => x.rpc === 'turn/start').params.sandboxPolicy.type, 'readOnly')
+  assert.equal(fs.existsSync(path.join(h.dir, 'outside.txt')), false)
+  await w.command('select', { task: board(w).turns[0].task, history: 0 })
+  assert.equal(h.calls().find((x) => x.rpc === 'turn/start').params.approvalPolicy, 'never')
+  assert.ok(w.data.chat.items.some((x) => x.kind === 'step' && x.status === 'declined'))
+  await w.command('chat-access', { access: 'write' }, /任务中心/)
+})
+
+test('人工要求返工后重新双岗验收，超限拒绝，确认结论绑定交付版本', async (t) => {
+  const { w, create, seen } = await setup(t)
+  await create()
+  await run(w)
+  await run(w)
+  await team(w, 'return', { text: '补充编码说明' })
+  await approve(w)
+  await done(w)
+  assert.match(seen.at(-1).messages.at(-1).content, /补充编码说明/)
+  assert.equal(board(w).stage, 'check')
+  await run(w)
+  await team(w, 'return', { text: '再来一次' }, /不能要求返工/)
+  await team(w, 'accept')
+  fs.appendFileSync(path.join(w.task().repo.workspace, 'orders.csv'), 'C,3\n')
+  await w.command('refresh')
+  assert.equal(board(w).status, '失败')
+  assert.ok(w.task().team.closed.accepted)
+})
+
+test('开发提问沿用原线程，缺失结论只重新派给对应岗位', async (t) => {
+  const { w, create, seen } = await setup(t, (b, n) => n === 1 ? { content: '是否有表头？\n[提问]' }
+    : role(b) === 'dev' ? delivered : role(b) === 'arch' && n < 5 ? { content: '尚待确认' } : passed)
+  await create()
+  await run(w)
+  assert.equal(board(w).stage, 'reply')
+  await team(w, 'prepare', {}, /填写/)
+  await run(w, { text: '保留表头' })
+  assert.match(JSON.stringify(seen[1]), /是否有表头/)
+  await run(w)
+  assert.equal(board(w).stage, 'check')
+  assert.deepEqual(board(w).roles, ['arch'])
+  await run(w)
+  assert.equal(board(w).stage, 'accept')
+  assert.equal(seen.filter((m) => role(m) === 'qa').length, 1)
+})
+
+test('源仓库授权的项目技能可以给并行复验和独立咨询使用，工作树内技能变动后拒绝', async (t) => {
+  const { w, create, seen, repo } = await setup(t, undefined, true)
+  await create()
+  const parent = w.task()
+  await team(w, 'ask', { role: 'dev', text: '请解释验收要求' })
+  await approve(w)
+  await done(w)
+  await run(w)
+  await run(w)
+  assert.equal(board(w).stage, 'accept')
+  assert.equal(seen.length, 4)
+  for (const b of seen) assert.match(b.messages[1].content, /核实订单样例标记/)
+  const children = w.data.tasks.filter((x) => x.parentTeam === parent.id)
+  assert.equal(children.length, 3)
+  for (const c of children) {
+    assert.equal(c.repo.source, repo)
+    assert.equal(c.repo.workspace, parent.repo.workspace)
+    assert.equal(c.chat.access, 'read')
+  }
+  fs.appendFileSync(path.join(parent.repo.workspace, '.agents/skills/review-order/SKILL.md'), '\n不同版本')
+  await w.command('refresh')
+  await team(w, 'ask', { role: 'qa', text: '再看看' })
+  await approve(w, /技能.*变化/)
+  assert.equal(seen.length, 4)
+})
+
+test('不安排返工也能在网络失败后同轮重试，首次交付后才适用返工上限', async (t) => {
+  const { w, create, seen } = await setup(t, (b, n) => {
+    if (n === 1) return { status: 500, text: '服务暂不可用' }
+    return role(b) === 'dev' ? delivered : { content: '缺少说明\n[返工]' }
+  })
+  await create({ limit: 0 })
+  await run(w)
+  assert.equal(board(w).stage, 'retry')
+  assert.equal(board(w).round, 1)
+  assert.equal(seen.length, 1)
+  await run(w)
+  assert.equal(board(w).round, 1)
+  assert.equal(board(w).stage, 'check')
+  await run(w)
+  assert.equal(board(w).label, '已到返工上限')
+  await team(w, 'prepare', {}, /没有待派发/)
+})
+
+test('首轮开发停止后同轮重派，首次复验退回仍能返工一次', async (t) => {
+  const { w, create, seen } = await setup(t, (b, n) => {
+    if (n === 1) return call('propose_patch', { summary: '待定', files: [{ path: 'a.md', action: 'create', content: 'x' }] })
+    return role(b) === 'dev' ? delivered : { content: '补一条回归\n[返工]' }
+  })
+  await create()
+  await team(w, 'prepare')
+  await approve(w)
+  await waitPending(w, 'patch')
+  await w.command('stop')
+  await done(w)
+  assert.equal(board(w).stage, 'retry')
+  assert.equal(seen.length, 1)
+  await run(w)
+  assert.equal(board(w).round, 1)
+  await run(w)
+  assert.equal(board(w).stage, 'repair')
+  await run(w)
+  assert.equal(board(w).round, 2)
+  assert.match(seen.at(-1).messages.at(-1).content, /补一条回归/)
+})
+
+test('外发预览仅剩后补密钥的前缀时也必须拒发', async (t) => {
+  const { w, create, seen, save } = await setup(t)
+  await create()
+  const key = 'sk-demo-' + crypto.randomUUID()
+  const prefix = key.slice(0, 16)
+  await team(w, 'ask', { role: 'qa', text: '材料 ' + prefix })
+  assert.match(board(w).preview.packets[0].text, new RegExp(prefix))
+  await save('离线检测', 'chat-m', key)
+  assert.ok(!JSON.stringify(w.data).includes(prefix))
+  await approve(w, /失效|密钥/)
+  assert.equal(seen.length, 0)
+})
+
+test('有操作在途时重启保留占用，人工核实也不能据此通过或重发', async (t) => {
+  const h = harness(t)
+  const w = h.launch()
+  await w.ready()
+  await w.command('agent-profile', { action: 'save', profile: {
+    name: '文档岗', prompt: '只读核对', access: 'read', executor: { kind: 'cli', tool: 'codex' },
+  } })
+  const { id, rev } = w.data.agents[0]
+  await team(w, 'create', { title: '整理手册', goal: '慢', conditions: ['列出限制'], limit: 1, people: { dev: { id, rev } } })
+  await team(w, 'prepare')
+  await approve(w)
+  await until(() => w.task().op?.step?.includes('sleep'))
+  const { id: op, pid, child } = w.task().op
+  await w.close()
+  const gone = (p) => {
+    try { process.kill(p, 0) } catch (e) { return e.code === 'ESRCH' }
+    return false
+  }
+  await until(() => gone(pid) && gone(child))
+  const next = h.launch()
+  await next.ready()
+  assert.equal(next.task().op?.id, op)
+  assert.equal(board(next).label, '执行结果待核实')
+  await team(next, 'prepare', {}, /任务状态/)
+  await next.command('verify')
+  await done(next)
+  assert.equal(next.task().operations.at(-1).phase, '已核实退出 · 原结果未知')
+  assert.equal(board(next).stage, 'retry')
+  assert.equal(board(next).round, 1)
+  await team(next, 'accept', {}, /尚未/)
+  assert.equal(h.calls().filter((x) => x.rpc === 'turn/start').length, 1)
+})
+
+test('角色变更发生在并行批准之前，整批均不发出', async (t) => {
+  const { w, create, seen, people } = await setup(t)
+  await create()
+  await run(w)
+  await team(w, 'prepare')
+  await w.command('agent-profile', { action: 'toggle', agentId: people.arch.id, agentRev: people.arch.rev, enabled: false })
+  await approve(w, /停用/)
+  assert.equal(board(w).turns.length, 1)
+  assert.equal(seen.length, 1)
+})
+
+test('预览后绑定为密钥的旧文字必须从界面消失，并使许可作废', async (t) => {
+  const { w, create, seen, save } = await setup(t)
+  const marker = 'sk-demo-' + crypto.randomUUID()
+  await create({ note: marker })
+  await team(w, 'prepare')
+  const prev = board(w).preview.id
+  assert.ok(JSON.stringify(w.data).includes(marker))
+  await save('离线检测', 'chat-m', marker)
+  assert.ok(!JSON.stringify(w.data).includes(marker))
+  await team(w, 'approve', { preview: prev }, /失效|变化/)
+  assert.equal(seen.length, 0)
+})
+
+test('批内后一岗位的附件被拦，前一岗位不建任务、不占用审批编号、不发请求', async (t) => {
+  const { w, h, people, create, seen, save } = await setup(t)
+  const marker = 'sk-demo-' + crypto.randomUUID()
+  put(path.join(h.dir, '.agents/skills'), 'review-lint', { ['ref-' + marker + '.txt']: '模拟附件' })
+  const { list } = await ask(w, 'agent-list')
+  const skill = list.find((x) => x.name === 'review-lint')
+  const a = w.data.agents.find((x) => x.id === people.arch.id)
+  await w.command('agent-profile', {
+    action: 'save', agentId: a.id, agentRev: a.rev, profile: { ...a, skills: [skill] },
+  })
+  await create({ people: { ...people, arch: { id: a.id, rev: a.rev + 1 } } })
+  await run(w)
+  await save('离线检测', 'chat-m', marker)
+  await team(w, 'prepare')
+  const { id } = await approve(w, /技能.*密钥/)
+  await w.command('read')
+  assert.equal(board(w).turns.length, 1)
+  assert.equal(seen.length, 1)
+  const db = new DatabaseSync(path.join(h.root, 'state.db'), { readOnly: true })
+  try {
+    assert.equal(db.prepare('SELECT * FROM commands WHERE id=?').get(id), undefined)
+  } finally { db.close() }
+})
+
+test('第二个子任务写库故障回滚整批消息、占用、命令编号和待派发任务', async (t) => {
+  const { w, h, create, seen } = await setup(t)
+  await create()
+  await run(w)
+  await team(w, 'prepare')
+  const db = new DatabaseSync(path.join(h.root, 'state.db'))
+  try {
+    const counts = () => ['commands', 'tasks', 'leases', 'chat'].map((name) => db.prepare('SELECT count(*) AS n FROM ' + name).get().n)
+    const before = counts()
+    db.exec("CREATE TRIGGER fail_arch BEFORE UPDATE OF body ON tasks WHEN json_extract(NEW.body,'$.op.turnInfo.role')='arch' BEGIN SELECT RAISE(ABORT,'模拟第二岗位故障'); END")
+    await approve(w, /数据库写入失败/)
+    await w.command('read')
+    assert.deepEqual(counts(), before)
+    assert.equal(board(w).turns.length, 1)
+    assert.equal(seen.length, 1)
+  } finally { db.close() }
+})
+
+test('停用再启用保留原岗位身份，须重新预览，实际编辑后仍阻断旧协作', async (t) => {
+  const { w, create, people, seen } = await setup(t)
+  await create()
+  await run(w)
+  await team(w, 'prepare')
+  const current = () => w.data.agents.find((x) => x.id === people.qa.id)
+  for (const enabled of [false, true]) {
+    await w.command('agent-profile', { action: 'toggle', agentId: current().id, agentRev: current().rev, enabled })
+  }
+  await approve(w, /岗位状态已变化/)
+  assert.equal(seen.length, 1)
+  await run(w)
+  assert.equal(board(w).stage, 'accept')
+  const a = current()
+  await w.command('agent-profile', { action: 'save', agentId: a.id, agentRev: a.rev, profile: { ...a, prompt: '修改职责' } })
+  await team(w, 'ask', { role: 'qa', text: '补充说明' }, /配置已更新/)
+  assert.equal(seen.length, 3)
+})
+
+test('未消费的批准留在时间线，不占用开发轮或返工名额', () => {
+  const parent = { id: 'a', team: { people: [{ role: 'dev' }, { role: 'qa' }], limit: 0 }, versions: [{ hash: 'h' }], operations: [] }
+  const view = () => collaboration.board(parent, [parent])
+  const op = (seq, round) => ({ phase: '批准失效', turnInfo: { role: 'dev', kind: 'dev', seq, round } })
+  parent.operations.push(op(1, 1))
+  assert.equal(view().stage, 'dev')
+  assert.equal(view().turns.length, 1)
+  parent.team.limit = 1
+  parent.operations.push({ ...op(2, 1), consumed: 1, turnInfo: { ...op(2, 1).turnInfo, delivered: { version: 1, hash: 'h' } } })
+  parent.operations.push({ consumed: 2, turnInfo: { role: 'qa', kind: 'check', seq: 3, round: 1, verdict: '返工' } })
+  parent.operations.push({ ...op(4, 2), phase: '授权失效' })
+  assert.equal(view().stage, 'repair')
+  assert.equal(view().round, 1)
+  assert.equal(view().turns.length, 4)
+})
+
+test('焦点在子对话时复验结束也重新核实工作树版本', async (t) => {
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const { w, create, seen } = await setup(t, async (b) => {
+    if (role(b) === 'dev') return delivered
+    await gate
+    return passed
+  })
+  await create()
+  await run(w)
+  const repo = w.task().repo.workspace
+  await team(w, 'prepare')
+  await approve(w)
+  try {
+    await until(() => seen.length === 3)
+    const child = board(w).turns.find((o) => o.role === 'qa')
+    await w.command('select', { task: child.task, history: 0 })
+    fs.appendFileSync(path.join(repo, 'orders.csv'), 'DRIFT,99\n')
+  } finally { release() }
+  await done(w)
+  assert.equal(board(w).label, '交付版本已变化')
+  assert.equal(board(w).stage, 'repair')
+})
+
+test('不同角色不可相互冒用结论标签', () => {
+  for (const [kind, label] of [['dev', '通过'], ['check', '交付'], ['dev', '返工']]) {
+    const op = { id: 'x', phase: '正常退出', turnInfo: { kind } }
+    collaboration.record({ op }, [{ op: 'x', kind: 'assistant', body: { content: '样例\n[' + label + ']' } }])
+    assert.equal(op.turnInfo.verdict, undefined)
+    assert.equal(op.turnInfo.delivered, undefined)
+  }
+})

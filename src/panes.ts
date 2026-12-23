@@ -8,6 +8,7 @@ export function paneList(m: Model): [Pane, string, (string | number)?][] {
   const { t, v, history, unverified, results } = m
   if (t.repo.plain) return [['info', '概况'], ['files', '文件']]
   const files = v.diff.length + (v.untracked?.length ?? 0)
+  if (t.team) return [['info', '概况'], ['files', '文件'], ['changes', '变更', unverified ? '待核实' : files || undefined]]
   const reviews = (t.reviews ?? []).filter((r) => !history || reviewOf(m, r)).length
   const passed = results.filter((r) => r.status === '通过').length
   return [
