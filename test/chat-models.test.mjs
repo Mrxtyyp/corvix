@@ -289,3 +289,126 @@ test('没说完的回复：换走再换回来，已有的部分还在', async (t
   assert.deepEqual(m.slice(0, 2).map((x) => [x.role, x.content]), [['user', '第一问'], ['assistant', '说到一半\n\n（这条回复没有说完就中断了）']])
   assert.match(m[2].content, /由 other-m 回答/)
 })
+
+test('连续换模型共享交接预算，工具中断后换模型重试完整保留当前需求', async (t) => {
+  const questions = ['甲', '乙', '丙', '丁'].map((c) => c.repeat(14000))
+  const answers = ['早', '中', '近'].map((c) => c.repeat(14000))
+  const { w, seen, api } = await setup(t, (b, n) => {
+    if (n <= 3) return { content: answers[n - 1], reasoning_content: '私有思考' + n }
+    if (n === 4) return call('read_file', { path: 'orders.csv' })
+    if (n === 5) return { status: 500, text: 'boom' }
+    return { content: '已完成' }
+  }, ['chat-m', 'other-m', 'third-m', 'fourth-m'])
+  await say(w, questions[0])
+  for (const [i, model] of ['other-m', 'chat-m', 'third-m'].entries()) {
+    await pick(w, api(model))
+    await say(w, questions[i + 1])
+  }
+  assert.equal(seen[2].messages[2].reasoning_content, '私有思考1')
+  const check = ({ messages }) => {
+    assert.equal(messages.at(-1).content, questions[3])
+    const history = messages.slice(1, -1)
+    assert.ok(history.every((m) => m.role === 'user'))
+    const text = history.map((m) => m.content).join('')
+    assert.ok(text.length <= 72000)
+    assert.match(text, /省略.*优先/)
+    assert.ok(text.includes(questions[1]) && text.includes(answers[1]))
+    assert.ok(text.includes(questions[2]) && text.includes(answers[2]))
+    assert.doesNotMatch(text, /早{10}|丁|私有思考|A001|reasoning_content|tool_calls/)
+    return text
+  }
+  check(seen[3])
+  assert.equal(w.data.chat.retry, true)
+  await pick(w, api('fourth-m'))
+  await say(w, undefined, { retry: true })
+  assert.match(check(seen.at(-1)), /（操作）读取 orders\.csv\n\n最后这一轮没有完成/)
+})
+
+test('连续跨模型工具中断，摘要成功后请求失败，再重试只发一次完整需求', async (t) => {
+  const demand = '丁'.repeat(14000)
+  const failed = { status: 500, text: 'boom' }
+  let returning = false
+  let attempts = 0
+  const { w, seen, api } = await setup(t, (b) => {
+    if (!b.tools) return { content: '已整理旧记录' }
+    if (b.model === 'chat-m') {
+      if (!returning) return { content: '原'.repeat(18000) }
+      return ++attempts === 1 ? failed : { content: '完成' }
+    }
+    if (b.model === 'other-m') return { content: '答'.repeat(14000) }
+    return b.messages.at(-1).role === 'tool' ? failed : call('read_file', { path: 'orders.csv' })
+  }, ['chat-m', 'other-m', 'third-m', 'fourth-m'])
+  await say(w, '初'.repeat(18000))
+  await pick(w, api('other-m'))
+  for (const c of '甲乙丙') await say(w, c.repeat(14000))
+  await pick(w, api('third-m'))
+  await say(w, demand)
+  assert.equal(w.data.chat.retry, true)
+  await pick(w, api('fourth-m'))
+  await say(w, undefined, { retry: true })
+  assert.equal(w.data.chat.retry, true)
+  assert.equal(seen.filter((b) => b.messages.at(-1).role === 'tool').length, 2)
+
+  returning = true
+  await pick(w, api('chat-m'))
+  const start = seen.length
+  await say(w, undefined, { retry: true })
+  assert.equal(w.data.chat.retry, true)
+  await say(w, undefined, { retry: true })
+  const [summary, first, retry] = seen.slice(start)
+  assert.ok(!summary.tools)
+  assert.doesNotMatch(summary.messages.at(-1).content, /丁/)
+  for (const b of [first, retry]) {
+    const text = b.messages.slice(1).map((m) => m.content).join('\n')
+    assert.match(text, /之前对话的摘要[\s\S]*已整理旧记录/)
+    assert.ok(text.includes(demand))
+    assert.equal(text.split('丁').length - 1, demand.length)
+    assert.doesNotMatch(text, /A001/)
+  }
+  assert.equal(items(w, 'assistant').at(-1).text, '完成')
+})
+
+for (const native of [false, true]) {
+  test('原生长历史触发摘要，连续中断后的' + (native ? '本模型' : '外来') + '需求不进入摘要，重启重试只出现一次', async (t) => {
+    const demand = '鹭'.repeat(14000)
+    let phase = 'history'
+    const failed = { status: 500, text: 'boom' }
+    const { h, w, seen, api } = await setup(t, (b) => {
+      if (!b.tools) return { content: '保留旧记录' + (b.messages.at(-1).content.includes('鹭鹭鹭') ? '鹭'.repeat(30) : '') }
+      if (phase === 'history') return { content: '答'.repeat(native ? 14000 : 15000) }
+      if (phase === 'retry') return { content: '完成' }
+      if (phase === 'compact' || b.messages.at(-1).role === 'tool') return failed
+      return { ...call('read_file', { path: 'orders.csv' }), content: b.model === 'chat-m' ? '' : '工具说明'.repeat(600) }
+    }, ['chat-m', 'other-m', 'third-m', 'fourth-m'])
+    for (let i = 0; i < 3; i++) await say(w, '问'.repeat(native ? 14000 : 15000))
+    phase = 'interrupt'
+    if (!native) await pick(w, api('other-m'))
+    await say(w, demand)
+    for (const model of ['third-m', 'fourth-m']) {
+      assert.equal(w.data.chat.retry, true)
+      await pick(w, api(model))
+      await say(w, undefined, { retry: true })
+    }
+    phase = 'compact'
+    await pick(w, api('chat-m'))
+    const start = seen.length
+    await say(w, undefined, { retry: true })
+    assert.equal(w.data.chat.retry, true)
+    await w.close()
+    phase = 'retry'
+    const next = h.launch()
+    await next.ready()
+    await say(next, undefined, { retry: true })
+    const requests = seen.slice(start)
+    assert.equal(requests.length, 3)
+    const [summary, first, retry] = requests
+    assert.ok(!summary.tools)
+    assert.equal(summary.messages.at(-1).content.includes('鹭鹭鹭'), false)
+    for (const b of [first, retry]) {
+      const text = b.messages.slice(1).map((m) => m.content).join('\n')
+      assert.ok(text.includes('保留旧记录'))
+      assert.ok(text.includes(demand))
+      assert.equal(text.split('鹭').length - 1, demand.length)
+    }
+  })
+}
