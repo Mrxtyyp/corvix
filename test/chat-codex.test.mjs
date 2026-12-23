@@ -177,7 +177,7 @@ test('调度器断开：Codex 进程跟着退出；重开后核实，再接着�
 
 test('模型服务和 Codex 中途互换：各自补上没看过的部分，历史都合法', async (t) => {
   const { w, h, seen, profile } = await openChat(t, () => ({ content: '模型服务的回答' }))
-  const codex = () => w.command('settings', { action: 'set-role', role: 'executor', value: { kind: 'cli', tool: 'codex' } })
+  const codex = () => w.command('settings', { action: 'set-role', role: 'executor', value: { kind: 'cli', tool: 'codex', cliId: 'codex' } })
   const grant = () => w.command('chat-grant', { bind: w.data.chatTarget.bind })
   await say(w, '第一问')
   await codex()
@@ -394,7 +394,7 @@ test('R 复核反例：崩溃后中间换成模型服务聊过，再换回来，
     await w.command('settings', { action: 'set-role', role: 'executor', value })
     await w.command('chat-grant', { bind: w.data.chatTarget.bind })
   }
-  const codex = { kind: 'cli', tool: 'codex' }
+  const codex = { kind: 'cli', tool: 'codex', cliId: 'codex' }
   await use(codex)
   await say(w, '第一句')
   mode(h, 'crash')

@@ -882,3 +882,77 @@ option::checkmark {
     transition: none;
   }
 }
+
+/* 模型服务与执行角色共用设置窗口，密钥与地址在同一屏内核对。 */
+.service-tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 14px;
+  border-bottom: var(--line);
+}
+.service-tabs button {
+  padding: 8px 12px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+}
+.service-tabs button[aria-pressed="true"] {
+  color: var(--cx-text-primary);
+  border-bottom-color: currentColor;
+  font-weight: 600;
+}
+dialog .service-tabs + .form {
+  border-top: 0;
+  margin-top: 0;
+}
+.service-editor fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+.service-endpoint, .service-media {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr);
+  gap: 14px;
+}
+.service-media { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.service-editor .field {
+  margin: 0;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+.service-editor .field span, .service-editor .actions span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.service-editor .field svg { width: 14px; color: var(--muted); }
+.service-editor input, .service-chat textarea {
+  font-family: var(--cx-font-mono);
+  font-size: 12.5px;
+  min-width: 0;
+  width: 100%;
+  padding: 8px 10px;
+}
+.service-editor .service-chat textarea { min-height: 54px; resize: vertical; }
+.service-editor p, .service-list p { margin: 0; }
+.service-heading { border-top: var(--line); padding-top: 14px; margin-top: 4px; }
+.service-editor .actions { border-top: var(--line); padding-top: 14px; margin-top: 4px; }
+.service-list article { padding: 14px; display: grid; gap: 8px; }
+.service-list .row code { overflow-wrap: anywhere; }
+.service-list .service-saved { color: var(--cx-text-primary); }
+@media (max-height: 680px) {
+  .service-editor .actions {
+    position: sticky;
+    bottom: -20px;
+    background: var(--card);
+    padding-block: 10px;
+    margin-bottom: -10px;
+  }
+}

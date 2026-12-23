@@ -200,13 +200,75 @@ export type SkillReply = {
   blocked?: string[]
   personal?: string[]
 }
-export type ChatTarget = { ok: true; kind: 'api' | 'codex'; name: string; host: string; model: string; bind: string; granted: boolean } | { ok: false; reason: string }
+// ---------- 图像视频画布 ----------
+export type CardKind = 'text' | 'image' | 'gen-image' | 'gen-video'
+export type CanvasParams = { resolution?: string; aspect?: string; quality?: string; n?: number; duration?: number; audio?: boolean }
+// media、pick 是画布目录里的文件名；pick 是选用的那一版，没选就用最近一次的
+export type CanvasCard = { id: string; kind: CardKind; x: number; y: number; w: number; text?: string; media?: string; name?: string; profile?: string; model?: string; params?: CanvasParams; pick?: string }
+export type LinkRole = 'first' | 'last' | 'ref'
+export type CanvasEdge = { from: string; to: string; role?: LinkRole }
+export type CanvasView = { x: number; y: number; z: number }
+export type CanvasDoc = { title: string; cards: CanvasCard[]; edges: CanvasEdge[]; view: CanvasView }
+export type CanvasFile = { media: string; type: string; bytes: number; w?: number; h?: number }
+export type Estimate = { min: number; max: number } | null
+// 一次生成。sent：服务可能已收到，可能已扣费；resumable、kept：还能接着取，不再扣费
+export type CanvasRun = {
+  id: string
+  intent?: string
+  card: string
+  kind: 'image' | 'video'
+  at: number
+  began?: number
+  status: 'queued' | 'working' | 'done' | 'failed' | 'stopped'
+  now?: string
+  host: string
+  service: string
+  name: string
+  params: CanvasParams
+  prompt: string
+  images: { media: string; role: LinkRole }[]
+  estimate: Estimate
+  files?: CanvasFile[]
+  cost?: number | null
+  seconds?: number
+  error?: string
+  note?: string
+  sent?: boolean
+  resumable?: boolean
+  kept?: boolean
+}
+export type CanvasModel = { id: string; kind: 'image' | 'video'; name: string; resolution: string[]; aspect: string[]; quality?: string[]; count?: number; refs: { min: number; max: number }; duration?: number[]; frames?: string[]; audio?: boolean; picture?: boolean }
+// 生成前核对的结果。problem：现在还不能生成的原因；hash：看到的内容，生成时要对得上
+export type CanvasQuote = { card: string; prompt: string; images: { media: string; role: LinkRole }[]; host?: string; service?: string; granted?: boolean; bind?: string; model?: { id: string; name: string }; params?: CanvasParams; estimate?: Estimate; hash?: string; problem?: string }
+export type CanvasBrief = { id: string; title: string; at: number; cards: number; spent: number; unknown: number; cover?: string; error?: string }
+export type CanvasReply = {
+  id: string
+  kind: string
+  lost?: boolean
+  event?: 'run'
+  error?: string
+  canceled?: boolean
+  canvas?: string
+  list?: CanvasBrief[]
+  doc?: CanvasDoc & { rev: number }
+  runs?: CanvasRun[]
+  run?: CanvasRun
+  rev?: number
+  pictures?: (CanvasFile & { name?: string })[]
+  bad?: string[]
+  models?: CanvasModel[]
+  ids?: string[]
+  quote?: CanvasQuote
+  kept?: string
+  saved?: string
+}
+export type ChatTarget = { ok: true; kind: 'api' | 'codex'; cliPath?: string; name: string; host: string; model: string; bind: string; granted: boolean } | { ok: false; reason: string }
 export type Task = {
   id: string
   // 项目对话；没有这个字段的是先定目标的单个任务
   mode?: 'chat'
   // executor：这个对话自己选的模型或工具；没有就跟着设置里的开发执行者
-  chat?: { access: 'read' | 'write'; executor?: Role; grant: { bind: string; host: string; model: string; at: number } | null; unsent?: { id: string; text: string }; author?: string | null; planFrom?: string }
+  chat?: { agent?: { id: string; version: string; title: string }; access: 'read' | 'write'; executor?: Role; grant: { bind: string; host: string; model: string; at: number } | null; unsent?: { id: string; text: string }; author?: string | null; planFrom?: string }
   plan?: Step[]
   readOnly?: boolean
   title: string
@@ -240,20 +302,23 @@ export type Task = {
 }
 export type CliTool = 'codex' | 'claude'
 // model 不写就是这个服务的默认模型
-export type Role = { kind: 'cli'; tool: CliTool; path?: string; model?: string } | { kind: 'api'; profile: string; model?: string }
+export type Role = { kind: 'cli'; tool: CliTool; cliId?: string; path?: string; model?: string } | { kind: 'api'; profile: string; model?: string }
 export type ModelCheck = { ok: boolean; tools?: boolean; at: number; stage: string; message: string }
 export type Profile = {
   id: string
   name: string
   baseUrl: string
   model: string
+  imageModel?: string
+  videoModel?: string
   host: string
   keySet: boolean
   check?: ModelCheck
   // 同一个服务的其他模型
   extra?: { model: string; check?: ModelCheck }[]
 }
-export const modelsOf = (p: Profile) => [{ model: p.model, check: p.check }, ...(p.extra ?? [])]
+export const modelsOf = (p: Profile) => p.model ? [{ model: p.model, check: p.check }, ...(p.extra ?? [])] : []
+export type CliEntry = { id: string; tool: CliTool; path?: string; models: string[] }
 export type CliStatus = Tools & { tool: CliTool; at?: number }
 export type Theme = 'blade' | 'ink'
 export type Settings = {
@@ -268,10 +333,29 @@ export type Settings = {
   // 启动命令里带的复核配置；设置里没选复核者时才用
   envReviewer: { baseUrl: string; model: string } | null
   profiles: Profile[]
+  cliCatalog?: CliEntry[]
   pendingDelete?: number
-  clis: Partial<Record<CliTool, CliStatus>> | null
+  clis: Partial<Record<string, CliStatus>> | null
+}
+export type AgentProfile = {
+  id: string
+  rev: number
+  version: string
+  updatedAt: number
+  enabled: boolean
+  name: string
+  description: string
+  icon: string
+  prompt: string
+  executor: Role
+  skills: { id: string; hash: string; title: string }[]
+  directory: string
+  plain: boolean
+  access: 'read' | 'write'
+  commands: boolean
 }
 export type Data = {
+  agents?: AgentProfile[]
   selected?: string
   history: number
   epoch: number
@@ -311,7 +395,7 @@ declare global {
       theme?: string
       command: (msg: object) => void
       subscribe: (
-        cb: (msg: { id?: string; data?: Data; error?: string; lost?: boolean; live?: Live; files?: FileReply; skills?: SkillReply }) => void,
+        cb: (msg: { id?: string; data?: Data; error?: string; lost?: boolean; live?: Live; files?: FileReply; skills?: SkillReply; canvas?: CanvasReply }) => void,
       ) => () => void
     }
   }

@@ -55,10 +55,20 @@ The first launch creates a locally signed `Corvix.app` under `.cache/` and reuse
 
 ### First use
 
-1. **Choose an executor and a reviewer.** Open 设置 (Settings) at the bottom left. For a model service, add it first, then run 远程检测 (remote check) to confirm that it supports tool calls. Choose a reviewer that differs from the executor.
+1. **Choose an executor and a reviewer.** Open 模型与工具 (Models and tools) at the bottom left. Register a service or a CLI once and select it under 执行与复核 (Execution and review). Run 远程检测 (remote check) to confirm tool support before using an API model for execution or chat.
 2. **Start a conversation.** Select 项目对话 (project conversation), pick a Git repository, check who will receive the content, then agree. Conversations start in 只读讨论 (read-only). Switch to 允许改代码 (allow changes) when you are ready.
 3. **Approve changes.** With a model service, you approve every patch and every command. Codex edits the task worktree directly inside its sandbox and asks only when it needs network access or wants to write elsewhere.
 4. **Review and accept.** Request a review under 变更 (Changes) in the right panel, then record your evidence for each criterion under 验收 (Acceptance).
+
+### Shared model settings and agents
+
+Save a service URL and API key once under 模型服务 (Model services). Keys stay in the macOS Keychain. To discover chat models, confirm the destination for a single `GET /models` request. It carries the service key when available and excludes project and chat content. You can also enter up to 20 IDs, one per line. Canvas image and video defaults share the connection. Saving a service does not start generation.
+
+Under 本机 CLI (Local CLI), leave the executable path blank for automatic detection or enter an absolute path. Register up to 20 model IDs per tool or use the tool default. Agents and project chats support Codex and API models. Single tasks and review also support Claude Code. Older settings with two paths for one tool retain both. Avoid opening agent conversations or saving the new `cliCatalog` settings with older builds.
+
+Open 智能体 (Agents) to create a role with instructions, a model from the shared list, and up to three enabled skills. The first message includes their instructions. Agents are stored locally in the SQLite `agents` table. Copies start without chat history or grants. Editing a role leaves previous chats available for reading. Disabling a role blocks new messages.
+
+Each chat starts read-only and requires recipient consent. Use a private space, a read-only folder or an isolated worktree for a Git repository with commits. API roles may disallow command requests. Each permitted patch or command still needs approval. Codex uses its own local configuration and sandbox, which does not restrict reads to the selected directory.
 
 ### Using skills
 

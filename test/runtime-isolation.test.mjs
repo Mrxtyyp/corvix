@@ -57,12 +57,15 @@ function setup(t, packaged = false) {
 async function desktop({ runtime, install, packaged }, args) {
   let launch, ready
   const noop = () => {}
+  // 画布的专用地址必须在就绪之前登记，就绪之后才能接请求，顺序反了真实的 Electron 会报错。
+  const steps = []
   const app = {
     isPackaged: packaged, on: noop, setPath: noop, setAppLogsPath: noop, enableSandbox: noop,
     commandLine: { appendSwitch: noop }, requestSingleInstanceLock: () => true,
-    whenReady: () => ({ then: (start) => { ready = start() } }), getVersion: () => 'fixture',
+    whenReady: () => ({ then: (start) => { steps.push('ready'); ready = start() } }), getVersion: () => 'fixture',
   }
   const electron = {
+    protocol: { registerSchemesAsPrivileged: (list) => steps.push('register ' + list.map((x) => x.scheme)), handle: (scheme) => steps.push('handle ' + scheme) },
     app, nativeTheme: {}, Menu: { setApplicationMenu: noop, buildFromTemplate: noop }, ipcMain: { on: noop },
     session: { defaultSession: {
       setPermissionRequestHandler: noop, setPermissionCheckHandler: noop,
@@ -88,6 +91,7 @@ async function desktop({ runtime, install, packaged }, args) {
   run(load, runtime, { argv: [execPath, ...args], execPath, umask: noop }, noop)
   await ready
   assert.equal(launch.file, path.join(runtime, 'scheduler.cjs'))
+  assert.deepEqual(steps, ['register corvix-media', 'ready', 'handle corvix-media'])
   return launch
 }
 

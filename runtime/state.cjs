@@ -18,6 +18,7 @@ function open(root) {
     // secure_delete：改写或删除的内容在文件里清零，事后清理密钥时不留旧页。
     db.exec(`PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,workspace TEXT UNIQUE,body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY,body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY,digest TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS chat(task TEXT NOT NULL REFERENCES tasks(id),seq INTEGER NOT NULL,id TEXT NOT NULL,op TEXT,at INTEGER NOT NULL,kind TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(task,seq),UNIQUE(task,id));
       CREATE TABLE IF NOT EXISTS purged(ref TEXT PRIMARY KEY);
@@ -97,15 +98,16 @@ function open(root) {
   }
   // 清理已有记录：只改命中的行，不动顺序、编号、版本号和占用。取得写锁后再读，避免盖掉刚写入的内容。
   // same(前, 后) 核对除文字内容外完全一致，任何一条对不上就整体回滚。
-  function purge(hit, clean, same) {
+  function purge(hit, clean, same, cleanAgent) {
     const found = () => [
       db.prepare('SELECT id, body FROM tasks').all().filter((r) => hit(r.body)),
       db.prepare('SELECT task, seq, body FROM chat').all().filter((r) => hit(r.body)),
+      cleanAgent ? db.prepare('SELECT id, body FROM agents').all().filter((r) => hit(r.body)) : [],
     ]
     if (!found().some((x) => x.length)) return
     db.exec('BEGIN IMMEDIATE')
     try {
-      const [tasks, rows] = found()
+      const [tasks, rows, agents] = found()
       const next = (r, isTask) => {
         const before = JSON.parse(r.body)
         const after = clean(before, isTask)
@@ -114,6 +116,7 @@ function open(root) {
       }
       for (const r of tasks) db.prepare('UPDATE tasks SET body=? WHERE id=?').run(next(r, true), r.id)
       for (const r of rows) db.prepare('UPDATE chat SET body=? WHERE task=? AND seq=?').run(next(r, false), r.task, r.seq)
+      for (const r of agents) db.prepare('UPDATE agents SET body=? WHERE id=?').run(JSON.stringify(cleanAgent(JSON.parse(r.body))), r.id)
       db.exec('COMMIT')
     } catch (error) {
       rollback(db)

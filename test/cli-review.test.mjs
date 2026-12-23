@@ -25,7 +25,8 @@ async function setup(t, role, { env = {}, vars = {} } = {}) {
   const w = h.launch()
   await newTask(w, repo)
   await implement(w)
-  await w.command('settings', { action: 'set-role', role: 'reviewer', value: role })
+  if (role.model) await w.command('settings', { action: 'save-cli', cliId: role.tool, models: [role.model] })
+  await w.command('settings', { action: 'set-role', role: 'reviewer', value: { ...role, cliId: role.tool } })
   return { h, w }
 }
 

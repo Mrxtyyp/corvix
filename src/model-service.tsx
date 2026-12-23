@@ -1,0 +1,218 @@
+import { useEffect, useRef, useState } from 'react'
+import { Film, Image as Picture, KeyRound, RefreshCw, ShieldCheck } from 'lucide-react'
+import { Modal } from './views'
+import { askCanvas } from './canvas-api'
+import { modelsOf, type CanvasModel, type Command, type Profile } from './model'
+
+type Props = {
+  initial: Partial<Profile>
+  send: Command
+  saving: boolean
+  setSaving: (on: boolean) => void
+  cancel: () => void
+  saved: () => void
+}
+
+export function addressError(base: string) {
+  if (!base) return '请填写 Base URL'
+  try {
+    const url = new URL(base)
+    const local = ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)
+    if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) return '远程服务必须使用 HTTPS，本机回环地址可使用 HTTP。'
+    if (url.username || url.password || /[?#]/.test(base)) return '地址不能包含账号、密码、查询参数或片段。'
+    if (/\/(chat\/completions|images|videos|models|images\/generations)\/*$/i.test(url.pathname)) return '请移除具体接口路径，只保留 Base URL。'
+  } catch {
+    return '请输入完整的服务地址，例如 https://openrouter.ai/api/v1'
+  }
+  return ''
+}
+
+// 空白输入是误填。不能替用户改写密钥，也不能把它当作留空而改用已存密钥。
+function keyError(key: string) {
+  if (!key) return ''
+  if (!key.trim()) return 'API Key 不能只包含空白字符，请清空或重新输入。'
+  return /\s/.test(key) ? 'API Key 不能包含空白字符，请检查后重新输入。' : ''
+}
+
+// 确认文案、是否允许读取和实际请求用同一个判断。未绑定的服务读取公开目录，不尝试取密钥。
+export function catalogAuthorization(initial: Partial<Profile>, baseUrl: string, key: string) {
+  if (keyError(key)) return null
+  if (key) return { key }
+  if (!initial.keySet) return {}
+  if (!initial.id || baseUrl !== initial.baseUrl?.trim().replace(/\/+$/, '')) return null
+  return { profile: initial.id }
+}
+
+export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }: Props) {
+  const [name, setName] = useState(initial.name ?? '')
+  const [base, setBase] = useState(initial.baseUrl ?? '')
+  const [key, setKey] = useState('')
+  const [models, setModels] = useState(initial.model ? modelsOf(initial as Profile).map((x) => x.model).join('\n') : '')
+  const [image, setImage] = useState(initial.imageModel ?? '')
+  const [video, setVideo] = useState(initial.videoModel ?? '')
+  const [error, warn] = useState('')
+  const [loading, load] = useState(false)
+  const [asking, ask] = useState(false)
+  const [ids, setIds] = useState<string[]>([])
+  const [filter, search] = useState('')
+  const [chatNotice, report] = useState('')
+  const [catalog, show] = useState<CanvasModel[]>([])
+  const [notice, note] = useState('')
+  const lookup = useRef(0)
+  const unsubscribe = useRef<() => void>(() => {})
+  useEffect(() => () => { unsubscribe.current(); lookup.current++ }, [])
+
+  const baseUrl = base.trim().replace(/\/+$/, '')
+  const invalid = addressError(baseUrl)
+  const changedHost = !!initial.host && !invalid && new URL(baseUrl).host !== initial.host
+  const invalidKey = keyError(key)
+  const authorization = catalogAuthorization(initial, baseUrl, key)
+  const needsKey = !initial.keySet || changedHost
+  const chat = [...new Set(models.split('\n').map((s) => s.trim()).filter(Boolean))]
+  const results = ids.filter((id) => id.toLowerCase().includes(filter.trim().toLowerCase())).slice(0, 100)
+  const address = (value: string) => {
+    lookup.current++
+    setBase(value)
+    show([])
+    setIds([])
+    report('')
+    search('')
+    load(false)
+    note('')
+    warn('')
+  }
+
+  const fetchModels = async (dialog = false) => {
+    if (invalid) return warn(invalid)
+    if (dialog && !authorization) return warn(invalidKey || '服务地址已改变，不能沿用原密钥。')
+    if (key && baseUrl.includes(key)) return warn('请把密钥从地址中移除。')
+    try {
+      if (key && decodeURIComponent(baseUrl).includes(key)) return warn('请把密钥从地址中移除。')
+    } catch {
+      return warn('地址编码无效，请检查 Base URL。')
+    }
+    const request = ++lookup.current
+    load(true)
+    warn('')
+    note('')
+    if (dialog) {
+      const r = await askCanvas('chat-catalog', { baseUrl, confirm: true, ...authorization })
+      if (request !== lookup.current) return
+      load(false)
+      setIds(r.ids ?? [])
+      report(r.error ? r.error + '。也可手动填写。' : '共 ' + r.ids?.length + ' 个候选，点击添加或移除，再保存服务。')
+      return
+    }
+    const r = await askCanvas('catalog', { baseUrl })
+    if (request !== lookup.current) return
+    load(false)
+    const list = r.models ?? []
+    show(list)
+    if (r.error) return note('读取失败 · ' + r.error + '。也可以直接填写模型 ID。')
+    note('已读取 ' + list.filter((m) => m.kind === 'image').length + ' 个图片模型、' + list.filter((m) => m.kind === 'video').length + ' 个视频模型。')
+  }
+  function save() {
+    if (saving) return
+    if (invalid) return warn(invalid)
+    if (invalidKey) return
+    if (needsKey && !key) return warn(changedHost ? '服务主机已更换，请重新填写 API Key。' : '请填写 API Key。')
+    if (!chat.length && !image.trim() && !video.trim()) return warn('请至少填写一个图片、视频或对话模型 ID。')
+    if (chat.length > 20 || chat.some((m) => m.length > 200)) return warn('最多填写 20 个对话模型，每个 ID 不超过 200 字。')
+    const id = crypto.randomUUID()
+    // 等本次设置命令确认后才离开表单，不能把后台刷新当成保存成功。
+    setSaving(true)
+    warn('')
+    unsubscribe.current = window.workbench.subscribe((msg) => {
+      if (msg.id !== id && !msg.lost) return
+      unsubscribe.current()
+      setSaving(false)
+      if (msg.lost || msg.error) return warn(msg.error ?? '连接已断开，请重开设置核实保存结果。')
+      saved()
+    })
+    send('settings', {
+      id, action: 'save-profile',
+      profile: { id: initial.id, name: name.trim() || new URL(baseUrl).hostname, baseUrl, models: chat, imageModel: image.trim(), videoModel: video.trim() },
+      ...(key ? { key } : {}),
+    })
+    setKey('')
+  }
+  return (
+    <section className="form service-editor">
+      <div className="row">
+        <h3>{initial.id ? '编辑服务' : '连接模型服务'}</h3>
+        <button className="end quiet" disabled={saving} onClick={() => {
+          address('https://openrouter.ai/api/v1')
+          if (!name) setName('OpenRouter')
+        }}>填入 OpenRouter 地址</button>
+      </div>
+      <fieldset disabled={saving}>
+        <div className="service-endpoint">
+          <label className="field">服务名称<input value={name} maxLength={60} placeholder="可选，默认使用主机名" onChange={(e) => setName(e.target.value)} /></label>
+          <label className="field">Base URL<input value={base} maxLength={500} spellCheck={false} placeholder="https://openrouter.ai/api/v1" onChange={(e) => address(e.target.value)} /></label>
+        </div>
+        <label className="field"><span><KeyRound /> API Key</span>
+          <input type="password" autoComplete="off" maxLength={512} value={key} placeholder={needsKey ? '粘贴服务提供的 API Key' : '已设置，留空保留原密钥'}
+            aria-invalid={!!invalidKey} aria-describedby={invalidKey ? 'service-key-error' : undefined}
+            onChange={(e) => { setKey(e.target.value); setIds([]); report(''); warn(''); lookup.current++; load(false) }} />
+        </label>
+        {invalidKey && <p className="conflict" role="alert" id="service-key-error">{invalidKey}</p>}
+        {changedHost && <p className="conflict">主机已更换。请重新输入新服务的密钥。</p>}
+        <div className="row service-heading">
+          <h3>画布模型</h3>
+          <button className="end" disabled={loading || !baseUrl} onClick={() => fetchModels()}><RefreshCw />{loading ? '正在读取…' : '读取模型列表'}</button>
+        </div>
+        <p className="small" role="status">{notice || '手动填写 ID，或读取服务的公开目录。读取时不发送 API Key。'}</p>
+        <div className="service-media">
+          <MediaField kind="image" models={catalog} value={image} change={setImage} />
+          <MediaField kind="video" models={catalog} value={video} change={setVideo} />
+        </div>
+        <p className="small">用于新卡片。服务需支持画布的图片或视频接口，生成前会核对模型能力。</p>
+        <div className="row service-heading">
+          <h3>对话模型</h3>
+          <button className="end" disabled={loading || !!invalid || !authorization} onClick={() => ask(true)}><RefreshCw />读取对话模型</button>
+        </div>
+        {!authorization && !invalidKey && <p className="conflict">服务地址已改变。读取目录前请重新输入该地址的 API Key。</p>}
+        {chatNotice && <p className="small" role="status">{chatNotice}</p>}
+        {!!ids.length && <div className="model-catalog">
+          <input aria-label="搜索对话模型" placeholder="按厂商或模型 ID 搜索" value={filter} onChange={(e) => search(e.target.value)} />
+          {!results.length && <small>没有匹配的模型，请更换关键词。</small>}
+          <div>{results.map((id) => {
+            const on = chat.includes(id)
+            return <button key={id} aria-pressed={on} disabled={!on && chat.length >= 20} onClick={() => setModels((on ? chat.filter((x) => x !== id) : [...chat, id]).join('\n'))}>
+              {on ? '✓ ' : '+ '}{id}
+            </button>
+          })}</div>
+          <small>已选 {chat.length}/20 · 每次显示前 100 项，可搜索其余模型</small>
+        </div>}
+        <label className="field service-chat">对话模型 ID
+          <textarea rows={2} spellCheck={false} value={models} placeholder="每行一个，首行为默认模型。仅使用画布可留空。" onChange={(e) => setModels(e.target.value)} />
+        </label>
+      </fieldset>
+      {asking && <Modal title="读取对话模型" close={() => ask(false)}>
+        <p>向 <code>{baseUrl}/models</code> 发送一次 GET 请求，{authorization?.key || authorization?.profile ? '携带此服务的 API Key' : '不携带密钥'}。不发送项目、提示词或聊天记录。</p>
+        <div className="actions">
+          <button onClick={() => ask(false)}>取消</button>
+          <button className="primary" onClick={() => { ask(false); void fetchModels(true) }}>确认读取</button>
+        </div>
+      </Modal>}
+      {error && <p role="alert">{error}</p>}
+      <div className="actions">
+        <span className="small grow"><ShieldCheck /> 密钥存入 macOS 钥匙串，保存不会发起生成。</span>
+        <button disabled={saving} onClick={cancel}>取消</button>
+        <button disabled={saving || !!invalidKey} className="primary" onClick={save}>{saving ? '正在保存…' : '保存服务'}</button>
+      </div>
+    </section>
+  )
+}
+
+function MediaField({ kind, models, value, change }: { kind: 'image' | 'video'; models: CanvasModel[]; value: string; change: (s: string) => void }) {
+  const items = models.filter((m) => m.kind === kind)
+  const label = kind === 'image' ? '图片模型 ID' : '视频模型 ID'
+  return (
+    <label className="field">
+      <span>{kind === 'image' ? <Picture /> : <Film />} {label}</span>
+      <input list={'service-' + kind} value={value} maxLength={200} spellCheck={false} placeholder={items.length ? '搜索或选择模型' : '填写模型 ID，可留空'} onChange={(e) => change(e.target.value)} />
+      <datalist id={'service-' + kind}>{items.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</datalist>
+    </label>
+  )
+}
