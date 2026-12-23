@@ -10,7 +10,7 @@ import { until } from './helpers/harness.mjs'
 
 const settings = (w, action, extra, expected) => w.command('settings', { action, ...extra }, expected)
 const pick = (w, value, expected) => w.command('chat-executor', { value }, expected)
-const CODEX = { kind: 'cli', tool: 'codex' }
+const CODEX = { kind: 'cli', tool: 'codex', cliId: 'codex' }
 const roles = (b) => b.messages.slice(1).map((m) => m.role)
 // 给默认服务配两个模型，都检测通过。
 async function setup(t, answer = () => ({ content: '好' }), models = ['chat-m', 'other-m']) {
@@ -27,6 +27,49 @@ async function setup(t, answer = () => ({ content: '好' }), models = ['chat-m',
   for (const m of models.slice(1)) await check(m)
   return { ...ctx, p, checkModel: check, api: (model, id = profile) => ({ kind: 'api', profile: id, model }) }
 }
+
+test('旧客户端从 API 切到 Codex 时使用登记路径，重启仍跟随目录且换路径必须重新授权', async (t) => {
+  const { w, h, profile } = await openChat(t, () => ({ content: '模拟回复' }))
+  const bin = path.join(h.dir, 'registered-codex')
+  fs.copyFileSync(path.join(h.dir, 'codex'), bin)
+  const configure = (x, file) => settings(x, 'save-cli', { cliId: 'codex', path: file, models: [] })
+  await configure(w, bin)
+  await pick(w, { kind: 'cli', tool: 'codex', path: '/ignored', model: 'ignored' })
+  assert.deepEqual(w.task().chat.executor, CODEX)
+  assert.equal(w.data.chatTarget.cliPath, bin)
+  assert.equal(w.data.chatTarget.granted, false)
+  assert.deepEqual(w.data.settings.executor, { kind: 'api', profile })
+  await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  await say(w, '记住蓝莓')
+  assert.equal(w.task().operations.at(-1).tool.path, bin)
+  await w.close()
+
+  const next = h.launch()
+  await next.ready()
+  assert.deepEqual(next.task().chat.executor, CODEX)
+  assert.equal(next.data.chatTarget.cliPath, bin)
+  assert.equal(next.data.chatTarget.granted, true)
+  await configure(next, path.join(h.dir, 'codex'))
+  assert.equal(next.data.chatTarget.granted, false)
+  await next.command('chat-send', { text: '先核对接收方' }, /还没有同意/)
+  await next.command('chat-grant', { bind: next.data.chatTarget.bind })
+  await say(next, '暗号是什么')
+  assert.equal(h.calls().filter((c) => c.rpc === 'thread/start').length, 2)
+  assert.equal(h.calls().filter((c) => c.rpc === 'thread/resume').length, 0)
+})
+
+test('旧请求沿用已选 Codex 的模型，显式传错编号时拒绝回退', async (t) => {
+  const { w } = await openChat(t, () => ({ content: '模拟回复' }))
+  const selected = { ...CODEX, model: 'pinned' }
+  await settings(w, 'save-cli', { cliId: 'codex', models: ['pinned'] })
+  await settings(w, 'set-role', { role: 'executor', value: selected })
+  await pick(w, { kind: 'cli', tool: 'codex' })
+  assert.deepEqual(w.task().chat.executor, selected)
+  for (const cliId of ['', null, false, 'unknown']) {
+    await pick(w, { ...CODEX, cliId }, /已不在设置里/)
+    assert.deepEqual(w.task().chat.executor, selected)
+  }
+})
 
 test('同一服务里换模型：不用重新同意，请求用新模型，前面的对话整理成文字交给它', async (t) => {
   const { w, seen, api } = await setup(t, (b, n) =>
@@ -72,7 +115,7 @@ test('模型服务和 Codex 互换：各同意一次，换回来不再问；做�
   await w.command('chat-grant', { bind: w.data.chatTarget.bind })
   await say(w, '第二问')
   const starts = () => h.calls().filter((c) => c.rpc === 'turn/start').map((c) => c.params.input[0].text)
-  assert.match(starts()[0], /【用户】第一问[\s\S]*（操作）补丁“加说明”：a\.txt 已写入[\s\S]*（操作）运行 cat a\.txt，退出码 0\na\n[\s\S]*【助手】模型服务的回答[\s\S]*第二问$/)
+  assert.match(starts()[0], /【用户】第一问[\s\S]*（操作）补丁“加说明”：a\.txt 已写入[\s\S]*（操作）运行 cat a\.txt，退出码 0\n\n[\s\S]*【助手】模型服务的回答[\s\S]*第二问$/)
   await pick(w, api('other-m'))
   assert.equal(w.data.chatTarget.granted, true, '这个服务同意过')
   await say(w, '第三问')
@@ -115,9 +158,11 @@ test('不能换成没检测、不支持工具、已移除的模型；运行中�
   })
   await settings(w, 'save-profile', { profile: { id: profile, name: '模拟服务', baseUrl: mock.base, models: ['chat-m', 'other-m', 'fresh-m'] } })
   await pick(w, api('fresh-m'), /远程检测/)
-  for (const bad of [api('no-such'), api('chat-m', 'p-00000000'), { kind: 'api', profile }, { kind: 'cli', tool: 'claude' }, { kind: 'cli', tool: 'x' }, null, 'codex']) await pick(w, bad, /已不在设置里/)
+  for (const bad of [api('no-such'), api('chat-m', 'p-00000000'), { kind: 'api', profile }, { kind: 'cli', tool: 'claude', cliId: 'claude' }, { kind: 'cli', tool: 'x' }, null, 'codex']) await pick(w, bad, /已不在设置里/)
   assert.equal(w.task().chat.executor, undefined, '换失败不留痕迹')
-  await pick(w, { ...CODEX, path: '/tmp/evil', model: 'x' })
+  await pick(w, { ...CODEX, path: '/tmp/evil', model: 'x' }, /已不在设置里/)
+  assert.equal(w.task().chat.executor, undefined)
+  await pick(w, { ...CODEX, path: '/tmp/evil' })
   assert.deepEqual(w.task().chat.executor, CODEX, '路径只认设置里的')
   await pick(w, api('other-m'))
   await w.command('chat-send', { text: '一' })

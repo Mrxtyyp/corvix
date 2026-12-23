@@ -15,11 +15,14 @@ Updated 2026-12-22. Corvix has moved from a built-in order sample to an Alpha th
 - **Switching models.** Move between Codex and model services within one conversation. Earlier content is handed to the new model. One service can hold several models.
 - **Settings.** Choose the executor and reviewer, manage model services and check tool-call support remotely. API keys go to the macOS keychain.
 - **Files tab.** Browse the task directory and preview files, with additions, changes and deletions marked.
+- **Skills.** Create, edit, search, enable and disable skills, and type `/` in a conversation to use them with Codex or a model service. Install from a folder, a ZIP file or a public GitHub repository after reading the files. Updates show a diff first, and exports are checked for keys, credential files and personal paths.
 - **Usage and cost.** Each turn shows the cache hit rate and cost, and states whether the figure is a list-price equivalent or an actual charge. Anything that cannot be worked out is shown as unknown.
 
 ### Changed
 
 - **New layout.** Conversations are grouped by project on the left and stay in the middle. Overview, files, changes, reviews and acceptance are in the right panel. There are two themes, 锋刃 (Blade) and 水墨 (Ink).
+- Buttons, fields and switches now have rounded corners and clearer emphasis. Consecutive setting changes collapse into one line, while notices such as the worktree scope and automatic rejections stay separate.
+- Switching models mid-conversation no longer hands over command output or old summaries, and recognized local paths become relative. In very long conversations, the earlier part keeps only what you said.
 - The full version number has moved from the footer to the bottom of the settings window.
 - Earlier versions show the acceptance criteria as they were at the time. Older versions whose criteria changed before this update did not keep the original text and say so.
 - The order sample is no longer shown in the interface and remains only for automated tests.
@@ -33,7 +36,7 @@ Updated 2026-12-22. Corvix has moved from a built-in order sample to an Alpha th
 
 ### Limits
 
-Verified only on macOS (Apple silicon). There is no installer or signing, and the system proxy is not used. Claude Code can be selected but has not been verified with the real tool. See the [README](README.md#known-limitations) for the full list.
+Verified only on macOS (Apple silicon). There is no installer or signing, and the system proxy is not used. Claude Code can be selected but has not been verified with the real tool. Skills have not been verified with the real Codex CLI or GitHub. See the [README](README.md#known-limitations) for the full list.
 
 ## 0.1.4 RC5 · Unreleased
 

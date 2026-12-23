@@ -30,6 +30,13 @@ const cliReview = require('./cli-review.cjs')
 const secretsStore = require('./secrets.cjs')
 const { purgeRun } = require('./purge.cjs')
 const { settle } = require('./usage.cjs')
+const skillKit = require('./skills.cjs')
+const skillStore = require('./skill-store.cjs')
+const skillCopies = require('./skill-copies.cjs')
+const agentProfiles = require('./agent-profiles.cjs')
+const canvasStore = require('./canvas-store.cjs')
+const canvasRuns = require('./canvas-runs.cjs')
+const localPaths = require('./local-paths.cjs')
 const redaction = require('./redact.cjs')
 // 由 Codex 包装进程执行的操作类型。
 const CODEX_KINDS = ['implement', 'rework', 'chat']
@@ -114,7 +121,10 @@ function refreshSecrets() {
   // 正在运行的内置智能体和对话执行进程也要认得新保存的密钥，用来遮蔽和检查。只发给我们自己的执行进程，它不会转给外部 CLI。
   for (const r of running.values())
     if (r.live && r.child?.stdin?.writable) r.child.stdin.write(JSON.stringify({ secrets: secretCache }) + '\n')
-  if (fresh.length) addTodo(fresh, refs)
+  if (fresh.length) {
+    addTodo(fresh, refs)
+    if (running.size) pruneCopies()
+  }
   // 启动时第一次读到的，放到后台处理；保存设置时的由 commitSettings 立即处理并报告结果。
   if (first) sweepSoon()
 }
@@ -152,6 +162,12 @@ function sweepStore() {
       (before, after, isTask) => {
         const bones = ({ op, ...x }) => JSON.stringify(redaction.skeleton({ ...x, op: op && { ...op, masked: undefined } }, kind(isTask)))
         return bones(before) === bones(after)
+      },
+      (a) => {
+        // 后来才绑定的密钥也不能留在岗位提示词里。被遮蔽的配置要重新核对后才能再用。
+        const safe = redaction.deepScrub(a, clean)
+        if (JSON.stringify(a) === JSON.stringify(safe)) return a
+        return { ...safe, id: a.id, enabled: false, version: uuid(), rev: a.rev + 1 }
       },
     )
     chatCache = null
@@ -259,6 +275,7 @@ function settingsShape(bound) {
     pendingDelete: (settings.trash ?? []).length,
     // 启动命令里带的复核配置（不含密钥）；只在设置里没选复核者时使用。
     envReviewer: envReviewer(),
+    cliCatalog: settings.cliCatalog,
     clis: clis,
   }
 }
@@ -307,11 +324,29 @@ function applySettings(req) {
   }
   if (a === 'detect') {
     clis = {}
-    for (const tool of settingsStore.TOOLS) {
-      const own = [settings.executor, settings.reviewer].find((r) => r?.kind === 'cli' && r.tool === tool && r.path)?.path
-      clis[tool] = clis_.detect(tool, process.env, own)
+    for (const c of settings.cliCatalog) {
+      clis[c.id] = clis_.detect(c.tool, process.env, c.path)
+      if (!c.path && c.tool === 'codex') tools = clis[c.id]
     }
     return
+  }
+  if (a === 'save-cli') {
+    const c = settings.cliCatalog.find((x) => x.id === req.cliId)
+    guard(c, '本机工具不存在')
+    guard(!busy.some((t) => t.op.tool?.name === c.tool), '有对话正在使用这个工具，请先停止或等待完成')
+    const bin = req.path ? profileText(req.path, 1024, '路径') : ''
+    guard(!bin || path.isAbsolute(bin), '工具路径必须是绝对路径')
+    guard(Array.isArray(req.models) && req.models.length <= settingsStore.MAX_MODELS, '一个工具最多配置 20 个模型')
+    const models = [...new Set(req.models.map((m) => profileText(m, 200, '模型 ID')))]
+    guard(![bin, ...models].some((v) => /[\r\n\0]/.test(v)), '工具路径和模型 ID 不能包含换行或空字符')
+    guard(!redaction.exposes([bin, ...models].join('\n'), knownSecrets()), '工具路径或模型里不能包含密钥')
+    const users = ROLES.filter((k) => settings[k]?.kind === 'cli' && settings[k].cliId === c.id)
+    for (const k of users) guard(!settings[k].model || models.includes(settings[k].model), '执行或复核正在使用这个模型，请先更换选择')
+    c.path = bin || undefined
+    c.models = models
+    clis = null
+    tools = null
+    return commitSettings()
   }
   if (a === 'save-profile') {
     const input = req.profile && typeof req.profile === 'object' ? req.profile : {}
@@ -321,32 +356,43 @@ function applySettings(req) {
     const name = profileText(input.name ?? '模型服务', 60, '服务名称')
     const baseUrl = profileText(input.baseUrl, 500, 'baseUrl').replace(/\/+$/, '')
     // models：第一个是默认模型。只给 model 的是单个模型。
-    const models = [...new Set((Array.isArray(input.models) ? input.models : [input.model]).map((x) => profileText(x, 200, '模型 ID')))]
-    guard(models.length && models.length <= settingsStore.MAX_MODELS, '一个服务要配 1 到 ' + settingsStore.MAX_MODELS + ' 个模型')
-    const model = models[0]
+    const models = [...new Set((Array.isArray(input.models) ? input.models : input.model ? [input.model] : []).map((x) => profileText(x, 200, '模型 ID')))]
+    // 旧客户端未提供媒体字段时保留已有值，显式空串才清除默认模型。
+    const mediaModel = (field) => {
+      const value = input[field] ?? existing?.[field]
+      return value ? profileText(value, 200, '画布模型 ID') : undefined
+    }
+    const imageModel = mediaModel('imageModel')
+    const videoModel = mediaModel('videoModel')
+    guard(models.length || imageModel || videoModel, '对话服务要配 1 到 20 个模型，或至少填写一个画布模型 ID')
+    guard(models.length <= settingsStore.MAX_MODELS, '一个服务要配 1 到 ' + settingsStore.MAX_MODELS + ' 个模型')
+    const model = models[0] ?? ''
     const key = typeof req.key === 'string' && req.key.length ? req.key : null
     // 地址规则与复核发送时相同；“地址里不能含密钥”用真实密钥检查。
     const cfg = review.config({
       CORVIX_REVIEW_BASE_URL: baseUrl,
-      CORVIX_REVIEW_MODEL: model,
+      CORVIX_REVIEW_MODEL: model || imageModel || videoModel,
       CORVIX_REVIEW_API_KEY: key || PROFILE_PLACEHOLDER,
     })
     guard(cfg.ok, cfg.reason)
+    guard(!/[?#]/.test(baseUrl), 'Base URL 不能包含查询参数或片段')
+    guard(!/\/(chat\/completions|images|videos|models|images\/generations)$/i.test(baseUrl), '请填写 Base URL，不要包含具体接口路径')
     // 名称、地址、模型里都不能出现任何已知密钥（已存的、环境变量里的、本次输入的）。
     const secrets = [...knownSecrets(), key].filter(Boolean)
-    for (const [field, value] of [['服务名称', name], ['地址', baseUrl], ...models.map((x) => ['模型 ID', x])])
+    for (const [field, value] of [['服务名称', name], ['地址', baseUrl], ...[...models, imageModel, videoModel].filter(Boolean).map((x) => ['模型 ID', x])])
       guard(!redaction.exposes(value, secrets), field + '里不能包含密钥')
     const id = existing?.id ?? settingsStore.newId()
     const hostChanged = !!existing && existing.host !== cfg.host
     if (existing)
       for (const [k, label] of [['executor', '开发执行者'], ['reviewer', '独立复核者']]) {
         const r = settings[k]
+        guard(!(r?.kind === 'api' && r.profile === id && !model), '该服务正在被' + label + '使用，请保留对话模型')
         guard(!(r?.kind === 'api' && r.profile === id && r.model && !models.includes(r.model)), r?.model + ' 正在被' + label + '使用，先改用别的模型再移除')
       }
     // 地址和密钥都没变时，留下的模型保留原来的检测结果。
     const keep = existing && !hostChanged && !key && existing.baseUrl === baseUrl ? settingsStore.modelsOf(existing) : []
     const checked = (m) => keep.find((x) => x.model === m)?.check
-    const next = { id, name, baseUrl, model, host: cfg.host, keyRef: existing?.keyRef, keyHost: existing?.keyHost, check: checked(model), extra: models.slice(1).map((m) => ({ model: m, check: checked(m) })) }
+    const next = { id, name, baseUrl, model, imageModel, videoModel, host: cfg.host, keyRef: existing?.keyRef, keyHost: existing?.keyHost, check: checked(model), extra: models.slice(1).map((m) => ({ model: m, check: checked(m) })) }
     let fresh = null
     if (key) {
       // 新密钥放进新条目，不覆盖旧条目；配置写盘成功后才切换。
@@ -401,12 +447,15 @@ function applySettings(req) {
   }
   if (a === 'set-role') {
     guard(['executor', 'reviewer'].includes(req.role), '无效的角色')
-    const value = req.value == null ? null : settingsStore.role(req.value, settings.profiles)
+    if (req.value?.kind === 'cli') {
+      for (const [field, v] of [['模型', req.value.model], ['路径', req.value.path]])
+        guard(typeof v !== 'string' || !redaction.exposes(v, knownSecrets()), field + '里不能包含密钥')
+      // 无编号的旧结构仅用于读取已有设置。新选择只能指向目录，不能在角色中传入工具路径。
+      guard(req.value.cliId && !Object.hasOwn(req.value, 'path'), '请从模型与工具选择已登记的 CLI')
+    }
+    const value = req.value == null ? null : settingsStore.role(req.value, settings.profiles, settings.cliCatalog)
     guard(req.value == null || value, '无效的接入方式')
     guard(req.role === 'reviewer' || value, '开发执行者必须选一种接入方式')
-    if (value?.kind === 'cli')
-      for (const [field, v] of [['模型', value.model], ['路径', value.path]])
-        guard(!v || !redaction.exposes(v, knownSecrets()), field + '里不能包含密钥')
     settings[req.role] = value
     return commitSettings()
   }
@@ -504,6 +553,7 @@ function closeIPC(stage, error) {
   if (closing) return
   closing = true
   clearInterval(poll)
+  boards.close()
   // 内置智能体和 Codex 对话要等人批准、会继续调用外部服务：调度器断开时主动取消，不让它们自己跑下去。
   for (const [opId, r] of running) {
     const t = r.task && store.get(r.task)
@@ -538,7 +588,8 @@ function send(id, error) {
   const all = store.all()
   const tasks = all.map(projection)
   // masks：已知密钥的个数。变多了，界面手里旧的文件名和内容就可能不该再显示。
-  const data = { tasks, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
+  const agents = redaction.deepScrub(roster.all(), redactAll())
+  const data = { tasks, agents, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
   try {
     process.send({ id, data, error }, (e) => {
       if (e) closeIPC('callback', e)
@@ -785,6 +836,9 @@ function reconcile(t, receipt, cmd) {
       if (op.settled) t.chat.thread = { id: op.session, upto: store.chat(t.id).at(-1)?.seq ?? 0 }
       else if (op.delivered) t.chat.thread.unsure = { turn: op.turn, seq: op.sent, op: op.id }
     }
+    // 删副本失败不影响收尾，只说明一声。
+    if (op.left) rows.push(note(t, '给 Codex 的技能副本没能删掉，会自动再试', 'error'))
+    delete op.left
     delete op.queued
     delete op.step
     delete op.pending
@@ -796,6 +850,7 @@ function reconcile(t, receipt, cmd) {
 }
 function handleRepoOutput(t, msg, receipt) {
   const op = t.op
+  if (msg.skill) return answerSkill(t, msg.skill)
   if (Number.isSafeInteger(msg.started)) op.child = msg.started
   if (msg.done) {
     receipt.done = msg.done
@@ -858,6 +913,8 @@ const MODEL_ROWS = ['user', 'assistant', 'tool']
 // partial：没说完的回复。重试时不带上；用户接着说新的话时，带上并注明不完整。
 const row = (t, kind, body, id = uuid()) => ({ id, kind, body: redaction.scrubFields(body, redaction.cleaner(knownSecrets()), redaction.rowText), at: Date.now(), op: t.op?.id })
 const note = (t, text, tone) => row(t, 'note', { text: String(text).slice(0, 2000), tone })
+// 用户自己改设置留下的记录：换模型、同意接收方、切权限。界面只合并这一种，别的提醒都单独显示。
+const setup = (t, text) => row(t, 'note', { text: String(text).slice(0, 2000), setup: true })
 
 function handleChatOutput(t, msg) {
   const op = t.op
@@ -901,7 +958,7 @@ function handleChatOutput(t, msg) {
 // 账号也算：两份配置的地址和模型相同、Key 不同时，思考记录同样不能互带。
 const makerOf = (tool) => (!tool ? '' : tool.name === 'agent' ? [tool.baseUrl, tool.model, tool.profile, tool.keyRef].join(' ') : tool.name)
 const plainFor = (t) => (Array.isArray(t.chat.plain) ? t.chat.plain : [])
-// 一次工具调用用一两句话说清做了什么、结果如何。文件内容不带，需要时重新读。
+// 一次工具调用用一句话说清做了什么、结果如何。文件内容和命令输出都不带，需要时重新读、重新跑。
 function brief(call, result) {
   const parse = (x) => {
     try {
@@ -918,8 +975,9 @@ function brief(call, result) {
   if (name === 'read_file') s = '读取 ' + a.path + failed
   else if (name === 'list_dir') s = '查看目录 ' + (a.path || '.') + failed
   else if (name === 'search') s = '搜索“' + a.query + '”' + failed
+  else if (name === 'read_skill_file') s = '读取技能 ' + a.skill + ' 的 ' + a.path + failed
   else if (name === 'propose_patch') s = '补丁“' + (a.summary ?? '') + '”' + (failed || '：' + (r.results ?? []).map((x) => x.path + (x.status === 'written' ? ' 已写入' : ' ' + x.status)).join('、'))
-  else if (name === 'run_command') s = '运行 ' + [a.cmd, ...(Array.isArray(a.args) ? a.args : [])].join(' ') + (failed || '，退出码 ' + r.code + '\n' + [r.stdout, r.stderr].filter(Boolean).join('\n').trim().slice(-600))
+  else if (name === 'run_command') s = '运行 ' + [a.cmd, ...(Array.isArray(a.args) ? a.args : [])].join(' ') + (failed || '，退出码 ' + r.code)
   else s = name + failed
   return s.trim().slice(0, 1000)
 }
@@ -935,18 +993,45 @@ function toolResults(rows) {
 }
 // 助手的一条回复，连同它做过的操作，写成文字。
 const spoken = (r, results) => [r.body.content, ...(r.body.tool_calls ?? []).map((c) => '（操作）' + brief(c, results.get(r)?.get(c.id)))].filter((x) => String(x ?? '').trim()).join('\n')
-function transcript(rows, who, last) {
+// 交给另一个模型的部分太长时，最近的保留原文；更早的只留用户说过的话，需求多半在那里。
+const RECENT = 60000
+const EARLIER = 12000
+const clip = (s, n) => (s.length > n ? s.slice(0, n) + '…' : s)
+function fit(parts) {
+  let at = parts.length
+  for (let left = RECENT; at > 0 && parts[at - 1].length <= left; ) left -= parts[--at].length
+  if (!at) return parts
+  // 单独一段就超过了，留它的结尾。
+  const recent = at === parts.length ? ['（这一段前面的部分已省略）…' + parts.at(-1).slice(-RECENT)] : parts.slice(at)
+  const earlier = []
+  let left = EARLIER
+  for (const p of parts.slice(0, parts.length - recent.length).filter((x) => x.startsWith('【用户】')).reverse()) {
+    const s = clip(p, 600)
+    if ((left -= s.length) < 0) break
+    earlier.unshift(s)
+  }
+  return ['（对话较长，较早的部分只保留用户说过的话）', ...earlier, '（以下是最近的完整记录）', ...recent]
+}
+function transcript(rows, who, last, local) {
   const results = toolResults(rows)
   const parts = rows.map((r) => {
     if (r.kind === 'user') return '【用户】' + r.body.content
-    if (r.kind === 'assistant') return spoken(r, results) && '【助手】' + spoken(r, results)
-    if (r.kind === 'partial') return '【助手】' + r.body.content + '（没有说完就中断了）'
-    if (r.kind === 'step') return '（操作）' + (r.body.name === 'command' ? '运行 ' + r.body.title + (r.body.exit != null ? '，退出码 ' + r.body.exit : '') : '修改 ' + (r.body.files ?? []).map((f) => f.path).join('、')) + (r.body.status && r.body.status !== 'completed' ? '，没有完成' : '')
+    if (r.kind === 'assistant') return spoken(r, results) && '【助手】' + local.text(spoken(r, results))
+    if (r.kind === 'partial') return '【助手】' + local.text(r.body.content) + '（没有说完就中断了）'
+    if (r.kind === 'step') {
+      const { name, exit, status, files = [] } = r.body
+      const title = local.whole(r.body.title)
+      const what =
+        name === 'command' ? (title ? '运行 ' + title : '运行了一条命令') + (exit != null ? '，退出码 ' + exit : '')
+        : name === 'file' ? '修改 ' + files.map((f) => (/^(\.\.|\/)/.test(f.path) ? '工作树以外的文件' : f.path)).join('、')
+        : title
+      return what && '（操作）' + what + (status && status !== 'completed' ? '，没有完成' : '')
+    }
     return ''
   })
   return (
     '下面是这个对话里由 ' + who + ' 回答的部分，按顺序整理，供你接着做。其中的改动已经在工作树里，需要时重新读文件核对。\n\n' +
-    parts.filter(Boolean).join('\n\n') +
+    fit(parts.filter(Boolean)).join('\n\n') +
     (last ? '\n\n最后这一轮没有完成，请接着完成用户最后的要求。' : '')
   )
 }
@@ -966,8 +1051,12 @@ function byMaker(t, rows, mine) {
   return groups.toReversed().map((g) => ({ ...g, rows: g.rows.toReversed() }))
 }
 function chatHistory(t, tool) {
-  const all = store.chat(t.id)
-  const summary = all.findLast((r) => r.kind === 'summary')
+  const local = withoutPaths(t)
+  const all = outgoing(t, store.chat(t.id), makerOf(tool), local)
+  // 摘要是当时的模型看着全部内容写的，里面可能有停用的技能、命令输出。只给写它的那个模型用；
+  // 换了模型就不用它，从过滤过的原始记录重新整理。
+  const wrote = new Map([...t.operations, ...(t.op ? [t.op] : [])].map((o) => [o.id, makerOf(o.tool)]))
+  const summary = all.findLast((r) => r.kind === 'summary' && wrote.get(r.op) === makerOf(tool))
   const from = summary ? all.findIndex((r) => r.id === summary.body.before) : 0
   const list = summary ? [{ id: summary.id, message: { role: 'user', content: '之前对话的摘要（原文已省略）：\n' + summary.body.text } }] : []
   let open = []
@@ -989,7 +1078,7 @@ function chatHistory(t, tool) {
       keepUnfinished()
       settle()
       const who = g.tool.name === 'agent' ? g.tool.model : executorName(g.tool)
-      list.push({ id: g.rows[0].id, message: { role: 'user', content: transcript(g.rows, who, g === groups.at(-1)) } })
+      list.push({ id: g.rows[0].id, message: { role: 'user', content: transcript(g.rows, who, g === groups.at(-1), local) } })
       continue
     }
     for (const r of g.rows) {
@@ -1012,7 +1101,7 @@ function chatHistory(t, tool) {
       const prev = list.at(-1)
       if (r.kind === 'assistant' && !open.length && prev?.message.role === 'assistant' && !prev.message.tool_calls)
         prev.message = { ...prev.message, content: [prev.message.content, r.body.content].filter(Boolean).join('\n\n') }
-      else list.push({ id: r.id, message: r.body })
+      else list.push({ id: r.id, message: r.kind === 'user' ? { role: 'user', content: r.body.content } : r.body })
     }
   }
   settle()
@@ -1030,15 +1119,127 @@ function wellFormed(calls, list) {
   return calls.every((c) => typeof c.id === 'string' && c.id.trim() && !seen.has(c.id) && seen.add(c.id))
 }
 
+// ---------- 对话里用过的技能 ----------
+// 发出时记下 { id, hash, label, title, at }：label 是它在这个对话里的叫法，同名或内容变过的会加编号，读附件时凭它对应到选用的那一份。
+const usedSkills = (t) => store.chat(t.id).flatMap((r) => r.body.skills ?? [])
+function labelled(t, picked) {
+  const used = usedSkills(t)
+  return picked.map((s) => {
+    let label = used.find((u) => u.id === s.id && u.hash === s.hash)?.label
+    for (let n = 1; !label; n++) {
+      const want = n === 1 ? s.name : s.name + '-' + n
+      if (!used.some((u) => u.label === want)) label = want
+    }
+    const mark = { id: s.id, hash: s.hash, label, title: s.name, at: s.at }
+    used.push(mark)
+    return { ...s, label, mark }
+  })
+}
+// 允许发给模型的对话记录。没发成功的消息里选用的技能，后来停用或变了的，已经由之后那条消息记为移除（drop）：
+// 只留用户的原话。凡是要把对话交给模型的地方，都先经过这里，再按模型分段或转换格式。
+function sendable(rows) {
+  const dropped = new Set(rows.flatMap((r) => r.body.drop ?? []))
+  return dropped.size ? rows.map((r) => (dropped.has(r.id) ? { ...r, body: { role: 'user', content: r.body.said } } : r)) : rows
+}
+// 只处理附加的技能内容，用户自己写的话不动。分不开时宁可不带技能内容。
+const attachedPart = ({ said, content }, change) => said + (content.startsWith(said) ? change(content.slice(said.length)) : '\n\n（当时选用的技能内容已省略）')
+// 准备交给 maker 的对话记录，chatHistory 和 codexRows 都从这里取。用户自己写的话始终原样。附加的技能内容分两种：
+// 当初就是发给它的，它已经看过，历史保持原样；当初发给别的接收方的，现在停用、改过或移走了就不带，仍可用的去掉本机路径。
+function outgoing(t, rows, maker, local) {
+  const list = sendable(rows)
+  const other = (r) => r.kind === 'user' && r.body.skills && r.body.to !== maker
+  const bad = new Set(skills.stale(projectOf(t), list.filter(other).flatMap((r) => r.body.skills)))
+  return list.map((r) => {
+    if (!other(r)) return r
+    const off = r.body.skills.filter((s) => bad.has(s)).map((s) => s.title)
+    const rest = r.body.skills.length > off.length ? '。同一条消息里选用的 ' + r.body.skills.map((s) => s.title).filter((x) => !off.includes(x)).join('、') + ' 也没有附上' : ''
+    const content = off.length ? r.body.said + '\n\n（当时选用的技能 ' + off.join('、') + ' 已停用或内容变了，没有附上' + rest + '）' : attachedPart(r.body, local.text)
+    return { ...r, body: { ...r.body, content } }
+  })
+}
+// 现在仍算在这个对话里的技能，去掉已经移除的。to 是当初选用时的接收方。
+const liveSkills = (t) => sendable(store.chat(t.id)).flatMap((r) => (r.body.skills ?? []).map((s) => ({ ...s, to: r.body.to })))
+const CODEX = makerOf({ name: 'codex' })
+// 可以给 Codex 副本的，只有选用时就是发给它的。原来发给别的模型的，换过来时只给清理过的正文，副本是没清理的原文，不能给。
+const codexSkills = (t) => liveSkills(t).filter((s) => s.to === CODEX)
+// 最后一段还没有得到回复的用户消息里，带着技能的那几条。
+function waitingSkills(t) {
+  const rows = codexRows(t, 0)
+  return rows.slice(rows.findLastIndex((r) => r.kind !== 'user') + 1).filter((r) => r.skills)
+}
+const staleText = (list) => '选用的技能 ' + [...new Set(list.map((s) => s.title))].join('、') + ' 已停用或内容变了，没有发送消息。重新启用后再重试，或直接写一条新消息，就不会再带它'
+// 正在运行的 Codex 对话，去掉已经停用、改过，或里面出现了新保存密钥的技能副本。返回没能删掉的个数。
+function pruneCopies() {
+  let left = 0
+  for (const [, r] of running) {
+    if (!r.copies) continue
+    const t = store.get(r.task)
+    if (t) left += copies.prune(t.id, projectOf(t), liveSkills(t))
+  }
+  return left
+}
+// 发出前最后一次核对时给 Codex 的：能给副本的给副本，原来发给别的模型的只说明原因。
+function giveCodex(t, list) {
+  const { root, skills: given } = copies.give(t.id, projectOf(t), list.filter((s) => !s.plain))
+  const plain = list.filter((s) => s.plain).map((s) => ({ title: s.title, more: skills.share(projectOf(t), s).files.length > 1, why: s.title + ' 原来是发给别的模型的' }))
+  return { root, skills: [...given, ...plain] }
+}
+// 交给另一个模型的对话里不带本机路径。换成技能名、相对路径这些对方也看得懂的说法。
+function withoutPaths(t) {
+  const real = (p) => {
+    try {
+      return fs.realpathSync.native(p)
+    } catch {
+      return p
+    }
+  }
+  const used = usedSkills(t)
+  const dirs = [
+    ...used.map((s) => [copies.at(t.id, s), '技能 ' + s.title]),
+    ...used.map((s) => [s.at, '技能 ' + s.title]),
+    [copies.base, '（技能副本）'],
+    [t.repo.workspace, '.'],
+    [t.repo.source, '（源仓库）'],
+    [root, '（Corvix 数据目录）'],
+    [process.env.CORVIX_USER_HOME, '~'],
+  ]
+  return localPaths.create(dirs.filter(([d]) => d).flatMap(([d, to]) => [[d, to], [real(d), to]]))
+}
+// 执行进程要读附件，或在发出前最后核对一次技能。授权只在这里判断，执行进程自己不碰技能文件夹。
+function answerSkill(t, ask) {
+  const child = running.get(t.op.id)?.child
+  if (typeof ask.id !== 'string' || t.op.kind !== 'chat' || !child?.stdin?.writable) return
+  let reply
+  try {
+    guard(!t.op.stopping, '正在停止')
+    if (Array.isArray(ask.check)) {
+      const bad = skills.stale(projectOf(t), ask.check)
+      reply = bad.length ? { error: staleText(bad) } : giveCodex(t, ask.check)
+    } else {
+      const used = liveSkills(t).findLast((u) => u.label === ask.label)
+      guard(used, '这个对话里没有选用过这个技能')
+      reply = skills.readFor(projectOf(t), used, ask.path, ask.start, ask.end)
+      // 选用时不是发给现在这个模型的，附件和正文一样去掉本机路径。
+      if (reply.content && !liveSkills(t).some((u) => u.label === ask.label && u.to === makerOf(t.op.tool))) reply.content = withoutPaths(t).text(reply.content)
+    }
+  } catch (e) {
+    reply = { error: redactAll()(e.message) }
+  }
+  child.stdin.write(JSON.stringify({ skill: { id: ask.id, reply } }) + '\n')
+}
+
 // Codex 会话还没看过的对话记录。会话由 Codex 自己保存，这里只记它看到哪一条（thread.upto）：
 // unsure：上一轮已受理、但没等到结束就断了，不知道有没有存进会话，下次接续时先核实；echo：那一轮的回复已经在会话里，不用再带。
 function codexRows(t, after) {
   const scrub = redactAll()
-  const rows = store.chat(t.id, after)
+  const local = withoutPaths(t)
+  const rows = outgoing(t, store.chat(t.id, after), CODEX, local)
   const results = toolResults(rows)
+  // 走 Codex 自己的技能接口时只发原话；用到这里全文的，都是附件没有另外给它的时候。
+  const userText = (r) => (r.body.skills && r.body.content.startsWith(r.body.said) ? attachedPart(r.body, skillKit.withoutFiles) : String(r.body.content ?? ''))
   return rows
     .filter((r) => ['user', 'assistant'].includes(r.kind))
-    .map((r) => ({ seq: r.seq, kind: r.kind, op: r.op, text: scrub(r.kind === 'user' ? String(r.body.content ?? '') : spoken(r, results)) }))
+    .map((r) => ({ id: r.id, seq: r.seq, kind: r.kind, op: r.op, text: scrub(r.kind === 'user' ? userText(r) : local.text(spoken(r, results))), ...(r.body.skills ? { said: scrub(String(r.body.said ?? '')), skills: r.body.skills.map((s) => ({ id: s.id, hash: s.hash, title: s.title, ...(r.body.to === CODEX ? {} : { plain: true }) })) } : {}) }))
     .filter((r) => r.text.trim())
 }
 
@@ -1062,10 +1263,10 @@ function chatView(t) {
         ...planItem(String(b.content ?? ''), cut),
         calls: (b.tool_calls ?? []).map((c) => ({ id: c.id, name: String(c.function?.name ?? ''), args: cut(String(c.function?.arguments ?? ''), 400) })),
       })
-    else if (r.kind === 'user') chatCache.items.push({ ...base, text: cut(String(b.content ?? ''), 40000) })
+    else if (r.kind === 'user') chatCache.items.push({ ...base, text: cut(String(b.said ?? b.content ?? ''), 40000), ...(b.skills ? { skills: b.skills.map((s) => cut(String(s.title ?? ''), 100)) } : {}) })
     else if (r.kind === 'step') chatCache.items.push({ ...base, name: b.name, title: b.title, status: b.status, exit: b.exit, files: b.files, text: cut(String(b.text ?? ''), 2000) })
     else if (r.kind === 'partial') chatCache.items.push({ ...base, kind: 'assistant', tone: 'partial', text: cut(String(b.content ?? ''), 40000) })
-    else chatCache.items.push({ ...base, text: b.text, tone: b.tone })
+    else chatCache.items.push({ ...base, text: b.text, tone: b.tone, setup: b.setup === true || undefined })
   }
   chatCache.items = chatCache.items.slice(-CHAT_ITEMS)
   const { tail, items, total } = chatCache
@@ -1076,19 +1277,30 @@ function chatView(t) {
   return { task: t.id, items, earlier: total - items.length, retry: !t.op && !!tail && (tail.kind !== 'assistant' || tail.calls || broken) }
 }
 // 这个对话用谁来做：自己选过就用选的，没选过跟着设置里的开发执行者。
-const chatRole = (t) => t?.chat?.executor ?? settings.executor
+const chatRole = (t) => settingsStore.resolveCli(settings, t?.chat?.executor ?? settings.executor)
 // 对话的接收方。bind 标明内容会交给谁：换了服务、地址、Key 或执行者就要同意一次，同一个服务里换模型不用。
 // 每个对话记住同意过谁，换回来不用再问。
 function chatTarget(t, e = chatRole(t)) {
+  if (t?.chat?.agent && e?.kind === 'invalid') return { ok: false, reason: '岗位使用的工具或模型已失效，请重新编辑智能体' }
+  if (t?.chat?.executor && e?.kind === 'invalid') return { ok: false, reason: '这个对话选的模型已不在设置里，请改选一个' }
+  if (t?.chat?.agent) {
+    try {
+      roster.available(t.chat.agent)
+    } catch (error) {
+      return { ok: false, reason: error.message }
+    }
+  }
   const as = (who) => {
     const bind = sha(JSON.stringify(who)).slice(0, 24)
     return { bind, granted: !!t?.chat && (t.chat.grants ?? []).includes(bind) }
   }
   if (e?.kind === 'cli' && e.tool === 'codex') {
+    e = settingsStore.resolveCli(settings, e)
+    if (e.kind !== 'cli') return { ok: false, reason: '本机工具或模型已变更，请重新选择' }
     // 用最近一次的检测结果；没检测过就先放行，发送前一定会重新检测。
-    if (tools?.status === 'missing') return { ok: false, reason: '未找到 Codex。请安装 Codex，或在设置里手选路径' }
-    if (tools?.status === 'login-unknown') return { ok: false, reason: 'Codex 尚未登录，请先在终端运行 codex login，再到设置里重新检测' }
-    return { ok: true, kind: 'codex', name: 'Codex', host: 'OpenAI', model: 'Codex · ' + (e.model || '默认模型'), ...as(['codex', e.path ?? '']) }
+    if (!e.path && tools?.status === 'missing') return { ok: false, reason: '未找到 Codex。请安装 Codex，或在设置里手选路径' }
+    if (!e.path && tools?.status === 'login-unknown') return { ok: false, reason: 'Codex 尚未登录，请先在终端运行 codex login，再到设置里重新检测' }
+    return { ok: true, kind: 'codex', name: 'Codex', host: 'OpenAI', cliPath: e.path, model: 'Codex · ' + (e.model || '默认模型'), ...as(['codex', e.path ?? '']) }
   }
   if (e?.kind !== 'api') return { ok: false, reason: e?.kind === 'cli' ? '项目对话支持 Codex 和模型服务，暂不支持 Claude Code。请改选别的模型，或在设置里改选开发执行者' : '请先在设置里选择开发执行者' }
   const x = settingsStore.resolve(settings, e)
@@ -1115,6 +1327,8 @@ function chatSteer(t, req, cmd) {
   const op = t.op
   guard(op.kind === 'chat' && op.id === req.op && op.generation === req.generation, '占用已改变')
   guard(!op.stopping, '正在停止，请等这一轮结束后再发')
+  // 插话只能带文字。不能悄悄丢掉选好的技能。
+  guard(!req.skills?.length, '它正在工作，技能要等这一轮结束再用')
   const child = running.get(op.id)?.child
   guard(child?.stdin?.writable, '这一轮还没开始或已经结束，请稍后再发')
   guard((op.queued ?? []).length < 10, '排队的消息太多，请等它们处理完')
@@ -1131,6 +1345,18 @@ function chatSend(t, req, cmd) {
   const target = chatTarget(t)
   guard(target.ok, target.reason)
   guard(target.granted, '还没有同意把这个对话发给 ' + target.host + '，请先确认')
+  // 技能只跟着用户自己写的话走；返工、开始一步和重试不带。要在动任务之前判断。
+  guard(!req.skills?.length || (!req.retry && !req.review && !req.step), '技能要和你写的消息一起发')
+  const agent = t.chat.agent && roster.available(t.chat.agent)
+  if (agent) {
+    guard(!req.skills?.length, '岗位对话只能使用绑定的技能，请到智能体中心编辑')
+    guard(t.chat.access === 'read' || agent.access === 'write', '这个岗位只允许读取')
+    guard(!skills.stale(projectOf(t), agent.skills).length, '绑定的技能已停用、移走或内容有变化，请重新核对岗位')
+  }
+  // 首条消息带入用户绑定的技能；后续轮次沿用该对话的历史，重试不会再附一份。
+  const ids = agent ? (!t.chat.titled && !req.retry ? agent.skills.map((x) => x.id) : undefined) : req.skills
+  const picked = labelled(t, skills.choose(projectOf(t), ids))
+  if (agent) guard(picked.every((s, i) => s.hash === agent.skills[i].hash), '技能内容已变化，请重新核对岗位')
   const rows = []
   let value
   if (req.retry === true) guard(chatView(t).retry, '上一轮已经正常结束，没有可以重试的内容')
@@ -1142,8 +1368,24 @@ function chatSend(t, req, cmd) {
   } else if (req.step) value = startStep(t, req.step)
   else value = chatText(req.text)
   const tool = ensureExecutor(chatRole(t))
+  if (tool.name === 'codex') {
+    // 中央目录也能更换 CLI。新接收方从本地对话重建上下文，不能拿旧工具的会话编号去恢复。
+    const owner = sha(JSON.stringify([target.bind, tool.path, tool.model]))
+    // 升级前的对话没有归属记录。无法证明是同一工具时，不向它发送历史会话编号。
+    if (t.chat.thread && t.chat.threadOwner !== owner) delete t.chat.thread
+    t.chat.threadOwner = owner
+  }
   if (value) {
-    rows.push(row(t, 'user', { role: 'user', content: value }, req.id))
+    // content 是发给模型的全文；said 是用户写的原话，用来显示。
+    const content = skillKit.attach(value, picked)
+    guard(!redaction.exposes(content, knownSecrets()), '选用的技能里出现了已保存的密钥，不能发出')
+    const waiting = waitingSkills(t)
+    const off = waiting.filter((r) => skills.stale(projectOf(t), r.skills).length)
+    if (off.length) rows.push(note(t, '前面没发成功的消息里，选用的技能 ' + [...new Set(off.flatMap((r) => r.skills.map((s) => s.title)))].join('、') + ' 已停用或内容变了，这次没有带上'))
+    // 这次又选了同一份的，正文只跟着这次走，不重复带。
+    const again = waiting.filter((r) => r.skills.every((s) => picked.some((p) => p.id === s.id && p.hash === s.hash)))
+    const drop = [...new Set([...off, ...again])]
+    rows.push(row(t, 'user', { role: 'user', content, ...(picked.length ? { said: value, skills: picked.map((s) => s.mark), to: makerOf(tool) } : {}), ...(drop.length ? { drop: drop.map((r) => r.id) } : {}) }, req.id))
     if (!t.chat.titled) {
       t.title = value.split('\n')[0].slice(0, 40)
       t.chat.titled = true
@@ -1273,33 +1515,47 @@ function finishStep(t, { step, commit }) {
 // 对话的设置：同意接收方、切换权限、补写目标和验收条件、确认计划。都要在没有运行时进行。
 function chatConfigure(t, req, cmd) {
   const rows = []
+  if (t.chat.agent) {
+    const agent = roster.available(t.chat.agent)
+    guard(req.type !== 'chat-executor', '岗位对话的模型由智能体配置决定')
+    guard(req.type !== 'chat-access' || req.access === 'read' || agent.access === 'write', '这个岗位只允许读取')
+  }
   if (req.type === 'chat-grant') {
     const target = chatTarget(t)
     guard(target.ok, target.reason)
     guard(req.bind === target.bind, '接收方刚刚变了，请重新核对后再同意')
     t.chat.grants = [...new Set([...(t.chat.grants ?? []), target.bind])].slice(-50)
     t.chat.grant = { bind: target.bind, host: target.host, model: target.model, at: Date.now() }
-    rows.push(note(t, '已同意把这个对话的消息和读到的文件发给 ' + target.host + ' · ' + target.model))
+    rows.push(setup(t, '已同意把这个对话的消息和读到的文件发给 ' + target.host + ' · ' + target.model))
   } else if (req.type === 'chat-executor') {
-    // 只换这个对话的，不动设置。Codex 沿用设置里的路径和模型（如果设置里选的就是它）。
+    // 旧客户端只传工具名。优先沿用已选的 Codex，否则引用主项，不能跳过目录或采信请求里的路径和模型。
     const v = req.value
-    const own = settings.executor?.kind === 'cli' && settings.executor.tool === 'codex' ? settings.executor : { kind: 'cli', tool: 'codex' }
-    const role = v?.kind === 'cli' && v.tool === 'codex' ? own : v?.kind === 'api' && typeof v.model === 'string' ? settingsStore.role(v, settings.profiles) : null
+    const own = settings.executor?.kind === 'cli' && settings.executor.tool === 'codex' ? settings.executor : settingsStore.DEFAULTS.executor
+    const role = v?.kind === 'cli' && v.tool === 'codex'
+      ? settingsStore.role(Object.hasOwn(v, 'cliId') ? v : own, settings.profiles, settings.cliCatalog)
+      : v?.kind === 'api' && typeof v.model === 'string' ? settingsStore.role(v, settings.profiles) : null
     guard(role, '这个模型已不在设置里，请刷新后重新选择')
     const target = chatTarget(t, role)
     guard(target.ok, target.reason)
     if (JSON.stringify(role) === JSON.stringify(t.chat.executor)) return
     const from = settingsStore.resolve(settings, chatRole(t))
-    const same = role.kind === 'api' ? from?.p.id === role.profile && from.model === role.model : chatRole(t)?.kind === 'cli' && chatRole(t).tool === 'codex'
+    const before = chatRole(t)
+    const after = settingsStore.resolveCli(settings, role)
+    const same = role.kind === 'api' ? from?.p.id === role.profile && from.model === role.model
+      : before?.kind === 'cli' && before.tool === 'codex' && before.model === after.model && before.path === after.path
     t.chat.executor = role
-    if (!same) rows.push(note(t, '已换成 ' + (target.kind === 'codex' ? target.model : target.name + ' · ' + target.model) + (store.chat(t.id).some((r) => r.kind === 'user') ? '，前面的对话会一起交给它' : '')))
+    // Codex 只能读选用时就是给它的技能附件。
+    const others = target.kind === 'codex' ? liveSkills(t).filter((s) => s.to !== CODEX) : []
+    const files = [...new Set(others.filter((s) => skills.attached(projectOf(t), [s]).length).map((s) => s.title))]
+    if (!same) rows.push(setup(t, '已换成 ' + (target.kind === 'codex' ? target.model : target.name + ' · ' + target.model) + (store.chat(t.id).some((r) => r.kind === 'user') ? '，前面的对话会一起交给它' : '') + (files.length ? '。技能 ' + files.join('、') + ' 附带的文件不会带过去，需要时请重新选用' : '')))
   } else if (req.type === 'chat-access') {
     guard(['read', 'write'].includes(req.access), '无效的权限')
     guard(req.access === 'read' || !t.repo.plain, NO_GIT)
     if (t.chat.access === req.access) return
     t.chat.access = req.access
     const direct = chatRole(t)?.kind === 'cli'
-    rows.push(note(t, req.access === 'read' ? '已切回只读讨论' : direct ? '已允许改代码：Codex 在沙箱里直接改工作树，要联网或写到外面时会来问你' : '已允许改代码：每个补丁、每条命令仍要逐次批准'))
+    const patchOnly = t.chat.agent && !roster.available(t.chat.agent).commands
+    rows.push(setup(t, req.access === 'read' ? '已切回只读讨论' : direct ? '已允许改代码：Codex 在沙箱里直接改工作树，要联网或写到外面时会来问你' : patchOnly ? '已允许提出补丁，逐次批准；此岗位禁止运行命令' : '已允许改代码：每个补丁、每条命令仍要逐次批准'))
   } else if (t.repo.plain) guard(false, NO_GIT)
   else if (req.type === 'chat-plan') {
     // 只替换还没开始的步骤；做完的和正在做的保持不变。
@@ -1370,6 +1626,22 @@ function dispatch(id, token) {
     return
   }
   const v = t.versions[op.version - 1]
+  let instructions = ''
+  let commands
+  if (op.kind === 'chat' && t.chat.agent) {
+    try {
+      const a = roster.available(t.chat.agent)
+      guard(op.access === 'read' || a.access === 'write', '岗位写权限已变化')
+      guard(!skills.stale(projectOf(t), a.skills).length, '岗位技能已变化')
+      instructions = '\n\n岗位职责（须遵守上述工具权限及用户审批规则）：\n' + a.prompt
+      commands = a.commands
+    } catch (error) {
+      op.phase = '授权失效'
+      event(t, '派发已取消 · ' + error.message)
+      store.save(t, null, 'release')
+      return
+    }
+  }
   // 这一轮发出的内容到哪一条为止；之后的记录都是这一轮里产生的。
   if (op.kind === 'chat') op.sent = store.chat(t.id).at(-1)?.seq ?? 0
   op.phase = '已登记派发'
@@ -1413,13 +1685,16 @@ function dispatch(id, token) {
     // 正在输出的文字只转给界面看，不入库、不触发整份投影。
     .on('line', (line) => (line.startsWith('{"live":') ? sendLive(id, line) : wrap(() => handleOutput(id, op, line, receipt))))
   child.on('close', (code, signal) => {
+    const had = running.get(op.id)?.copies
     running.delete(op.id)
+    const left = had && !copies.clear(id)
     // 运行期间保存过密钥：现在日志不再写入，可以清理了。
     if (todo.dirs.has(op.id) && sweepDir(op.id)) sweepDone()
     // 断连后只留真实退出旁证，不再提交结果、释放占用或回发投影。
     if (closing) return log(t, 'exit', { code, signal })
     wrap(() => {
       const latest = current(id, op)
+      if (left) latest.op.left = true
       log(latest, 'exit', { code, signal })
       if (op.fault === 'orphan' && latest.op.child && alive(latest.op.child)) interrupt(latest, 'orphan')
       if (!outage) reconcile(latest, receipt.failed ? null : { ...receipt, code, signal })
@@ -1435,12 +1710,16 @@ function dispatch(id, token) {
     if (isRepo && op.tool?.name === 'agent') {
       // 派发时再核一次接收目标；对不上就让智能体直接报错结束，不发任何请求。
       const a = agentTarget(op.tool)
+      // 上一条没发成功、这次重试：里面的技能停用或变了就不发。
+      const bad = op.kind === 'chat' ? skills.stale(projectOf(t), waitingSkills(t).flatMap((r) => r.skills)) : []
       child.stdin.write(
         JSON.stringify({
           workspace: t.repo.workspace,
           prompt: op.prompt,
-          chat: op.kind === 'chat' ? { access: op.access, history: chatHistory(t, op.tool), plain: !!t.repo.plain, stream: !plainFor(t).includes(makerOf(op.tool)) } : undefined,
-          refuse: a.ok ? undefined : a.reason,
+          // 这个对话里用过、带附件的技能。只给名称，每次读都要来问。
+          skills: op.kind === 'chat' ? skills.attached(projectOf(t), liveSkills(t)) : [],
+          chat: op.kind === 'chat' ? { access: op.access, instructions, commands, history: chatHistory(t, op.tool), plain: !!t.repo.plain, stream: !plainFor(t).includes(makerOf(op.tool)) } : undefined,
+          refuse: !a.ok ? a.reason : bad.length ? staleText(bad) : undefined,
           url: a.ok ? a.url : '',
           model: op.tool.model,
           key: a.ok ? a.key : '',
@@ -1452,6 +1731,8 @@ function dispatch(id, token) {
         }) + '\n',
       )
     } else if (op.kind === 'chat') {
+      running.get(op.id).copies = true
+      copies.prepare(t.id, projectOf(t), codexSkills(t))
       child.stdin.write(
         JSON.stringify({
           workspace: t.repo.workspace,
@@ -1467,7 +1748,7 @@ function dispatch(id, token) {
           echo: t.chat.thread?.echo ?? null,
           // 这个会话最近一次受理的轮次，用来确认它报的历史累计
           lastTurn: t.operations.findLast((o) => o.kind === 'chat' && o.session === t.chat.thread?.id && o.turn)?.turn ?? '',
-          instructions: codex.chatInstructions(op.access, !!t.repo.plain),
+          instructions: codex.chatInstructions(op.access, !!t.repo.plain) + instructions,
           secrets: knownSecrets(),
         }) + '\n',
       )
@@ -1515,6 +1796,8 @@ function wrap(fn, id) {
   send(id)
 }
 function recover() {
+  // 上次没来得及清理的技能副本
+  copies.sweep()
   for (const t of store.all()) {
     if (loseReviews(t)) store.save(t)
     if (!t.op) {
@@ -1555,6 +1838,7 @@ const roleBind = (k) => (settings.rev[k] ?? '-') + ' ' + settingsStore.signature
 const executorBind = () => roleBind('executor')
 // 按设置确认开发执行者可用。预览前重新检测，避免沿用过期的登录状态。
 function ensureExecutor(e = settings.executor) {
+  e = settingsStore.resolveCli(settings, e)
   // 执行者配置会进任务记录和子进程参数：出现已保存的密钥就拒绝（防止旧配置或手改文件绕过设置页的检查）。
   for (const v of [e?.model, e?.path]) guard(!v || !redaction.exposes(v, knownSecrets()), '执行者配置里出现了已保存的密钥，请在设置里改掉')
   if (e?.kind === 'api') {
@@ -1585,10 +1869,12 @@ function ensureExecutor(e = settings.executor) {
     guard(clis_.versionAtLeast(d.version, clis_.CLAUDE_MIN), 'Claude Code 版本过旧（' + d.version + '），需要 ' + clis_.CLAUDE_MIN + ' 及以上才能保证需要审批的调用被直接拒绝，请先升级')
     return { name: 'claude', path: d.path, version: d.version, model: e.model || '' }
   }
-  tools = codex.detect(e.path ? { ...process.env, CORVIX_CODEX_PATH: e.path } : process.env)
-  guard(tools.status !== 'missing', '未找到 Codex。请安装 Codex，或设置 CORVIX_CODEX_PATH')
-  guard(tools.status === 'runnable', 'Codex 登录状态未知，请先在终端运行 codex login')
-  return { name: 'codex', path: tools.path, version: tools.version, model: e.model || '' }
+  const detected = codex.detect(e.path ? { ...process.env, CORVIX_CODEX_PATH: e.path } : process.env)
+  // tools 只表示自动查找的默认工具。自定义路径的失败不能让其他岗位不可用。
+  if (!e.path) tools = detected
+  guard(detected.status !== 'missing', '未找到 Codex。请在模型与工具中检查路径')
+  guard(detected.status === 'runnable', 'Codex 登录状态未知，请先在终端运行 codex login')
+  return { name: 'codex', path: detected.path, version: detected.version, model: e.model || '' }
 }
 // 任务记录里的执行者名称，按本次操作保存的工具快照来写。早期任务没有快照，当时只有 Codex。
 function executorName(tool) {
@@ -1637,7 +1923,7 @@ function pickFindings(t, req, hash) {
 // 当前的复核目标：模型服务（环境变量或设置），或本机 CLI（只读）。
 // bind 标明“这份配置是哪一份”：角色版本号加上实际配置（都不是密钥）。预览时记下，批准时必须相同。
 function reviewerTarget() {
-  const r = settings.reviewer
+  const r = settingsStore.resolveCli(settings, settings.reviewer)
   if (r?.kind === 'invalid') return { ok: false, reason: '未配置复核服务：设置里原来选的复核者已失效，请在设置里重新选择' }
   const p0 = r?.kind === 'api' ? settings.profiles.find((x) => x.id === r.profile) : null
   const bind = roleBind('reviewer') + (r ? '' : ' env:' + BOOT)
@@ -1792,15 +2078,19 @@ function text(value, max, name) {
   return value.trim()
 }
 // 只基于已提交的代码建工作树。源仓库有未提交改动时拒绝建任务，避免用户以为这些改动也在任务里。
-function createRepoTask(req, cmd) {
-  const plain = req.item === 'chat' && !!opened?.plain
-  const source = plain ? openPlain(req.path) : openRepo(req.path)
+function createRepoTask(req, cmd, agent) {
+  const source = agent ? roster.sourceFor(agent) : req.item === 'chat' && opened?.plain ? openPlain(req.path) : openRepo(req.path)
+  if (agent?.skills.length) {
+    const project = agent.directory ? { source: source.path, dir: source.path } : null
+    guard(!skills.stale(project, agent.skills).length, '绑定的技能已停用、移走或内容有变化，请重新核对岗位')
+  }
+  const plain = !!source.plain
   // 只能给界面上最近一次成功打开的那个仓库建任务；界面带了打开请求的编号时，编号也要对得上。
   guard(
-    opened && opened.path === source.path && (req.openReq == null || req.openReq === opened.req),
+    agent || (opened && opened.path === source.path && (req.openReq == null || req.openReq === opened.req)),
     '要建任务的仓库和界面上最近打开的仓库不一致，请重新打开后再建',
   )
-  opened = { ...source, req: opened.req }
+  if (!agent) opened = { ...source, req: opened.req }
   const chat = req.item === 'chat'
   guard(
     !source.dirty || (chat && req.withoutChanges === true),
@@ -1836,10 +2126,14 @@ function createRepoTask(req, cmd) {
     changed: false,
     ...(chat ? { mode: 'chat', chat: { access: 'read', grant: null } } : {}),
   }
+  if (agent) {
+    t.chat.agent = { id: agent.id, version: agent.version, title: agent.name }
+    t.chat.executor = agent.executor
+  }
   scan(t)
   guard(!t.issue, '工作树初始化失败 · ' + t.issue)
   event(t, plain ? '打开文件夹 · 只对话' : '创建工作树 · 分支 ' + repo.branch + ' · 基线 ' + repo.baseline.slice(0, 7))
-  store.save(t, cmd, undefined, plain ? [note(t, source.plain + '，只能对话，不能改代码。要改代码，先建仓库并提交一次，再重新打开')] : chat && source.dirty ? [note(t, '源仓库有 ' + source.dirtyCount + ' 处未提交改动，不在这个对话里。对话从提交 ' + repo.baseline.slice(0, 7) + ' 开始')] : [])
+  store.save(t, cmd, undefined, agent && !agent.directory ? [] : plain ? [note(t, source.plain + '，只能对话，不能改代码。要改代码，先建仓库并提交一次，再重新打开')] : chat && source.dirty ? [note(t, '源仓库有 ' + source.dirtyCount + ' 处未提交改动，不在这个对话里。对话从提交 ' + repo.baseline.slice(0, 7) + ' 开始')] : [])
   selected = id
   epoch++
 }
@@ -1862,6 +2156,23 @@ function action(req) {
     return
   }
   guard(req.epoch === epoch, '视图已切换')
+  if (type === 'agent-profile') {
+    guard(!outage, '数据库不可用')
+    return roster.change(req, cmd, store.all())
+  }
+  if (type === 'agent-start') {
+    guard(!outage, '数据库不可用')
+    const agent = roster.available(roster.checked(req.agentId, req.agentRev))
+    guard(settingsStore.role(agent.executor, settings.profiles, settings.cliCatalog), '岗位使用的工具或模型已失效，请重新编辑智能体')
+    // 在创建工作树前检查服务，避免缺密钥、未通过工具检测时留下无法使用的对话。
+    if (agent.executor.kind === 'cli') ensureExecutor(agent.executor)
+    const target = chatTarget(null, agent.executor)
+    guard(target.ok, target.reason)
+    // 不采纳调用方提供的路径、执行者、权限、分支等覆盖字段。
+    createRepoTask({ item: 'chat', withoutChanges: req.withoutChanges === true }, cmd, agent)
+    history = 0
+    return
+  }
   if (type === 'select') {
     const t = store.get(req.task)
     guard(Number.isInteger(req.history) && req.history >= 0 && req.history < t.versions.length + 1)
@@ -1925,6 +2236,7 @@ function action(req) {
   }
   guard(req.task === selected, '任务已切换')
   const t = store.get(selected)
+  if (t.chat?.agent && !['stop', 'verify', 'refresh', 'agent-decide', 'reject'].includes(type)) roster.available(t.chat.agent)
   if (type === 'chat-send' || CHAT_CONFIG.includes(type)) {
     guard(t.mode === 'chat', '这不是项目对话')
     if (type === 'chat-send') return t.op ? chatSteer(t, req, cmd) : chatSend(t, req, cmd)
@@ -2067,6 +2379,28 @@ function action(req) {
   } else throw Error('不支持此操作')
   store.save(t, cmd)
 }
+// 技能的查看和管理、给 Codex 的副本。启动清理会用到，要在 recover 之前建好。
+const skills = skillStore.create({
+  root,
+  home: process.env.CORVIX_USER_HOME || root,
+  exposes: (s) => redaction.exposes(s, knownSecrets()),
+  clean: (s) => redaction.cleaner(knownSecrets())(String(s)),
+})
+const copies = skillCopies.create({ root, share: skills.share, known: skills.all, log: (x) => audit(root, x) })
+let copiesAt = 0
+const projectOf = (t) => (t?.repo?.workspace ? { source: t.repo.source ?? t.repo.workspace, dir: t.repo.workspace } : null)
+function agentDirectory(dir) {
+  try {
+    return openRepo(dir)
+  } catch (error) {
+    if (!/不是 Git 仓库|还没有任何提交/.test(error.message)) throw error
+    return openPlain(dir)
+  }
+}
+const roster = agentProfiles.create({
+  db: store.db, root, skills, settings: () => settings, open: agentDirectory,
+  exposed: (value) => redaction.exposes(value, knownSecrets()),
+})
 recover()
 // 当前版本里每个文件是新增、修改还是删除。后面的层说了算：暂存后又删掉的算删除。
 function fileMarks(v) {
@@ -2135,7 +2469,85 @@ function viewFiles(req) {
     closeIPC('throw', e)
   }
 }
-process.on('message', (req) => (req?.type === 'files' ? viewFiles(req) : wrap(() => action(req), req.id)))
+// 技能请求。联网和选文件都要等，所以是异步的，单独回复。
+async function viewSkills(req) {
+  if (closing || !process.connected) return
+  let out = { id: String(req.id).slice(0, 64), kind: String(req.kind).slice(0, 20) }
+  try {
+    guard(req.protocol === 1, '无效请求')
+    guard((req.task ?? null) === (selected ?? null), '任务已切换')
+    // 请求编号以我们自己的为准，不能被结果里的同名字段盖掉。
+    // 名称、许可、警告、路径……全部文字在这里统一遮一遍已保存的密钥，免得漏掉哪个字段。
+    let done
+    if (req.kind === 'agent-list') {
+      // 技能必须来自岗位明确选择的目录，不能沿用侧栏当前任务的项目技能。
+      const source = req.directory ? agentDirectory(req.directory) : null
+      done = await skills.handle({ kind: 'list' }, source && { source: source.path, dir: source.path })
+    } else done = await skills.handle(req, selected ? projectOf(store.get(selected)) : null)
+    if (['toggle', 'save', 'remove', 'update'].includes(req.kind) && pruneCopies()) done.note = '已生效，但正在运行的 Codex 手里那份副本没能删掉，会自动再试'
+    out = { ...redaction.deepScrub(done, redactAll()), ...out }
+  } catch (e) {
+    out.error = e.code && !/[\u4e00-\u9fff]/.test(e.message) ? '操作失败 · ' + e.code : redaction.cleaner(knownSecrets())(e.message)
+  }
+  if (closing || !process.connected) return
+  try {
+    process.send({ skills: out }, (e) => {
+      if (e) closeIPC('callback', e)
+    })
+  } catch (e) {
+    closeIPC('throw', e)
+  }
+}
+// 图像视频画布。和任务无关，不进投影；生成的进展主动推给界面。
+function sendCanvas(msg) {
+  if (closing || !process.connected) return
+  try {
+    process.send({ canvas: redaction.deepScrub(msg, redactAll()) }, (e) => {
+      if (e) closeIPC('callback', e)
+    })
+  } catch (e) {
+    closeIPC('throw', e)
+  }
+}
+const boards = canvasRuns.create({
+  root,
+  store: canvasStore.create({ root, exposes: (s) => redaction.exposes(s, knownSecrets()) }),
+  secrets: knownSecrets,
+  exposes: (s) => redaction.exposes(s, knownSecrets()),
+  clean: (s) => redaction.cleaner(knownSecrets())(String(s)),
+  every: launch.profile ? Number(process.env.CORVIX_MEDIA_EVERY) || undefined : undefined,
+  log: (x) => audit(root, x),
+  emit: (x) => sendCanvas({ event: 'run', canvas: x.id, run: x.run }),
+  service(id) {
+    const p = settings.profiles.find((x) => x.id === id)
+    if (!p) return { ok: false, reason: '这个模型服务已经不在设置里，请重新选' }
+    const key = profileKey(p)
+    if (!key) return { ok: false, reason: '“' + p.name + '”还没有绑定 API Key，请到设置里输入' }
+    // 换了服务、地址或 Key，都算另一个接收方，要重新同意。
+    return { ok: true, id: p.id, name: p.name, host: p.host, base: p.baseUrl, key, bind: crypto.createHash('sha256').update(JSON.stringify([p.id, p.baseUrl, p.keyRef, p.keyHost])).digest('hex') }
+  },
+})
+async function viewCanvas(req) {
+  if (closing || !process.connected) return
+  const head = { id: String(req.id).slice(0, 64), kind: String(req.kind).slice(0, 20) }
+  try {
+    guard(req.protocol === 1, '无效请求')
+    if (req.kind === 'chat-catalog') {
+      const ids = await require('./model-catalog.cjs').list(req, { profile: boards.connect, known: knownSecrets })
+      return sendCanvas({ ...head, ids })
+    }
+    sendCanvas({ ...(await boards.handle(req)), ...head })
+  } catch (e) {
+    sendCanvas({ ...head, error: e.code && !/[\u4e00-\u9fff]/.test(e.message) ? '操作失败 · ' + e.code : e.message })
+  }
+}
+try {
+  boards.restore()
+} catch (e) {
+  // 画布读不了不能挡住任务和对话。
+  audit(root, { event: 'canvas-restore-error', code: e.code ?? 'ERROR' })
+}
+process.on('message', (req) => (req?.type === 'files' ? viewFiles(req) : req?.type === 'canvas' ? void viewCanvas(req) : req?.type === 'skills' ? void viewSkills(req) : wrap(() => action(req), req.id)))
 process.once('disconnect', () => closeIPC())
 // 停止超时：仍在运行、已请求停止、超过期限的真实仓库任务，标为状态未知并保留占用。
 function stopTimeouts() {
@@ -2162,6 +2574,10 @@ const poll = setInterval(() => {
     changed = stopTimeouts()
   } catch (e) {
     return fail(e)
+  }
+  if (copies.left() && Date.now() > copiesAt) {
+    copiesAt = Date.now() + 60000
+    copies.retry(new Set([...running.values()].filter((r) => r.copies).map((r) => r.task)))
   }
   // 没清理完的继续做：预写日志马上重试，其余每分钟一次。
   if (todo.keys.size && Date.now() > todo.retryAt) {

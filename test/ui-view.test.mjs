@@ -14,6 +14,7 @@ export * from './panes'
 export { Overview } from './overview'
 export { AgentPending, ChangesPane, RepoAcceptance, ReviewsPane, RunActions } from './repo'
 export { ChatTab } from './chat'
+export { SkillsPage } from './skills'
 export { createElement } from 'react'
 export { renderToStaticMarkup } from 'react-dom/server'`,
     resolveDir: path.resolve(import.meta.dirname, '../src'),
@@ -30,7 +31,7 @@ export { renderToStaticMarkup } from 'react-dom/server'`,
 const mod = { exports: {} }
 vm.runInThisContext('(function(module,exports,require){' + out.outputFiles[0].text + '\n})')(mod, mod.exports, createRequire(import.meta.url))
 const ui = mod.exports
-const render = (C, props) => ui.renderToStaticMarkup(ui.createElement(C, { go() {}, ...props }))
+const render = (C, props) => ui.renderToStaticMarkup(ui.createElement(C, { go() {}, skills: { list: [], project: '', error: '', ready: true, reload: async () => {} }, manage() {}, ...props }))
 const plainText = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
 const button = (html, text) => [...html.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].find(([, , body]) => plainText(body).trim() === text)
 
@@ -175,4 +176,48 @@ test('内容相同的两个版本：后来那次复核不算到前一个头上�
   const [again, now] = see(4, false, [...versions, version(4, { hash: 'same' })])
   assert.equal(again, 1)
   assert.ok(now[2].includes('已有 1 次复核') && now[3].includes('问题标题') && !now[0].includes('其他版本'))
+})
+
+test('只有连着三条以上的设置变更才合成一行；提醒、报错和旧记录单独显示，内容一条不少', () => {
+  const note = (id, tone) => ({ id, kind: 'note', at: 1, text: '提示' + id, tone, setup: true })
+  const user = { id: 'u', kind: 'user', at: 1, text: '你好' }
+  const ids = (list, keep) => ui.foldNotes(list, keep).map((g) => g.map((x) => x.id).join(''))
+  assert.deepEqual(ids([note('a'), note('b'), note('c'), user, note('d'), note('e')]), ['abc', 'u', 'd', 'e'])
+  assert.deepEqual(ids([note('a'), note('b'), note('x', 'error'), note('c'), note('d'), note('e')]), ['a', 'b', 'x', 'cde'])
+  assert.deepEqual(ids([note('a'), note('b'), note('c'), note('d')], (x) => x.id === 'd'), ['abc', 'd'])
+  assert.deepEqual(ids([]), [])
+  // 没有标记的（工作树范围、自动拒绝、旧记录）一律单独显示。
+  const plain = (id) => ({ id, kind: 'note', at: 1, text: '提醒' + id })
+  assert.deepEqual(ids([plain('p'), plain('q'), plain('r')]), ['p', 'q', 'r'])
+  assert.deepEqual(ids([plain('p'), note('a'), note('b'), note('c'), plain('q')]), ['p', 'abc', 'q'])
+  const text = plainText(render(ui.ChatTab, { m: model(), data: data([note('a'), note('b'), note('c'), user]), error: '', mentioned: 0, configure() {} }))
+  assert.match(text, /提示c，另有 2 条变更/)
+  for (const x of ['提示a', '提示b', '你好']) assert.ok(text.includes(x), x)
+})
+
+test('差异不重复显示文件头，但新增、删除、改名、改权限要看得到', () => {
+  const show = (t) => ui.shown(ui.diffLines(t)).map(([line]) => line)
+  assert.deepEqual(show('diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- 正文\n+++ 正文\n'), ['@@ -1 +1 @@', '--- 正文', '+++ 正文'])
+  assert.deepEqual(show('diff --git a/x b/y\nsimilarity index 90%\nrename from x\nrename to y\n'), ['similarity index 90%', 'rename from x', 'rename to y'])
+  assert.deepEqual(show('diff --git a/x b/x\nold mode 100644\nnew mode 100755\n'), ['old mode 100644', 'new mode 100755'])
+  assert.deepEqual(show('diff --git a/x b/x\ndeleted file mode 100644\nindex 1..0\n--- a/x\n+++ /dev/null\n@@ -1 +0,0 @@\n-旧\n'), ['deleted file mode 100644', '@@ -1 +0,0 @@', '-旧'])
+})
+
+test('Skills 页面：内容只当文字显示；坏的说明原因且不能启用；没打开项目时没有“这个项目”', () => {
+  const skill = (name, more = {}) => ({ id: name, name, description: '用途', origin: 'mine', enabled: true, warnings: [], files: [{ path: 'SKILL.md', bytes: 10 }], hash: 'h', place: '~/.agents/skills/' + name, ...more })
+  const list = [skill('good', { description: '<img src=x onerror=alert(1)>' }), skill('bad', { enabled: false, error: '缺少用途说明' }), skill('moved', { origin: 'project', enabled: false, changed: true })]
+  const page = (more = {}, library = {}) => render(ui.SkillsPage, { library: { list, project: 'demo', error: '', ready: true, reload: async () => {}, ...library }, task: 't1', blocked: false, chosen: 'good', choose() {}, use() {}, menu: null, ...more })
+  const html = page()
+  assert.ok(!html.includes('<img'), '技能里的标签不能变成页面内容')
+  const toggle = (h, name) => new RegExp('<button[^>]*aria-label="启用 ' + name + '"[^>]*>').exec(h)[0]
+  assert.match(toggle(html, 'good'), /aria-checked="true"/)
+  assert.match(toggle(html, 'bad'), /disabled/)
+  assert.match(plainText(html), /缺少用途说明/)
+  assert.match(plainText(html), /内容变了/)
+  assert.match(plainText(html), /这个项目 1/)
+  assert.doesNotMatch(plainText(page({}, { project: '', list: [list[0]] })), /这个项目/)
+  // 失联时都不能点。
+  assert.match(toggle(page({ blocked: true }), 'good'), /disabled/)
+  assert.match(button(page({ blocked: true }), '新建技能')[1], /disabled/)
+  assert.match(plainText(page({}, { list: [], ready: true })), /把常用的做法写成技能/)
 })

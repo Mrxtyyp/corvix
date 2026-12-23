@@ -104,11 +104,11 @@ function meter() {
   }
   return {
     // step：{ input, cached, written, output, reasoning }，没报的是 null。paid 是服务报的费用，没有就按标准价折算。
-    // list：这一份用量涉及的模型；不止一个就分不清各占多少，不折算。
-    add(step, { models: list = [''], paid = null, size } = {}) {
+    // list：这一份用量涉及的模型；不止一个就分不清各占多少，不折算。listed：模型顺序另外记过，这里不再记。
+    add(step, { models: list = [''], paid = null, size, listed = false } = {}) {
       requests++
       const ids = list.map((x) => String(x).slice(0, 200))
-      for (const id of ids) if (id && models.at(-1) !== id) models.push(id)
+      if (!listed) this.name(ids)
       limit += (count(step.input) ?? 0) + (count(step.output) ?? 0)
       add('input', step.input)
       add('output', step.output)
@@ -117,6 +117,10 @@ function meter() {
       add('reasoning', step.reasoning)
       add('usd', paid ? paid.usd : new Set(ids).size === 1 ? listPrice(ids[0], step, size) : null)
       sources.add(paid ? paid.source : 'list')
+    },
+    // 记下用过的模型，相邻重复的合并。
+    name(ids) {
+      for (const id of ids) if (id && models.at(-1) !== id) models.push(id)
     },
     // chat completions 的一次回复。guess：没报用量时的估算，只有内置智能体给。
     chat(u, { url, model, guess = null }) {
@@ -176,7 +180,8 @@ function meter() {
 //   fresh     新开的会话，从零开始
 // 对不上的地方不猜：token 数标成“约”，命中率和金额留空。
 const PARTS = ['inputTokens', 'cachedInputTokens', 'cacheWriteInputTokens', 'outputTokens', 'reasoningOutputTokens']
-const minus = (a, b) => Object.fromEntries(PARTS.map((k) => [k, a[k] - (b[k] ?? 0)]))
+// 通知里没有的项保持没有，不拿它算出 NaN：缺思考数或写入数时，别的数照样能确定。
+const minus = (a, b) => Object.fromEntries(PARTS.map((k) => [k, a[k] === undefined ? undefined : a[k] - (b[k] ?? 0)]))
 const same = (a, b) => PARTS.every((k) => (a[k] ?? 0) === (b[k] ?? 0))
 const covers = (a, b) => PARTS.every((k) => (a[k] ?? 0) >= (b[k] ?? 0))
 const size = (x) => x.inputTokens + x.outputTokens
@@ -203,6 +208,8 @@ function threadUsage({ events, history = [], previous = '', fresh = false }) {
     base = back
     m.doubt()
   }
+  // 界面上的模型顺序照实际改派来，和每一步怎么折算无关。
+  m.name(models.map((x) => String(x).slice(0, 200)))
   const only = new Set(models).size === 1
   let before = -1
   let used = 0
@@ -216,8 +223,8 @@ function threadUsage({ events, history = [], previous = '', fresh = false }) {
     const ids = only ? [models[0]] : single && inOrder ? [models[x.upto - 1]] : inOrder ? models.slice(Math.max(0, used - 1), x.upto) : models
     // 漏了通知时一步里不止一次请求：合起来没到长上下文的线就不影响折算，否则分不清档位。
     m.add(
-      { input: step.inputTokens, cached: step.cachedInputTokens, written: x.total.cacheWriteInputTokens === undefined ? null : step.cacheWriteInputTokens, output: step.outputTokens, reasoning: step.reasoningOutputTokens },
-      { models: ids, size: single || step.inputTokens <= LONG ? step.inputTokens : null },
+      { input: step.inputTokens, cached: step.cachedInputTokens, written: step.cacheWriteInputTokens, output: step.outputTokens, reasoning: step.reasoningOutputTokens },
+      { listed: true, models: ids, size: single || step.inputTokens <= LONG ? step.inputTokens : null },
     )
     base = x.total
     before = Math.max(before, x.at)

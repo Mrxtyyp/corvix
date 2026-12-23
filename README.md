@@ -8,11 +8,12 @@
 
 # Corvix
 
-**Let a coding agent change the code, have another model review it, and accept each requirement yourself, version by version.**
+**Manage coding agents, review code changes and create images and videos on a local canvas.**
 
-Corvix is a local-first desktop workbench. It creates a separate worktree next to your Git repository and lets Codex or a model you configure work there. You decide what gets written, run and sent. When the code changes, earlier reviews and checks stay with the old version and never count toward the current one.
+Corvix is a local-first desktop workbench. Set up a service or CLI once and pick a compatible model for each agent, conversation, task, review or canvas card. Coding tasks use separate Git worktrees, with reviews and acceptance records tied to each version. The canvas works without a repository.
 
-> **Status: Alpha, source only.** Verified on macOS (Apple silicon) only. There is no installer, and the interface is in Chinese. The source version is `0.1.4-rc.5`. See the [release notes](CHANGELOG.md) for recent changes.
+> **Alpha · macOS on Apple silicon · Chinese interface**
+> The current development branch is `alpha/integration`. The app version is `0.1.4-rc.5`. You can run it from source. The private test DMG is distributed separately. See the [release notes](CHANGELOG.md).
 
 ![Blade theme. Conversations grouped by project on the left, a step-by-step conversation in the middle, and code changes awaiting review on the right.](docs/assets/corvix-alpha-blade.png)
 
@@ -22,26 +23,35 @@ Corvix is a local-first desktop workbench. It creates a separate worktree next t
 
 ## What it does
 
+- **Infinite canvas.** Connect text and reference images to image or video generation cards. Run cards in batches, compare results and choose a version for downstream cards.
+- **Agent center.** Start from a template and configure a role's instructions, model, skills, working directory and permissions. Browse chat history by role.
 - **Project conversations.** Open a project and talk it through before changing anything. For larger work, ask for a step-by-step plan, confirm it, then review and accept one step at a time.
 - **Single tasks.** For small work with a clear goal, write the acceptance criteria and hand it over.
-- **Two kinds of executor.** Use the local Codex CLI, or any model service compatible with OpenAI Chat Completions (base URL, API key and model name). You can switch between them mid-conversation and keep the context.
+- **Shared model settings.** Manage service URLs, API keys and local CLIs in one place. Switch models in project chats or keep an agent's conversations tied to its configured model.
 - **Independent review.** Choose files and send them to another model. You see the full request before it goes out, and you pick which findings to send back for rework.
+- **Skills.** Write a routine down once as a skill, then type `/` in a conversation to use it. Skills can be written, imported and exported, or installed and updated from public GitHub repositories.
 - **Acceptance by version.** You record the evidence for each criterion. The executor’s own account and the review findings are for reference only.
 - **Visible usage.** Each turn shows the model, duration, cache hit rate and cost. Codex usage is converted at OpenAI’s list prices as an equivalent, OpenRouter shows the charge it reports, and anything that cannot be worked out is shown as unknown.
 
+![The Skills page. A list of skills with switches in the middle, and the selected skill’s description, content and source on the right.](docs/assets/corvix-alpha-skills.png)
+
 ## Quick start
 
-### Requirements
+### If you received the private test DMG
 
-- macOS on Apple silicon, Node.js 22.14 or later, npm 11 or later, and the system Git
-- For Codex: installed and signed in. The copy bundled with the ChatGPT desktop app is found automatically
-- For a model service: its base URL, an API key and a model name. The model must support tool calls
+The DMG targets Macs with Apple silicon and declares macOS 13 as its minimum version. Verify the source and check the SHA-256 digest supplied with the file. This build has an ad hoc signature and has not been notarized by Apple. macOS may block a downloaded copy. See [Apple's guidance on opening apps safely](https://support.apple.com/en-us/102445).
 
-### Install and run
+1. In Finder, press `Shift + Command + H` and create a writable local folder in your home directory.
+2. Open the DMG, drag `Corvix.app` into that folder, eject the disk image and launch the copy. The app needs write access to the folder beside it to create its data directory.
+3. To update, quit the app and replace only `Corvix.app`. Keep the adjacent `CorvixData` folder. The app includes Electron and runs without a separate installation of Node.js or npm.
 
-The first installation downloads the dependencies and the Electron runtime.
+### Run from source
+
+Use a Mac with Apple silicon, Git, Node.js 22.14 or later and npm 11 or later. The first installation downloads the dependencies and the Electron runtime.
 
 ```sh
+git clone --branch alpha/integration https://github.com/iquhe/corvix.git
+cd corvix
 npm ci --ignore-scripts
 npm run runtime
 mkdir -p installs
@@ -50,12 +60,43 @@ npm start
 
 The first launch creates a locally signed `Corvix.app` under `.cache/` and reuses it afterward. The official Electron installation is not modified.
 
-### First use
+### Try the canvas
 
-1. **Choose an executor and a reviewer.** Open 设置 (Settings) at the bottom left. For a model service, add it first, then run 远程检测 (remote check) to confirm that it supports tool calls. Choose a reviewer that differs from the executor.
+1. Select 画布 → 新建画布 (Canvas → New canvas). Choose 放一组示例 (Add example cards), drag in a local image or add a text card. You can arrange, connect and save cards without a model.
+2. Drag from the dot on the right of a card to 生成图片 (Generate image) or 生成视频 (Generate video). Choose the service, model and parameters in the right panel. Check the prompt, reference images, recipient and cost before submitting.
+3. Results are kept as versions. Choose 用这个 (Use this) to select the result for connected cards. When a video job has a remote ID, Corvix can resume checking it after a restart. Stopping local polling may leave the remote job running and billable. If the submission status is unclear, check the provider's records before submitting again.
+
+### Start a project conversation
+
+1. **Choose an executor and a reviewer.** Open 模型与工具 (Models and tools) at the bottom left. Register a service or a signed-in CLI once and select it under 执行与复核 (Execution and review). API models for chat and execution must pass the tool call check. 远程检测 (Remote check) sends sample requests that may incur charges.
 2. **Start a conversation.** Select 项目对话 (project conversation), pick a Git repository, check who will receive the content, then agree. Conversations start in 只读讨论 (read-only). Switch to 允许改代码 (allow changes) when you are ready.
 3. **Approve changes.** With a model service, you approve every patch and every command. Codex edits the task worktree directly inside its sandbox and asks only when it needs network access or wants to write elsewhere.
 4. **Review and accept.** Request a review under 变更 (Changes) in the right panel, then record your evidence for each criterion under 验收 (Acceptance).
+
+### Shared model settings
+
+Under 模型服务 (Model services), enter the base URL without an endpoint, query string or credentials. Use HTTPS for remote services. HTTP is also supported on loopback addresses. Keys stay in the macOS Keychain. Leave the key field empty to retain the key for the original service. If you change the host, enter the key again. Whitespace in the key blocks saving and chat model discovery.
+
+- **Chat models.** Confirm the destination for a single `GET /models` request. This sends no project or conversation content. Corvix reuses a saved key only for the matching base URL. You can also enter up to 20 IDs, one per line. The first is the default.
+- **Canvas models.** Set one optional default each for images and videos. Enter model IDs or load the public `/images/models` and `/videos/models` catalogs without a key. Generation requires compatible catalogs and the corresponding `/images` or `/videos` endpoints. Saving a service does not start generation.
+- **Local CLI.** Under 本机 CLI, leave the executable path blank for automatic detection or enter an absolute path. Register up to 20 model IDs per tool or use the tool default. Agents and project chats support Codex and API models. Single tasks and review also support Claude Code. Changing to a new Codex path requires confirmation before sending.
+
+If your previous settings used two paths for the same tool, both are preserved. Avoid opening agent conversations or saving the new `cliCatalog` settings with older builds.
+
+### Agent center
+
+Open 智能体 (Agents) to create a role with instructions, a model from the shared list and up to three enabled skills. The first message includes the skill instructions. Check and rebind a skill if its contents change. Agents are stored locally in the SQLite `agents` table. Copies start without chat history or grants. Editing a role makes previous chats read-only. Disabling a role blocks new messages until you enable it again.
+
+Each chat starts read-only and requires recipient consent. Use a private space, a read-only folder or an isolated worktree for a Git repository with commits. API roles may disallow command requests. Each permitted patch or command still needs approval. Codex uses its own local configuration and sandbox, which does not restrict reads to the selected directory.
+
+### Using skills
+
+A skill is a folder whose `SKILL.md` says when to use it and what to do. The format follows the open [Agent Skills specification](https://agentskills.io/specification), so Codex and other tools can read it too.
+
+- **Use.** Type `/` in the message box and pick up to three. They are sent with that message.
+- **Install.** On the Skills page, select 导入 (Import) for a folder or ZIP file, or 从 GitHub 安装 (Install from GitHub) and enter `owner/repository`. You can read every file first, and what you read is what gets installed.
+- **Update.** Skills installed from GitHub can be checked for updates. You see the diff before replacing anything, and the old copy is kept.
+- **Share.** Export a ZIP file. Export is blocked if the skill contains a saved key or a credential file, and you are warned about personal paths.
 
 ## What it touches
 
@@ -63,21 +104,27 @@ The first launch creates a locally signed `Corvix.app` under `.cache/` and reuse
 | --- | --- |
 | Your repository | Registers one worktree and one local branch starting with `corvix/`. Files in your working directory and your other branches are left alone |
 | Commits | In a step-by-step conversation, each accepted step is committed to that `corvix/` branch. Nothing else is committed. Corvix never merges or pushes |
-| Outbound data | A review shows the full request first, and cancelling sends nothing. A conversation names the recipient first. Changing the service, address, key or executor asks again |
+| Outbound data | A review shows the full request first, and cancelling sends nothing. A conversation names the recipient first. Changing the service, address, key or executor asks again. Switching models hands over a tidied version of the earlier conversation, without command output and with recognized local paths removed |
+| Skills | `~/.agents/skills` changes only when you create, edit, install, update or remove a skill. Other tools share this folder. Removed skills move to the task data folder and are not deleted |
+| GitHub | `api.github.com` and `codeload.github.com` are contacted only when you install a skill or check for updates. No account information is sent |
 | API keys | Stored only in the macOS keychain. Saved keys are masked before anything reaches the task database, logs or interface |
-| Task data | Kept on your machine in `installs/CorvixData/development/` |
+| Canvas | Boards and media stay on your Mac. Generation sends the card's prompt, parameters and connected reference images to the selected service. A batch may incur multiple charges |
+| Local data | Source builds use `installs/CorvixData/development/` inside the checkout. The private test app uses `CorvixData/local/` beside the app. The two stores are separate |
 
 Limits to be aware of:
 
 - Commands you approve do not run in a file system sandbox. They can do whatever you could do in a terminal.
+- A skill is a set of instructions written by someone else, and the model follows it once you use it. Install only what you trust. A skill never loosens any permission, and its scripts do not run on their own. Skills that come with a project start disabled. You read them before enabling, and any change disables them again.
+- Disabling a skill affects Corvix only. It is no longer sent to new models, but a model that has already used it in a conversation still remembers it. Codex also reads `~/.agents/skills` and the project’s `.agents/skills` by itself.
 - The Codex sandbox restricts writing and network access, not reading, so Codex may read files outside the project. It also keeps its own copy of the session in `~/.codex`.
 
 ## Known limitations
 
-- Verified only on macOS 27.3 (Apple silicon). There is no signing, notarization or installer.
-- Model services must be compatible with OpenAI Chat Completions. The system proxy is not used.
+- Verified on macOS 27.3 (Apple silicon) only. First launch of the private build on other machines remains unverified.
+- API chat and review use Chat Completions-compatible services. The canvas uses the media endpoints described above. These requests do not use the system proxy.
 - Claude Code can be selected in the settings but has not been verified with the real tool.
 - Codex conversations rely on an interface that Codex marks as experimental. It was verified with codex-cli 0.179.0 and may need changes after an upgrade.
+- Skills have been tested with local stand-ins only, not with the real Codex CLI or GitHub. Only public repositories are supported.
 - List prices are part of the source. They were checked on 2026-12-22 and can fall behind the official ones.
 
 ## Verification
@@ -88,11 +135,13 @@ npm run build
 npm test
 ```
 
-All three commands and all 380 tests passed on 2026-12-22 on macOS 27.3 (arm64) with Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
+On 2026-12-23, type checking, the build and all 555 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
 
-- **Automated tests** use local stand-ins for Codex and the model services. They never call a real model or touch the keychain.
+After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately to check how the canvas handles lost submission acknowledgements and interrupted batches.
+
+- **Automated tests** use local stand-ins for Codex, the model services and GitHub. They never call a real model or touch the keychain.
 - **Real tools** have had small-scale checks only. The real Codex CLI and DeepSeek on OpenRouter each completed small tasks and short conversations, and we switched between them within one conversation.
-- **Not covered yet:** large repositories, long runs, other platforms, and the full path from plan to automatic commit with the real Codex CLI.
+- **Not covered yet:** large repositories, long runs, other platforms, the full path from plan to automatic commit with the real Codex CLI, and skills in real use.
 
 ## Product and architecture
 

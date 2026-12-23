@@ -1,23 +1,26 @@
 // 项目对话的界面：打开项目 → 同意接收方 → 多轮对话。改代码时的补丁和命令仍在这里逐次批准，
 // 改完去“变更与复核”，条件写好后去“验收”，流程和单个任务相同。
-import { commandText, field, pairResults } from './runs'
+import { commandText, field, foldNotes, pairResults } from './runs'
 import { hitRate, money, tokens, totalMoney } from './usage'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Check, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
 import { Modal } from './views'
 import { AgentPending, PickRepo, RunActions } from './repo'
-import { modelsOf, time, type ChatItem, type Command, type Data, type Live, type Model, type Op, type PlanStep, type Task } from './model'
+import { ModelPicker } from './model-picker'
+import { time, type ChatItem, type Command, type Data, type Live, type Model, type Op, type PlanStep, type Task } from './model'
 import * as pick from './open-request'
+import { menuId, picked, SkillChips, SkillMenu, type Library } from './skills'
+import { cutSlash, matchSkills, slashAt } from './skill-view'
 
 // ---------- 打开项目 ----------
 
-export function NewChat({ data, from, send, close }: { data: Data; from?: string; send: Command; close: () => void }) {
+export function NewChat({ data, from, send, close }: { data: Data; from?: string; send: Command; close: (started?: boolean) => void }) {
   const [sel, setSel] = useState(() => pick.initial(from || (data.opened?.path ?? '')))
   const [ack, setAck] = useState<string | null>(null)
   const opened = pick.current(sel, data.opened)
   const ready = pick.canChat(sel, data.opened, ack)
   return (
-    <Modal title="打开项目，开始对话" close={close}>
+    <Modal title="打开项目，开始对话" close={() => close()}>
       <p className="muted">适合较大或还没想清楚的任务：先一起看代码、理清需求、定下步骤，再动手。目标和验收条件可以在对话中补写。</p>
       <PickRepo data={data} send={send} sel={sel} setSel={setSel} title="选择项目文件夹" plain>
         {opened?.plain && <p className="conflict">{opened.plain}：可以对话，不能改代码。要改代码，先建仓库并提交一次，再重新打开。</p>}
@@ -29,13 +32,13 @@ export function NewChat({ data, from, send, close }: { data: Data; from?: string
         )}
       </PickRepo>
       <div className="actions">
-        <button onClick={close}>取消</button>
+        <button onClick={() => close()}>取消</button>
         <button
           className="primary"
           disabled={!ready}
           onClick={() => {
             send('new', { item: 'chat', path: opened!.path, openReq: opened!.req, withoutChanges: opened!.dirty })
-            close()
+            close(true)
           }}
         >
           <MessageSquare />
@@ -58,7 +61,7 @@ export function mentionFile(task: string, path: string) {
 }
 const returned = new Map<string, string>()
 
-export function ChatTab({ m, data, live, error, mentioned, configure }: { m: Model; data: Data; live?: Live; error: string; mentioned: number; configure: () => void }) {
+export function ChatTab({ m, data, live, error, mentioned, configure, skills, manage }: { m: Model; data: Data; live?: Live; error: string; mentioned: number; configure: () => void; skills: Library; manage: () => void }) {
   const { t, send, history, failure } = m
   const chat = data.chat?.task === t.id ? data.chat : null
   const items = chat?.items ?? []
@@ -119,12 +122,23 @@ export function ChatTab({ m, data, live, error, mentioned, configure }: { m: Mod
       >
         {!!chat?.earlier && <p className="muted middle">更早的 {chat.earlier} 条记录没有显示，全文保存在本机</p>}
         {!items.length && <Welcome t={t} />}
-        {items.map((x) => (
-          <Fragment key={x.id}>
-            <Item x={x} results={results} live={!!op} m={m} latest={x.id === lastPlan} />
-            {ends.has(x.id) && <Usage op={ends.get(x.id)!} />}
-          </Fragment>
-        ))}
+        {foldNotes(items, (x) => ends.has(x.id)).map((group) =>
+          group.length > 1 ? (
+            <details className="notes" key={group[0].id}>
+              <summary>
+                {group.at(-1)!.text}，另有 {group.length - 1} 条变更
+              </summary>
+              {group.slice(0, -1).map((x) => (
+                <Item key={x.id} x={x} results={results} live={!!op} m={m} latest={false} />
+              ))}
+            </details>
+          ) : (
+            <Fragment key={group[0].id}>
+              <Item x={group[0]} results={results} live={!!op} m={m} latest={group[0].id === lastPlan} />
+              {ends.has(group[0].id) && <Usage op={ends.get(group[0].id)!} />}
+            </Fragment>
+          ),
+        )}
         {op?.pending && <AgentPending m={m} />}
         {op?.queued?.map((q) => (
           <div className="bubble mine waiting" key={q.id}>
@@ -157,7 +171,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure }: { m: Mod
       {history ? (
         <p className="muted middle">正在查看历史版本。切回当前版本后才能继续对话。</p>
       ) : (
-        <Composer key={t.id} m={m} data={data} error={error} mentioned={mentioned} granted={granted} blocked={!!failure || unknown || t.readOnly === true} configure={configure} />
+        <Composer key={t.id} m={m} data={data} error={error} mentioned={mentioned} granted={granted} blocked={!!failure || unknown || t.readOnly === true} configure={configure} skills={skills} manage={manage} />
       )}
     </>
   )
@@ -175,8 +189,8 @@ function unfinished(text: string): string {
 function Welcome({ t }: { t: Task }) {
   return (
     <div className="welcome">
-      <h2>{t.repo.source?.split('/').pop()}</h2>
-      <p className="muted">可以从提问开始，例如“这个项目的登录流程是怎么走的？”，也可以直接说想做什么，让它先给出分步计划。</p>
+      <h2>{t.chat?.agent?.title || t.repo.source?.split('/').pop()}</h2>
+      <p className="muted">{t.chat?.agent ? '说说你想解决的问题。新对话从独立的上下文开始。' : '可以从提问开始，例如“这个项目的登录流程是怎么走的？”，也可以直接说想做什么，让它先给出分步计划。'}</p>
     </div>
   )
 }
@@ -206,7 +220,10 @@ function Item({ x, results, live, m, latest }: { x: ChatItem; results: Map<strin
   if (x.kind === 'user')
     return (
       <div className="bubble mine">
-        <p>{x.text}</p>
+        <div className="grow">
+          <SkillChips list={(x.skills ?? []).map((name) => ({ id: name, name }))} />
+          <p>{x.text}</p>
+        </div>
         <time>{time(x.at)}</time>
       </div>
     )
@@ -336,39 +353,11 @@ function Switcher({ m, data, disabled }: { m: Model; data: Data; disabled: boole
   const s = data.settings
   if (!s) return null
   const now = m.t.chat?.executor ?? s.executor
-  const codex = JSON.stringify({ kind: 'cli', tool: 'codex' })
-  const api = (profile: string, model: string) => JSON.stringify({ kind: 'api', profile, model })
-  const groups = s.profiles.map((p) => ({
-    p,
-    options: modelsOf(p).map(({ model, check }) => ({ model, value: api(p.id, model), why: !p.keySet ? '未设置 API Key' : !check ? '未检测' : check.stage === '检测中' ? '检测中' : !check.ok ? '检测未通过' : !check.tools ? '不支持工具调用' : '' })),
-  }))
-  const profile = now.kind === 'api' ? s.profiles.find((p) => p.id === now.profile) : undefined
-  const value = now.kind === 'cli' && now.tool === 'codex' ? codex : now.kind === 'api' && profile ? api(profile.id, now.model ?? profile.model) : ''
-  const known = value === codex || groups.some((g) => g.options.some((o) => o.value === value))
-  const off = data.tools?.status === 'missing' ? '未安装' : data.tools?.status === 'login-unknown' ? '未登录' : ''
-  return (
-    <select className="switcher" aria-label="这个对话用的模型" title={disabled ? '这一轮结束后可以换' : '只换这个对话的，前面的内容不会丢'} disabled={disabled} value={known ? value : ''} onChange={(e) => e.target.value && m.send('chat-executor', { value: JSON.parse(e.target.value) })}>
-      {!known && <option value="">选择模型…</option>}
-      <optgroup label="本机 CLI">
-        <option value={codex} disabled={!!off && value !== codex}>
-          Codex{now.kind === 'cli' && now.model ? ' · ' + now.model : ''}{off && '（' + off + '）'}
-        </option>
-      </optgroup>
-      {groups.map(({ p, options }) => (
-        <optgroup key={p.id} label={p.name}>
-          {options.map((o) => (
-            <option key={o.model} value={o.value} disabled={!!o.why && o.value !== value}>
-              {o.model}
-              {o.why && '（' + o.why + '）'}
-            </option>
-          ))}
-        </optgroup>
-      ))}
-    </select>
-  )
+  return <ModelPicker settings={s} usage="chat" label="这个对话用的模型" disabled={disabled}
+    value={now.kind === 'invalid' ? undefined : now} change={(value) => m.send('chat-executor', { value })} />
 }
 
-function Composer({ m, data, error, mentioned, granted, blocked, configure }: { m: Model; data: Data; error: string; mentioned: number; granted: boolean; blocked: boolean; configure: () => void }) {
+function Composer({ m, data, error, mentioned, granted, blocked, configure, skills, manage }: { m: Model; data: Data; error: string; mentioned: number; granted: boolean; blocked: boolean; configure: () => void; skills: Library; manage: () => void }) {
   const { t, send } = m
   const target = data.chatTarget
   const op = t.op
@@ -379,18 +368,58 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
     setText(s)
   }
   const box = useRef<HTMLTextAreaElement>(null)
+  // 选用的技能。“/”菜单按光标位置打开；at 是菜单里选中的第几个。
+  const [picks, setPicks] = useState(() => picked.get(t.id) ?? [])
+  const keep = (list: typeof picks) => {
+    picked.set(t.id, list)
+    setPicks(list)
+  }
+  const [slash, setSlash] = useState<ReturnType<typeof slashAt>>(null)
+  const [at, setAt] = useState(0)
+  const link = t.chat?.agent
+  const agent = link && data.agents?.find((a) => a.id === link.id)
+  const usable = skills.list.filter((s) => s.enabled && !s.error && !picks.some((p) => p.id === s.id))
+  const options = slash ? matchSkills(usable, slash.query) : []
+  const full = picks.length >= 3
+  // 打的字对不上任何技能时不挡着，照常当普通文字。
+  const menu = !!slash && !op && (options.length > 0 || !slash.query)
+  const follow = (el: HTMLTextAreaElement) => {
+    if (link) return
+    const next = el.selectionStart === el.selectionEnd ? slashAt(el.value, el.selectionStart) : null
+    if (next && !slash) void skills.reload()
+    if (next?.query !== slash?.query || next?.from !== slash?.from) setAt(0)
+    setSlash(next)
+  }
+  const add = (s: { id: string; name: string }) => {
+    const el = box.current!
+    if (full) return
+    if (slash) {
+      const from = slash.from
+      setDraft(cutSlash(draft, slash, el.selectionStart))
+      requestAnimationFrame(() => el.setSelectionRange(from, from))
+    }
+    keep([...picks, { id: s.id, name: s.name }])
+    setSlash(null)
+    el.focus()
+  }
   const seen = useRef(mentioned)
   useEffect(() => {
     if (seen.current === mentioned) return
     seen.current = mentioned
     setText(drafts.get(t.id) ?? '')
+    setPicks(picked.get(t.id) ?? [])
     box.current?.focus()
   }, [mentioned])
+  // 从 Skills 页面带着技能过来时，直接就能接着打字。
+  useEffect(() => {
+    if (picks.length) box.current?.focus()
+  }, [granted])
   // 消息真正进了对话（或排上队）才清空输入框；没发成功就留着。
   const landed = !!sent && (data.chat?.items.some((x) => x.id === sent) || op?.queued?.some((q) => q.id === sent))
   useEffect(() => {
     if (!landed) return
     setDraft('')
+    keep([])
     setSent('')
   }, [landed])
   useEffect(() => {
@@ -405,7 +434,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
   }, [unsent?.id])
   const used = [...t.operations, ...(op ? [op] : [])].reduce((n, o) => ({ input: n.input + (o.usage?.input ?? 0), output: n.output + (o.usage?.output ?? 0), rough: n.rough || !!o.usage?.estimated }), { input: 0, output: 0, rough: false })
   const cost = totalMoney([...t.operations, op])
-  const switcher = <Switcher m={m} data={data} disabled={blocked || !!op} />
+  const switcher = link ? <span className="agent-model" title={target?.ok ? target.model : link.title}>{target?.ok ? target.model : link.title}</span> : <Switcher m={m} data={data} disabled={blocked || !!op} />
   if (!target?.ok)
     return (
       <div className="composer">
@@ -414,7 +443,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
           {switcher}
           <button className="primary" disabled={m.lost} onClick={configure}>
             <Gear />
-            打开设置
+            {link ? '前往智能体中心' : '打开设置'}
           </button>
         </div>
       </div>
@@ -425,18 +454,24 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
         <p>
           <strong>{t.chat?.grant ? '换了接收方，请确认一次' : '开始前请确认'}</strong>
         </p>
+        {agent && <details className="agent-consent"><summary>{agent.name} · 查看将发送的岗位提示词及 {agent.skills.length} 个技能</summary>
+          <p>{agent.prompt}</p>
+          {agent.skills.map((s) => <code key={s.id}>{s.title} </code>)}
+          <p>工作目录 · {agent.directory || '独立对话空间'}。首次发送附上绑定技能正文，附件按需读取。</p>
+        </details>}
         {target.kind === 'codex' ? (
           <p>
+            {target.cliPath && <>本机工具 <code>{target.cliPath}</code>。<br /></>}
             你的消息，以及 Codex 读到的项目文件，会由本机 Codex 用你自己的登录发给 OpenAI，用量计入你的订阅。同意后，这个对话里的消息直接发送。
-            允许改代码后，Codex 在沙箱里直接修改这个对话的工作树，不逐条询问；要联网或写到外面时才来问你。它会加载你自己的 Codex 配置（例如 MCP 和 hooks），那部分不受这里的只读和沙箱限制。
+            {agent?.access === 'read' ? '此岗位使用只读沙箱。' : '允许改代码后，Codex 在沙箱里直接修改这个对话的工作树，不逐条询问，要联网或写到外面时才来问你。'}它会加载你自己的 Codex 配置（例如 MCP 和 hooks），那部分不受这里的只读和沙箱限制。
             沙箱只限制写入和联网，不限制读取：Codex 可能读到项目以外的文件，例如它自己的记忆。
             Codex 还会在本机 <code>~/.codex</code> 里另存一份会话，Corvix 清理自己的记录时不会改动那一份。
           </p>
         ) : (
           <p>
             你的消息，以及模型读到的项目文件，会发给 <code>{target.host}</code> 的 <code>{target.model}</code>，按服务计费。
-            同意后，这个对话里的消息直接发送；每个补丁、每条命令仍要你逐次批准。
-            之后换成这个服务的其他模型，不再另外询问。
+            同意后，这个对话里的消息直接发送。{agent?.access === 'read' ? '此岗位只读，不能写入或执行命令。' : agent && !agent.commands ? '补丁需逐次批准，此岗位禁止运行命令。' : '每个补丁、每条命令仍要你逐次批准。'}
+            {!agent && '之后换成这个服务的其他模型，不再另外询问。'}
           </p>
         )}
         {!!data.chat?.items.some((x) => x.kind === 'user') && <p>前面的对话会一起交给它。</p>}
@@ -450,31 +485,61 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
       </div>
     )
   const access = t.chat?.access ?? 'read'
-  const can = !blocked && !sent && !!draft.trim() && draft.length <= 20000 && !op?.stopping
+  const can = !blocked && !sent && !!draft.trim() && draft.length <= 20000 && !op?.stopping && !(op && picks.length)
   const submit = () => {
     if (!can) return
     const id = crypto.randomUUID()
     setSent(id)
-    send('chat-send', { id, text: draft.trim() })
+    send('chat-send', { id, text: draft.trim(), ...(picks.length ? { skills: picks.map((s) => s.id) } : {}) })
   }
   return (
     <div className="composer">
+      {menu && <SkillMenu list={options} at={at} move={setAt} pick={add} full={full} empty={!usable.length} manage={manage} />}
+      {agent && !!agent.skills.length && <SkillChips list={agent.skills.map((s) => ({ id: s.id, name: s.title }))} />}
+      <SkillChips list={picks} drop={(id) => keep(picks.filter((s) => s.id !== id))} />
       <textarea
         ref={box}
+        role="combobox"
+        aria-expanded={menu}
+        aria-controls="skill-options"
+        aria-activedescendant={menu && options.length && !full ? menuId(at) : undefined}
         aria-label="消息"
         value={draft}
         maxLength={20000}
-        placeholder={op ? '它正在工作，可以随时补充或纠正' : '说说想做什么，或者先问问代码'}
-        onChange={(e) => setDraft(e.target.value)}
+        placeholder={op ? '它正在工作，可以随时补充或纠正' : agent ? '发消息给' + agent.name : '说说想做什么，或者先问问代码。输入 / 选用技能'}
+        onChange={(e) => {
+          setDraft(e.target.value)
+          follow(e.target)
+        }}
+        onSelect={(e) => follow(e.currentTarget)}
+        onBlur={() => setSlash(null)}
         onKeyDown={(e) => {
-          // 输入法选词时的回车不发送。
-          if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return
+          // 输入法选词时的按键都不处理。
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return
+          if (menu) {
+            if (e.key === 'Escape') {
+              e.preventDefault()
+              return setSlash(null)
+            }
+            if (options.length && !full) {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault()
+                return setAt((at + (e.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length)
+              }
+              if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+                e.preventDefault()
+                return add(options[at])
+              }
+            }
+          }
+          if (e.key === 'Backspace' && !draft && picks.length) return keep(picks.slice(0, -1))
+          if (e.key !== 'Enter' || e.shiftKey) return
           e.preventDefault()
           submit()
         }}
       />
       <div className="row">
-        {!t.repo.plain && <div className="segment" role="group" aria-label="权限">
+        {!t.repo.plain && (!agent || agent.access === 'write') && <div className="segment" role="group" aria-label="权限">
           {(['read', 'write'] as const).map((k) => (
             <button key={k} className={access === k ? 'active' : ''} aria-pressed={access === k} disabled={!!op || blocked} onClick={() => access !== k && send('chat-access', { access: k })}>
               {k === 'read' ? '只读讨论' : '允许改代码'}
@@ -492,13 +557,12 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
             停止
           </button>
         )}
-        <button className="primary" disabled={!can} aria-label="发送" onClick={submit}>
+        <button className="primary send" disabled={!can} aria-label="发送" title={op ? '插话：在它做下一步之前告诉它（回车）' : '发送（回车）'} onClick={submit}>
           <ArrowUp />
-          {op ? '插话' : '发送'}
         </button>
       </div>
       <p className="small">
-        {access === 'read' ? '只能看代码' : target.kind === 'codex' ? '在沙箱里直接改，越界时来问你' : '补丁和命令仍逐次批准'} · 发给 {target.host}
+        {access === 'read' ? '只能看代码' : target.kind === 'codex' ? '在沙箱里直接改，越界时来问你' : agent && !agent.commands ? '仅可提出补丁，命令已禁用' : '补丁和命令仍逐次批准'} · 发给 {target.host}
         {used.input > 0 && ` · 已用${used.rough ? '约' : ''} ${used.input.toLocaleString()} / ${used.output.toLocaleString()} tokens`}
         {cost && (
           <>
@@ -506,7 +570,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure }: { 
             <span title={cost.title}>{cost.text}</span>
           </>
         )}
-        {op && ' · 这一轮结束后可以换模型'}
+        {op && (picks.length ? ' · 技能要等这一轮结束再用，可以先去掉它' : ' · 这一轮结束后可以换模型')}
       </p>
     </div>
   )

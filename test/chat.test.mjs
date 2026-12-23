@@ -106,9 +106,9 @@ test('授权：没同意不发请求；换了服务、模型或 Key 都要重新
   await check(other)
   await w.command('chat-send', { text: '三' }, /还没有同意/)
   // 换成 Codex
-  await w.command('settings', { action: 'set-role', role: 'executor', value: { kind: 'cli', tool: 'codex' } })
+  await w.command('settings', { action: 'set-role', role: 'executor', value: { kind: 'cli', tool: 'codex', cliId: 'codex' } })
   await w.command('chat-send', { text: '四' }, /还没有同意/)
-  await w.command('settings', { action: 'set-role', role: 'executor', value: { kind: 'cli', tool: 'claude' } })
+  await w.command('settings', { action: 'set-role', role: 'executor', value: { kind: 'cli', tool: 'claude', cliId: 'claude' } })
   await w.command('chat-send', { text: '五' }, /暂不支持 Claude Code/)
   assert.equal(seen.length, 2)
   assert.deepEqual(items(w, 'user').map((x) => x.text), ['你好', '再来'], '没发出去的消息不进历史')
@@ -302,7 +302,7 @@ test('R 复核反例：对话运行中，不能改它正在用的执行者、服
   const base = w.data.settings.profiles[0].baseUrl
   const busy = /有对话正在使用这个配置/
   await w.command('settings', { action: 'set-role', role: 'executor', value: { kind: 'api', profile: other } }, busy)
-  await w.command('settings', { action: 'set-role', role: 'executor', value: { kind: 'cli', tool: 'codex' } }, busy)
+  await w.command('settings', { action: 'set-role', role: 'executor', value: { kind: 'cli', tool: 'codex', cliId: 'codex' } }, busy)
   await w.command('settings', { action: 'save-profile', profile: { id: profile, name: '模拟服务', baseUrl: base, model: 'changed' } }, busy)
   await w.command('settings', { action: 'save-profile', profile: { id: profile, name: '模拟服务', baseUrl: base, model: 'chat-m' }, key: 'sk-new-' + randomUUID() }, busy)
   await w.command('settings', { action: 'unbind-key', profile }, busy)
@@ -447,4 +447,15 @@ test('R 复核反例：被截断的回复标为不完整，可以重试，重试
   await say(w, '继续')
   assert.equal(roles(seen[2]), 'suau')
   assert.ok(!JSON.stringify(seen[2]).includes('先说一半'))
+})
+
+test('界面合并提示时只合并设置变更：换接收方、切权限有标记，工作树范围提醒没有', async (t) => {
+  const { w } = await openChat(t, () => ({ content: '好' }))
+  await w.command('chat-access', { access: 'write' })
+  await w.command('chat-access', { access: 'read' })
+  const notes = items(w, 'note')
+  const by = (re) => notes.filter((x) => re.test(x.text))
+  assert.ok(by(/^已同意把/).length && by(/^已允许改代码|^已切回只读/).length === 2)
+  for (const x of by(/^已同意把|^已允许改代码|^已切回只读/)) assert.equal(x.setup, true, x.text)
+  for (const x of notes.filter((n) => !/^已同意把|^已允许改代码|^已切回只读|^已换成/.test(n.text))) assert.equal(x.setup, undefined, x.text)
 })

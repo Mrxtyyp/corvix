@@ -17,7 +17,7 @@ import {
   Terminal,
   Trash2,
 } from 'lucide-react'
-import { diffLines, lineCount, openFirst } from './diff'
+import { diffLines, lineCount, openFirst, shown } from './diff'
 import { hitRate, money, tokens } from './usage'
 import { reviewOf } from './panes'
 import { Badge, Modal } from './views'
@@ -42,7 +42,7 @@ const conditionText = (t: Task, id: string) => t.conditions?.find((c) => c.id ==
 // ---------- 选仓库 ----------
 
 // 选择并打开一个本地仓库，新建任务和项目对话共用。
-export function PickRepo({ data, send, sel, setSel, title, plain, children }: { data: Data; send: Command; sel: pick.Selection; setSel: Dispatch<SetStateAction<pick.Selection>>; title: string; plain?: boolean; children?: ReactNode }) {
+export function PickRepo({ data, send, sel, setSel, title, plain, known, children }: { known?: boolean; data: Data; send: Command; sel: pick.Selection; setSel: Dispatch<SetStateAction<pick.Selection>>; title: string; plain?: boolean; children?: ReactNode }) {
   const path = sel.path
   const opened = pick.current(sel, data.opened)
   // 这次请求的结果回来时，把输入框规范成仓库的真实路径。
@@ -78,7 +78,7 @@ export function PickRepo({ data, send, sel, setSel, title, plain, children }: { 
         </button>
       </div>
       {sel.asked && !opened && <p className="muted">等待打开结果。取消了选择或打开失败时（原因显示在页面顶部），请重新选择或粘贴路径后打开。</p>}
-      {!sel.asked && !!path.trim() && <p className="conflict">请点“打开”核对这个仓库后再继续。</p>}
+      {!known && !sel.asked && !!path.trim() && <p className="conflict">请点“打开”核对这个仓库后再继续。</p>}
       {opened && (
         <dl>
           <dt>{opened.plain ? '文件夹' : '仓库'}</dt>
@@ -421,7 +421,7 @@ function RunSummary({ t }: { t: Task }) {
 function DiffBlock({ text }: { text: string }) {
   return (
     <pre className="diff">
-      {diffLines(text).map(([line, kind], i) => (
+      {shown(diffLines(text)).map(([line, kind], i) => (
         <div className={kind} key={i}>
           {line || ' '}
         </div>

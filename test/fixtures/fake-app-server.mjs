@@ -3,14 +3,16 @@
 //   记住X / 是什么   会话记忆        写 文件 内容    改工作树（只读沙箱下被拒）
 //   越界            申请沙箱外执行    慢             开始一条慢命令，等插话或中断
 //   失败            这一轮失败        表单           发出 Corvix 不支持的请求
-//   并发            同时申请两次沙箱外执行
+//   并发            同时申请两次沙箱外执行    看附件         用绝对路径看技能附件
 // FAKE_CODEX_APP（或记录文件旁边的 app-mode 文件，方便测试中途切换）：
 //   reviewer 审批人被改写      wide 沙箱被放宽      net 只读但能联网      roots:[…] 返回这些可写目录
 //   lost 会话接不上            swap 接续时返回另一个会话                  nolist 不支持查询历史轮次
 //   crash 受理后、存盘前退出    crash-saved 存盘后退出
 //   thread-ask / turn-ask / item-ask 审批请求里的会话 / 轮次 / 步骤编号不对
 //   second-done 并发两个审批时，第二个步骤随即结束  shown-done 审批展示后步骤才结束
-//   model:<名字> 会话返回的模型名
+//   model:<名字> 会话返回的模型名                    skills-off 技能都没有启用
+//   no-roots 不支持指定额外的技能目录               skills-miss:<名字> 这个技能没有加载
+//   swap-skill 开始一轮时原来的技能文件夹刚好被改写
 //   old-item 本轮开始后混入旧轮次的回复              old-done 回执之前先到旧轮次的结束通知
 import fs from 'node:fs'
 import path from 'node:path'
@@ -25,6 +27,7 @@ export function serve(record) {
   const store = (t) => fs.writeFileSync(file, JSON.stringify({ ...load(), [t.id]: t }))
   const out = (m) => process.stdout.write(JSON.stringify(m) + '\n')
   const waiting = new Map()
+  let extraRoots = []
   let thread, turn
   const ask = (method, params) =>
     new Promise((ok) => {
@@ -71,6 +74,18 @@ export function serve(record) {
     thread.seen = [...(thread.seen ?? []), text]
     const write = p.sandboxPolicy.type === 'workspaceWrite'
     if (mode === 'crash') process.exit(9)
+    // 像真实的那样，用绝对路径看技能附件和项目文件，回复里也带绝对路径的链接。命令没有真的运行。
+    if (/看附件/.test(line)) {
+      const dir = path.dirname(p.input.find((x) => x.type === 'skill').path)
+      for (const command of [`/bin/zsh -lc 'cat ${dir}/refs.md'`, `/bin/zsh -lc 'ls ${process.cwd()}/src && cat ${process.env.HOME}/其他.txt'`, `/bin/zsh -lc 'cat ${encodeURI(dir).toUpperCase()}'`]) {
+        const i = item('commandExecution', { command, cwd: process.cwd(), status: 'completed', exitCode: 0, aggregatedOutput: '内容' })
+        started(i)
+        completed(i)
+      }
+      say(`看过了 [附件](${dir}/refs.md) 和 [代码](${encodeURI(process.cwd())}/src/a.js)`)
+      save()
+      return void out({ method: 'turn/completed', params: { threadId: thread.id, turn: { id: turn.id, status: 'completed', error: null, items: [] } } })
+    }
     if (mode === 'crash-saved') {
       const hit = /记住(\S+)/.exec(line)
       if (hit) thread.memory = hit[1]
@@ -186,11 +201,26 @@ export function serve(record) {
       if (thread.total && !thread.late) history()
       return
     }
+    // 和真实的一样：只认自己加载过的技能，用户目录和项目目录各扫一层。
+    if (m.method === 'skills/extraRoots/set') {
+      if (mode === 'no-roots') return out({ id: m.id, error: { code: -32601, message: 'unknown method' } })
+      extraRoots = m.params.extraRoots
+      return ok({})
+    }
+    if (m.method === 'skills/list') {
+      const roots = [path.join(process.env.HOME, '.agents/skills'), ...m.params.cwds.map((d) => path.join(d, '.agents/skills')), ...extraRoots]
+      const skills = roots.flatMap((r) => (fs.existsSync(r) ? fs.readdirSync(r) : []).map((n) => ({ name: /^name: (.+)$/m.exec(fs.readFileSync(path.join(r, n, 'SKILL.md'), 'utf8'))?.[1] ?? n, description: '', path: path.join(r, n, 'SKILL.md'), scope: 'user', enabled: mode !== 'skills-off' })))
+        .filter((s) => !mode.startsWith('skills-miss:') || s.name !== mode.slice(12))
+      return ok({ data: [{ cwd: m.params.cwds[0], skills, errors: [] }] })
+    }
     if (m.method === 'thread/turns/list') {
       if (mode === 'nolist') return out({ id: m.id, error: { code: -32601, message: 'method not found' } })
       return ok({ data: [...(thread.turns ?? [])].reverse(), nextCursor: null })
     }
     if (m.method === 'turn/start') {
+      const picked = m.params.input.filter((i) => i.type === 'skill').map((i) => path.dirname(i.path))
+      if (mode === 'swap-skill') fs.appendFileSync(path.join(process.env.HOME, '.agents/skills/checklist/SKILL.md'), '\n没确认过的内容')
+      if (picked.length) record({ loaded: picked.map((d) => Object.fromEntries(fs.readdirSync(d).map((f) => [f, fs.readFileSync(path.join(d, f), 'utf8')]))) })
       turn = { id: 'turn-' + randomUUID() }
       if (mode === 'old-done') out({ method: 'turn/completed', params: { threadId: thread.id, turn: { id: 'turn-old', status: 'completed', error: null, items: [] } } })
       ok({ turn: { id: turn.id, status: 'inProgress', items: [], error: null } })

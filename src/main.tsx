@@ -9,7 +9,10 @@ import { Overview } from './overview'
 import { Boundary } from './boundary'
 import { paneList, type Pane } from './panes'
 import { SettingsPage } from './settings'
+import { AgentCenter } from './agent-center'
 import { mark, Sidebar } from './sidebar'
+import { pickSkill, SkillsPage, useLibrary, type Pick } from './skills'
+import { CanvasPage, useBoards } from './canvas'
 import { type Data, type Live, type Model, type Command } from './model'
 import logo from './logo.svg'
 import logoInk from './logo-ink.svg'
@@ -17,6 +20,8 @@ import './tokens.css'
 import './themes.css'
 import './style.css'
 import './workbench.css'
+import './canvas.css'
+import './agent-center.css'
 
 // 窄窗口里右栏默认收起，需要时盖在对话上面。
 const NARROW = 940
@@ -34,14 +39,32 @@ function App() {
   const [creating, create] = useState<'' | 'task' | 'chat'>('')
   // 从某个项目的分组里点“新对话”时，先填好它的路径
   const [from, setFrom] = useState('')
-  const [configuring, configure] = useState(false)
+  const [configuring, configure] = useState<false | 'roles' | 'profiles'>(false)
   const [live, setLive] = useState<Live>()
   const [mentioned, bump] = useState(0)
+  // Skills 页面：开没开，选中了哪个；carry 是要带进下一个新对话的技能
+  const [page, turn] = useState<'' | 'skills' | 'canvas' | 'agents'>('')
+  const [agentId, chooseAgent] = useState('')
+  const skilling = page === 'skills'
+  const showSkills = (on: boolean) => turn(on ? 'skills' : '')
+  const [skill, chooseSkill] = useState('')
+  const [carry, setCarry] = useState<Pick>()
+  const library = useLibrary(data?.selected ?? null, !!data)
+  const boards = useBoards(!!data)
   const latest = useRef({ serial: 0, epoch: 0, request: '' })
+  // 点“在对话里用”时正开着的任务，换到别的才算新对话
+  const carried = useRef<string | undefined>(undefined)
   const tasks = data?.tasks.filter((r) => r.type === 'repo') ?? []
   const t = tasks.find((r) => r.id === data?.selected)
   // 换了任务（包括刚建好的新任务）就回到“概况”。
   useEffect(() => setPane('info'), [t?.id])
+  // 从 Skills 页面开的新对话：建好以后把技能放进它的输入框。
+  useEffect(() => {
+    if (!carry || !t || t.mode !== 'chat' || carried.current === t.id) return
+    pickSkill(t.id, carry)
+    setCarry(undefined)
+    bump((n) => n + 1)
+  }, [t?.id])
   const theme = data?.settings?.theme ?? 'blade'
   useEffect(() => {
     if (data) document.documentElement.dataset.theme = theme
@@ -105,6 +128,8 @@ function App() {
   const chat = t?.mode === 'chat'
   const select = (task: string, h = 0) => {
     toggle(false)
+    showSkills(false)
+    setCarry(undefined)
     send('select', { task, history: h })
   }
   const n = (history ? data.history : 0) || t?.versions.length || 0
@@ -133,19 +158,68 @@ function App() {
   const label = t?.op?.pending && !failure ? now?.text : state
   const panes = m ? paneList(m) : []
   const at = panes.some(([k]) => k === pane) ? pane : 'info'
+  const toSkills = () => {
+    toggle(false)
+    showSkills(true)
+    void library.reload()
+  }
+  const toAgents = (id?: string) => {
+    toggle(false)
+    warn('')
+    if (id) chooseAgent(id)
+    turn('agents')
+  }
+  const toCanvas = () => {
+    toggle(false)
+    turn('canvas')
+    void boards.reload()
+  }
+  // 正开着对话就放进它的输入框，否则先开一个新对话。
+  const useSkill = (s: Pick) => {
+    if (t?.chat?.agent && !history) {
+      toAgents(t.chat.agent.id)
+      warn('岗位对话使用独立技能，请在智能体中编辑绑定。')
+      return
+    }
+    if (t && chat && !history) {
+      pickSkill(t.id, s)
+      bump((n) => n + 1)
+      return showSkills(false)
+    }
+    carried.current = t?.id
+    setCarry(s)
+    open('chat')
+  }
+  const drawerButton = (
+    <button className="mobile" aria-label="任务导航" onClick={() => toggle(!drawer)}>
+      <Menu />
+    </button>
+  )
   return (
-    <div className={'shell ' + (t && side ? (['changes', 'reviews', 'accept'].includes(at) ? 'wide' : 'aside') : '')}>
+    <div className={'shell ' + (page === 'canvas' || page === 'agents' ? '' : skilling ? (library.list.some((s) => s.id === skill) ? 'aside' : '') : t && side ? (['changes', 'reviews', 'accept'].includes(at) ? 'wide' : 'aside') : '')}>
       {drawer && <button className="shade" aria-label="关闭任务导航" onClick={() => toggle(false)} />}
-      <Sidebar tasks={tasks} chosen={t} state={state} lost={lost} failure={failure} theme={theme} opened={drawer} select={(id) => select(id)} open={open} configure={() => configure(true)} send={send} />
+      <Sidebar tasks={tasks} chosen={t} state={state} lost={lost} failure={failure} theme={theme} opened={drawer} agents={{ count: data.agents?.length ?? 0, on: page === 'agents', show: toAgents }} skills={{ count: library.list.length, on: skilling, show: toSkills }} boards={{ count: boards.count, active: boards.active, on: page === 'canvas', show: toCanvas }} select={(id) => select(id)} open={open} configure={() => configure('profiles')} send={send} />
+      {page === 'agents' ? (
+        <Boundary>
+          <AgentCenter data={data} send={send} blocked={!!failure} notice={failure || error} menu={drawerButton}
+            chosen={agentId} choose={(id) => { warn(''); chooseAgent(id) }} select={select} started={() => { turn(''); show(false) }}
+            settings={() => configure('profiles')} />
+        </Boundary>
+      ) : page === 'canvas' ? (
+        <Boundary>
+          <CanvasPage profiles={data.settings?.profiles ?? []} blocked={!!failure} notice={failure || undefined} menu={drawerButton} configure={() => configure('profiles')} changed={() => void boards.reload()} />
+        </Boundary>
+      ) : skilling ? (
+        <SkillsPage library={library} task={data.selected ?? null} blocked={!!failure} notice={failure || undefined} chosen={skill} choose={chooseSkill} use={useSkill} menu={drawerButton} />
+      ) : (
       <main>
         <header>
-          <button className="mobile" aria-label="任务导航" onClick={() => toggle(!drawer)}>
-            <Menu />
-          </button>
+          {drawerButton}
+          {t?.chat?.agent && <button className="quiet agent-return" onClick={() => toAgents(t.chat!.agent!.id)} title="返回智能体中心">{t.chat.agent.title}</button>}
           <h1 title={t?.title}>{t?.title || 'Corvix 鸦序'}</h1>
           {t && (
             <>
-              <span className="small project">{t.repo.source?.split('/').pop()}</span>
+              {!t.chat?.agent && <span className="small project">{t.repo.source?.split('/').pop()}</span>}
               <select
                 aria-label="切换版本"
                 disabled={lost}
@@ -215,7 +289,8 @@ function App() {
               // 对话页不随版本变化重建，否则每写入一次补丁就会丢掉滚动位置。
               <div className="center chat" key={t?.id}>
                 <Boundary>
-                  <ChatTab m={m} data={data} live={live} error={error} mentioned={mentioned} configure={() => configure(true)} />
+                  <ChatTab m={m} data={data} live={live} error={error} mentioned={mentioned}
+                    configure={() => t?.chat?.agent && !data.chatTarget?.ok ? toAgents(t.chat.agent.id) : configure('profiles')} skills={library} manage={toSkills} />
                 </Boundary>
               </div>
             ) : (
@@ -229,7 +304,8 @@ function App() {
           </>
         )}
       </main>
-      {m && side && (
+      )}
+      {!page && m && side && (
         <aside className="panel" aria-label="右栏">
           <nav>
             {panes.map(([k, name, count]) => (
@@ -273,9 +349,30 @@ function App() {
           </div>
         </aside>
       )}
-      {creating === 'task' && <NewTask data={data} send={send} close={() => create('')} />}
-      {creating === 'chat' && <NewChat data={data} from={from} send={send} close={() => create('')} />}
-      {configuring && !lost && <SettingsPage data={data} send={send} error={error} close={() => configure(false)} />}
+      {creating === 'task' && (
+        <NewTask
+          data={data}
+          send={(type, extra) => {
+            if (type === 'new') turn('')
+            send(type, extra)
+          }}
+          close={() => create('')}
+        />
+      )}
+      {creating === 'chat' && <NewChat
+          data={data}
+          from={from}
+          send={(type, extra) => {
+            // 真的开始了新对话才离开 Skills 页面
+            if (type === 'new') turn('')
+            send(type, extra)
+          }}
+          close={(started) => {
+            create('')
+            if (!started) setCarry(undefined)
+          }}
+        />}
+      {configuring && !lost && <SettingsPage data={data} send={send} initialTab={configuring} error={error} close={() => configure(false)} />}
     </div>
   )
 }
