@@ -195,7 +195,8 @@ test('只要一直有新内容就不算超时；没有动静才停', async (t) =
 
 test('输出到一半时停止：保留已有正文；插话在下一次请求前加进去', async (t) => {
   let n2
-  const { w, seen } = await openChat(t, (b, n) => ({ sse: n === 1 ? typed('先说第一点', 60) : n === 2 ? typed('收到') : [piece({ content: '正在说' }), 200, piece({ content: '……' }), 10000] }))
+  // 第一段要说得够久：机器忙时插话送到得晚，回复已经结束就不会再有第二次请求。
+  const { w, seen } = await openChat(t, (b, n) => ({ sse: n === 1 ? typed('先说第一点', 400) : n === 2 ? typed('收到') : [piece({ content: '正在说' }), 200, piece({ content: '……' }), 10000] }))
   await w.command('chat-send', { text: '分析' })
   await until(() => w.lives.length)
   await w.command('chat-send', { text: '补充一句' })

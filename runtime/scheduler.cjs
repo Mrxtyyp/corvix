@@ -2243,7 +2243,8 @@ function action(req) {
     guard(!t.op, '对话正在运行，请等这一轮结束或先停止')
     return chatConfigure(t, req, cmd)
   }
-  guard(req.version === t.versions.length || type === 'stop' || type === 'verify' || type === 'agent-decide', '版本已变化')
+  // refresh 只是重新读取现场，不依据界面看到的版本做决定。后台轮询可能刚好先记下新版本，不能因此报错。
+  guard(req.version === t.versions.length || ['stop', 'verify', 'refresh', 'agent-decide'].includes(type), '版本已变化')
   if (type === 'agent-decide') {
     const op = t.op
     guard(op && op.id === req.op && op.generation === req.generation, '占用已改变')

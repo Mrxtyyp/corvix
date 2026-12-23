@@ -39,6 +39,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - The remote check rejected models that think before answering.
 - The interface froze for several seconds when hundreds of files were added at once.
 - A malformed command from a model could leave the interface blank.
+- Refreshing the worktree just after a file changed could fail with a version error. It now reads the current state as expected.
 
 ### Limits
 
