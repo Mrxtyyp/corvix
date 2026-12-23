@@ -48,24 +48,32 @@ Note the number of canvases and chats and take a screenshot of one canvas first,
 | C2 | Put the new `Corvix.app` in the same folder and launch it | It uses the existing `CorvixData/local` and does not start with empty data | To verify |
 | C3 | Repeat B1 to B5 and compare with your notes | Counts and content match | To verify |
 
-## A copied data folder cannot be restored
+## Do not move or copy the data folder
 
-`CorvixData` and some of its subfolders check their own identity (inode and creation time).
+Upgrades and rollbacks replace only `Corvix.app`. Keep the location and name of `CorvixData` and the folder that holds it unchanged.
 
-- A copy made with Finder, `cp -Rp` or `ditto` is a new folder. The app refuses it with 目录身份待核实 (folder identity unverified). A copy preserves the content but cannot replace the original folder.
-- Moving or renaming the folder within the same disk volume keeps its identity. Moving it to another disk makes a copy.
+| Case | Result |
+| --- | --- |
+| Replace only `Corvix.app` and leave `CorvixData` in place | This is how upgrades work. The folder identity and the paths recorded in tasks stay the same |
+| Move or rename `CorvixData` or the folder that holds it | Existing tasks stop working. After a move within the same volume the folder identity check still passes, but tasks record the absolute path of their worktree and report 工作树不存在 (worktree does not exist) |
+| Copy it with Finder, `cp -Rp` or `ditto`, or move it to another disk | The app refuses the copy with 目录身份待核实 (folder identity unverified). A copy preserves the content but cannot replace the original folder |
+
+- When tasks exist, do not migrate data by moving or renaming folders. There is no verified way to migrate yet.
+- If you have already moved it, quit the app, put the folder back in its original location under its original name, then open the app and check.
 - Do not edit or delete the `.corvix-local` marker files.
 
-This was checked with a script that calls the app's own folder check. It has not been tried on an installed build.
+This was checked with sample folders and a script. `checkDir` checks the folder identity and `resolveWorkspace` checks the worktree path. It has not been tried on an installed build.
 
 ## Rollback
 
+**Decide on compatibility before you swap the app.** An old version may misread data written by a new one. For example, it treats a collaboration task accepted in the new version as an ordinary chat, and continuing that chat sends another request. Leaving agents and model settings unedited does not make a rollback safe, because using an existing agent is enough to write a collaboration task.
+
 | ID | Action | Expected | Result |
 | --- | --- | --- | --- |
-| D1 | Quit the new version, move the new `Corvix.app` away and put back the old one from C1. Do not launch it yet | `CorvixData` is untouched | To verify |
-| D2 | Confirm that the new version has not saved model and tool settings or edited an agent, then launch the old version | Canvases and chats open. The old version does not understand the new `cliCatalog` and agent permissions, so do not use it once those have been used | To verify |
+| D1 | Look in #43 for a verified rollback between these two versions. Confirm that the old version supports the current data and that the new version has not written any collaboration task | Continue only if both are confirmed. Otherwise stop the rollback: quit the app, do not launch the old version, keep `CorvixData` and both copies of the app, and report it in #43 | To verify |
+| D2 | After D1 passes, quit the new version, move the new `Corvix.app` away, put back the old one from C1 and launch it | Canvases, chats and task states match what you saw before the rollback and no request is sent automatically. If anything differs, quit at once, keep everything as it is and do not continue any chat | To verify |
 
-There is no verified way to roll back fully after the new version has written data. In that case keep everything as it is and report it in #43. Do not keep switching versions.
+No pair of versions has passed a rollback check yet. Until one is recorded, the outcome of D1 is to stop.
 
 ## Summary
 
