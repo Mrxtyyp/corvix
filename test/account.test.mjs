@@ -166,3 +166,78 @@ test('快捷方式状态缓慢不阻塞密码登录，429 显示限制且保留�
   release(new Response('{"github":"","google":"disabled"}'))
   assert.equal((await provider).providers.github, true)
 })
+
+// 安装失败后要撤销刚签发的模型授权。这时设备本身也可能刚在官网被撤销，几种先后顺序都要和实际登录状态一致。
+function revoking() {
+  const { cfg, saved } = fixture()
+  const seen = [], installs = []
+  const state = { broken: true, revoke: () => new Response('{"ok":true}'), dead: '' }
+  const make = () => createAccount({ ...cfg, install: async (p, k) => {
+    installs.push([p, k])
+    if (state.broken) throw Error('模拟安装失败')
+  }, request: async (url, opts) => {
+    const route = url.slice((site + '/api/').length)
+    seen.push(route)
+    if (state.dead && (route === state.dead || state.dead === '*') && route !== 'device/login') return new Response('{}', { status: 401 })
+    if (route === 'device/revoke-model') return state.revoke()
+    return cfg.request(url, opts)
+  } })
+  return { make, state, saved, seen, installs }
+}
+const signIn = (account) => account('login', { login: 'test-user', password: 'test-passphrase' })
+const add = (account) => account('install', { ...offer, uid: 8 })
+
+test('安装失败时设备刚被官网撤销：明确报告登录失效，刷新和重启都是未登录，重新登录后能再安装', async () => {
+  const { make, state, saved, seen, installs } = revoking()
+  const account = make()
+  await signIn(account)
+  state.revoke = () => { state.dead = '*'; return new Response('{}', { status: 401 }) }
+  const result = await add(account)
+  assert.equal(result.expired, true, '界面靠它退回登录页')
+  assert.match(result.error, /登录已失效/)
+  assert.doesNotMatch(result.error, /请在官网撤销/)
+  assert.ok(!result.user && !result.installed && !JSON.stringify(result).includes(modelKey))
+  assert.equal(saved.size, 0)
+  // 失效的会话不再使用：刷新、再次安装、重启后都不带旧凭据联网。
+  const count = seen.length
+  assert.equal((await account('status')).user, undefined)
+  assert.equal((await add(account)).expired, true)
+  assert.equal((await make()('status')).user, undefined)
+  assert.equal(seen.length, count)
+  Object.assign(state, { dead: '', broken: false })
+  assert.equal((await signIn(account)).user.id, 8)
+  assert.equal((await add(account)).installed, true)
+  assert.equal(installs.length, 2)
+})
+
+for (const [name, dead] of [['核对账号时', 'me'], ['签发模型授权时', 'device/model-key']])
+  test('设备在' + name + '已被撤销：不安装，直接报告过期', async () => {
+    const { make, state, saved, installs, seen } = revoking()
+    const account = make()
+    await signIn(account)
+    state.dead = dead
+    const result = await add(account)
+    assert.equal(result.expired, true)
+    assert.equal(saved.size, 0)
+    assert.equal(installs.length, 0)
+    assert.ok(!seen.includes('device/revoke-model'))
+  })
+
+for (const [name, revoke, want] of [
+  ['已撤销模型授权', () => new Response('{"ok":true}'), /已撤销本次模型授权/],
+  ['服务出错', () => new Response('{}', { status: 500 }), /无法核实模型授权/],
+  ['网络断开', () => { throw Error('offline') }, /无法核实模型授权/],
+  ['授权记录已不存在', () => new Response('{}', { status: 410 }), /无法核实模型授权/],
+])
+  test('安装失败、撤销时' + name + '：设备仍有效，保持登录', async () => {
+    const { make, state, saved } = revoking()
+    const account = make()
+    await signIn(account)
+    state.revoke = revoke
+    const result = await add(account)
+    assert.match(result.error, want)
+    assert.equal(result.expired, undefined)
+    assert.equal(saved.size, 1)
+    assert.equal((await account('status')).user.id, 8)
+    assert.equal((await make()('status')).user.id, 8, '重启后仍登录')
+  })

@@ -111,6 +111,8 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
       // 即使丢失回执，也要撤销刚签发的授权，不能给一个状态不明的配置留下扣分权限。
       const hash = createHash('sha256').update(x.key).digest('hex')
       const revoked = await api('device/revoke-model', { hash }, token).catch(() => null)
+      // 401 表示设备已在官网撤销，api 已删掉本机凭据。要让界面退回登录页，不能继续显示已登录。
+      if (revoked?.expired && !store.get(ref)) return { expired: true, error: '登录已失效，未能确认模型是否已保存。请重新登录后核对配置。' }
       return { error: revoked?.ok ? '未确认保存，已撤销本次模型授权。请重新核对配置。' : '无法核实模型授权，请在官网撤销桌面会话。' }
     }
     return { user, installed: true }
