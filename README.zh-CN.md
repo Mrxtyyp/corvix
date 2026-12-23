@@ -161,6 +161,7 @@ npm test
 - [需求与 Alpha 实现情况](docs/product/requirements.md)
 - [模块划分与代码位置](docs/architecture/modules.md)
 - [验收场景与覆盖情况](docs/product/acceptance.md)
+- [另一台 Mac 的安装与升级核查表](docs/product/install-checklist.md)
 
 ## 反馈
 
