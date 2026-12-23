@@ -6,7 +6,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { call, openChat } from './helpers/chat.mjs'
 import { waitPending, decideOn } from './helpers/agent.mjs'
-import { git, harness, makeRepo, until } from './helpers/harness.mjs'
+import { alive, git, harness, makeRepo, until } from './helpers/harness.mjs'
 import { ask, md, put } from './helpers/skills.mjs'
 
 const board = (w) => w.data.teams[0]
@@ -363,6 +363,169 @@ test('有操作在途时重启保留占用，人工核实也不能据此通过�
   assert.equal(h.calls().filter((x) => x.rpc === 'turn/start').length, 1)
 })
 
+async function cliTeam(t, mode = 'team-drain') {
+  const h = harness(t, { vars: { FAKE_CODEX_APP: mode } })
+  const w = h.launch()
+  await w.ready()
+  const people = {}
+  const directory = makeRepo(t)
+  for (const role of ['dev', 'qa', 'arch']) {
+    await w.command('agent-profile', { action: 'save', profile: {
+      name: role, directory, prompt: '核对交付内容', access: role === 'dev' ? 'write' : 'read', executor: { kind: 'cli', tool: 'codex' },
+    } })
+    const { id, rev } = w.data.agents.at(-1)
+    people[role] = { id, rev }
+  }
+  await team(w, 'create', { title: '协作收尾', goal: '交付文件', conditions: ['有交付内容'], limit: 1, people })
+  const release = (stage) => fs.writeFileSync(path.join(h.dir, 'release-' + stage), '')
+  const calls = () => h.calls().filter((x) => x.rpc === 'turn/start').length
+  await team(w, 'prepare')
+  await approve(w)
+  return { h, w, release, calls }
+}
+
+async function slowTeam(t, mode) {
+  const ctx = await cliTeam(t, mode)
+  await until(() => ctx.w.task().op?.observation?.group === true)
+  return ctx
+}
+
+test('进程组晚退，保持占用，开发及未选中的并行复验均只收尾一次', async (t) => {
+  const { w, release, calls } = await slowTeam(t)
+  const dev = w.task()
+  assert.equal(dev.op.settled, true)
+  assert.equal(board(w).status, '执行中')
+  assert.equal(board(w).label, '等待进程组退出')
+  assert.equal(dev.operations.length, 0)
+  await w.command('verify')
+  assert.equal(w.task().op.id, dev.op.id)
+  assert.equal(board(w).turns[0].verdict, undefined)
+  await team(w, 'prepare', {}, /任务状态/)
+  release('dev')
+  await done(w)
+  assert.equal(board(w).stage, 'check')
+  const pin = board(w).turns[0].delivered
+  assert.equal(pin.hash, dev.versions.at(-1).hash)
+  await team(w, 'prepare')
+  await approve(w)
+  await until(() => w.data.tasks.filter((x) => x.op?.observation?.group).length === 2)
+  assert.equal(board(w).stage, '')
+  release('check')
+  await done(w)
+  assert.equal(board(w).stage, 'accept')
+  assert.deepEqual(board(w).turns.map((x) => x.verdict), ['交付', '通过', '通过'])
+  for (const check of board(w).turns.slice(1)) {
+    assert.equal(check.hash, pin.hash)
+    assert.equal(check.version, pin.version)
+  }
+  assert.equal(calls(), 3)
+  await team(w, 'accept')
+  assert.equal(board(w).status, '已完成')
+})
+
+test('已收到退出回执后重启，只在人工核实同代进程和版本后采纳，不重发', async (t) => {
+  const { h, w, release, calls } = await slowTeam(t)
+  const { pid, id, generation } = w.task().op
+  await w.close()
+  const next = h.launch()
+  await next.ready()
+  assert.equal(next.task().op.id, id)
+  assert.equal(board(next).label, '执行结果待核实')
+  await next.command('verify', { generation: generation + 1 }, /占用已改变/)
+  await next.command('verify')
+  assert.equal(next.task().op.phase, '进程组仍在运行 · 待核实')
+  assert.match(next.task().events.at(-1).title, /进程组仍存活/)
+  assert.equal(next.task().operations.length, 0)
+  release('dev')
+  await until(() => !alive(-pid))
+  await until(() => next.task().op?.phase === '进程组已退出 · 待核实')
+  assert.equal(next.task().operations.length, 0)
+  assert.equal(board(next).turns[0].verdict, undefined)
+  await next.command('verify')
+  assert.equal(board(next).stage, 'check')
+  assert.equal(next.task().operations[0].toolExit, 0)
+  await next.command('verify', { op: id, generation }, /占用已改变/)
+  assert.equal(next.task().operations.length, 1)
+  assert.equal(calls(), 1)
+})
+
+test('已收到回执但同组进程退出前文件变化，旧交付不能覆盖新版本', async (t) => {
+  const { w, release, calls } = await slowTeam(t)
+  const dev = w.task()
+  fs.writeFileSync(path.join(dev.repo.workspace, 'delivery.txt'), '晚到写入')
+  release('dev')
+  await until(() => w.task().op?.observation?.group === false)
+  assert.equal(board(w).label, '执行结果待核实')
+  assert.equal(board(w).turns[0].verdict, undefined)
+  await w.command('verify')
+  assert.equal(board(w).stage, 'retry')
+  assert.equal(w.task().operations[0].phase, '已核实退出 · 原结果未知')
+  assert.equal(calls(), 1)
+})
+
+test('工作树在离线期间变化，重启立即提示回执失效，人工核实不能恢复旧结论', async (t) => {
+  const { h, w, release, calls } = await slowTeam(t)
+  const { op, repo } = w.task()
+  await w.close()
+  release('dev')
+  await until(() => !alive(-op.pid))
+  fs.writeFileSync(path.join(repo.workspace, 'delivery.txt'), '离线变更')
+  const next = h.launch()
+  await next.ready()
+  assert.equal(next.task().op.phase, '回执已失效 · 待核实')
+  assert.equal(next.task().op.teamExit, undefined)
+  assert.equal(board(next).label, '执行结果待核实')
+  await next.command('verify')
+  assert.equal(board(next).stage, 'retry')
+  assert.equal(board(next).turns[0].verdict, undefined)
+  assert.equal(calls(), 1)
+})
+
+for (const status of ['fail', 'interrupted']) {
+  test('协作 CLI 返回 ' + status + '，即使已有交付标记，晚退时也不采纳', async (t) => {
+    const { w, release, calls } = await slowTeam(t, 'team-drain-' + status)
+    assert.equal(w.task().op.teamExit, undefined)
+    assert.equal(board(w).label, '执行结果待核实')
+    release('dev')
+    await until(() => w.task().op?.observation?.group === false)
+    assert.equal(w.task().op.phase, '状态未知 · 待核实')
+    await w.command('verify')
+    assert.equal(board(w).stage, 'retry')
+    assert.equal(board(w).turns[0].verdict, undefined)
+    assert.equal(calls(), 1)
+  })
+}
+
+test('协作 CLI 结束事件缺少终态，不能凭最后一条消息判通过', async (t) => {
+  const { w, calls } = await cliTeam(t, 'team-unknown')
+  await done(w)
+  assert.equal(board(w).stage, 'retry')
+  assert.equal(w.task().operations[0].phase, '非零退出')
+  assert.equal(board(w).turns[0].verdict, undefined)
+  assert.equal(calls(), 1)
+})
+
+test('只读复验进程晚退时核实父任务完整工作树，旧版本不能通过', async (t) => {
+  const { w, release, calls } = await slowTeam(t)
+  release('dev')
+  await done(w)
+  const dev = w.task()
+  await team(w, 'prepare')
+  await approve(w)
+  await until(() => w.data.tasks.filter((x) => x.op?.teamExit).length === 2)
+  fs.writeFileSync(path.join(dev.repo.workspace, 'delivery.txt'), '复验时被改动')
+  release('check')
+  await until(() => w.data.tasks.filter((x) => x.op?.observation?.group === false).length === 2)
+  for (const turn of board(w).turns.slice(1)) {
+    await w.command('select', { task: turn.task, history: 0 })
+    await w.command('verify')
+  }
+  assert.equal(board(w).stage, 'repair')
+  assert.deepEqual(board(w).turns.map((x) => x.verdict), ['交付', undefined, undefined])
+  await team(w, 'accept', {}, /尚未/)
+  assert.equal(calls(), 3)
+})
+
 test('角色变更发生在并行批准之前，整批均不发出', async (t) => {
   const { w, create, seen, people } = await setup(t)
   await create()
@@ -488,9 +651,18 @@ test('焦点在子对话时复验结束也重新核实工作树版本', async (t
   assert.equal(board(w).stage, 'repair')
 })
 
+test('协作缺少工具退出码、受理或终态时不能采纳交付标记', () => {
+  for (const missing of ['toolExit', 'delivered', 'settled']) {
+    const op = { id: 'x', tool: { name: 'codex' }, phase: '正常退出', toolExit: 0, delivered: true, settled: true, turnInfo: { kind: 'dev' } }
+    delete op[missing]
+    collaboration.record({ op, versions: [{ hash: 'h' }] }, [{ op: 'x', kind: 'assistant', body: { content: '完成\n[交付]' } }])
+    assert.equal(op.turnInfo.verdict, undefined)
+  }
+})
+
 test('不同角色不可相互冒用结论标签', () => {
   for (const [kind, label] of [['dev', '通过'], ['check', '交付'], ['dev', '返工']]) {
-    const op = { id: 'x', phase: '正常退出', turnInfo: { kind } }
+    const op = { id: 'x', phase: '正常退出', toolExit: 0, turnInfo: { kind } }
     collaboration.record({ op }, [{ op: 'x', kind: 'assistant', body: { content: '样例\n[' + label + ']' } }])
     assert.equal(op.turnInfo.verdict, undefined)
     assert.equal(op.turnInfo.delivered, undefined)

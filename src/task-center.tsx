@@ -233,7 +233,11 @@ function Detail({ view, tasks, data, submit, open, off }: {
     <div className="tc-next">
       <div className="row" role="status"><b>{view.label}</b><small className="end" title={v.hash}>v1.{parent.versions.length} · {v.hash.slice(0, 8)}</small></div>
       {parent.issue && <p>{parent.issue}</p>}
-      {live.map((x) => <button key={x.id} disabled={off} onClick={() => open(x.task)}>{member(x.role).title} · {x.pending ? '查看审批请求' : '查看运行 / 停止'}<ArrowUpRight /></button>)}
+      {live.some((x) => x.phase === '等待进程组退出') && <small>回执已保存。进程全部退出后，系统会自动核对交付版本。</small>}
+      {live.map((x) => <button key={x.id} disabled={off} onClick={() => open(x.task)}>{member(x.role).title} · {
+        x.pending ? '查看审批请求' : x.phase === '等待进程组退出' ? '查看收尾进度' :
+        /未知|核实|失联/.test(x.phase) ? '核实执行结果' : '查看运行 / 停止'
+      }<ArrowUpRight /></button>)}
       {!live.length && !team.closed && <>
         {stage === 'retry' && <small>先查看对话，核实是否已经写入或计费。重试仍在本轮，须重新确认费用。</small>}
         {stage === 'check' && files.length > 0 && <details className="tc-files">

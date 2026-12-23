@@ -62,7 +62,8 @@ export type Op = {
   generation: number
   pid?: number
   child?: number
-  observation?: { leader: boolean | null; group: boolean | null }
+  observation?: { leader: boolean | null; group: boolean | null; child?: boolean | null }
+  teamExit?: { version: number; hash: string }
   version: number
   patch?: string
   // 真实仓库任务
