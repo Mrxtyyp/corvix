@@ -340,12 +340,8 @@ function applySettings(req) {
     const models = [...new Set(req.models.map((m) => profileText(m, 200, '模型 ID')))]
     guard(![bin, ...models].some((v) => /[\r\n\0]/.test(v)), '工具路径和模型 ID 不能包含换行或空字符')
     guard(!redaction.exposes([bin, ...models].join('\n'), knownSecrets()), '工具路径或模型里不能包含密钥')
-    const uses = (r) => r?.kind === 'cli' && r.tool === c.tool && (r.cliId ? r.cliId === c.id : (r.path || '') === (c.path || ''))
-    const users = ROLES.filter((k) => uses(settings[k]))
+    const users = ROLES.filter((k) => settings[k]?.kind === 'cli' && settings[k].cliId === c.id)
     for (const k of users) guard(!settings[k].model || models.includes(settings[k].model), '执行或复核正在使用这个模型，请先更换选择')
-    for (const k of users) {
-      settings[k] = { kind: 'cli', tool: c.tool, cliId: c.id, ...(settings[k].model ? { model: settings[k].model } : {}) }
-    }
     c.path = bin || undefined
     c.models = models
     clis = null
@@ -1286,6 +1282,7 @@ const chatRole = (t) => settingsStore.resolveCli(settings, t?.chat?.executor ?? 
 // 每个对话记住同意过谁，换回来不用再问。
 function chatTarget(t, e = chatRole(t)) {
   if (t?.chat?.agent && e?.kind === 'invalid') return { ok: false, reason: '岗位使用的工具或模型已失效，请重新编辑智能体' }
+  if (t?.chat?.executor && e?.kind === 'invalid') return { ok: false, reason: '这个对话选的模型已不在设置里，请改选一个' }
   if (t?.chat?.agent) {
     try {
       roster.available(t.chat.agent)

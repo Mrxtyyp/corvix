@@ -25,7 +25,9 @@ function option(data: Data, executor: Role) {
     v.kind === 'cli' && executor.kind === 'cli' ? v.cliId === executor.cliId && v.model === executor.model :
     v.kind === 'api' && executor.kind === 'api' && v.profile === executor.profile && v.model === executor.model)
 }
-const engine = (r: Role, data: Data) => r.kind === 'cli' ? 'Codex CLI · ' + (r.model || '默认模型') : (data.settings?.profiles.find((p) => p.id === r.profile)?.name ?? '服务已移除') + ' · ' + r.model
+const engine = (r: Role, data: Data) => r.kind === 'cli'
+  ? 'Codex CLI · ' + (r.cliId === 'codex-alt' ? '备用路径 · ' : '') + (r.model || '默认模型')
+  : (data.settings?.profiles.find((p) => p.id === r.profile)?.name ?? '服务已移除') + ' · ' + r.model
 function Face({ icon }: { icon: string }) {
   const Glyph = icons[icon as Icon] ?? Bot
   return <span className={'ac-face ac-' + icon}><Glyph /></span>

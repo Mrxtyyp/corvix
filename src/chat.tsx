@@ -443,7 +443,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
           {switcher}
           <button className="primary" disabled={m.lost} onClick={configure}>
             <Gear />
-            打开设置
+            {link ? '前往智能体中心' : '打开设置'}
           </button>
         </div>
       </div>

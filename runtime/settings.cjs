@@ -12,7 +12,7 @@ const TOOLS = ['codex', 'claude']
 const MAX_MODELS = 20
 // 界面主题：blade 锋刃（深色），ink 水墨（浅色）。
 const THEMES = ['blade', 'ink']
-const DEFAULTS = { version: 1, theme: 'blade', executor: { kind: 'cli', tool: 'codex' }, reviewer: null, profiles: [], cliCatalog: TOOLS.map((tool) => ({ id: tool, tool, models: [] })), trash: [], rev: { executor: null, reviewer: null } }
+const DEFAULTS = { version: 1, theme: 'blade', executor: { kind: 'cli', tool: 'codex', cliId: 'codex' }, reviewer: null, profiles: [], cliCatalog: TOOLS.map((tool) => ({ id: tool, tool, models: [] })), trash: [], rev: { executor: null, reviewer: null } }
 
 const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 const hostOf = (u) => {
@@ -100,7 +100,8 @@ function normalize(raw) {
     }))
   // 旧版把路径放在角色中。首次加载时按工具、路径归集；同一工具有两个不同路径时分别保留。
   if (Array.isArray(raw?.cliCatalog)) {
-    s.cliCatalog = raw.cliCatalog.filter((c) => TOOLS.includes(c?.tool) && [c.tool, c.tool + '-alt'].includes(c.id)).map((c) => ({
+    const entries = raw.cliCatalog.filter((c) => TOOLS.includes(c?.tool) && [c.tool, c.tool + '-alt'].includes(c.id))
+    s.cliCatalog = entries.filter((c, i) => entries.findIndex((v) => v.id === c.id) === i).map((c) => ({
       id: c.id, tool: c.tool,
       ...(c.path ? { path: text(c.path, 1024) } : {}),
       models: [...new Set((Array.isArray(c.models) ? c.models : []).map((m) => text(m, 200)).filter(Boolean))].slice(0, MAX_MODELS),
@@ -120,8 +121,19 @@ function normalize(raw) {
   // 删除失败、等待重试的旧密钥条目名（非敏感）。
   s.trash = [...new Set((Array.isArray(raw?.trash) ? raw.trash : []).filter((r) => /^p-[a-f0-9]{8}-k-[a-f0-9]{8}$/.test(r)))].slice(0, 100)
   // 只有明确写着 null 才是“没选复核者”；字段缺失或认不出来都算失效。执行者必须有一个，不能为空。
-  s.executor = role(raw?.executor, s.profiles, s.cliCatalog) ?? { ...INVALID }
-  s.reviewer = raw?.reviewer === null ? null : (role(raw?.reviewer, s.profiles, s.cliCatalog) ?? { ...INVALID })
+  // 在路径还没被编辑时一次绑定两个旧角色。之后即使主备路径短暂相同，也按编号独立更新。
+  const restore = (v) => {
+    if (v?.kind === 'cli' && v.cliId === undefined) {
+      const matches = s.cliCatalog.filter((c) => c.tool === v.tool && (c.path || '') === (v.path || ''))
+      if (matches.length !== 1) return { ...INVALID }
+      v = { kind: 'cli', tool: v.tool, cliId: matches[0].id, ...(v.model ? { model: v.model } : {}) }
+    }
+    return role(v, s.profiles, s.cliCatalog) ?? { ...INVALID }
+  }
+  s.executor = restore(raw?.executor)
+  s.reviewer = raw?.reviewer === null ? null : restore(raw?.reviewer)
+  // 损坏的引用保持失效，补回基础项仅供用户重新选择。
+  for (const tool of TOOLS) if (!s.cliCatalog.some((c) => c.id === tool)) s.cliCatalog.push({ id: tool, tool, models: [] })
   for (const k of ['executor', 'reviewer']) s.rev[k] = /^[a-f0-9]{16}$/.test(raw?.rev?.[k]) ? raw.rev[k] : null
   return s
 }
@@ -138,18 +150,13 @@ function role(v, profiles, cliCatalog = []) {
   if (!v || typeof v !== 'object') return null
   if (v.kind === 'cli' && TOOLS.includes(v.tool)) {
     const out = { kind: 'cli', tool: v.tool }
-    if (v.cliId !== undefined) {
-      if (typeof v.cliId !== 'string' || !v.cliId) return null
-      out.cliId = v.cliId
-      if (v.model !== undefined) {
-        if (typeof v.model !== 'string' || !v.model.trim() || v.model.length > 200) return null
-        out.model = v.model.trim()
-      }
-      return resolveCli({ cliCatalog }, out).kind === 'cli' ? out : null
+    if (typeof v.cliId !== 'string' || !v.cliId) return null
+    out.cliId = v.cliId
+    if (v.model !== undefined) {
+      if (typeof v.model !== 'string' || !v.model.trim() || v.model.length > 200) return null
+      out.model = v.model.trim()
     }
-    if (text(v.path, 1024) && path.isAbsolute(v.path)) out.path = text(v.path, 1024)
-    if (text(v.model, 200)) out.model = text(v.model, 200)
-    return out
+    return resolveCli({ cliCatalog }, out).kind === 'cli' ? out : null
   }
   if (v.kind === 'api') {
     const p = profiles.find((x) => x.id === v.profile)

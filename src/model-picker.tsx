@@ -8,8 +8,9 @@ export const cliLabel = (c: CliEntry) => cliName(c.tool) + (c.id !== c.tool ? ' 
 export const catalog = (s: Settings) => s.cliCatalog ?? [{ id: 'codex', tool: 'codex', models: [] }, { id: 'claude', tool: 'claude', models: [] }] as CliEntry[]
 
 // 每个入口只交换服务、工具和模型的引用。旧对话按原路径匹配，不能因为列表排序切到另一个模型。
-export function choices(s: Settings, usage: 'agent' | 'chat' | 'role') {
-  const local = catalog(s).filter((c) => usage === 'role' || c.tool === 'codex').map((c) => ({
+type Usage = 'agent' | 'chat' | 'executor' | 'reviewer'
+export function choices(s: Settings, usage: Usage) {
+  const local = catalog(s).filter((c) => usage === 'executor' || usage === 'reviewer' || c.tool === 'codex').map((c) => ({
     id: c.id, label: cliLabel(c),
     choices: ['', ...c.models].map((model) => ({
       label: model || '工具默认模型', reason: '',
@@ -20,14 +21,14 @@ export function choices(s: Settings, usage: 'agent' | 'chat' | 'role') {
     id: p.id, label: p.name,
     choices: modelsOf(p).map(({ model, check }) => ({
       label: model, value: { kind: 'api', profile: p.id, model } as Role,
-      reason: !p.keySet ? '未设置密钥' : !check ? '未检测' : check.stage === '检测中' ? '检测中' : !check.ok ? '检测未通过' : !check.tools && usage !== 'role' ? '不支持工具调用' : '',
+      reason: !p.keySet ? '未设置密钥' : !check ? '未检测' : check.stage === '检测中' ? '检测中' : !check.ok ? '检测未通过' : !check.tools && usage !== 'reviewer' ? '不支持工具调用' : '',
     })),
   }))
   return [...local, ...api]
 }
 
 export function ModelPicker({ settings, usage, value, change, disabled, label }: {
-  settings: Settings; usage: 'agent' | 'chat' | 'role'; value?: Role; change: (r: Role) => void; disabled?: boolean; label: string
+  settings: Settings; usage: Usage; value?: Role; change: (r: Role) => void; disabled?: boolean; label: string
 }) {
   const [open, show] = useState(false)
   const [filter, search] = useState('')

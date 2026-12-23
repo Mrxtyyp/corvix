@@ -289,7 +289,8 @@ function App() {
               // 对话页不随版本变化重建，否则每写入一次补丁就会丢掉滚动位置。
               <div className="center chat" key={t?.id}>
                 <Boundary>
-                  <ChatTab m={m} data={data} live={live} error={error} mentioned={mentioned} configure={() => configure('roles')} skills={library} manage={toSkills} />
+                  <ChatTab m={m} data={data} live={live} error={error} mentioned={mentioned}
+                    configure={() => t?.chat?.agent && !data.chatTarget?.ok ? toAgents(t.chat.agent.id) : configure('profiles')} skills={library} manage={toSkills} />
                 </Boundary>
               </div>
             ) : (

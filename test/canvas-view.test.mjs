@@ -9,7 +9,7 @@ import { build } from 'esbuild'
 const require = createRequire(import.meta.url)
 const store = require('../runtime/canvas-store.cjs')
 const out = await build({
-  stdin: { contents: `export { addressError, ProfileForm } from './model-service'\nexport { createCanvasSave } from './canvas-save'\nexport * from './canvas-view'\nexport { suited, Panel } from './canvas-panel'\nexport { sendAll, sendOne, batchSummary, lookupIntent, askCanvas, reconcile } from './canvas-api'\nexport { Card } from './canvas-cards'\nexport { createElement } from 'react'\nexport { renderToStaticMarkup } from 'react-dom/server'`, resolveDir: path.resolve(import.meta.dirname, '../src'), loader: 'ts' },
+  stdin: { contents: `export { addressError, ProfileForm, catalogAuthorization } from './model-service'\nexport { createCanvasSave } from './canvas-save'\nexport * from './canvas-view'\nexport { suited, Panel } from './canvas-panel'\nexport { sendAll, sendOne, batchSummary, lookupIntent, askCanvas, reconcile } from './canvas-api'\nexport { Card } from './canvas-cards'\nexport { createElement } from 'react'\nexport { renderToStaticMarkup } from 'react-dom/server'`, resolveDir: path.resolve(import.meta.dirname, '../src'), loader: 'ts' },
   bundle: true, format: 'cjs', platform: 'node', jsx: 'automatic', write: false, loader: { '.svg': 'dataurl', '.css': 'empty' },
 })
 const mod = { exports: {} }
@@ -392,4 +392,14 @@ test('新增图片和视频卡选用各自服务默认值，跳过未绑定服�
   assert.deepEqual(v.generationDefaults('text', profiles), {})
   const previous = { profile: 'b', model: 'old-image', params: { n: 2 } }
   assert.deepEqual(v.generationDefaults('gen-image', [video], previous), previous)
+})
+
+test('读取对话目录的确认与实际授权一致，未绑定服务不会请求使用旧密钥', () => {
+  const base = 'https://example.invalid/v1'
+  const service = { id: 'p-11223344', baseUrl: base + '/', keySet: true }
+  assert.deepEqual(v.catalogAuthorization(service, base, ''), { profile: service.id })
+  assert.deepEqual(v.catalogAuthorization({ ...service, keySet: false }, base, ''), {})
+  assert.deepEqual(v.catalogAuthorization({}, base, ''), {})
+  assert.equal(v.catalogAuthorization(service, base + '/new', ''), null)
+  assert.deepEqual(v.catalogAuthorization(service, base + '/new', 'temporary'), { key: 'temporary' })
 })

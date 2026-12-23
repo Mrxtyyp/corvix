@@ -119,7 +119,7 @@ function RoleCard({ data, send, role }: { data: Data; send: Command; role: 'exec
       {current?.kind === 'invalid' && <p className="conflict">原选择已失效，请重新选择并保存。</p>}
       {role === 'reviewer' && <label className="radio"><input type="checkbox" checked={!off} onChange={(e) => disable(!e.target.checked)} />指定独立复核者</label>}
       {off ? <p className="muted">{s.envReviewer ? '使用启动命令中的复核配置 · ' + s.envReviewer.model : '不复核'}</p> : <>
-        <ModelPicker settings={s} usage="role" label={title + '的模型或工具'} value={value} change={choose} />
+        <ModelPicker settings={s} usage={role} label={title + '的模型或工具'} value={value} change={choose} />
         <small className="muted">{role === 'executor' ? '内置智能体要求模型通过工具调用检测。' : '复核使用只读方式，建议选择不同的模型。'}</small>
       </>}
       <div className="actions inline">
@@ -132,7 +132,7 @@ function RoleCard({ data, send, role }: { data: Data; send: Command; role: 'exec
 function describe(r: AnyRole, data: Data): string {
   if (!r) return '未设置'
   if (r.kind === 'invalid') return '原选择已失效'
-  if (r.kind === 'cli') return CLI_NAMES[r.tool] + ' · ' + (r.model || '工具默认模型')
+  if (r.kind === 'cli') return CLI_NAMES[r.tool] + (r.cliId?.endsWith('-alt') ? ' · 备用路径' : '') + ' · ' + (r.model || '工具默认模型')
   if (!('profile' in r)) return '模型服务 · 启动命令'
   const p = data.settings?.profiles.find((x) => x.id === r.profile)
   return '模型服务 · ' + (p ? p.name + (r.model ? ' · ' + r.model : '') : '已删除')

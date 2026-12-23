@@ -26,7 +26,7 @@ test('默认：执行者为 Codex，未配置复核者；设置视图里没有�
   const h = harness(t)
   const w = h.launch()
   await w.ready()
-  assert.deepEqual(w.data.settings.executor, { kind: 'cli', tool: 'codex' })
+  assert.deepEqual(w.data.settings.executor, { kind: 'cli', tool: 'codex', cliId: 'codex' })
   assert.equal(w.data.settings.reviewer, null)
   assert.deepEqual(w.data.settings.profiles, [])
 })
@@ -280,7 +280,7 @@ test('R 复审反例：设置文件缺字段不等于没选过；首次启动和
   }
   // 首次启动：没有文件。
   const first = store.load(dir)
-  assert.deepEqual([first.executor, first.reviewer], [{ kind: 'cli', tool: 'codex' }, null])
+  assert.deepEqual([first.executor, first.reviewer], [{ kind: 'cli', tool: 'codex', cliId: 'codex' }, null])
   const cli = { kind: 'cli', tool: 'codex' }
   const full = { version: 1, executor: cli, reviewer: null, profiles: [], trash: [] }
   const without = (...keys) => Object.fromEntries(Object.entries(full).filter(([k]) => !keys.includes(k)))
@@ -457,7 +457,7 @@ test('R 复审反例：CLI 角色的模型、路径里出现已保存的密钥�
   await settings(w, 'save-profile', { profile: { baseUrl: 'https://a.example.invalid/v1', model: 'm' }, key })
   await settings(w, 'set-role', { role: 'executor', value: { kind: 'cli', tool: 'claude', model: 'x-' + key } }, /模型里不能包含密钥/)
   await settings(w, 'set-role', { role: 'reviewer', value: { kind: 'cli', tool: 'codex', path: '/tmp/' + key } }, /路径里不能包含密钥/)
-  assert.deepEqual(w.data.settings.executor, { kind: 'cli', tool: 'codex' })
+  assert.deepEqual(w.data.settings.executor, { kind: 'cli', tool: 'codex', cliId: 'codex' })
   assert.ok(!fs.readFileSync(path.join(h.root, 'settings.json'), 'utf8').includes(key))
 })
 

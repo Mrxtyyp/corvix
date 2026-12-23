@@ -27,6 +27,14 @@ export function addressError(base: string) {
   return ''
 }
 
+// 确认文案、是否允许读取和实际请求用同一个判断。未绑定的服务读取公开目录，不尝试取密钥。
+export function catalogAuthorization(initial: Partial<Profile>, baseUrl: string, key: string) {
+  if (key) return { key }
+  if (!initial.keySet) return {}
+  if (!initial.id || baseUrl !== initial.baseUrl?.trim().replace(/\/+$/, '')) return null
+  return { profile: initial.id }
+}
+
 export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }: Props) {
   const [name, setName] = useState(initial.name ?? '')
   const [base, setBase] = useState(initial.baseUrl ?? '')
@@ -49,7 +57,7 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
   const baseUrl = base.trim().replace(/\/+$/, '')
   const invalid = addressError(baseUrl)
   const changedHost = !!initial.host && !invalid && new URL(baseUrl).host !== initial.host
-  const changedAddress = !!initial.keySet && baseUrl !== initial.baseUrl?.replace(/\/+$/, '')
+  const authorization = catalogAuthorization(initial, baseUrl, key)
   const needsKey = !initial.keySet || changedHost
   const chat = [...new Set(models.split('\n').map((s) => s.trim()).filter(Boolean))]
   const results = ids.filter((id) => id.toLowerCase().includes(filter.trim().toLowerCase())).slice(0, 100)
@@ -67,6 +75,7 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
 
   const fetchModels = async (dialog = false) => {
     if (invalid) return warn(invalid)
+    if (dialog && !authorization) return warn('服务地址已改变，不能沿用原密钥。')
     if (key && baseUrl.includes(key)) return warn('请把密钥从地址中移除。')
     try {
       if (key && decodeURIComponent(baseUrl).includes(key)) return warn('请把密钥从地址中移除。')
@@ -78,7 +87,7 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
     warn('')
     note('')
     if (dialog) {
-      const r = await askCanvas('chat-catalog', { baseUrl, confirm: true, ...(key ? { key } : { profile: initial.id }) })
+      const r = await askCanvas('chat-catalog', { baseUrl, confirm: true, ...authorization })
       if (request !== lookup.current) return
       load(false)
       setIds(r.ids ?? [])
@@ -148,9 +157,9 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
         <p className="small">用于新卡片。服务需支持画布的图片或视频接口，生成前会核对模型能力。</p>
         <div className="row service-heading">
           <h3>对话模型</h3>
-          <button className="end" disabled={loading || !!invalid || (changedAddress && !key)} onClick={() => ask(true)}><RefreshCw />读取对话模型</button>
+          <button className="end" disabled={loading || !!invalid || !authorization} onClick={() => ask(true)}><RefreshCw />读取对话模型</button>
         </div>
-        {changedAddress && !key && <p className="conflict">服务地址已改变。读取目录前请重新输入该地址的 API Key。</p>}
+        {!authorization && <p className="conflict">服务地址已改变。读取目录前请重新输入该地址的 API Key。</p>}
         {chatNotice && <p className="small" role="status">{chatNotice}</p>}
         {!!ids.length && <div className="model-catalog">
           <input aria-label="搜索对话模型" placeholder="按厂商或模型 ID 搜索" value={filter} onChange={(e) => search(e.target.value)} />
@@ -168,7 +177,7 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
         </label>
       </fieldset>
       {asking && <Modal title="读取对话模型" close={() => ask(false)}>
-        <p>向 <code>{baseUrl}/models</code> 发送一次 GET 请求，{key || initial.keySet ? '携带此服务的 API Key' : '不携带密钥'}。不发送项目、提示词或聊天记录。</p>
+        <p>向 <code>{baseUrl}/models</code> 发送一次 GET 请求，{authorization?.key || authorization?.profile ? '携带此服务的 API Key' : '不携带密钥'}。不发送项目、提示词或聊天记录。</p>
         <div className="actions">
           <button onClick={() => ask(false)}>取消</button>
           <button className="primary" onClick={() => { ask(false); void fetchModels(true) }}>确认读取</button>
