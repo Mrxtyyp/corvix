@@ -1,0 +1,312 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Code2, Files, GitBranch, Layers, ListChecks, Plus, Send, ShieldCheck } from 'lucide-react'
+import type { AgentProfile, Command, Data, Job, Task, TeamView } from './model'
+import { money, tokens, totalMoney } from './usage'
+import { Modal } from './views'
+import { when } from './sidebar'
+
+const jobs = ['dev', 'qa', 'arch'] as const
+const names = { dev: '开发', qa: '测试', arch: '架构复核' }
+const icons = { dev: Code2, qa: ShieldCheck, arch: Layers }
+const stages = { dev: '预览开发任务', repair: '预览返工要求', check: '预览复验材料', reply: '预览答复', accept: '确认验收', '': '' }
+const filters = ['全部', '待开始', '执行中', '待审批', '已完成', '失败']
+const color = (v: string) => v === '已完成' ? 'green' : v === '失败' ? 'red' : v === '待审批' ? 'yellow' : ''
+
+// 只提示状态变化，首次载入和重复投影不会重放旧通知。
+export function TeamNotice({ data, show, visible }: { data: Data; show: (id: string) => void; visible: boolean }) {
+  const before = useRef(new Map<string, string>())
+  const [id, notify] = useState('')
+  useEffect(() => {
+    const next = new Map<string, string>()
+    for (const t of data.teams ?? []) {
+      const key = [t.round, t.status, t.label].join('-')
+      next.set(t.id, key)
+      if (before.current.has(t.id) && before.current.get(t.id) !== key && ['待审批', '失败', '已完成'].includes(t.status)) notify(t.id)
+    }
+    before.current = next
+  }, [data.teams])
+  useEffect(() => {
+    if (!id) return
+    const timer = setTimeout(() => notify(''), 6500)
+    return () => clearTimeout(timer)
+  }, [id])
+  const current = data.teams?.find((x) => x.id === id)
+  if (!visible || !current || current.status === '执行中') return null
+  return <button className="tc-notice" onClick={() => { show(id); notify('') }}>
+    <ListChecks /><span role="status">{data.tasks.find((t) => t.id === id)?.title} · {current.label}</span><ChevronRight />
+  </button>
+}
+type Props = {
+  data: Data; chosen: string; blocked: boolean; notice?: string; menu: ReactNode; send: Command
+  choose: (id: string) => void; open: (id: string) => void; agents: () => void
+}
+type Submit = (action: string, fields?: Record<string, unknown>, after?: (d: Data) => void) => void
+
+// 只按本机岗位资料给出建议，用户可以更换人选或取消某一项复验。
+function suggest(list: AgentProfile[]) {
+  const match = (re: RegExp, icon: string) => list.find((a) => re.test(a.name)) ?? list.find((a) => a.icon === icon)
+  const qa = match(/测试|qa\b/i, 'check')
+  const arch = match(/架构|复核|architect/i, 'layers')
+  const dev = list.filter((a) => a !== qa && a !== arch)
+  const lead = dev.find((a) => a.access === 'write') ?? dev.find((a) => a.icon === 'code') ?? dev[0] ?? list[0]
+  const fits = (a?: AgentProfile) => a && a !== lead && (!a.directory || a.directory === lead?.directory) ? a.id : ''
+  return { dev: lead?.id ?? '', qa: fits(qa), arch: qa === arch ? '' : fits(arch) }
+}
+
+export function TaskCenter({ data, chosen, choose, open, agents, menu, send, blocked, notice }: Props) {
+  const [filter, setFilter] = useState('全部')
+  const [editing, edit] = useState(false)
+  const [busy, wait] = useState(false)
+  const unsub = useRef<() => void>(() => {})
+  useEffect(() => () => unsub.current(), [])
+  const list = data.agents?.filter((a) => a.enabled) ?? []
+  const tasks = new Map(data.tasks.map((t) => [t.id, t]))
+  const teams = [...(data.teams ?? [])].sort((a, b) => tasks.get(b.id)!.team!.at - tasks.get(a.id)!.team!.at)
+  const filtered = teams.filter((x) => filter === '全部' || x.status === filter)
+  const view = filtered.find((x) => x.id === chosen) ?? filtered[0]
+  const off = blocked || busy
+  const submit: Submit = (action, fields, after) => {
+    if (off) return
+    const id = crypto.randomUUID()
+    wait(true)
+    unsub.current = window.workbench.subscribe((m) => {
+      if (!m.lost && m.id !== id) return
+      unsub.current()
+      wait(false)
+      if (!m.error && !m.lost && m.data) {
+        if (['approve', 'accept', 'close'].includes(action)) {
+          setFilter('全部')
+          choose(view.id)
+        }
+        after?.(m.data)
+      }
+    })
+    send('team', { id, action, teamId: view?.id, teamRev: view?.rev, ...fields })
+  }
+  const start = () => {
+    if (!list.length) return agents()
+    choose('')
+    edit(true)
+  }
+  return <main className="ac tc">
+    <header>
+      {menu}
+      {editing && <button className="quiet" aria-label="返回任务中心" disabled={busy} onClick={() => edit(false)}><ArrowLeft /></button>}
+      <h1>{editing ? '新建协作任务' : '任务中心'}</h1>
+      {!editing && teams.length > 0 && <button className="end primary" disabled={off} onClick={start}><Plus />新建协作</button>}
+    </header>
+    {notice && <div role="alert">{notice}</div>}
+    {editing ? <Plan list={list} off={off} submit={submit} created={(d) => { edit(false); setFilter('全部'); choose(d.selected!) }} cancel={() => edit(false)} /> :
+      !teams.length ? <div className="ac-scroll"><div className="ac-blank">
+        <span className="ac-face"><ListChecks /></span>
+        <h2>把第一项工作交给团队</h2>
+        <p>安排开发，用同一份交付材料并行测试和复核。你可以逐轮确认派发，并在最后验收。</p>
+        <button className="primary" disabled={off} onClick={start}><Plus />{list.length ? '新建协作' : '先设置智能体'}</button>
+        <div className="tc-guide">{jobs.map((job) => {
+          const Icon = icons[job]
+          return <div key={job}><Icon /><b>{names[job]}</b><small>{({ dev: '提交工作成果', qa: '验证验收条件', arch: '检查设计风险' })[job]}</small></div>
+        })}</div>
+      </div></div> :
+        <>
+          <nav className="tc-tabs" aria-label="按状态筛选">{filters.map((f) =>
+            <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}<small>{f === '全部' ? teams.length : teams.filter((b) => b.status === f).length}</small></button>)}</nav>
+          {!view ? <div className="ac-missing"><p>没有{filter}的协作任务</p><button onClick={() => setFilter('全部')}>查看全部</button></div> :
+            <div className="ac-body">
+              <div className="ac-list">{filtered.map((x) => {
+                const t = tasks.get(x.id)!
+                return <button className="tc-item" key={x.id} aria-current={x === view || undefined} onClick={() => choose(x.id)}>
+                  <span><small className={'mark ' + color(x.status)}>{x.status}</small><small>{when(t.team!.closed?.at ?? x.turns.at(-1)?.at ?? t.team!.at)}</small></span>
+                  <b>{t.title}</b><small>第 {x.round} 轮 · {x.label}</small>
+                </button>
+              })}</div>
+              <Detail key={view.id} view={view} tasks={tasks} data={data} submit={submit} open={open} off={off} />
+            </div>}
+        </>}
+  </main>
+}
+
+function Plan({ list, off, submit, created, cancel }: { list: AgentProfile[]; off: boolean; submit: Submit; created: (d: Data) => void; cancel: () => void }) {
+  const [title, setTitle] = useState('')
+  const [goal, setGoal] = useState('')
+  const [note, setNote] = useState('')
+  const [checks, setChecks] = useState('')
+  const [limit, setLimit] = useState(1)
+  const [clean, useHead] = useState(false)
+  const [picked, set] = useState(() => suggest(list))
+  const dev = list.find((a) => a.id === picked.dev)
+  const conditions = checks.split('\n').map((s) => s.trim()).filter(Boolean)
+  const valid = dev && title.trim() && goal.trim() && conditions.length && conditions.length <= 10 && conditions.every((x) => x.length <= 300)
+  const create = () => {
+    const people = Object.fromEntries(jobs.flatMap((role) => {
+      const a = list.find((p) => p.id === picked[role])
+      return a ? [[role, { id: a.id, rev: a.rev }]] : []
+    }))
+    submit('create', { title, goal, note, conditions, limit, people, withoutChanges: clean }, created)
+  }
+  return <>
+    <div className="ac-scroll"><div className="ac-editor tc-plan">
+      <section>
+        <label>任务名称<input value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} placeholder="例如，订单明细导出" /></label>
+        <label>需求<textarea rows={3} value={goal} maxLength={2000} onChange={(e) => setGoal(e.target.value)} placeholder="让团队完成什么工作，交付哪些文件？" /></label>
+        <label>验收条件<span className="muted">每行一条，最多 10 条，每条 300 字</span>
+          <textarea value={checks} rows={3} maxLength={3010} onChange={(e) => setChecks(e.target.value)} placeholder={'按筛选条件导出 CSV\n空订单也能导出表头'} /></label>
+        <label>约束与参考文件（可选）<textarea rows={2} value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} placeholder="可写项目内相对路径、兼容要求及禁止事项" /></label>
+      </section>
+      <section>
+        <div className="row"><h3>分配岗位</h3><button className="quiet end" onClick={() => set(suggest(list))}>重新推荐</button></div>
+        <div className="tc-picks">{jobs.map((job) => <label key={job}>{names[job]}
+          <select value={picked[job]} onChange={(e) => {
+            const id = e.target.value
+            const next = { ...picked, [job]: id }
+            if (job === 'dev') {
+              const dir = list.find((x) => x.id === id)?.directory
+              for (const j of ['qa', 'arch'] as const) {
+                const a = list.find((x) => x.id === next[j])
+                if (a && (a.id === id || (a.directory && a.directory !== dir))) next[j] = ''
+              }
+            }
+            set(next)
+          }}>
+            <option value="">{job === 'dev' ? '选择开发岗位' : '不安排'}</option>
+            {list.map((a) => <option key={a.id} value={a.id} disabled={job !== 'dev' && (Object.values(picked).some((id) => a.id === id && id !== picked[job]) || !!a.directory && a.directory !== dev?.directory)}>{a.name}</option>)}
+          </select>
+        </label>)}</div>
+        <small>按现有岗位推荐，可手动调整。测试和架构只读，限同一项目或独立空间。未指定的岗位将跳过。</small>
+        {dev && <div className="tc-directory"><GitBranch />{dev.directory || '独立对话空间'} · {dev.access === 'write' ? '可写独立工作树' : '只读，无法修改代码'}</div>}
+        {dev && !dev.plain && <label className="tc-check"><input type="checkbox" checked={clean} onChange={(e) => useHead(e.target.checked)} />源仓库有未提交改动时，仅基于 HEAD 创建工作树</label>}
+        <label>返工上限<select value={limit} onChange={(e) => setLimit(Number(e.target.value))}>{[0, 1, 2, 3].map((v) => <option value={v} key={v}>{v ? v + ' 轮' : '不返工'}</option>)}</select></label>
+      </section>
+    </div></div>
+    <div className="ac-footer"><small className="grow">仅在本机建任务，确认派发后才调用模型。</small><button disabled={off} onClick={cancel}>取消</button>
+      <button className="primary" disabled={off || !valid} onClick={create}>生成计划<ChevronRight /></button></div>
+  </>
+}
+
+function Detail({ view, tasks, data, submit, open, off }: {
+  view: TeamView; tasks: Map<string, Task>; data: Data; submit: Submit; open: (id: string) => void; off: boolean
+}) {
+  const parent = tasks.get(view.id)!
+  const team = parent.team!
+  const v = parent.versions.at(-1)!
+  const files = [...v.diff, ...(v.untracked ?? []).map((x) => ({ ...x, layer: '新文件' }))]
+  const [to, target] = useState<Job | ''>('')
+  const [text, change] = useState('')
+  const [decision, decide] = useState<'accept' | 'close'>()
+  const [selection, pick] = useState<{ version: number; files: number[] }>()
+  const selected = selection?.version === parent.versions.length ? selection.files : v.diff.map((_, i) => i)
+  const { stage, turns, preview } = view
+  const live = turns.filter((x) => x.active)
+  const member = (role: Job) => team.people.find((x) => x.role === role)!
+  const ops = new Map(turns.map((x) => {
+    const t = tasks.get(x.task)!
+    return [x.id, x.active ? t.op! : t.operations.find((o) => o.id === x.id)!]
+  }))
+  const total = totalMoney([...ops.values()])
+  const box = useRef<HTMLTextAreaElement>(null)
+  const prepare = () => {
+    if (!to && stage === 'accept') decide('accept')
+    else submit(to ? 'ask' : 'prepare', { role: to, text, files: selected })
+  }
+  const disabled = off || !!live.length
+  const reset = () => { change(''); target(''); decide(undefined); pick(undefined) }
+  const confirm = () => submit('approve', { preview: preview!.id }, reset)
+  const cancel = () => !off && submit('cancel', { preview: preview!.id })
+  return <div className="ac-scroll"><div className="ac-details tc-detail">
+    <div className="row"><span className={'mark ' + color(view.status)}>{view.status}</span><small>第 {view.round} 轮 · 最多返工 {team.limit} 轮</small>
+      {!team.closed && !live.length && <button className="quiet end" disabled={off} onClick={() => decide('close')}>终止任务</button>}</div>
+    <h2>{parent.title}</h2>
+    <p className="tc-copy">{parent.goal}</p>
+    {team.note && <p className="tc-copy muted">约束 · {team.note}</p>}
+    <ol>{parent.conditions?.map((c) => <li key={c.id}>{c.text}</li>)}</ol>
+    <div className="tc-people">{team.people.map((p) => {
+      const Icon = icons[p.role]
+      const last = [...turns].reverse().find((x) => x.role === p.role && x.kind !== 'ask' && x.round === view.round)
+      return <div key={p.id}><span className="row"><Icon />{names[p.role]}</span><b>{p.title}</b>
+        <small>{p.access === 'write' ? '可写' : '只读'} · {last?.verdict ?? last?.phase ?? '等待派发'}</small></div>
+    })}</div>
+    <div className="tc-next">
+      <div className="row" role="status"><b>{view.label}</b><small className="end" title={v.hash}>v1.{parent.versions.length} · {v.hash.slice(0, 8)}</small></div>
+      {parent.issue && <p>{parent.issue}</p>}
+      {live.map((x) => <button key={x.id} disabled={off} onClick={() => open(x.task)}>{member(x.role).title} · {x.pending ? '查看审批请求' : '查看运行 / 停止'}<ArrowUpRight /></button>)}
+      {!live.length && !team.closed && <>
+        {stage === 'check' && files.length > 0 && <details className="tc-files">
+          <summary>随消息附上 {selected.length} / {files.length} 份差异 · 新文件需勾选</summary>
+          <small>同项目岗位仍可读取工作树。凭据类文件和超限内容会从正文省略，请核对预览。</small>
+          {files.map((f, i) => <label key={i}><input type="checkbox" checked={selected.includes(i)} onChange={(e) =>
+            pick({ version: parent.versions.length, files: e.target.checked ? [...selected, i] : selected.filter((n) => n !== i) })} />
+            {f.file} · {f.layer}</label>)}
+        </details>}
+        <div className="tc-compose">
+          <select aria-label="消息接收方" value={to} onChange={(e) => target(e.target.value as Job | '')}>
+            <option value="">当前步骤</option>
+            {team.people.map((p) => <option value={p.role} key={p.id}>@{p.title}</option>)}
+          </select>
+          <textarea ref={box} rows={2} maxLength={1600} value={text} onChange={(e) => change(e.target.value)}
+            placeholder={to ? '仅发送这条消息，独立只读咨询' : stage === 'reply' ? '答复开发提出的问题' : stage === 'accept' ? '填写返工要求，或选择 @ 岗位单独提问' : '补充要求，或选择 @ 岗位单独提问'} />
+        </div>
+        <div className="row">
+          {!to && stage === 'accept' && view.round <= team.limit ?
+            <button disabled={disabled || !text.trim()} onClick={() => submit('return', { text })}>预览返工要求</button> : <small>外发前可核对内容与接收方</small>}
+          <button className="end primary" disabled={disabled || (!to && !stage) || ((!!to || stage === 'reply') && !text.trim())} onClick={prepare}>
+            {stage === 'accept' && !to ? <Check /> : <Send />}{to ? '预览消息' : stages[stage] || '请选择岗位'}</button></div>
+      </>}
+      {team.closed && <small>{when(team.closed.at)} · v1.{team.closed.version} · {team.closed.accepted ? '人工验收，代码尚未合并' : '已终止，保留工作记录'}</small>}
+    </div>
+    <section>
+      <div className="row"><h3>交付文件</h3><button className="quiet end" onClick={() => open(parent.id)} disabled={off}>打开工作区<ArrowUpRight /></button></div>
+      {parent.repo.workspace && <small>{parent.repo.workspace}</small>}
+      {v.truncated && <p>差异过长，仅显示部分内容。</p>}
+      {files.map((f, i) => <details key={i}><summary><Files />{f.file} · {f.layer}</summary><pre>{f.text || '没有可预览的文本差异'}</pre></details>)}
+      {!files.length && <p className="muted">{parent.repo.plain ? '文字交付见时间线' : '暂时没有文件变更'}</p>}
+    </section>
+    <section>
+      <div className="row"><h3>协作记录</h3><small className="end" title={total?.title}>{total?.text ?? '暂无费用记录'}</small></div>
+      <div className="tc-line">
+        {team.closed && <div><b>{team.closed.accepted ? '负责人验收' : '负责人终止'}</b> · {when(team.closed.at)}</div>}
+        {[...turns].reverse().map((x) => {
+          const op = ops.get(x.id)!
+          const price = money(op.usage)
+          return <div key={x.id}>
+            <div className="row"><b>{member(x.role).title}</b><small>第 {x.round} 轮 · {x.kind === 'ask' ? '咨询' : x.verdict || x.phase}</small>
+              <button className="quiet end" disabled={off} onClick={() => open(x.task)}>对话<ArrowUpRight /></button></div>
+            <small title={price?.title}>{when(x.at)} · v1.{x.version} · {op.ended ? ((op.ended - x.at) / 1000).toFixed(1) + ' 秒' : x.phase} · 输入 {tokens(op.usage?.input, op.usage?.estimated)} / 输出 {tokens(op.usage?.output)} tokens · {price?.text || '金额未知'}</small>
+            <details><summary>发出的内容</summary><pre>{x.text}</pre></details>
+            {x.summary && <p className="tc-copy">{x.summary}</p>}
+            {x.summary && !team.closed && !live.length && <div className="row"><button className="quiet" onClick={() => {
+              target(x.role)
+              change(('回复 @' + member(x.role).title + ' 关于“' + x.summary!.slice(0, 200) + '”\n'))
+              box.current?.focus()
+            }}>回复</button><button className="quiet" onClick={() => {
+              target(team.people.find((p) => p.role !== x.role)?.role ?? 'dev')
+              change(('来自 @' + member(x.role).title + ' 的回复\n' + x.summary).slice(0, 1600))
+              box.current?.focus()
+            }}>转发给其他岗位</button></div>}
+          </div>
+        })}
+        <div><b>创建协作计划</b> · {when(team.at)}</div>
+      </div>
+    </section>
+    {preview && <Modal title={'核对派发 · 第 ' + preview.round + ' 轮'} close={cancel}>
+      <div className="tc-consent">
+        <p>费用未知，按各自服务计费。本次只授权以下 {preview.packets.length} 个岗位各运行一轮，每轮可能多次请求模型。</p>
+        {preview.packets.map((p) => {
+          const a = member(p.role)
+          const agent = data.agents?.find((x) => x.id === a.id)
+          return <div key={p.role}>
+            <b>{a.title} · {p.access === 'write' ? '允许改代码' : '只读'}</b>
+            <small>{a.detail} · {a.project ? parent.repo.workspace : '独立空间'} · 正文 {p.bytes} 字节</small>
+            <small>包含岗位提示词{agent?.skills.length ? '和技能 ' + agent.skills.map((x) => x.title).join('、') : ''}。{preview.kind === 'dev' && parent.operations.length > 0 ? '开发续接会带上原对话。' : ''}可按岗位权限读取文件。</small>
+            <details open><summary>本次正文</summary><pre>{p.text}</pre></details>
+          </div>
+        })}
+      </div>
+      <div className="actions"><button disabled={off} onClick={cancel}>取消</button>
+        <button className="primary" disabled={off} onClick={confirm}>{preview.packets.length > 1 ? '确认并行派发' : '确认派发'}</button></div>
+    </Modal>}
+    {decision && <Modal title={decision === 'accept' ? '验收当前版本' : '终止任务'} close={() => decide(undefined)}>
+      <p>{decision === 'accept' ? '请核实岗位报告和产物。验收只记录结论，不会提交、合并或推送代码。' : '终止后不能继续派发，工作树与历史记录会保留。'}</p>
+      <div className="actions"><button onClick={() => decide(undefined)}>取消</button>
+        <button className="primary" disabled={disabled} onClick={() => submit(decision, {}, reset)}>{decision === 'accept' ? '记录验收' : '确认终止'}</button></div>
+    </Modal>}
+  </div></div>
+}

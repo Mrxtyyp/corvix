@@ -1,6 +1,6 @@
 // 左栏：按项目分组，一行一条对话或任务。状态需要你处理时直接写在右边，否则显示最近活动时间。
 import { useState } from 'react'
-import { Bot, ChevronRight, FolderOpen, MessageSquare, Plus, Settings as Gear, Sparkles, SquareDashedMousePointer } from 'lucide-react'
+import { Bot, ListChecks, ChevronRight, FolderOpen, MessageSquare, Plus, Settings as Gear, Sparkles, SquareDashedMousePointer } from 'lucide-react'
 import { tone } from './views'
 import type { Command, Task, Theme } from './model'
 import logo from './logo.svg'
@@ -31,6 +31,7 @@ type Group = { agentId?: string; key: string; name: string; tasks: Task[]; at: n
 function grouped(tasks: Task[]): Group[] {
   const map = new Map<string, Group>()
   for (const t of tasks) {
+    if (t.team || t.parentTeam) continue
     const agent = t.chat?.agent
     const key = agent ? 'agent:' + agent.id : t.repo.source ?? ''
     const g = map.get(key) ?? { key, agentId: agent?.id, name: agent?.title || key.split('/').pop() || '未知项目', tasks: [], at: 0 }
@@ -42,7 +43,7 @@ function grouped(tasks: Task[]): Group[] {
   return [...map.values()].sort((a, b) => b.at - a.at)
 }
 
-export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, agents, skills, boards, select, open, configure, send }: { tasks: Task[]; chosen?: Task; state: string; lost: boolean; failure: string; theme: Theme; opened: boolean; agents?: { on: boolean; count: number; show: (id?: string) => void }; skills: { count: number; on: boolean; show: () => void }; boards: { count: number; active: number; on: boolean; show: () => void }; select: (id: string) => void; open: (kind: 'task' | 'chat', path?: string) => void; configure: () => void; send: Command }) {
+export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, teams, agents, skills, boards, select, open, configure, send }: { tasks: Task[]; chosen?: Task; state: string; lost: boolean; failure: string; theme: Theme; opened: boolean; teams?: { on: boolean; count: number; show: () => void }; agents?: { on: boolean; count: number; show: (id?: string) => void }; skills: { count: number; on: boolean; show: () => void }; boards: { count: number; active: number; on: boolean; show: () => void }; select: (id: string) => void; open: (kind: 'task' | 'chat', path?: string) => void; configure: () => void; send: Command }) {
   const [folded, fold] = useState<Set<string>>(new Set())
   const flip = (key: string) => {
     const next = new Set(folded)
@@ -65,6 +66,9 @@ export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, ag
           新建任务
         </button>
       </div>
+      {teams && <button className={'item skills-entry ' + (teams.on ? 'chosen' : '')} aria-current={teams.on || undefined} onClick={teams.show}>
+        <ListChecks /><span className="name">任务中心</span><span className="mark" title="待审批">{teams.count ? '待批 ' + teams.count : ''}</span>
+      </button>}
       {agents && <button className={'item skills-entry ' + (agents.on ? 'chosen' : '')} aria-current={agents.on || undefined} onClick={() => agents.show()}>
         <Bot /><span className="name">智能体</span><span className="mark">{agents.count || ''}</span>
       </button>}
@@ -94,7 +98,7 @@ export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, ag
             </div>
             {!folded.has(g.key) &&
               g.tasks.map((t) => {
-                const on = t === chosen && !agents?.on
+                const on = t === chosen && !agents?.on && !teams?.on
                 const m = failure ? { text: '失联', tone: 'red' } : mark(t, on ? state : t.state)
                 return (
                   <button key={t.id} className={'item ' + (on && !skills.on && !boards.on ? 'chosen' : '')} aria-current={(on && !skills.on && !boards.on) || undefined} disabled={lost} title={t.title + ' · ' + (on ? state : t.state)} onClick={() => select(t.id)}>

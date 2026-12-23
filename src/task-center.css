@@ -1,0 +1,54 @@
+/* 任务中心沿用智能体页导航和主题，详情与任务列表分别滚动。 */
+.tc .tc-tabs { display: flex; align-items: stretch; padding: 0 18px; gap: 14px; overflow-x: auto; flex: none; border-bottom: var(--line); }
+.tc-tabs button { background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 12px 4px; color: var(--muted); white-space: nowrap; }
+.tc-tabs button[aria-pressed=true] { border-color: var(--cx-accent-400); color: var(--cx-text-primary); }
+.tc .tc-item { display: grid; gap: 5px; padding: 13px; background: none; width: 100%; border: 0; text-align: left; grid-template-columns: minmax(0,1fr); margin-bottom: 5px; }
+.tc-item > span, .tc-back { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.tc-item b { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.tc .tc-item[aria-current] { background: var(--cx-accent-subtle); }
+.tc-guide, .tc-people, .tc-picks { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
+.tc-guide { width: 100%; margin-top: 36px; }
+.tc-guide > div, .tc-people > div { display: grid; gap: 6px; align-content: start; padding: 14px; border-left: var(--line); }
+.tc-guide > div:first-child, .tc-people > div:first-child { border: 0; }
+.tc-guide svg { width: 22px; height: 22px; margin: 0 auto 5px; }
+.tc-plan textarea { min-height: 0; }
+.tc .tc-plan label.tc-check { display: flex; align-items: center; gap: 8px; }
+.tc-directory { background: var(--card); padding: 10px; border-radius: var(--cx-radius-md); }
+.tc-directory svg, .tc-detail summary svg { vertical-align: middle; margin-right: 6px; }
+.tc-detail { max-width: 890px; padding-top: 24px; }
+.tc-detail h2 { margin: 9px 0 12px; }
+.tc-detail ol { padding-left: 22px; margin-block: 12px; }
+.tc-detail li, .tc-copy { line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tc-detail :is(.row,.tc-back) { flex-wrap: wrap; }
+.tc-detail .tc-people { display: flex; margin: 18px 0; border-block: var(--line); padding-block: 12px; flex-wrap: wrap; gap: 0; }
+.tc-people > div { padding: 5px 14px; flex: 1 1 118px; min-width: 0; }
+.tc-people > div:first-child { padding-left: 0; }
+.tc-people .row { color: var(--muted); font-size: 12px; }
+.tc-next { background: var(--card); padding: 16px; border-radius: var(--cx-radius-lg); border: var(--line); display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); }
+.tc-compose { display: flex; flex-wrap: wrap; align-items: start; gap: 8px; }
+.tc-compose select { max-width: min(160px,100%); text-overflow: ellipsis; }
+.tc-files label { display: flex; gap: 8px; align-items: center; margin-top: 8px; overflow-wrap: anywhere; }
+.tc-compose textarea { flex: 1 1 190px; resize: vertical; min-height: 62px; }
+.tc :is(summary,details) { overflow-wrap: anywhere; }
+.tc summary { padding: 8px 0; cursor: pointer; color: var(--muted); }
+.tc pre { max-height: 280px; overflow: auto; padding: 12px; font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--raise); }
+.tc-line { margin: 16px 6px; border-left: var(--line); }
+.tc-line > div { position: relative; padding: 0 0 24px 22px; }
+.tc-line > div::before { content: ''; position: absolute; top: 8px; left: -5px; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.tc-line > div:first-child::before { background: var(--cx-accent-400); }
+.tc-back { padding: 12px 18px; border-top: var(--line); color: var(--muted); flex-wrap: wrap; }
+.tc-notice { position: fixed; z-index: 12; top: 60px; right: 18px; max-width: min(430px,90vw); background: var(--raise); border: var(--line); padding: 12px; }
+.tc-notice span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tc dialog:has(.tc-consent) { width: min(700px,94vw); }
+.tc-consent { margin: 14px 0; overflow-y: auto; max-height: 58vh; overflow-wrap: anywhere; }
+.tc-consent > div { padding-block: 14px; border-top: var(--line); }
+.tc-consent small { display: block; margin-top: 5px; }
+@media (max-width: 780px) {
+  .tc .ac-body { display: flex; flex-direction: column; }
+  .tc .ac-list { display: flex; flex: none; gap: 6px; overflow: auto; padding: 8px; border-bottom: var(--line); }
+  .tc .tc-item { flex: 0 0 192px; margin: 0; padding: 8px; }
+  .tc .tc-tabs { gap: 9px; padding: 0 8px; }
+  .tc-picks { grid-template-columns: minmax(0,1fr); }
+  .tc-guide > div { padding-inline: 4px; }
+  .tc .ac-footer { flex-wrap: wrap; }
+}

@@ -134,7 +134,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
             </details>
           ) : (
             <Fragment key={group[0].id}>
-              <Item x={group[0]} results={results} live={!!op} m={m} latest={group[0].id === lastPlan} />
+              <Item x={group[0]} results={results} live={!!op} m={m} latest={!t.team && !t.parentTeam && group[0].id === lastPlan} />
               {ends.has(group[0].id) && <Usage op={ends.get(group[0].id)!} />}
             </Fragment>
           ),
@@ -153,7 +153,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
         )}
         {op && !op.pending && !unknown && !failure && !typing?.text && <Working op={op} thinking={!!typing?.thinking} />}
         {unknown && <RunActions m={m} />}
-        {!op && chat?.retry && granted && !history && (
+        {!t.team && !t.parentTeam && !op && chat?.retry && granted && !history && (
           <div className="middle">
             <button disabled={!!failure} onClick={() => send('chat-send', { retry: true })}>
               <RotateCcw />
@@ -170,6 +170,8 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
       )}
       {history ? (
         <p className="muted middle">正在查看历史版本。切回当前版本后才能继续对话。</p>
+      ) : t.team || t.parentTeam ? (
+        <div className="tc-back">{op && !unknown && <RunActions m={m} />}<span>协作对话 · 请在任务中心派发或回复</span></div>
       ) : (
         <Composer key={t.id} m={m} data={data} error={error} mentioned={mentioned} granted={granted} blocked={!!failure || unknown || t.readOnly === true} configure={configure} skills={skills} manage={manage} />
       )}

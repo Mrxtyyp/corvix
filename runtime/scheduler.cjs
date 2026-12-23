@@ -20,6 +20,7 @@ const { parse, argsFor, checkRoot } = require('./faults.cjs')
 const { openRepo, createWorkspace, resolveWorkspace } = require('./repo.cjs')
 const checkpoint = require('./repo.cjs')
 const plans = require('./plan.cjs')
+const collaboration = require('./collaboration.cjs')
 const { excludedFile, excludedDir, resolveIn, browse, readFile } = require('./agent-tools.cjs')
 const snapshots = require('./snapshot.cjs')
 const codex = require('./codex.cjs')
@@ -589,7 +590,8 @@ function send(id, error) {
   const tasks = all.map(projection)
   // masks：已知密钥的个数。变多了，界面手里旧的文件名和内容就可能不该再显示。
   const agents = redaction.deepScrub(roster.all(), redactAll())
-  const data = { tasks, agents, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
+  const teams = shown(center.list(all))
+  const data = { tasks, agents, teams, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
   try {
     process.send({ id, data, error }, (e) => {
       if (e) closeIPC('callback', e)
@@ -843,6 +845,7 @@ function reconcile(t, receipt, cmd) {
     delete op.step
     delete op.pending
     if (op.phase !== '正常退出') rows.push(note(t, op.phase === '已停止' ? '这一轮已停止' : '这一轮没有正常结束 · ' + op.phase, op.phase === '已停止' ? undefined : 'error'))
+    if (op.turnInfo) collaboration.record(t, store.chat(t.id, op.sent))
   }
   event(t, receipt ? '进程组退出，已核对磁盘' : '进程组与磁盘已核实，原结果未知')
   log(t, 'reconciled', { hash: v.hash, exit: op.exit, wrote })
@@ -858,6 +861,13 @@ function handleRepoOutput(t, msg, receipt) {
   }
   // 内置智能体提出补丁或命令，等待用户逐次批准。
   if (msg.pending && typeof msg.pending.id === 'string' && ['patch', 'command', 'conflict', 'limit', 'escalate'].includes(msg.pending.kind)) {
+    // 协作只读岗共享交付工作树。即便 CLI 提出越权申请，也不允许将只读复验临时升级为写入。
+    if (op.turnInfo && op.access === 'read' && msg.pending.kind !== 'limit') {
+      const input = running.get(op.id)?.child.stdin
+      if (input?.writable) input.write(JSON.stringify({ decision: { id: msg.pending.id, approved: false } }) + '\n')
+      store.save(t, null, undefined, [note(t, '只读协作已自动拒绝操作请求 · ' + msg.pending.kind)])
+      return
+    }
     op.pending = { ...msg.pending, at: Date.now() }
     // 提出和到达之间刚好保存了新密钥：遮住，并且只允许拒绝。
     const safe = shown(op.pending)
@@ -1337,10 +1347,12 @@ function chatSteer(t, req, cmd) {
   store.save(t, cmd)
   child.stdin.write(JSON.stringify({ user: item }) + '\n')
 }
-function chatSend(t, req, cmd) {
+function chatSend(t, req, cmd, turnInfo) {
   guard(!(t.reviews ?? []).some((r) => r.status === 'sending'), '复核请求还在进行中')
   guard(!t.preview, '还有一个待确认的请求，请先处理')
-  refresh(t)
+  if (turnInfo) {
+    if (t.team) guard(!refresh(t) && t.versions.at(-1).hash === turnInfo.hash, '协作版本已变化')
+  } else refresh(t)
   guard(!view(t).readOnly, t.issue || '任务当前只读')
   const target = chatTarget(t)
   guard(target.ok, target.reason)
@@ -1387,13 +1399,14 @@ function chatSend(t, req, cmd) {
     const drop = [...new Set([...off, ...again])]
     rows.push(row(t, 'user', { role: 'user', content, ...(picked.length ? { said: value, skills: picked.map((s) => s.mark), to: makerOf(tool) } : {}), ...(drop.length ? { drop: drop.map((r) => r.id) } : {}) }, req.id))
     if (!t.chat.titled) {
-      t.title = value.split('\n')[0].slice(0, 40)
+      if (!turnInfo) t.title = value.split('\n')[0].slice(0, 40)
       t.chat.titled = true
     }
   }
   delete t.chat.unsent
   const v = t.versions.at(-1)
   t.op = { id: uuid(), kind: 'chat', version: t.versions.length, criteria: t.criteria, hash: v.hash, tool, access: t.chat.access, approved: Date.now(), phase: '已批准', fault: '' }
+  if (turnInfo) t.op.turnInfo = turnInfo
   store.save(t, cmd, 'acquire', rows)
   log(t, 'approved', { chat: true })
   const op = t.op
@@ -1615,7 +1628,7 @@ function dispatch(id, token) {
   checkRoot(launch.profile, root)
   scan(t)
   // 对话消息不针对某个版本：发出前工作树有新变化时，按最新版本登记。
-  if (op.kind === 'chat' && !t.issue) {
+  if (op.kind === 'chat' && !op.turnInfo && !t.issue) {
     op.version = t.versions.length
     op.hash = t.versions.at(-1).hash
   }
@@ -1631,6 +1644,7 @@ function dispatch(id, token) {
   if (op.kind === 'chat' && t.chat.agent) {
     try {
       const a = roster.available(t.chat.agent)
+      if (op.turnInfo) center.validate(t)
       guard(op.access === 'read' || a.access === 'write', '岗位写权限已变化')
       guard(!skills.stale(projectOf(t), a.skills).length, '岗位技能已变化')
       instructions = '\n\n岗位职责（须遵守上述工具权限及用户审批规则）：\n' + a.prompt
@@ -2078,8 +2092,8 @@ function text(value, max, name) {
   return value.trim()
 }
 // 只基于已提交的代码建工作树。源仓库有未提交改动时拒绝建任务，避免用户以为这些改动也在任务里。
-function createRepoTask(req, cmd, agent) {
-  const source = agent ? roster.sourceFor(agent) : req.item === 'chat' && opened?.plain ? openPlain(req.path) : openRepo(req.path)
+function createRepoTask(req, cmd, agent, team) {
+  const source = team?.source ?? (agent ? roster.sourceFor(agent) : req.item === 'chat' && opened?.plain ? openPlain(req.path) : openRepo(req.path))
   if (agent?.skills.length) {
     const project = agent.directory ? { source: source.path, dir: source.path } : null
     guard(!skills.stale(project, agent.skills).length, '绑定的技能已停用、移走或内容有变化，请重新核对岗位')
@@ -2130,11 +2144,14 @@ function createRepoTask(req, cmd, agent) {
     t.chat.agent = { id: agent.id, version: agent.version, title: agent.name }
     t.chat.executor = agent.executor
   }
+  team?.init(t)
   scan(t)
   guard(!t.issue, '工作树初始化失败 · ' + t.issue)
   event(t, plain ? '打开文件夹 · 只对话' : '创建工作树 · 分支 ' + repo.branch + ' · 基线 ' + repo.baseline.slice(0, 7))
+  if (team?.draft) return t
   store.save(t, cmd, undefined, agent && !agent.directory ? [] : plain ? [note(t, source.plain + '，只能对话，不能改代码。要改代码，先建仓库并提交一次，再重新打开')] : chat && source.dirty ? [note(t, '源仓库有 ' + source.dirtyCount + ' 处未提交改动，不在这个对话里。对话从提交 ' + repo.baseline.slice(0, 7) + ' 开始')] : [])
   selected = id
+  if (team) history = 0
   epoch++
 }
 const openPlain = (p) => checkpoint.openFolder(p, process.env.CORVIX_USER_HOME, path.dirname(root))
@@ -2156,6 +2173,10 @@ function action(req) {
     return
   }
   guard(req.epoch === epoch, '视图已切换')
+  if (type === 'team') {
+    guard(!outage, '数据库不可用')
+    return center.action(req, cmd)
+  }
   if (type === 'agent-profile') {
     guard(!outage, '数据库不可用')
     return roster.change(req, cmd, store.all())
@@ -2236,6 +2257,7 @@ function action(req) {
   }
   guard(req.task === selected, '任务已切换')
   const t = store.get(selected)
+  if (t.team || t.parentTeam) guard(['stop', 'verify', 'refresh', 'agent-decide'].includes(type), '协作任务请在任务中心操作')
   if (t.chat?.agent && !['stop', 'verify', 'refresh', 'agent-decide', 'reject'].includes(type)) roster.available(t.chat.agent)
   if (type === 'chat-send' || CHAT_CONFIG.includes(type)) {
     guard(t.mode === 'chat', '这不是项目对话')
@@ -2254,6 +2276,7 @@ function action(req) {
     const approved = req.decision === 'approve'
     // 用最新的已知密钥现场判断，不依赖清理有没有成功：用户看到的内容被遮过，就不能批准。
     guard(!approved || !maskedPending(op), '内容里出现了已保存的密钥，无法完整显示，只能拒绝')
+    guard(!approved || !op.turnInfo || op.access !== 'read' || op.pending.kind === 'limit', '只读协作不能越权执行')
     r.child.stdin.write(JSON.stringify({ decision: { id: op.pending.id, approved } }) + '\n')
     const what =
       op.pending.kind === 'patch'
@@ -2400,6 +2423,20 @@ function agentDirectory(dir) {
 const roster = agentProfiles.create({
   db: store.db, root, skills, settings: () => settings, open: agentDirectory,
   exposed: (value) => redaction.exposes(value, knownSecrets()),
+})
+const center = collaboration.create({
+  store, roster, text, conditions: readConditions, refresh, createTask: createRepoTask,
+  exposed: (value) => redaction.exposes(value, knownSecrets()),
+  target: (a) => chatTarget(null, a.executor),
+  preflight(t, a) {
+    guard(!skills.stale(projectOf(t), a.skills).length, '绑定的技能已变化')
+    ensureExecutor(chatRole(t))
+  },
+  start(t, packet, info, cmd) {
+    t.chat.access = packet.access
+    t.chat.grants = [chatTarget(t).bind]
+    chatSend(t, { id: uuid(), text: packet.text }, cmd, info)
+  },
 })
 recover()
 // 当前版本里每个文件是新增、修改还是删除。后面的层说了算：暂存后又删掉的算删除。

@@ -263,7 +263,21 @@ export type CanvasReply = {
   saved?: string
 }
 export type ChatTarget = { ok: true; kind: 'api' | 'codex'; cliPath?: string; name: string; host: string; model: string; bind: string; granted: boolean } | { ok: false; reason: string }
+export type Job = 'dev' | 'qa' | 'arch'
+export type Member = { id: string; role: Job; title: string; detail: string; project: boolean; access: 'read' | 'write' }
+export type Team = { people: Member[]; note: string; limit: number; at: number; closed?: { accepted: boolean; at: number; version: number; hash: string } }
+export type Turn = {
+  id: string; role: Job; task: string; round: number; version: number; hash: string; kind: 'dev' | 'check' | 'ask'
+  active: boolean; phase: string; pending: boolean; at: number; text: string; summary?: string; verdict?: string
+}
+export type TeamView = {
+  id: string; rev: string; label: string; status: string; round: number; turns: Turn[]
+  stage: '' | 'dev' | 'repair' | 'check' | 'accept' | 'reply'
+  preview?: { id: string; round: number; kind: 'ask' | 'dev' | 'check'; packets: { role: Job; text: string; access: string; bytes: number }[] }
+}
 export type Task = {
+  team?: Team
+  parentTeam?: string
   id: string
   // 项目对话；没有这个字段的是先定目标的单个任务
   mode?: 'chat'
@@ -356,6 +370,7 @@ export type AgentProfile = {
 }
 export type Data = {
   agents?: AgentProfile[]
+  teams?: TeamView[]
   selected?: string
   history: number
   epoch: number

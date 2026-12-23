@@ -1,5 +1,6 @@
 [English](CHANGELOG.md) / [简体中文](CHANGELOG.zh-CN.md) · [Getting started](README.md)
 
+- **Task center.** Assign existing agents, review a delivery in parallel, route feedback to the developer and record a final decision for the checked version. Each outbound round needs confirmation.
 # Corvix release notes
 
 ## Alpha · Unreleased

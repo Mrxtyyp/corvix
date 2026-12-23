@@ -1,5 +1,6 @@
 [English](CHANGELOG.md) / [简体中文](CHANGELOG.zh-CN.md) · [快速上手](README.zh-CN.md)
 
+- **任务中心**支持为现有智能体分配开发、测试和架构复核工作，预览每轮外发内容，并行复验、退回返工并按版本记录验收。
 # Corvix 鸦序版本说明
 
 ## Alpha · 尚未发布
