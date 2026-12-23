@@ -1528,11 +1528,11 @@ function chatConfigure(t, req, cmd) {
     t.chat.grant = { bind: target.bind, host: target.host, model: target.model, at: Date.now() }
     rows.push(setup(t, '已同意把这个对话的消息和读到的文件发给 ' + target.host + ' · ' + target.model))
   } else if (req.type === 'chat-executor') {
-    // 只换这个对话的，不动设置。Codex 沿用设置里的路径和模型（如果设置里选的就是它）。
+    // 旧客户端只传工具名。优先沿用已选的 Codex，否则引用主项，不能跳过目录或采信请求里的路径和模型。
     const v = req.value
-    const own = settings.executor?.kind === 'cli' && settings.executor.tool === 'codex' ? settings.executor : { kind: 'cli', tool: 'codex' }
+    const own = settings.executor?.kind === 'cli' && settings.executor.tool === 'codex' ? settings.executor : settingsStore.DEFAULTS.executor
     const role = v?.kind === 'cli' && v.tool === 'codex'
-      ? (v.cliId ? settingsStore.role(v, settings.profiles, settings.cliCatalog) : own)
+      ? settingsStore.role(Object.hasOwn(v, 'cliId') ? v : own, settings.profiles, settings.cliCatalog)
       : v?.kind === 'api' && typeof v.model === 'string' ? settingsStore.role(v, settings.profiles) : null
     guard(role, '这个模型已不在设置里，请刷新后重新选择')
     const target = chatTarget(t, role)

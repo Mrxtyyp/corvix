@@ -45,6 +45,10 @@ test('对话目录只有确认后才向指定服务发送 GET，沿用密钥必�
   await w.command('settings', { action: 'save-profile', profile: { name: '本机', baseUrl, model: 'a' }, key })
   const profile = w.data.settings.profiles[0].id
   assert.match((await catalog(w, { baseUrl, profile })).error, /确认/)
+  for (const key of ['  ', '\t', '\u3000', ' temporary', 'temporary ']) {
+    assert.match((await catalog(w, { baseUrl, profile, key, confirm: true })).error, /API Key 格式/)
+    assert.match((await catalog(w, { baseUrl, key, confirm: true })).error, /API Key 格式/)
+  }
   assert.match((await catalog(w, { baseUrl: baseUrl + '/other', profile, confirm: true })).error, /地址已变化/)
   assert.equal(requests.length, 0)
   respond((_, res) => res.end(JSON.stringify({ data: [{ id: 'b' }, { id: 'a' }, { id: 'a' }, { id: 'image', output_modalities: ['image'] }, { id: 'x' + key }, { id: 'bad\nvalue' }] })))

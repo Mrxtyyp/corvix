@@ -394,6 +394,19 @@ test('新增图片和视频卡选用各自服务默认值，跳过未绑定服�
   assert.deepEqual(v.generationDefaults('gen-image', [video], previous), previous)
 })
 
+test('目录读取拒绝空白密钥，已绑定时也不能悄悄复用旧密钥', () => {
+  const base = 'https://example.invalid/v1'
+  const bound = { id: 'p-11223344', baseUrl: base, keySet: true }
+  for (const input of ['   ', '\t', '\u3000\u00a0', ' temporary', 'temporary ', 'temp orary']) {
+    assert.equal(v.catalogAuthorization({}, base, input), null)
+    assert.equal(v.catalogAuthorization(bound, base, input), null)
+    assert.equal(v.catalogAuthorization(bound, base + '/new', input), null)
+  }
+  assert.deepEqual(v.catalogAuthorization({}, base, ''), {})
+  assert.deepEqual(v.catalogAuthorization(bound, base, ''), { profile: bound.id })
+  assert.equal(v.catalogAuthorization(bound, base + '/new', ''), null)
+})
+
 test('读取对话目录的确认与实际授权一致，未绑定服务不会请求使用旧密钥', () => {
   const base = 'https://example.invalid/v1'
   const service = { id: 'p-11223344', baseUrl: base + '/', keySet: true }

@@ -28,6 +28,49 @@ async function setup(t, answer = () => ({ content: '好' }), models = ['chat-m',
   return { ...ctx, p, checkModel: check, api: (model, id = profile) => ({ kind: 'api', profile: id, model }) }
 }
 
+test('旧客户端从 API 切到 Codex 时使用登记路径，重启仍跟随目录且换路径必须重新授权', async (t) => {
+  const { w, h, profile } = await openChat(t, () => ({ content: '模拟回复' }))
+  const bin = path.join(h.dir, 'registered-codex')
+  fs.copyFileSync(path.join(h.dir, 'codex'), bin)
+  const configure = (x, file) => settings(x, 'save-cli', { cliId: 'codex', path: file, models: [] })
+  await configure(w, bin)
+  await pick(w, { kind: 'cli', tool: 'codex', path: '/ignored', model: 'ignored' })
+  assert.deepEqual(w.task().chat.executor, CODEX)
+  assert.equal(w.data.chatTarget.cliPath, bin)
+  assert.equal(w.data.chatTarget.granted, false)
+  assert.deepEqual(w.data.settings.executor, { kind: 'api', profile })
+  await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  await say(w, '记住蓝莓')
+  assert.equal(w.task().operations.at(-1).tool.path, bin)
+  await w.close()
+
+  const next = h.launch()
+  await next.ready()
+  assert.deepEqual(next.task().chat.executor, CODEX)
+  assert.equal(next.data.chatTarget.cliPath, bin)
+  assert.equal(next.data.chatTarget.granted, true)
+  await configure(next, path.join(h.dir, 'codex'))
+  assert.equal(next.data.chatTarget.granted, false)
+  await next.command('chat-send', { text: '先核对接收方' }, /还没有同意/)
+  await next.command('chat-grant', { bind: next.data.chatTarget.bind })
+  await say(next, '暗号是什么')
+  assert.equal(h.calls().filter((c) => c.rpc === 'thread/start').length, 2)
+  assert.equal(h.calls().filter((c) => c.rpc === 'thread/resume').length, 0)
+})
+
+test('旧请求沿用已选 Codex 的模型，显式传错编号时拒绝回退', async (t) => {
+  const { w } = await openChat(t, () => ({ content: '模拟回复' }))
+  const selected = { ...CODEX, model: 'pinned' }
+  await settings(w, 'save-cli', { cliId: 'codex', models: ['pinned'] })
+  await settings(w, 'set-role', { role: 'executor', value: selected })
+  await pick(w, { kind: 'cli', tool: 'codex' })
+  assert.deepEqual(w.task().chat.executor, selected)
+  for (const cliId of ['', null, false, 'unknown']) {
+    await pick(w, { ...CODEX, cliId }, /已不在设置里/)
+    assert.deepEqual(w.task().chat.executor, selected)
+  }
+})
+
 test('同一服务里换模型：不用重新同意，请求用新模型，前面的对话整理成文字交给它', async (t) => {
   const { w, seen, api } = await setup(t, (b, n) =>
     n === 1 ? { ...call('read_file', { path: 'orders.csv' }), reasoning_content: '甲的思考', reasoning_details: [{ type: 'reasoning.encrypted', data: 'x' }] } : { content: b.model + ' 的回答', reasoning_content: b.model + ' 的思考' },

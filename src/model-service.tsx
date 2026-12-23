@@ -27,8 +27,16 @@ export function addressError(base: string) {
   return ''
 }
 
+// 空白输入是误填。不能替用户改写密钥，也不能把它当作留空而改用已存密钥。
+function keyError(key: string) {
+  if (!key) return ''
+  if (!key.trim()) return 'API Key 不能只包含空白字符，请清空或重新输入。'
+  return /\s/.test(key) ? 'API Key 不能包含空白字符，请检查后重新输入。' : ''
+}
+
 // 确认文案、是否允许读取和实际请求用同一个判断。未绑定的服务读取公开目录，不尝试取密钥。
 export function catalogAuthorization(initial: Partial<Profile>, baseUrl: string, key: string) {
+  if (keyError(key)) return null
   if (key) return { key }
   if (!initial.keySet) return {}
   if (!initial.id || baseUrl !== initial.baseUrl?.trim().replace(/\/+$/, '')) return null
@@ -57,6 +65,7 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
   const baseUrl = base.trim().replace(/\/+$/, '')
   const invalid = addressError(baseUrl)
   const changedHost = !!initial.host && !invalid && new URL(baseUrl).host !== initial.host
+  const invalidKey = keyError(key)
   const authorization = catalogAuthorization(initial, baseUrl, key)
   const needsKey = !initial.keySet || changedHost
   const chat = [...new Set(models.split('\n').map((s) => s.trim()).filter(Boolean))]
@@ -75,7 +84,7 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
 
   const fetchModels = async (dialog = false) => {
     if (invalid) return warn(invalid)
-    if (dialog && !authorization) return warn('服务地址已改变，不能沿用原密钥。')
+    if (dialog && !authorization) return warn(invalidKey || '服务地址已改变，不能沿用原密钥。')
     if (key && baseUrl.includes(key)) return warn('请把密钥从地址中移除。')
     try {
       if (key && decodeURIComponent(baseUrl).includes(key)) return warn('请把密钥从地址中移除。')
@@ -105,8 +114,8 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
   function save() {
     if (saving) return
     if (invalid) return warn(invalid)
-    if (needsKey && !key.trim()) return warn(changedHost ? '服务主机已更换，请重新填写 API Key。' : '请填写 API Key。')
-    if (key && key !== key.trim()) return warn('请移除 API Key 首尾的空白字符。')
+    if (invalidKey) return
+    if (needsKey && !key) return warn(changedHost ? '服务主机已更换，请重新填写 API Key。' : '请填写 API Key。')
     if (!chat.length && !image.trim() && !video.trim()) return warn('请至少填写一个图片、视频或对话模型 ID。')
     if (chat.length > 20 || chat.some((m) => m.length > 200)) return warn('最多填写 20 个对话模型，每个 ID 不超过 200 字。')
     const id = crypto.randomUUID()
@@ -142,8 +151,11 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
           <label className="field">Base URL<input value={base} maxLength={500} spellCheck={false} placeholder="https://openrouter.ai/api/v1" onChange={(e) => address(e.target.value)} /></label>
         </div>
         <label className="field"><span><KeyRound /> API Key</span>
-          <input type="password" autoComplete="off" maxLength={512} value={key} placeholder={needsKey ? '粘贴服务提供的 API Key' : '已设置，留空保留原密钥'} onChange={(e) => { setKey(e.target.value); setIds([]); report(''); lookup.current++; load(false) }} />
+          <input type="password" autoComplete="off" maxLength={512} value={key} placeholder={needsKey ? '粘贴服务提供的 API Key' : '已设置，留空保留原密钥'}
+            aria-invalid={!!invalidKey} aria-describedby={invalidKey ? 'service-key-error' : undefined}
+            onChange={(e) => { setKey(e.target.value); setIds([]); report(''); warn(''); lookup.current++; load(false) }} />
         </label>
+        {invalidKey && <p className="conflict" role="alert" id="service-key-error">{invalidKey}</p>}
         {changedHost && <p className="conflict">主机已更换。请重新输入新服务的密钥。</p>}
         <div className="row service-heading">
           <h3>画布模型</h3>
@@ -159,7 +171,7 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
           <h3>对话模型</h3>
           <button className="end" disabled={loading || !!invalid || !authorization} onClick={() => ask(true)}><RefreshCw />读取对话模型</button>
         </div>
-        {!authorization && <p className="conflict">服务地址已改变。读取目录前请重新输入该地址的 API Key。</p>}
+        {!authorization && !invalidKey && <p className="conflict">服务地址已改变。读取目录前请重新输入该地址的 API Key。</p>}
         {chatNotice && <p className="small" role="status">{chatNotice}</p>}
         {!!ids.length && <div className="model-catalog">
           <input aria-label="搜索对话模型" placeholder="按厂商或模型 ID 搜索" value={filter} onChange={(e) => search(e.target.value)} />
@@ -187,7 +199,7 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
       <div className="actions">
         <span className="small grow"><ShieldCheck /> 密钥存入 macOS 钥匙串，保存不会发起生成。</span>
         <button disabled={saving} onClick={cancel}>取消</button>
-        <button disabled={saving} className="primary" onClick={save}>{saving ? '正在保存…' : '保存服务'}</button>
+        <button disabled={saving || !!invalidKey} className="primary" onClick={save}>{saving ? '正在保存…' : '保存服务'}</button>
       </div>
     </section>
   )
