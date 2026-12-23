@@ -21,8 +21,22 @@ function bind() {
     }
   })
 }
-// 失联时只保留点击编号，重开后对照调度器的记录。绝不能靠重发 run 探测结果。
+// 投递前只记点击编号，收到回执才删除。即使没有失联通知、窗口先关闭，也能按原编号查回。
 const pendingKey = (canvas: string) => 'canvas.pending.' + canvas
+function track(canvas: string, intent: string, add: boolean) {
+  try {
+    const key = pendingKey(canvas)
+    const ids = new Set(localStorage.getItem(key)?.split(',') ?? [])
+    if (add) ids.add(intent)
+    else ids.delete(intent)
+    if (ids.size) localStorage.setItem(key, [...ids].join(','))
+    else localStorage.removeItem(key)
+    return true
+  } catch {
+    // 写入失败不能派发。清理失败则保留编号，下次打开时仍可核对。
+    return false
+  }
+}
 export function lookupIntent(intent: string, runs: CanvasRun[]) {
   const r = runs.find((x) => x.intent === intent)
   const label = '上次未收到回执的请求 ' + intent.slice(0, 8)
@@ -35,7 +49,9 @@ export function reconcile(canvas: string, runs: CanvasRun[]) {
     const key = pendingKey(canvas)
     const ids = localStorage.getItem(key)?.split(',') ?? []
     const messages = ids.map((id) => lookupIntent(id, runs))
-    if (ids.length && ids.every((id) => runs.some((r) => r.intent === id))) localStorage.removeItem(key)
+    for (const id of ids) {
+      if (runs.some((r) => r.intent === id && !['queued', 'working'].includes(r.status))) track(canvas, id, false)
+    }
     return messages.join(' ')
   } catch {
     // 存储不可用时仍可在卡片的历史记录里按编号人工核对。
@@ -46,19 +62,24 @@ export function askCanvas(kind: string, extra: { canvas?: string; [key: string]:
   bind()
   return new Promise((done) => {
     const id = crypto.randomUUID()
+    const canvas = kind === 'run' && extra.canvas
+    if (canvas && !track(canvas, id, true)) {
+      return done({ id, kind, error: '无法在本机记录请求编号，没有发送。请检查本机存储。' })
+    }
+    // 只限本机调度器回执，不限制生成时长。超时停止后续派发，迟到的回复不能续发。
+    const timer = kind === 'run' || kind === 'grant' ? setTimeout(() => {
+      waiting.get(id)?.({ id, kind, lost: true, error: '未收到调度回执' })
+      waiting.delete(id)
+    }, 5000) : undefined
     waiting.set(id, (reply) => {
-      if (reply.lost && kind === 'run' && extra.canvas) {
-        try {
-          const key = pendingKey(extra.canvas)
-          localStorage.setItem(key, [localStorage.getItem(key), id].filter(Boolean).join(','))
-        } catch {
-          // 下方仍显示编号，不能因为无法记下编号就误报为零发送。
-        }
-        return done({ ...reply, kind, error: '调度失联，请重开画布核对请求 ' + id.slice(0, 8) + '，可能已扣费。' })
+      clearTimeout(timer)
+      if (canvas) {
+        if (reply.lost) return done({ ...reply, kind, error: '未收到调度回执，请重开画布核对请求 ' + id.slice(0, 8) + '，可能已扣费。' })
+        track(canvas, id, false)
       }
       done(reply)
     })
-    window.workbench.command({ type: 'canvas', protocol: 1, id, kind, ...extra })
+    window.workbench.command({ ...extra, type: 'canvas', protocol: 1, id, kind })
   })
 }
 export function watchRuns(f: (canvas: string, run: CanvasRun) => void): () => void {

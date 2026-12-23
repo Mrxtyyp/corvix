@@ -620,9 +620,9 @@ export function Batch({ id, doc, runs, cards, flush, close }: { id: string; doc:
           {state === 'ask'
             ? `${ready.length} 张卡片，共 ${ready.reduce((n, q) => n + (q.params?.n ?? 1), 0)} 个结果，${totalText(ready.map((q) => q.estimate))}，以实际扣费为准`
             : state === 'sending'
-              ? `已受理 ${sent} 张，还有 ${ready.length - sent} 张`
+              ? (sent ? `已受理 ${sent} 张，等待下一张回执` : '等待调度器确认，未收到回执前请勿重复提交')
               : state === 'stopping'
-                ? `正在停下，已受理 ${sent} 张`
+                ? '正在停止后续提交，等待当前回执'
                 : batchSummary(sent, unknown)}
         </span>
         {state !== 'ended' && (

@@ -271,6 +271,29 @@ test('调度失联：消息桥保留请求编号，重开后只读核对，不�
   assert.match(v.reconcile('c', [run('1', 'a', { intent: r.id })]), /已完成/)
   assert.equal(disk.size, 0)
   assert.equal(calls.length, 1)
+
+  // 调度器仍在线，只有这条回执丢了。关窗早于超时时，也要能查回原点击。
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const batch = v.sendAll('c', [quote('a', { granted: true }), quote('b', { granted: true })], v.askCanvas, () => false, () => assert.fail('无回执不能算已受理'))
+  const intent = calls[1].id
+  assert.deepEqual([...disk.values()], [intent])
+  reply({ canvas: { event: 'run', canvas: 'c', run: run('1', 'a', { intent }) } })
+  t.mock.timers.tick(6000)
+  const result = await batch
+  assert.equal(result.unknown, intent)
+  assert.match(result.errors[0], /回执.*可能已扣费/)
+  reply({ canvas: { id: intent, kind: 'run' } })
+  assert.equal(calls.length, 2, '迟到的回执不能继续提交 B')
+  assert.match(v.reconcile('c', [run('1', 'a', { intent })]), /已完成/)
+  const normal = v.askCanvas('run', { canvas: 'c', card: 'c' })
+  reply({ canvas: { id: calls[2].id, kind: 'run' } })
+  await normal
+  assert.equal(disk.size, 0, '有回执就立即清掉临时编号')
+
+  localStorage.setItem = () => { throw Error('存储已满') }
+  const failed = await v.askCanvas('run', { canvas: 'c', card: 'd' })
+  assert.match(failed.error, /没有发送/)
+  assert.equal(calls.length, 3)
 })
 
 function closeWindow(t) {
