@@ -84,6 +84,8 @@ Sign-in is optional. The desktop session lasts 30 days and is stored in macOS Ke
 3. **Approve changes.** With a model service, you approve every patch and every command. Codex edits the task worktree directly inside its sandbox and asks only when it needs network access or wants to write elsewhere.
 4. **Review and accept.** Request a review under 变更 (Changes) in the right panel, then record your evidence for each criterion under 验收 (Acceptance).
 
+**Switching models in a long conversation.** When you switch to an API model, text handed over from other models shares a [72,000 UTF-16 code unit limit](https://github.com/iquhe/corvix/issues/54). This includes headings, separators and omission notices. Corvix keeps recent turns first and fits older user messages into the remaining space. It drops whole units to avoid cutting through skills or tool summaries. Your current request survives retries across models. The limit excludes that request and the receiving model’s own history and summary. It measures only the handoff text. Codex CLI uses a separate rule for background context.
+
 ![Ink theme with a three-step proposal in a project chat. A patch to add column definitions is waiting for approval.](docs/assets/corvix-alpha-ink.png)
 
 ### Shared model settings
@@ -108,7 +110,7 @@ Each chat starts read-only and requires recipient consent. Use a private space, 
 
 ### Task center
 
-For an order export, a developer can add a notes column, a tester can check commas and line breaks, and an architect can review compatibility with the default template.
+For an order export, the developer writes a CSV exporter, the tester checks Chinese text, quotes and line breaks, and the architect checks compatibility with the existing interface. You can then request an optional UTF-8 BOM for Excel and have both reviewers check the same new version.
 
 1. Configure roles in 智能体 (Agents). Editing code requires write access to a Git repository with a commit. Reviewers can use the same project or an independent space.
 2. Open 任务中心 → 新建协作. Enter the goal, constraints and one acceptance criterion per line. Confirm the suggested roles or select your own. Creating a plan stays local.
@@ -116,11 +118,16 @@ For an order export, a developer can add a notes column, a tester can check comm
 
 After delivery, select any new files to include with the diff and approve the parallel checks. Reviewers assigned to the same project can read the worktree, including files omitted from the message. Roles with an independent space receive no project mount. Reviewers reply separately. Check the evidence behind their reports before accepting. Use @ to ask a private question or forward a selected reply.
 
-Changing the worktree invalidates earlier conclusions. A failed developer run needs fresh approval and stays in the same round. The app validates the entire batch and stores it in a single local transaction before starting the checks. Once started, each request can succeed or fail independently. Set a limit of zero to three rework rounds. Each new delivery needs fresh checks. Acceptance only records your decision. On restart, check any outstanding operations. Corvix does not resend them automatically. Older private builds do not support team tasks. Keep them away from the new data directory.
+| Task center status | What to do |
+| --- | --- |
+| 等待进程组退出 · Waiting for the process group to exit | The exit receipt is saved and the worktree stays locked. Corvix checks the version when the group exits. No new dispatch is needed. |
+| 执行结果待核实 · Verification needed | Open the role, confirm the processes have exited and select 核实进程与磁盘 (Check processes and disk). Restarting does not resend work. An interrupted CLI turn, a missing receipt or a changed version prevents acceptance of an earlier verdict. |
+| 交付待复验 · Ready for review | Check the version and diff before approving parallel reviews. You can allow zero to three rework rounds. Each new delivery needs fresh checks. |
+| 复验通过 · 待验收 · Ready for acceptance | Inspect the output and test evidence before recording your decision. Acceptance stays local and does not commit, merge or push code. |
 
-If a role has replied while other processes in its group are still finishing, the task center shows that it is waiting for the group to exit. The worktree stays locked until Corvix verifies the exit receipt and the delivery version. After a restart, confirm the processes have exited and use the process and disk check. A missing receipt or a version mismatch prevents Corvix from accepting the previous verdict.
+Retrying a developer run that did not deliver requires fresh approval and stays in the same round. Parallel checks share one approval and can succeed or fail independently. Keep older builds without the task center away from the new data directory.
 
-![Task center showing acceptance criteria for an order export, three roles, a diff selector and the files awaiting review.](docs/assets/corvix-alpha-task-center.png)
+![The second review of a CSV export in the task center. Both read-only reviewers have replied and Corvix is waiting for their process groups to exit.](docs/assets/corvix-alpha-task-center.png)
 
 ### Using skills
 
@@ -172,11 +179,11 @@ npm run build
 npm test
 ```
 
-On 2026-12-23, type checking, the build and all 670 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
+On 2026-12-23, type checking, the build and all 692 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
 
 After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately. All four simulated canvas receipt scenarios passed and are counted separately.
 
-Task center checks used isolated data and model stand-ins for dispatch, rework, restarts and acceptance. [A real multi-agent trial](https://github.com/iquhe/corvix/issues/30) and [installation on a second Mac](https://github.com/iquhe/corvix/issues/43) are tracked separately.
+In [the real multi-agent trial #30](https://github.com/iquhe/corvix/issues/30), candidate `3616af5` completed six role runs using a signed-in Codex CLI and synthetic orders. A tester and an architect reviewed the CSV exporter in parallel, then checked the updated version after the developer added the BOM option. Neither restart resent work. The integrated desktop build was checked with offline fixtures. [Installation on a second Mac](https://github.com/iquhe/corvix/issues/43) remains open.
 
 - **Automated tests** use local stand-ins for Codex, the model services and GitHub. They never call a real model or touch the keychain.
 - **Real tools** have had small-scale checks only. The real Codex CLI and DeepSeek on OpenRouter each completed small tasks and short conversations, and we switched between them within one conversation.
