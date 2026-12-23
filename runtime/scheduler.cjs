@@ -850,6 +850,10 @@ function reconcile(t, receipt, cmd) {
   event(t, receipt ? '进程组退出，已核对磁盘' : '进程组与磁盘已核实，原结果未知')
   log(t, 'reconciled', { hash: v.hash, exit: op.exit, wrote })
   store.save(t, cmd, 'release', rows)
+  if (t.parentTeam) {
+    const parent = store.get(t.parentTeam)
+    if (!parent.op) refresh(parent)
+  }
 }
 function handleRepoOutput(t, msg, receipt) {
   const op = t.op
@@ -1347,7 +1351,7 @@ function chatSteer(t, req, cmd) {
   store.save(t, cmd)
   child.stdin.write(JSON.stringify({ user: item }) + '\n')
 }
-function chatSend(t, req, cmd, turnInfo) {
+function prepareChat(t, req, turnInfo) {
   guard(!(t.reviews ?? []).some((r) => r.status === 'sending'), '复核请求还在进行中')
   guard(!t.preview, '还有一个待确认的请求，请先处理')
   if (turnInfo) {
@@ -1407,12 +1411,18 @@ function chatSend(t, req, cmd, turnInfo) {
   const v = t.versions.at(-1)
   t.op = { id: uuid(), kind: 'chat', version: t.versions.length, criteria: t.criteria, hash: v.hash, tool, access: t.chat.access, approved: Date.now(), phase: '已批准', fault: '' }
   if (turnInfo) t.op.turnInfo = turnInfo
-  store.save(t, cmd, 'acquire', rows)
-  log(t, 'approved', { chat: true })
-  const op = t.op
-  setImmediate(() => {
-    if (process.connected) wrap(() => dispatch(t.id, op))
-  })
+  return { t, rows, lease: 'acquire' }
+}
+function startChats(batch, cmd) {
+  // 先完成所有岗位的技能拼装与正文检查。整批持久化成功后才可以排队派发。
+  store.saveBatch(batch, cmd)
+  for (const { t } of batch) log(t, 'approved', { chat: true })
+  for (const { t } of batch) {
+    const op = t.op
+    setImmediate(() => {
+      if (process.connected && !outage) wrap(() => dispatch(t.id, op))
+    })
+  }
 }
 // 开始一步：把这一步的目标和条件设为当前的，返回要发给模型的话。
 function startStep(t, id) {
@@ -2094,8 +2104,10 @@ function text(value, max, name) {
 // 只基于已提交的代码建工作树。源仓库有未提交改动时拒绝建任务，避免用户以为这些改动也在任务里。
 function createRepoTask(req, cmd, agent, team) {
   const source = team?.source ?? (agent ? roster.sourceFor(agent) : req.item === 'chat' && opened?.plain ? openPlain(req.path) : openRepo(req.path))
+  // 项目技能按源仓库启用，但复验时必须核对交付工作树内的实际内容。
+  const projectSource = team?.source?.project ?? source.path
   if (agent?.skills.length) {
-    const project = agent.directory ? { source: source.path, dir: source.path } : null
+    const project = agent.directory ? { source: projectSource, dir: source.path } : null
     guard(!skills.stale(project, agent.skills).length, '绑定的技能已停用、移走或内容有变化，请重新核对岗位')
   }
   const plain = !!source.plain
@@ -2120,7 +2132,7 @@ function createRepoTask(req, cmd, agent, team) {
   const id = uuid()
   // 普通文件夹直接在原处只读，不建工作树；占用按对话区分，同一个文件夹可以开多个对话。
   const repo = plain
-    ? { plain: true, source: source.path, sourceId: source.id, workspace: source.path, dir: 'plain-' + id, branch: null, baseline: '' }
+    ? { plain: true, source: projectSource, sourceId: source.id, workspace: source.path, dir: 'plain-' + id, branch: null, baseline: '' }
     : createWorkspace(source, root, id, req.baseRef ?? 'HEAD')
   const t = {
     id,
@@ -2261,7 +2273,7 @@ function action(req) {
   if (t.chat?.agent && !['stop', 'verify', 'refresh', 'agent-decide', 'reject'].includes(type)) roster.available(t.chat.agent)
   if (type === 'chat-send' || CHAT_CONFIG.includes(type)) {
     guard(t.mode === 'chat', '这不是项目对话')
-    if (type === 'chat-send') return t.op ? chatSteer(t, req, cmd) : chatSend(t, req, cmd)
+    if (type === 'chat-send') return t.op ? chatSteer(t, req, cmd) : startChats([prepareChat(t, req)], cmd)
     guard(!t.op, '对话正在运行，请等这一轮结束或先停止')
     return chatConfigure(t, req, cmd)
   }
@@ -2426,16 +2438,16 @@ const roster = agentProfiles.create({
 })
 const center = collaboration.create({
   store, roster, text, conditions: readConditions, refresh, createTask: createRepoTask,
-  exposed: (value) => redaction.exposes(value, knownSecrets()),
+  // 与投影使用同一套截断密钥处理，预览被替换过的材料不得原样派发。
+  exposed: (value) => !redaction.intact(value, knownSecrets()),
   target: (a) => chatTarget(null, a.executor),
-  preflight(t, a) {
-    guard(!skills.stale(projectOf(t), a.skills).length, '绑定的技能已变化')
-    ensureExecutor(chatRole(t))
-  },
-  start(t, packet, info, cmd) {
-    t.chat.access = packet.access
-    t.chat.grants = [chatTarget(t).bind]
-    chatSend(t, { id: uuid(), text: packet.text }, cmd, info)
+  start(batch, cmd) {
+    const chats = batch.map(({ work, packet, info }) => {
+      work.chat.access = packet.access
+      work.chat.grants = [chatTarget(work).bind]
+      return prepareChat(work, { id: uuid(), text: packet.text }, info)
+    })
+    startChats(chats, cmd)
   },
 })
 recover()

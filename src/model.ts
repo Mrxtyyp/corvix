@@ -55,6 +55,7 @@ export type Evidence = {
   version: number
 }
 export type Op = {
+  decisions?: { kind: string; approved: boolean; results?: { status?: string; exit?: number }[] }[]
   id: string
   kind: string
   phase: string
@@ -272,7 +273,7 @@ export type Turn = {
 }
 export type TeamView = {
   id: string; rev: string; label: string; status: string; round: number; turns: Turn[]
-  stage: '' | 'dev' | 'repair' | 'check' | 'accept' | 'reply'
+  stage: '' | 'dev' | 'repair' | 'retry' | 'check' | 'accept' | 'reply'
   preview?: { id: string; round: number; kind: 'ask' | 'dev' | 'check'; packets: { role: Job; text: string; access: string; bytes: number }[] }
 }
 export type Task = {

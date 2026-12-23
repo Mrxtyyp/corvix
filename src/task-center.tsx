@@ -8,7 +8,7 @@ import { when } from './sidebar'
 const jobs = ['dev', 'qa', 'arch'] as const
 const names = { dev: '开发', qa: '测试', arch: '架构复核' }
 const icons = { dev: Code2, qa: ShieldCheck, arch: Layers }
-const stages = { dev: '预览开发任务', repair: '预览返工要求', check: '预览复验材料', reply: '预览答复', accept: '确认验收', '': '' }
+const stages = { dev: '预览开发任务', repair: '预览返工要求', retry: '预览同轮重试', check: '预览复验材料', reply: '预览答复', accept: '确认验收', '': '' }
 const filters = ['全部', '待开始', '执行中', '待审批', '已完成', '失败']
 const color = (v: string) => v === '已完成' ? 'green' : v === '失败' ? 'red' : v === '待审批' ? 'yellow' : ''
 
@@ -47,9 +47,10 @@ function suggest(list: AgentProfile[]) {
   const match = (re: RegExp, icon: string) => list.find((a) => re.test(a.name)) ?? list.find((a) => a.icon === icon)
   const qa = match(/测试|qa\b/i, 'check')
   const arch = match(/架构|复核|architect/i, 'layers')
-  const dev = list.filter((a) => a !== qa && a !== arch)
-  const lead = dev.find((a) => a.access === 'write') ?? dev.find((a) => a.icon === 'code') ?? dev[0] ?? list[0]
-  const fits = (a?: AgentProfile) => a && a !== lead && (!a.directory || a.directory === lead?.directory) ? a.id : ''
+  const available = list.filter((a) => !a.directory || !a.plain)
+  const dev = available.filter((a) => a !== qa && a !== arch)
+  const lead = dev.find((a) => a.access === 'write') ?? dev.find((a) => a.icon === 'code') ?? dev[0] ?? available[0]
+  const fits = (a?: AgentProfile) => lead && a && a !== lead && (!a.directory || a.directory === lead.directory) ? a.id : ''
   return { dev: lead?.id ?? '', qa: fits(qa), arch: qa === arch ? '' : fits(arch) }
 }
 
@@ -168,7 +169,12 @@ function Plan({ list, off, submit, created, cancel }: { list: AgentProfile[]; of
             set(next)
           }}>
             <option value="">{job === 'dev' ? '选择开发岗位' : '不安排'}</option>
-            {list.map((a) => <option key={a.id} value={a.id} disabled={job !== 'dev' && (Object.values(picked).some((id) => a.id === id && id !== picked[job]) || !!a.directory && a.directory !== dev?.directory)}>{a.name}</option>)}
+            {list.map((a) => {
+              const folder = !!a.directory && a.plain
+              const taken = job !== 'dev' && jobs.some((other) => other !== job && picked[other] === a.id)
+              const mismatch = job !== 'dev' && !!a.directory && a.directory !== dev?.directory
+              return <option key={a.id} value={a.id} disabled={folder || taken || mismatch}>{a.name}{folder ? '（普通文件夹不可用）' : ''}</option>
+            })}
           </select>
         </label>)}</div>
         <small>按现有岗位推荐，可手动调整。测试和架构只读，限同一项目或独立空间。未指定的岗位将跳过。</small>
@@ -229,6 +235,7 @@ function Detail({ view, tasks, data, submit, open, off }: {
       {parent.issue && <p>{parent.issue}</p>}
       {live.map((x) => <button key={x.id} disabled={off} onClick={() => open(x.task)}>{member(x.role).title} · {x.pending ? '查看审批请求' : '查看运行 / 停止'}<ArrowUpRight /></button>)}
       {!live.length && !team.closed && <>
+        {stage === 'retry' && <small>先查看对话，核实是否已经写入或计费。重试仍在本轮，须重新确认费用。</small>}
         {stage === 'check' && files.length > 0 && <details className="tc-files">
           <summary>随消息附上 {selected.length} / {files.length} 份差异 · 新文件需勾选</summary>
           <small>同项目岗位仍可读取工作树。凭据类文件和超限内容会从正文省略，请核对预览。</small>
@@ -242,7 +249,7 @@ function Detail({ view, tasks, data, submit, open, off }: {
             {team.people.map((p) => <option value={p.role} key={p.id}>@{p.title}</option>)}
           </select>
           <textarea ref={box} rows={2} maxLength={1600} value={text} onChange={(e) => change(e.target.value)}
-            placeholder={to ? '仅发送这条消息，独立只读咨询' : stage === 'reply' ? '答复开发提出的问题' : stage === 'accept' ? '填写返工要求，或选择 @ 岗位单独提问' : '补充要求，或选择 @ 岗位单独提问'} />
+            placeholder={to ? '仅发送这条消息，独立只读咨询' : stage === 'reply' ? '答复开发提出的问题' : stage === 'accept' ? view.round <= team.limit ? '填写返工要求，或选择 @ 岗位单独提问' : '已到返工上限，可选择 @ 岗位单独提问' : '补充要求，或选择 @ 岗位单独提问'} />
         </div>
         <div className="row">
           {!to && stage === 'accept' && view.round <= team.limit ?
@@ -271,16 +278,17 @@ function Detail({ view, tasks, data, submit, open, off }: {
               <button className="quiet end" disabled={off} onClick={() => open(x.task)}>对话<ArrowUpRight /></button></div>
             <small title={price?.title}>{when(x.at)} · v1.{x.version} · {op.ended ? ((op.ended - x.at) / 1000).toFixed(1) + ' 秒' : x.phase} · 输入 {tokens(op.usage?.input, op.usage?.estimated)} / 输出 {tokens(op.usage?.output)} tokens · {price?.text || '金额未知'}</small>
             <details><summary>发出的内容</summary><pre>{x.text}</pre></details>
-            {x.summary && <p className="tc-copy">{x.summary}</p>}
+            {x.summary && <><small>模型回复 · 执行证据请查看对话</small><p className="tc-copy">{x.summary}</p></>}
+            {!!op.decisions?.length && <small>操作审批 {op.decisions.length} 次 · 已批准 {op.decisions.filter((d) => d.approved).length} 次 · 收到结果 {op.decisions.filter((d) => d.results?.length).length} 次</small>}
             {x.summary && !team.closed && !live.length && <div className="row"><button className="quiet" onClick={() => {
               target(x.role)
               change(('回复 @' + member(x.role).title + ' 关于“' + x.summary!.slice(0, 200) + '”\n'))
               box.current?.focus()
-            }}>回复</button><button className="quiet" onClick={() => {
+            }}>回复</button>{team.people.length > 1 && <button className="quiet" onClick={() => {
               target(team.people.find((p) => p.role !== x.role)?.role ?? 'dev')
               change(('来自 @' + member(x.role).title + ' 的回复\n' + x.summary).slice(0, 1600))
               box.current?.focus()
-            }}>转发给其他岗位</button></div>}
+            }}>转发给其他岗位</button>}</div>}
           </div>
         })}
         <div><b>创建协作计划</b> · {when(team.at)}</div>

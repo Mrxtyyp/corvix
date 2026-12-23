@@ -107,7 +107,7 @@ Open 任务中心 → 新建协作. Enter a goal, constraints and one acceptance
 
 After delivery, select any new files to include with the diff and approve the parallel checks. Reviewers assigned to the same project can read the worktree, including files omitted from the message. Roles with an independent space receive no project mount. Reviewers reply separately. Check the evidence behind their reports before accepting. Use @ to ask a private question or forward a selected reply.
 
-Changing the worktree invalidates earlier conclusions. Set a limit of zero to three rework rounds. Each new delivery needs fresh checks. Acceptance only records your decision. On restart, check any outstanding operations. Corvix does not resend them automatically. Older private builds do not support team tasks. Keep them away from the new data directory.
+Changing the worktree invalidates earlier conclusions. A failed developer run needs fresh approval and stays in the same round. The app validates the entire batch and stores it in a single local transaction before starting the checks. Once started, each request can succeed or fail independently. Set a limit of zero to three rework rounds. Each new delivery needs fresh checks. Acceptance only records your decision. On restart, check any outstanding operations. Corvix does not resend them automatically. Older private builds do not support team tasks. Keep them away from the new data directory.
 
 ![Task center showing an export task, three assigned roles and a file awaiting review.](docs/assets/corvix-alpha-task-center.png)
 
@@ -160,7 +160,7 @@ npm run build
 npm test
 ```
 
-On 2026-12-23, type checking, the build and all 583 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
+On 2026-12-23, type checking, the build and all 596 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
 
 After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately to check how the canvas handles lost submission acknowledgements and interrupted batches.
 
