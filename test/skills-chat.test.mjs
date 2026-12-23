@@ -348,3 +348,74 @@ test('一条消息选了两个技能、停用其中一个：换模型时两个�
   assert.doesNotMatch(all, /的正文/)
   assert.match(all, /技能 one 已停用或内容变了，没有附上。同一条消息里选用的 two 也没有附上/)
 })
+
+// 一条消息选了 one 和 two，没发成功。之后只重选 one：以最后一次选择为准，one 只出现一次，two 不再带。
+for (const to of ['同一个模型', '另一个模型', 'Codex'])
+  test('发失败后只重选其中一个技能，发给' + to + '：重选的只出现一次，没重选的不带并说明', async (t) => {
+    let fail = true
+    const { h, w, seen, save, check, profile } = await openChat(t, () => (fail ? { status: 400, text: '{"error":{"message":"坏请求"}}' } : { content: '好' }))
+    for (const n of ['one', 'two']) put(mineOf(h), n, { 'SKILL.md': md(n, { body: n + ' 的正文' }), 'note.md': n + ' 的附件' })
+    const [one, two] = [await find(w, 'one'), await find(w, 'two')]
+    await say(w, '两个都用', { skills: [one.id, two.id] })
+    assert.equal(seen.length, 1)
+    fail = false
+    if (to === '另一个模型') {
+      await save('另一个', 'm2')
+      const other = w.data.settings.profiles.find((p) => p.id !== profile).id
+      await check(other)
+      await w.command('chat-executor', { value: { kind: 'api', profile: other, model: 'm2' } })
+    } else if (to === 'Codex') await w.command('chat-executor', { value: { kind: 'cli', tool: 'codex' } })
+    if (!w.data.chatTarget.granted) await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+    await say(w, '只用一个', { skills: [one.id] })
+    const count = (text, x) => text.split(x).length - 1
+    if (to === 'Codex') {
+      const [input] = h.calls().filter((c) => c.rpc === 'turn/start').map((c) => c.params.input)
+      const text = input.filter((x) => x.type === 'text').map((x) => x.text).join('\n')
+      // Codex 从自己的技能接口读正文，背景文字里不应该再有一份。
+      assert.deepEqual(input.filter((x) => x.type === 'skill').map((x) => x.name), ['one'])
+      assert.equal(count(text, '<skill name='), 0)
+      assert.doesNotMatch(text, /two 的正文/)
+      assert.match(text, /两个都用/)
+    } else {
+      const sent = JSON.stringify(seen.at(-1).messages)
+      assert.equal(count(sent, 'one 的正文'), 1)
+      assert.equal(count(sent, 'two 的正文'), 0)
+      assert.match(sent, /两个都用/, '用户的原话留着')
+    }
+    assert.equal(items(w, 'note').filter((x) => /选用的技能 two 没有重新选，这次没有带上/.test(x.text)).length, 1)
+    await say(w, '继续')
+    const later = to === 'Codex' ? JSON.stringify(h.calls().filter((c) => c.rpc === 'turn/start').at(-1).params.input) : JSON.stringify(seen.at(-1).messages)
+    assert.doesNotMatch(later, /two 的正文/, '之后也不带')
+  })
+
+test('发失败后直接重试，或重选了全部：两个技能都在，各出现一次，没有多余的说明', async (t) => {
+  let fail = true
+  const { h, w, seen } = await openChat(t, () => (fail ? { status: 400, text: '{"error":{"message":"坏请求"}}' } : { content: '好' }))
+  for (const n of ['one', 'two']) put(mineOf(h), n, { 'SKILL.md': md(n, { body: n + ' 的正文' }) })
+  const ids = [(await find(w, 'one')).id, (await find(w, 'two')).id]
+  const each = () => ['one', 'two'].map((n) => JSON.stringify(seen.at(-1).messages).split(n + ' 的正文').length - 1)
+  await say(w, '两个都用', { skills: ids })
+  await say(w, '再来', { skills: ids })
+  assert.deepEqual(each(), [1, 1])
+  fail = false
+  await w.command('chat-send', { retry: true })
+  await idle(w)
+  assert.deepEqual(each(), [1, 1])
+  assert.equal(items(w, 'note').filter((x) => /没有带上/.test(x.text)).length, 0)
+})
+
+test('没发成功的有两条消息：只重选第一条里的一个，另一条里还带着的技能不说成没带', async (t) => {
+  let fail = true
+  const { h, w, seen } = await openChat(t, () => (fail ? { status: 400, text: '{"error":{"message":"坏请求"}}' } : { content: '好' }))
+  for (const n of ['one', 'two', 'three']) put(mineOf(h), n, { 'SKILL.md': md(n, { body: n + ' 的正文' }) })
+  const [one, two, three] = [await find(w, 'one'), await find(w, 'two'), await find(w, 'three')].map((s) => s.id)
+  await say(w, '第一条', { skills: [one, two] })
+  await say(w, '第二条', { skills: [three] })
+  fail = false
+  await say(w, '第三条', { skills: [one] })
+  const sent = JSON.stringify(seen.at(-1).messages)
+  assert.deepEqual(['one', 'two', 'three'].map((n) => sent.split(n + ' 的正文').length - 1), [1, 0, 1])
+  const notes = items(w, 'note').filter((x) => /没有带上/.test(x.text)).map((x) => x.text)
+  assert.equal(notes.length, 1)
+  assert.doesNotMatch(notes[0], /three/)
+})
