@@ -162,6 +162,7 @@ After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs
 - [Requirements and Alpha status](docs/product/requirements.en.md)
 - [Modules and where the code lives](docs/architecture/modules.en.md)
 - [Acceptance scenarios and coverage](docs/product/acceptance.en.md)
+- [Install and upgrade checklist for a second Mac](docs/product/install-checklist.en.md)
 
 ## Feedback
 
