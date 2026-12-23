@@ -36,7 +36,8 @@ test('目录在前、按名称排；依赖和凭据类文件不列出，如实�
   assert.ok(dirs.includes('src') && dirs.includes('lib') && !dirs.includes('node_modules'))
   assert.ok(!root.entries.some((e) => /^\.(env|git)$/.test(e.name)))
   assert.equal(root.skipped, 3, '.git、.env、node_modules')
-  assert.deepEqual((await ask('list', 'src')).entries, [{ name: 'deep', type: 'dir' }, { name: 'a.js', type: 'file' }, { name: 'b.js', type: 'file' }])
+  // 只看顺序和类型：后台轮询可能已经扫到这些新文件并加上“新增”标记，标记另有用例核对。
+  assert.deepEqual((await ask('list', 'src')).entries.map((e) => [e.name, e.type]), [['deep', 'dir'], ['a.js', 'file'], ['b.js', 'file']])
   const file = await ask('read', 'src/deep/c.js')
   assert.deepEqual([file.content, file.lines, file.masked], ['src/deep/c.js\n', 2, false])
   assert.ok(!fs.existsSync(path.join(repo, 'src/deep')), '源目录没有变化')
