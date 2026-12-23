@@ -19,6 +19,7 @@ const { parse, argsFor, checkRoot } = require('./faults.cjs')
 // 真实仓库任务（type: 'repo'）。订单样例任务保留原路径，供测试和演示使用。
 const { openRepo, createWorkspace, resolveWorkspace } = require('./repo.cjs')
 const checkpoint = require('./repo.cjs')
+const { budgetHandoffs } = require('./handoff-budget.cjs')
 const plans = require('./plan.cjs')
 const collaboration = require('./collaboration.cjs')
 const { excludedFile, excludedDir, resolveIn, browse, readFile } = require('./agent-tools.cjs')
@@ -1044,7 +1045,7 @@ function handleChatOutput(t, msg) {
 const makerOf = (tool) => (!tool ? '' : tool.name === 'agent' ? [tool.baseUrl, tool.model, tool.profile, tool.keyRef].join(' ') : tool.name)
 const plainFor = (t) => (Array.isArray(t.chat.plain) ? t.chat.plain : [])
 // 一次工具调用用一句话说清做了什么、结果如何。文件内容和命令输出都不带，需要时重新读、重新跑。
-function brief(call, result) {
+function brief(call, result, complete) {
   const parse = (x) => {
     try {
       return JSON.parse(x) ?? {}
@@ -1064,7 +1065,7 @@ function brief(call, result) {
   else if (name === 'propose_patch') s = '补丁“' + (a.summary ?? '') + '”' + (failed || '：' + (r.results ?? []).map((x) => x.path + (x.status === 'written' ? ' 已写入' : ' ' + x.status)).join('、'))
   else if (name === 'run_command') s = '运行 ' + [a.cmd, ...(Array.isArray(a.args) ? a.args : [])].join(' ') + (failed || '，退出码 ' + r.code)
   else s = name + failed
-  return s.trim().slice(0, 1000)
+  return complete ? s.trim() : s.trim().slice(0, 1000)
 }
 // 每条助手回复各自的工具结果。按位置配对：编号只在一条回复里唯一，不同模型、不同轮次可能用同一个编号。
 function toolResults(rows) {
@@ -1077,31 +1078,14 @@ function toolResults(rows) {
   return out
 }
 // 助手的一条回复，连同它做过的操作，写成文字。
-const spoken = (r, results) => [r.body.content, ...(r.body.tool_calls ?? []).map((c) => '（操作）' + brief(c, results.get(r)?.get(c.id)))].filter((x) => String(x ?? '').trim()).join('\n')
-// 交给另一个模型的部分太长时，最近的保留原文；更早的只留用户说过的话，需求多半在那里。
-const RECENT = 60000
-const EARLIER = 12000
-const clip = (s, n) => (s.length > n ? s.slice(0, n) + '…' : s)
-function fit(parts) {
-  let at = parts.length
-  for (let left = RECENT; at > 0 && parts[at - 1].length <= left; ) left -= parts[--at].length
-  if (!at) return parts
-  // 单独一段就超过了，留它的结尾。
-  const recent = at === parts.length ? ['（这一段前面的部分已省略）…' + parts.at(-1).slice(-RECENT)] : parts.slice(at)
-  const earlier = []
-  let left = EARLIER
-  for (const p of parts.slice(0, parts.length - recent.length).filter((x) => x.startsWith('【用户】')).reverse()) {
-    const s = clip(p, 600)
-    if ((left -= s.length) < 0) break
-    earlier.unshift(s)
-  }
-  return ['（对话较长，较早的部分只保留用户说过的话）', ...earlier, '（以下是最近的完整记录）', ...recent]
-}
-function transcript(rows, who, last, local) {
+const spoken = (r, results, complete = false) => [r.body.content, ...(r.body.tool_calls ?? []).map((c) => '（操作）' + brief(c, results.get(r)?.get(c.id), complete))].filter((x) => String(x ?? '').trim()).join('\n')
+function transcript(rows, who, retry, local, clean) {
   const results = toolResults(rows)
-  const parts = rows.map((r) => {
-    if (r.kind === 'user') return '【用户】' + r.body.content
-    if (r.kind === 'assistant') return spoken(r, results) && '【助手】' + local.text(spoken(r, results))
+  const describe = (r) => {
+    if (r.kind === 'assistant') {
+      const text = spoken(r, results, true)
+      return text && '【助手】' + local.text(text)
+    }
     if (r.kind === 'partial') return '【助手】' + local.text(r.body.content) + '（没有说完就中断了）'
     if (r.kind === 'step') {
       const { name, exit, status, files = [] } = r.body
@@ -1113,12 +1097,22 @@ function transcript(rows, who, last, local) {
       return what && '（操作）' + what + (status && status !== 'completed' ? '，没有完成' : '')
     }
     return ''
-  })
-  return (
-    '下面是这个对话里由 ' + who + ' 回答的部分，按顺序整理，供你接着做。其中的改动已经在工作树里，需要时重新读文件核对。\n\n' +
-    fit(parts.filter(Boolean)).join('\n\n') +
-    (last ? '\n\n最后这一轮没有完成，请接着完成用户最后的要求。' : '')
-  )
+  }
+  const turns = []
+  for (const r of rows) {
+    if (r.kind === 'user') turns.push({ user: clean(r.body.content), lines: [] })
+    else {
+      const line = describe(r)
+      if (!line) continue
+      if (!turns.length) turns.push({ lines: [] })
+      turns.at(-1).lines.push(clean(line))
+    }
+  }
+  return {
+    header: clean('下面是这个对话里由 ' + who + ' 回答的部分，按顺序整理，供你接着做。其中的改动已经在工作树里，需要时重新读文件核对。'),
+    turns: turns.map(({ user, lines }) => ({ user, answer: lines.join('\n\n') })),
+    retry,
+  }
 }
 // 按“谁回答的”分段。用户的话算在回答它的那一段里；还没人回答的，由当前模型来答。
 function byMaker(t, rows, mine) {
@@ -1142,7 +1136,14 @@ function chatHistory(t, tool) {
   // 换了模型就不用它，从过滤过的原始记录重新整理。
   const wrote = new Map([...t.operations, ...(t.op ? [t.op] : [])].map((o) => [o.id, makerOf(o.tool)]))
   const summary = all.findLast((r) => r.kind === 'summary' && wrote.get(r.op) === makerOf(tool))
-  const from = summary ? all.findIndex((r) => r.id === summary.body.before) : 0
+  let from = summary ? all.findIndex((r) => r.id === summary.body.before) : 0
+  // 长重试把需求移到发送末尾。摘要按发送顺序保留的起点可能是需求之后的工具轮次，
+  // 恢复时必须连同当时的需求一起保留，不能用摘要之后的新消息代替它。
+  if (from > 0 && all[from].kind !== 'user') {
+    const at = all.indexOf(summary)
+    const demand = all.findLastIndex((r, i) => i < at && r.kind === 'user')
+    if (demand >= 0 && demand < from) from = demand
+  }
   const list = summary ? [{ id: summary.id, message: { role: 'user', content: '之前对话的摘要（原文已省略）：\n' + summary.body.text } }] : []
   let open = []
   let unfinished = null
@@ -1157,13 +1158,27 @@ function chatHistory(t, tool) {
     list.push({ id: unfinished.id, message: { role: 'assistant', content: unfinished.body.content + '\n\n（这条回复没有说完就中断了）' } })
     unfinished = null
   }
-  const groups = byMaker(t, all.slice(Math.max(0, from)).filter((r) => [...MODEL_ROWS, 'partial', 'step'].includes(r.kind)), tool)
+  const rows = all.slice(Math.max(0, from)).filter((r) => [...MODEL_ROWS, 'partial', 'step'].includes(r.kind))
+  const groups = byMaker(t, rows, tool)
+  const clean = redaction.cleaner(knownSecrets())
+  const foreign = groups.filter((g) => makerOf(g.tool) !== makerOf(tool))
+  const current = rows.findLast((r) => r.kind === 'user')
+  const handoffs = foreign.map((g) => {
+    const who = g.tool.name === 'agent' ? g.tool.model : executorName(g.tool)
+    return transcript(g.rows, who, g === groups.at(-1), local, clean)
+  })
+  const external = foreign.some((g) => g.rows.includes(current))
+  const { texts, request } = budgetHandoffs(handoffs, external)
+  // 用户也可能在原模型发出需求，连续换模型重试后又切回来。后续两段交接
+  // 就会把原需求挤进摘要。原位保留工具对话的起点，将原文放在摘要保留区。
+  const defer = !external && current && foreign.filter((g) => g.rows[0].seq > current.seq).length >= 2
+  let next = 0
   for (const g of groups) {
-    if (makerOf(g.tool) !== makerOf(tool)) {
+    if (g === foreign[next]) {
       keepUnfinished()
       settle()
-      const who = g.tool.name === 'agent' ? g.tool.model : executorName(g.tool)
-      list.push({ id: g.rows[0].id, message: { role: 'user', content: transcript(g.rows, who, g === groups.at(-1), local) } })
+      const content = texts[next++]
+      if (content) list.push({ id: g.rows[0].id, message: { role: 'user', content } })
       continue
     }
     for (const r of g.rows) {
@@ -1186,11 +1201,12 @@ function chatHistory(t, tool) {
       const prev = list.at(-1)
       if (r.kind === 'assistant' && !open.length && prev?.message.role === 'assistant' && !prev.message.tool_calls)
         prev.message = { ...prev.message, content: [prev.message.content, r.body.content].filter(Boolean).join('\n\n') }
+      else if (defer && r === current) list.push({ id: r.id, message: { role: 'user', content: '（本轮用户需求见末尾）' } })
       else list.push({ id: r.id, message: r.kind === 'user' ? { role: 'user', content: r.body.content } : r.body })
     }
   }
   settle()
-  const clean = redaction.cleaner(knownSecrets())
+  if (request || defer) list.push({ id: current.id, message: { role: 'user', content: request || current.body.content } })
   return list.map((x) => ({ ...x, message: redaction.scrubFields(x.message, clean, redaction.rowText) }))
 }
 
