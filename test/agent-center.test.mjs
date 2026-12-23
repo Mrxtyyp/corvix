@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { randomUUID } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
 import { harness, makeRepo, tempDir, until } from './helpers/harness.mjs'
 import { openChat, say, items, call, idle } from './helpers/chat.mjs'
 import { ask, put, md } from './helpers/skills.mjs'
@@ -137,6 +138,9 @@ test('API 对话带岗位和限定技能，独立授权，伪造未绑定技能�
   assert.ok(!JSON.stringify(seen).includes(key))
   fs.writeFileSync(path.join(skillDir, 'SKILL.md'), md('quality', { body: '变化后' }))
   await w.command('chat-send', { text: '第三轮' }, /技能已停用/)
+  const count = w.data.tasks.length
+  await start(w, w.data.agents[0], /技能已停用/)
+  assert.equal(w.data.tasks.length, count)
   assert.equal(seen.length, 2)
 })
 
@@ -221,6 +225,85 @@ test('执行、复核、普通对话可分别选择同一个 CLI 的不同模型
   assert.equal(x.data.settings.reviewer.model, 'b')
   assert.deepEqual(x.task().chat.executor, cli('c'))
   assert.equal(x.data.settings.cliCatalog[0].path, path.join(h.dir, 'codex'))
+})
+
+test('升级前缺少会话归属时，重新授权的新路径不得收到旧 thread 编号', async (t) => {
+  const h = harness(t)
+  const bin = path.join(h.dir, 'codex')
+  const other = path.join(h.dir, 'other-codex')
+  fs.copyFileSync(bin, other)
+  const old = { kind: 'cli', tool: 'codex', path: bin, model: 'old-m' }
+  fs.writeFileSync(path.join(h.root, 'settings.json'), JSON.stringify({
+    version: 1, profiles: [], executor: old, reviewer: { ...old, path: other, model: 'rev-m' },
+  }))
+  const w = h.launch()
+  await w.ready()
+  const repo = makeRepo(t)
+  await w.command('open-repo', { path: repo })
+  await w.command('new', { item: 'chat', path: repo })
+  await grant(w)
+  await say(w, '记住青柠')
+  const id = w.task().id
+  await w.close()
+  // 仅在隔离测试库模拟升级前数据，保留原始会话编号和本地历史。
+  const db = new DatabaseSync(path.join(h.root, 'state.db'))
+  try {
+    const task = JSON.parse(db.prepare('SELECT body FROM tasks WHERE id=?').get(id).body)
+    assert.ok(task.chat.thread.id)
+    delete task.chat.threadOwner
+    db.prepare('UPDATE tasks SET body=? WHERE id=?').run(JSON.stringify(task), id)
+  } finally {
+    db.close()
+  }
+  const x = h.launch()
+  await x.ready()
+  await x.command('settings', { action: 'save-cli', cliId: 'codex', path: other, models: ['old-m'] })
+  assert.equal(x.data.chatTarget.granted, false)
+  await grant(x)
+  await say(x, '暗号是什么')
+  assert.equal(h.calls().filter((c) => c.rpc === 'thread/resume').length, 0)
+  assert.equal(h.calls().filter((c) => c.rpc === 'thread/start').length, 2)
+  assert.match(h.calls().filter((c) => c.rpc === 'turn/start').at(-1).params.input[0].text, /记住青柠/)
+})
+
+test('备用路径失效不创建工作树，发送失败不污染健康的默认工具', async (t) => {
+  const h = harness(t)
+  const other = path.join(h.dir, '备用工具')
+  const old = { kind: 'cli', tool: 'codex' }
+  fs.writeFileSync(path.join(h.root, 'settings.json'), JSON.stringify({
+    version: 1, profiles: [], executor: old, reviewer: { ...old, path: other },
+  }))
+  const w = h.launch()
+  await w.ready()
+  await save(w, { name: '主工具', executor: { ...old, cliId: 'codex' } })
+  const directory = makeRepo(t)
+  await save(w, { name: '备用工具', executor: { ...old, cliId: 'codex-alt' }, directory })
+  const [primary, alternate] = w.data.agents
+  await w.command('settings', { action: 'detect' })
+  assert.equal(w.data.settings.clis['codex-alt'].status, 'missing')
+  assert.equal(w.data.settings.clis.codex.status, 'runnable')
+  await start(w, alternate, /未找到 Codex/)
+  assert.equal(w.data.tasks.length, 0)
+  fs.copyFileSync(path.join(h.dir, 'codex'), other)
+  await start(w, alternate)
+  await grant(w)
+  fs.renameSync(other, other + '.off')
+  await w.command('chat-send', { text: '工具已下线' }, /未找到 Codex/)
+  await start(w, primary)
+  await grant(w)
+  await say(w, '主工具正常发送')
+  assert.equal(w.task().operations.at(-1).tool.path, path.join(h.dir, 'codex'))
+})
+
+test('执行和复核仅接收目录引用，拒绝直接指定路径或未登记的模型', async (t) => {
+  const { w, h } = await setup(t)
+  const before = fs.readFileSync(path.join(h.root, 'settings.json'), 'utf8')
+  for (const role of ['executor', 'reviewer']) {
+    for (const extra of [{}, { path: '/tmp/arbitrary', model: 'unregistered' }, { cliId: 'codex', path: '/tmp/arbitrary' }, { cliId: 'codex', model: 'unregistered' }]) {
+      await w.command('settings', { action: 'set-role', role, value: { kind: 'cli', tool: 'codex', ...extra } }, /已登记|无效的接入方式/)
+    }
+  }
+  assert.equal(fs.readFileSync(path.join(h.root, 'settings.json'), 'utf8'), before)
 })
 
 test('按原服务选择非默认 API 模型，岗位与项目对话互不改动', async (t) => {

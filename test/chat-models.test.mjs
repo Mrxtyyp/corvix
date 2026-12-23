@@ -10,7 +10,7 @@ import { until } from './helpers/harness.mjs'
 
 const settings = (w, action, extra, expected) => w.command('settings', { action, ...extra }, expected)
 const pick = (w, value, expected) => w.command('chat-executor', { value }, expected)
-const CODEX = { kind: 'cli', tool: 'codex' }
+const CODEX = { kind: 'cli', tool: 'codex', cliId: 'codex' }
 const roles = (b) => b.messages.slice(1).map((m) => m.role)
 // 给默认服务配两个模型，都检测通过。
 async function setup(t, answer = () => ({ content: '好' }), models = ['chat-m', 'other-m']) {
@@ -115,9 +115,11 @@ test('不能换成没检测、不支持工具、已移除的模型；运行中�
   })
   await settings(w, 'save-profile', { profile: { id: profile, name: '模拟服务', baseUrl: mock.base, models: ['chat-m', 'other-m', 'fresh-m'] } })
   await pick(w, api('fresh-m'), /远程检测/)
-  for (const bad of [api('no-such'), api('chat-m', 'p-00000000'), { kind: 'api', profile }, { kind: 'cli', tool: 'claude' }, { kind: 'cli', tool: 'x' }, null, 'codex']) await pick(w, bad, /已不在设置里/)
+  for (const bad of [api('no-such'), api('chat-m', 'p-00000000'), { kind: 'api', profile }, { kind: 'cli', tool: 'claude', cliId: 'claude' }, { kind: 'cli', tool: 'x' }, null, 'codex']) await pick(w, bad, /已不在设置里/)
   assert.equal(w.task().chat.executor, undefined, '换失败不留痕迹')
-  await pick(w, { ...CODEX, path: '/tmp/evil', model: 'x' })
+  await pick(w, { ...CODEX, path: '/tmp/evil', model: 'x' }, /已不在设置里/)
+  assert.equal(w.task().chat.executor, undefined)
+  await pick(w, { ...CODEX, path: '/tmp/evil' })
   assert.deepEqual(w.task().chat.executor, CODEX, '路径只认设置里的')
   await pick(w, api('other-m'))
   await w.command('chat-send', { text: '一' })

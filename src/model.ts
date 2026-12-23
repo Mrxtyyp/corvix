@@ -335,7 +335,7 @@ export type Settings = {
   profiles: Profile[]
   cliCatalog?: CliEntry[]
   pendingDelete?: number
-  clis: Partial<Record<CliTool, CliStatus>> | null
+  clis: Partial<Record<string, CliStatus>> | null
 }
 export type AgentProfile = {
   id: string

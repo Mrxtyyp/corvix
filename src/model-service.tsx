@@ -49,6 +49,7 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
   const baseUrl = base.trim().replace(/\/+$/, '')
   const invalid = addressError(baseUrl)
   const changedHost = !!initial.host && !invalid && new URL(baseUrl).host !== initial.host
+  const changedAddress = !!initial.keySet && baseUrl !== initial.baseUrl?.replace(/\/+$/, '')
   const needsKey = !initial.keySet || changedHost
   const chat = [...new Set(models.split('\n').map((s) => s.trim()).filter(Boolean))]
   const results = ids.filter((id) => id.toLowerCase().includes(filter.trim().toLowerCase())).slice(0, 100)
@@ -147,8 +148,9 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
         <p className="small">用于新卡片。服务需支持画布的图片或视频接口，生成前会核对模型能力。</p>
         <div className="row service-heading">
           <h3>对话模型</h3>
-          <button className="end" disabled={loading || !!invalid} onClick={() => ask(true)}><RefreshCw />读取对话模型</button>
+          <button className="end" disabled={loading || !!invalid || (changedAddress && !key)} onClick={() => ask(true)}><RefreshCw />读取对话模型</button>
         </div>
+        {changedAddress && !key && <p className="conflict">服务地址已改变。读取目录前请重新输入该地址的 API Key。</p>}
         {chatNotice && <p className="small" role="status">{chatNotice}</p>}
         {!!ids.length && <div className="model-catalog">
           <input aria-label="搜索对话模型" placeholder="按厂商或模型 ID 搜索" value={filter} onChange={(e) => search(e.target.value)} />

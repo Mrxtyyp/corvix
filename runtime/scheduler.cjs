@@ -324,10 +324,9 @@ function applySettings(req) {
   }
   if (a === 'detect') {
     clis = {}
-    for (const tool of settingsStore.TOOLS) {
-      const own = settings.cliCatalog.find((c) => c.id === tool)?.path ??
-        [settings.executor, settings.reviewer].find((r) => r?.kind === 'cli' && r.tool === tool && !r.cliId && r.path)?.path
-      clis[tool] = clis_.detect(tool, process.env, own)
+    for (const c of settings.cliCatalog) {
+      clis[c.id] = clis_.detect(c.tool, process.env, c.path)
+      if (!c.path && c.tool === 'codex') tools = clis[c.id]
     }
     return
   }
@@ -452,12 +451,15 @@ function applySettings(req) {
   }
   if (a === 'set-role') {
     guard(['executor', 'reviewer'].includes(req.role), '无效的角色')
+    if (req.value?.kind === 'cli') {
+      for (const [field, v] of [['模型', req.value.model], ['路径', req.value.path]])
+        guard(typeof v !== 'string' || !redaction.exposes(v, knownSecrets()), field + '里不能包含密钥')
+      // 无编号的旧结构仅用于读取已有设置。新选择只能指向目录，不能在角色中传入工具路径。
+      guard(req.value.cliId && !Object.hasOwn(req.value, 'path'), '请从模型与工具选择已登记的 CLI')
+    }
     const value = req.value == null ? null : settingsStore.role(req.value, settings.profiles, settings.cliCatalog)
     guard(req.value == null || value, '无效的接入方式')
     guard(req.role === 'reviewer' || value, '开发执行者必须选一种接入方式')
-    if (value?.kind === 'cli')
-      for (const [field, v] of [['模型', value.model], ['路径', value.path]])
-        guard(!v || !redaction.exposes(v, knownSecrets()), field + '里不能包含密钥')
     settings[req.role] = value
     return commitSettings()
   }
@@ -1372,7 +1374,8 @@ function chatSend(t, req, cmd) {
   if (tool.name === 'codex') {
     // 中央目录也能更换 CLI。新接收方从本地对话重建上下文，不能拿旧工具的会话编号去恢复。
     const owner = sha(JSON.stringify([target.bind, tool.path, tool.model]))
-    if (t.chat.threadOwner && t.chat.threadOwner !== owner) delete t.chat.thread
+    // 升级前的对话没有归属记录。无法证明是同一工具时，不向它发送历史会话编号。
+    if (t.chat.thread && t.chat.threadOwner !== owner) delete t.chat.thread
     t.chat.threadOwner = owner
   }
   if (value) {
@@ -1869,10 +1872,12 @@ function ensureExecutor(e = settings.executor) {
     guard(clis_.versionAtLeast(d.version, clis_.CLAUDE_MIN), 'Claude Code 版本过旧（' + d.version + '），需要 ' + clis_.CLAUDE_MIN + ' 及以上才能保证需要审批的调用被直接拒绝，请先升级')
     return { name: 'claude', path: d.path, version: d.version, model: e.model || '' }
   }
-  tools = codex.detect(e.path ? { ...process.env, CORVIX_CODEX_PATH: e.path } : process.env)
-  guard(tools.status !== 'missing', '未找到 Codex。请安装 Codex，或设置 CORVIX_CODEX_PATH')
-  guard(tools.status === 'runnable', 'Codex 登录状态未知，请先在终端运行 codex login')
-  return { name: 'codex', path: tools.path, version: tools.version, model: e.model || '' }
+  const detected = codex.detect(e.path ? { ...process.env, CORVIX_CODEX_PATH: e.path } : process.env)
+  // tools 只表示自动查找的默认工具。自定义路径的失败不能让其他岗位不可用。
+  if (!e.path) tools = detected
+  guard(detected.status !== 'missing', '未找到 Codex。请在模型与工具中检查路径')
+  guard(detected.status === 'runnable', 'Codex 登录状态未知，请先在终端运行 codex login')
+  return { name: 'codex', path: detected.path, version: detected.version, model: e.model || '' }
 }
 // 任务记录里的执行者名称，按本次操作保存的工具快照来写。早期任务没有快照，当时只有 Codex。
 function executorName(tool) {
@@ -2078,6 +2083,10 @@ function text(value, max, name) {
 // 只基于已提交的代码建工作树。源仓库有未提交改动时拒绝建任务，避免用户以为这些改动也在任务里。
 function createRepoTask(req, cmd, agent) {
   const source = agent ? roster.sourceFor(agent) : req.item === 'chat' && opened?.plain ? openPlain(req.path) : openRepo(req.path)
+  if (agent?.skills.length) {
+    const project = agent.directory ? { source: source.path, dir: source.path } : null
+    guard(!skills.stale(project, agent.skills).length, '绑定的技能已停用、移走或内容有变化，请重新核对岗位')
+  }
   const plain = !!source.plain
   // 只能给界面上最近一次成功打开的那个仓库建任务；界面带了打开请求的编号时，编号也要对得上。
   guard(
@@ -2159,6 +2168,7 @@ function action(req) {
     const agent = roster.available(roster.checked(req.agentId, req.agentRev))
     guard(settingsStore.role(agent.executor, settings.profiles, settings.cliCatalog), '岗位使用的工具或模型已失效，请重新编辑智能体')
     // 在创建工作树前检查服务，避免缺密钥、未通过工具检测时留下无法使用的对话。
+    if (agent.executor.kind === 'cli') ensureExecutor(agent.executor)
     const target = chatTarget(null, agent.executor)
     guard(target.ok, target.reason)
     // 不采纳调用方提供的路径、执行者、权限、分支等覆盖字段。

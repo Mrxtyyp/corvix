@@ -43,6 +43,9 @@ export function AgentCenter({ data, send, blocked, notice, menu, chosen, choose,
   const [confirm, ask] = useState<'disable' | 'dirty'>()
   const unsub = useRef<() => void>(() => {})
   useEffect(() => () => unsub.current(), [])
+  // 从设置修正 CLI 路径返回时，清掉上一次启动的错误。常规投影刷新保留提示。
+  const cliConfig = JSON.stringify(data.settings?.cliCatalog)
+  useEffect(() => warn(''), [cliConfig])
   const filtered = list.filter((a) => [a.name, a.description, engine(a.executor, data)].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
   const current = filtered.find((a) => a.id === chosen) ?? filtered[0]
   const chats = (a: AgentProfile) => data.tasks.filter((t) => t.chat?.agent?.id === a.id)

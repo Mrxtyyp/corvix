@@ -22,7 +22,8 @@ async function setup(t, vars = {}, role = { kind: 'cli', tool: 'claude' }) {
   const h = harness(t, { env: { CORVIX_CLAUDE_PATH: claude.file, CORVIX_STOP_TIMEOUT_MS: '3000' } })
   const w = h.launch()
   await newTask(w, repo)
-  await w.command('settings', { action: 'set-role', role: 'executor', value: role })
+  if (role.model) await w.command('settings', { action: 'save-cli', cliId: role.tool, models: [role.model] })
+  await w.command('settings', { action: 'set-role', role: 'executor', value: { ...role, cliId: role.tool } })
   return { claude, h, w, repo }
 }
 

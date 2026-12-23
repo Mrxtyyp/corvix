@@ -82,7 +82,7 @@ function CliCatalog({ data, send, error, close }: { data: Data; send: Command; e
 function CliRow({ entry: c, data, send }: { entry: CliEntry; data: Data; send: Command }) {
   const [path, setPath] = useState(c.path ?? '')
   const [models, setModels] = useState(c.models.join('\n'))
-  const status = c.id === c.tool ? data.settings?.clis?.[c.tool] : null
+  const status = data.settings?.clis?.[c.id]
   const list = [...new Set(models.split('\n').map((m) => m.trim()).filter(Boolean))]
   const invalid = list.length > 20 || list.some((m) => m.length > 200)
   const dirty = (c.path ?? '') !== path.trim() || JSON.stringify(list) !== JSON.stringify(c.models)
@@ -106,7 +106,12 @@ function RoleCard({ data, send, role }: { data: Data; send: Command; role: 'exec
   const current = s[role]
   const fromEnv = current && 'origin' in current && current.origin === 'env'
   const [off, disable] = useState(current == null || !!fromEnv)
-  const [value, choose] = useState<Role | undefined>(() => current?.kind === 'cli' || (current?.kind === 'api' && 'profile' in current) ? current : undefined)
+  const [value, choose] = useState<Role | undefined>(() => {
+    if (current?.kind === 'api' && 'profile' in current) return current
+    if (current?.kind !== 'cli') return
+    const c = catalog(s).find((x) => x.tool === current.tool && (current.cliId ? x.id === current.cliId : (x.path || '') === (current.path || '')))
+    if (c) return { kind: 'cli', tool: c.tool, cliId: c.id, model: current.model }
+  })
   const title = role === 'executor' ? '开发执行者' : '独立复核者'
   return (
     <section className="form">
