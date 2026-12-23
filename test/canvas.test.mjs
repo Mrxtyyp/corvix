@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { createRequire } from 'node:module'
-import { tempDir, until } from './helpers/harness.mjs'
+import { alive, tempDir, until } from './helpers/harness.mjs'
 import { IMAGE, jpeg, mp4, png, studio, VIDEO } from './helpers/media.mjs'
 
 const require = createRequire(import.meta.url)
@@ -692,3 +692,48 @@ test('视频提交和进度查询分别报费：后续查询失败不丢已有�
     assert.deepEqual([r.status, r.sent, r.cost, b.posts().length], ['failed', true, expected, 1])
   }
 })
+
+// 复核 5C：自动恢复时磁盘记录仍为 working，和手动续取的 queued 不同。
+for (const mode of ['恢复可写后停止', '仍只读时停止', '补存前再次重启', '心跳尚未过期时停止']) {
+  test('视频重启后可停止续取 · ' + mode, async (t) => {
+    const b = await bench(t, { polls: ['in_progress'] })
+    b.put([film()])
+    await b.go('v')
+    await until(() => b.last().job && b.last().now === 'in_progress')
+    const video = b.last()
+    const beat = b.store.at(b.id, 'work', video.id, 'alive')
+    const pid = Number(fs.readFileSync(beat, 'utf8'))
+    b.runs.close()
+    await until(() => !alive(pid))
+    const fresh = mode === '心跳尚未过期时停止'
+    const then = new Date(Date.now() - (fresh ? 0 : 15000))
+    fs.utimesSync(beat, then, then)
+    const dir = b.store.at(b.id)
+    const n = b.seen.length
+    try {
+      if (!fresh) fs.chmodSync(dir, 0o500)
+      b.again()
+      assert.deepEqual([b.last().status, b.last().now], ['working', 'checking'])
+      if (mode === '恢复可写后停止') fs.chmodSync(dir, 0o700)
+      await b.runs.handle({ kind: 'stop', canvas: b.id, run: video.id })
+      if (mode === '仍只读时停止' || mode === '补存前再次重启') assert.equal(b.last().now, 'saving')
+      if (mode === '补存前再次重启') b.again()
+    } finally {
+      fs.chmodSync(dir, 0o700)
+    }
+    await until(() => b.last().status === 'stopped', 2000)
+    // 让旧的心跳检查、补存定时器都有机会触发，确认它们不会把停止过的任务重新拉起。
+    if (fresh && fs.existsSync(beat)) fs.utimesSync(beat, new Date(0), new Date(0))
+    await new Promise((r) => setTimeout(r, fresh ? 1150 : 650))
+    assert.deepEqual([b.last().status, b.last().job, b.last().sent, b.last().resumable, b.runs.active(b.id)], ['stopped', video.job, true, true, false])
+    b.again()
+    assert.equal(b.last().status, 'stopped')
+    assert.equal(b.seen.length, n, '停止后到手动恢复前不允许新增 GET 或 POST')
+    b.jobs.set(video.job, ['completed'])
+    b.runs.resume(b.id, video.id)
+    await until(() => b.last().status === 'done')
+    assert.deepEqual(b.seen.slice(n).map((x) => x.at), ['/videos/job-1', '/videos/job-1/content?index=0'])
+    assert.equal(b.posts().length, 1)
+    assert.equal(b.last().files.length, 1)
+  })
+}

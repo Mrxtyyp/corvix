@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { createRequire } from 'node:module'
-import { harness, tempDir, until } from './helpers/harness.mjs'
+import { alive, harness, tempDir, until } from './helpers/harness.mjs'
 import { png, studio } from './helpers/media.mjs'
 
 const files = createRequire(import.meta.url)('../runtime/media-files.cjs')
@@ -101,6 +101,49 @@ test('视频生成中退出 Corvix 再打开：调度器能马上退出，重开
     await new Promise((r) => setTimeout(r, 50))
   }
   assert.deepEqual([run.status, run.cost, posts().length], ['done', 0.6, 1])
+})
+
+test('调度器跨进程重启：停掉只读恢复中的视频，补存、重开都不再查询', async (t) => {
+  const { h, w, profile, canvas, save, posts, jobs, seen } = await open(t, { polls: ['in_progress'] })
+  await save(w, [{ id: 'v', kind: 'gen-video', ...at, profile, model: 'acme/film', text: '平移' }])
+  const { quote } = await ask(w, 'quote', { canvas, card: 'v' })
+  await ask(w, 'grant', { canvas, card: 'v', bind: quote.bind })
+  const { run } = await ask(w, 'run', { canvas, card: 'v', hash: quote.hash })
+  const dir = path.join(h.root, 'canvases', canvas)
+  const record = () => JSON.parse(fs.readFileSync(path.join(dir, 'runs.json'), 'utf8')).runs[0]
+  await until(() => record().job === 'job-1' && seen.some((x) => x.at === '/videos/job-1'))
+  const beat = path.join(dir, 'work', run.id, 'alive')
+  const pid = Number(fs.readFileSync(beat, 'utf8'))
+  await w.close()
+  await until(() => !alive(pid))
+  fs.utimesSync(beat, new Date(0), new Date(0))
+  const count = seen.length
+  // 在恢复时和按停止时都保持只读，避免把测试结果建立在争抢定时器上。
+  fs.chmodSync(dir, 0o500)
+  const next = h.launch()
+  try {
+    await next.ready()
+    const current = (await ask(next, 'open', { canvas })).runs[0]
+    assert.deepEqual([current.status, current.now], ['working', 'checking'])
+    const result = await ask(next, 'stop', { canvas, run: run.id })
+    assert.equal(result.error, undefined)
+    assert.equal(record().status, 'working')
+  } finally {
+    fs.chmodSync(dir, 0o700)
+  }
+  await until(() => record().status === 'stopped', 3000)
+  await next.close()
+  const final = h.launch()
+  await final.ready()
+  await new Promise((resolve) => setTimeout(resolve, 650))
+  const stopped = (await ask(final, 'open', { canvas })).runs[0]
+  assert.deepEqual([stopped.status, stopped.job, stopped.sent, stopped.resumable], ['stopped', 'job-1', true, true])
+  assert.equal(seen.length, count)
+  jobs.set('job-1', ['completed'])
+  assert.equal((await ask(final, 'resume', { canvas, run: run.id })).error, undefined)
+  await until(() => record().status === 'done')
+  assert.equal(posts().length, 1)
+  assert.deepEqual(seen.slice(count).map((r) => r.at), ['/videos/job-1', '/videos/job-1/content?index=0'])
 })
 
 test('画布文件坏了：只影响那一张，任务和别的画布照常打开', async (t) => {

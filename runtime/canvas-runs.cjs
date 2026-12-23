@@ -339,7 +339,31 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
     guard(run && busy(run), '这次生成已经结束了')
     const now = live.get(runId)
     if (now?.child) return void now.child.kill('SIGTERM')
-    guard(run.status === 'queued', now?.now === 'saving' ? '已经生成好了，正在保存，请稍等' : '正在核对上次的结果，请稍等')
+    // 重启恢复的续取仍标成 working，手动续取才是 queued。两种等待都要先撤销唤醒源，
+    // 再写停止记录。磁盘仍只读时沿用补存队列，只重试落盘，不再轮询服务。
+    if (now?.now === 'checking' && run.kind === 'video') {
+      const dir = workOf(id, runId)
+      const done = readJson(path.join(dir, 'result.json'))
+      const job = run.job ?? jobIn(dir)
+      if (done || job) {
+        now.cancelCheck?.()
+        later.delete(runId)
+        pending.delete(runId)
+        // 旧进程刚写完时优先收下真实结果，避免丢掉已经下载的文件或服务报费。
+        const result = done ?? { stopped: true, sent: true, resumable: true, job }
+        settle(id, runId, result)
+        if (!done && unsaved.has(runId) && run.status === 'working') {
+          // 主记录恢复可写前可能再次退出。沿用恢复流程已识别的结果文件，不覆盖旧进程的结果。
+          const file = path.join(dir, 'result.json')
+          safely(() => fs.writeFileSync(file, JSON.stringify(result), { flag: 'wx', mode: 0o600 }))
+          guard(readJson(file), '本次已停止续取，但停止记录未能保存。请恢复磁盘写入并等到显示已停止后再退出。')
+        }
+        pump()
+        return
+      }
+    }
+    guard(now?.now !== 'saving', '正在保存生成记录，请稍等')
+    guard(run.status === 'queued', '正在核对上次的结果，请稍等')
     // 排队接着取的视频，任务早就提交过，停下来也不能说成没有发出。
     const saved = change(id, runId, (r) => Object.assign(r, { status: 'stopped', ...(r.job ? { sent: true, resumable: true } : { sent: false }) }))
     pending.delete(runId)
@@ -399,7 +423,6 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
   }
   function check(id, run) {
     const dir = workOf(id, run.id)
-    live.set(run.id, { now: 'checking', child: null })
     const look = () =>
       safely(() => {
         if (closed) return clearInterval(timer)
@@ -422,6 +445,7 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
         pump()
       })
     const timer = setInterval(look, 1000)
+    live.set(run.id, { now: 'checking', child: null, cancelCheck: () => clearInterval(timer) })
     look()
   }
 
@@ -514,7 +538,8 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
     close() {
       closed = true
       clearInterval(saver)
-      for (const { child } of live.values()) {
+      for (const { child, cancelCheck } of live.values()) {
+        cancelCheck?.()
         if (!child) continue
         child.stdin.destroy()
         child.stdout.destroy()
