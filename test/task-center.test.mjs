@@ -6,7 +6,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { call, openChat } from './helpers/chat.mjs'
 import { waitPending, decideOn } from './helpers/agent.mjs'
-import { alive, git, harness, makeRepo, until } from './helpers/harness.mjs'
+import { git, harness, makeRepo, until } from './helpers/harness.mjs'
 import { ask, md, put } from './helpers/skills.mjs'
 
 const board = (w) => w.data.teams[0]
@@ -330,6 +330,26 @@ test('外发预览仅剩后补密钥的前缀时也必须拒发', async (t) => {
   assert.equal(seen.length, 0)
 })
 
+// 进程组收尾时可能暂时无法探测。只在 ESRCH 时确认退出，持续 EPERM 由 until 超时报错。
+function gone(pid, probe = process.kill) {
+  try {
+    probe(pid, 0)
+    return false
+  } catch (error) {
+    if (error.code === 'EPERM') return false
+    if (error.code === 'ESRCH') return true
+    throw error
+  }
+}
+
+test('等待进程组退出时，探测权限不足不能证明退出', () => {
+  const fail = (code) => () => { throw Object.assign(new Error(code), { code }) }
+  assert.equal(gone(-42, fail('EPERM')), false)
+  assert.equal(gone(-42, () => true), false)
+  assert.equal(gone(-42, fail('ESRCH')), true)
+  assert.throws(() => gone(-42, fail('EINVAL')), /EINVAL/)
+})
+
 test('有操作在途时重启保留占用，人工核实也不能据此通过或重发', async (t) => {
   const h = harness(t)
   const w = h.launch()
@@ -344,10 +364,6 @@ test('有操作在途时重启保留占用，人工核实也不能据此通过�
   await until(() => w.task().op?.step?.includes('sleep'))
   const { id: op, pid, child } = w.task().op
   await w.close()
-  const gone = (p) => {
-    try { process.kill(p, 0) } catch (e) { return e.code === 'ESRCH' }
-    return false
-  }
   await until(() => gone(pid) && gone(child))
   const next = h.launch()
   await next.ready()
@@ -437,7 +453,7 @@ test('已收到退出回执后重启，只在人工核实同代进程和版本�
   assert.match(next.task().events.at(-1).title, /进程组仍存活/)
   assert.equal(next.task().operations.length, 0)
   release('dev')
-  await until(() => !alive(-pid))
+  await until(() => gone(-pid))
   await until(() => next.task().op?.phase === '进程组已退出 · 待核实')
   assert.equal(next.task().operations.length, 0)
   assert.equal(board(next).turns[0].verdict, undefined)
@@ -468,7 +484,7 @@ test('工作树在离线期间变化，重启立即提示回执失效，人工�
   const { op, repo } = w.task()
   await w.close()
   release('dev')
-  await until(() => !alive(-op.pid))
+  await until(() => gone(-op.pid))
   fs.writeFileSync(path.join(repo.workspace, 'delivery.txt'), '离线变更')
   const next = h.launch()
   await next.ready()
