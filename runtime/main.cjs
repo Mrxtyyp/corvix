@@ -1,4 +1,5 @@
-const { app, BrowserWindow, ipcMain, session, Menu, dialog, nativeTheme, protocol } = require('electron')
+const { app, BrowserWindow, ipcMain, session, Menu, dialog, nativeTheme, protocol, shell } = require('electron')
+const { createAccount } = require('./account.cjs')
 const { fork } = require('node:child_process')
 const { pathToFileURL } = require('node:url')
 const path = require('node:path')
@@ -68,6 +69,20 @@ function disconnect(code) {
   lost = true
   log('disconnected', { code })
   post({ lost })
+}
+// 文件对话框或网络确认期间子进程可能已退出。发送前重查连接，同时处理同步异常和异步失败。
+// send 返回 false 也可能只是队列背压。未获得业务回执时不能推断操作未执行，更不能自动重发。
+function forward(req, fail = () => {}) {
+  const closed = () => {
+    fail()
+    disconnect('ipc')
+  }
+  if (lost || !worker?.connected) return closed()
+  try {
+    worker.send(req, (error) => { if (error) closed() })
+  } catch {
+    closed()
+  }
 }
 // 窗口底色和系统控件跟着界面主题走，开窗时就用上次选的，不先闪一下别的颜色。
 const BACKDROP = { blade: '#090B0E', ink: '#F1F1EC' }
@@ -152,13 +167,41 @@ async function start() {
     'skills',
     'canvas',
   ])
+  const localFrame = (event) => event.sender === win.webContents &&
+    event.senderFrame === win.webContents.mainFrame && event.senderFrame.url === pathToFileURL(entry).href
+  const account = createAccount({
+    root, isolated,
+    site: isolated ? process.env?.CORVIX_TEST_ACCOUNT_SITE : undefined,
+    openExternal: (url) => shell.openExternal(url),
+    install: (profile, key) => new Promise((resolve, reject) => {
+      if (!worker?.connected || lost) return reject(Error('调度器未就绪'))
+      const id = require('node:crypto').randomUUID()
+      const prior = latest?.settings?.profiles.find((p) => p.name === profile.name && p.baseUrl === profile.baseUrl)
+      let settled = false
+      const finish = (error) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        worker.off('message', receive)
+        worker.off('exit', disconnected)
+        worker.off('disconnect', disconnected)
+        worker.off('error', disconnected)
+        if (error) reject(Error('未收到模型配置成功的回执'))
+        else resolve()
+      }
+      const receive = (msg) => { if (msg.id === id) finish(msg.error) }
+      const disconnected = () => finish(true)
+      const timer = setTimeout(disconnected, 15000)
+      worker.on('message', receive)
+      worker.once('exit', disconnected)
+      worker.once('disconnect', disconnected)
+      worker.once('error', disconnected)
+      forward({ protocol: 1, id, type: 'settings', action: 'save-profile', profile: { ...profile, id: prior?.id }, key }, disconnected)
+    }),
+  })
+  ipcMain.handle('account', (event, op, input) => localFrame(event) ? account(op, input) : { error: '拒绝非本机窗口请求' })
   ipcMain.on('command', async (event, req) => {
-    if (
-      event.sender !== win.webContents ||
-      event.senderFrame !== win.webContents.mainFrame ||
-      event.senderFrame.url !== pathToFileURL(entry).href
-    )
-      return
+    if (!localFrame(event)) return
     // 真实任务要带目标和验收条件，上限 8 KB；对话消息最长 2 万字，单独放宽。
     if (!req || !allowed.has(req.type) || JSON.stringify(req).length > (req.type === 'canvas' ? (req.kind === 'paste' ? 36 * 1024 * 1024 : 4.5 * 1024 * 1024) : req.type === 'skills' ? 600000 : ['chat-send', 'chat-plan', 'agent-profile', 'settings'].includes(req.type) ? 65536 : 8192)) return
     if (lost) return post({ lost })
@@ -207,7 +250,7 @@ async function start() {
         req = { ...req, to: picked.filePath }
       }
     }
-    worker.send(req)
+    forward(req)
   })
   // 调度器自身仍以数据档为 HOME。Codex 需要用户真实的 HOME 和 PATH 才能找到登录信息，单独传入。
   // 复核密钥只转给调度器，调度器不会把它交给 Codex。
@@ -220,6 +263,8 @@ async function start() {
     CORVIX_USER_HOME: require('node:os').homedir(),
     CORVIX_USER_PATH: host.PATH || '/usr/bin:/bin:/usr/sbin:/sbin',
   }
+  // 测试档可显式指定跨重启替身，未提供时调度器只在内存中保存。
+  if (isolated && host.CORVIX_SECRET_FILE) env.CORVIX_SECRET_FILE = host.CORVIX_SECRET_FILE
   for (const key of [
     'TMPDIR',
     'CODEX_HOME',
@@ -252,6 +297,7 @@ async function start() {
     post(msg)
   })
   worker.on('exit', disconnect)
+  worker.on('disconnect', () => disconnect('ipc'))
   worker.on('error', () => disconnect('error'))
   worker.stderr.on('data', (d) =>
     log('runtime-error', {

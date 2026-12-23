@@ -58,6 +58,12 @@ npm start
 
 The first launch creates a locally signed `Corvix.app` under `.cache/` and reuses it afterward. The official Electron installation is not modified.
 
+### Sign in from the desktop app
+
+Select 登录 / 注册 (Sign in / Register) at the bottom left. Enter the username or email and password you registered on the website. Use 前往官网注册 to register or choose browser authorization and enter the one-time code from your own Mac. Third-party sign-in becomes available when the service is configured.
+
+Sign-in is optional. The desktop session lasts 30 days and is stored in macOS Keychain. Signing in does not sync projects, chats or boards. If you choose a hosted chat model, requests pass through the Corvix service to the provider. Each request spends credits, including model checks and additional calls within a turn. Your own API services and local CLIs do not spend Corvix credits. Earlier private test DMGs lack this sign-in screen.
+
 ### Try the canvas
 
 1. Select 画布 → 新建画布 (Canvas → New canvas). Choose 放一组示例 (Add example cards), drag in a local image or add a text card. You can arrange, connect and save cards without a model.

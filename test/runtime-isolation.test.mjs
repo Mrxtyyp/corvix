@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { compileFunction } from 'node:vm'
+import { EventEmitter } from 'node:events'
+import { pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
 import { fork, spawnSync } from 'node:child_process'
@@ -54,7 +56,7 @@ function setup(t, packaged = false) {
 }
 
 // 运行原 main.cjs，替换 Electron API 并截获 fork；后续真实子进程使用它交给调度器的参数。
-async function desktop({ runtime, install, packaged }, args) {
+async function desktop({ runtime, install, packaged }, args, hooks = {}) {
   let launch, ready
   const noop = () => {}
   // 画布的专用地址必须在就绪之前登记，就绪之后才能接请求，顺序反了真实的 Electron 会报错。
@@ -66,34 +68,101 @@ async function desktop({ runtime, install, packaged }, args) {
   }
   const electron = {
     protocol: { registerSchemesAsPrivileged: (list) => steps.push('register ' + list.map((x) => x.scheme)), handle: (scheme) => steps.push('handle ' + scheme) },
-    app, nativeTheme: {}, Menu: { setApplicationMenu: noop, buildFromTemplate: noop }, ipcMain: { on: noop },
+    app, nativeTheme: {}, Menu: { setApplicationMenu: noop, buildFromTemplate: noop }, ipcMain: {
+      on: (_, receive) => { hooks.receive = receive },
+      handle: (_, account) => { hooks.account = account },
+    },
+    dialog: hooks.dialog,
     session: { defaultSession: {
       setPermissionRequestHandler: noop, setPermissionCheckHandler: noop,
       enableNetworkEmulation: noop, webRequest: { onBeforeRequest: noop },
     } },
     BrowserWindow: class {
-      webContents = { setWindowOpenHandler: noop, on: noop, once: noop }
+      webContents = { setWindowOpenHandler: noop, on: noop, once: noop,
+        send: (_, msg) => hooks.post?.(msg),
+        mainFrame: { url: pathToFileURL(path.join(runtime, '../dist/index.html')).href },
+      }
+      constructor() { hooks.event = { sender: this.webContents, senderFrame: this.webContents.mainFrame } }
+      isDestroyed() { return false }
       loadURL() {}
       loadFile() {}
     },
   }
   const transport = {
-    fork(file, argv, { cwd }) {
-      launch = { file, argv, cwd }
-      return { on: noop, stderr: { on: noop } }
+    fork(file, argv, { cwd, env }) {
+      launch = { file, argv, cwd, env }
+      return hooks.worker ?? { on: noop, stderr: { on: noop } }
     },
   }
   const file = path.join(runtime, 'main.cjs')
   const local = createRequire(file)
-  const load = (id) => id === 'electron' ? electron : id === 'node:child_process' ? transport : local(id)
+  const load = (id) => id === 'electron' ? electron : id === 'node:child_process' ? transport : id === './account.cjs' && hooks.mock ? hooks.mock : local(id)
   const execPath = path.join(install, 'Example.app/Contents/MacOS/Example')
   const run = compileFunction(read(file), ['require', '__dirname', 'process', 'setTimeout'])
-  run(load, runtime, { argv: [execPath, ...args], execPath, umask: noop }, noop)
+  run(load, runtime, { argv: [execPath, ...args], execPath, env: hooks.env, umask: noop }, hooks.worker ? setTimeout : noop)
   await ready
   assert.equal(launch.file, path.join(runtime, 'scheduler.cjs'))
   assert.deepEqual(steps, ['register corvix-media', 'ready', 'handle corvix-media'])
   return launch
 }
+
+test('主进程仅允许测试档转交显式的凭据替身，正式档忽略替身路径', async (t) => {
+  const env = { CORVIX_SECRET_FILE: path.join(os.tmpdir(), 'fixture-only-' + randomUUID()) }
+  const testLaunch = await desktop(setup(t), options(''), { env })
+  assert.equal(testLaunch.env.CORVIX_SECRET_FILE, env.CORVIX_SECRET_FILE)
+  const normal = await desktop(setup(t), [], { env })
+  assert.equal(Object.hasOwn(normal.env, 'CORVIX_SECRET_FILE'), false)
+})
+
+for (const mode of ['closed', 'dialog', 'throw', 'callback', 'disconnect', 'backpressure']) {
+  test('桌面主进程 IPC 失联不抛窗、不重发 · ' + mode, async (t) => {
+    const worker = Object.assign(new EventEmitter(), { connected: mode !== 'closed', stderr: new EventEmitter() })
+    const posts = []
+    let calls = 0
+    const hooks = { worker, post: msg => posts.push(msg), dialog: {
+      async showOpenDialog() {
+        worker.connected = false
+        return { canceled: false, filePaths: ['/tmp/test-folder'] }
+      },
+    } }
+    const error = Object.assign(Error('mock-secret'), { code: 'ERR_IPC_CHANNEL_CLOSED' })
+    worker.send = (req, done) => {
+      calls++
+      if (mode === 'throw' || !worker.connected) throw error
+      if (mode === 'callback') queueMicrotask(() => done(error))
+      if (mode === 'backpressure') { queueMicrotask(() => done(null)); return false }
+      return true
+    }
+    await desktop(setup(t), options(''), hooks)
+    if (mode === 'disconnect') worker.emit('disconnect')
+    await hooks.receive(hooks.event, { type: mode === 'dialog' ? 'pick-repo' : 'read' })
+    await sleep(10)
+    if (mode === 'backpressure') {
+      assert.equal(calls, 1)
+      assert.deepEqual(posts, [])
+      return
+    }
+    assert.equal(posts[0]?.lost, true)
+    await hooks.receive(hooks.event, { type: 'read' })
+    assert.equal(calls, ['throw', 'callback'].includes(mode) ? 1 : 0)
+    assert.ok(!JSON.stringify(posts).includes('mock-secret'))
+  })
+}
+
+test('官方模型配置在 IPC 发送失败后立即结束等待并移除临时监听', async (t) => {
+  const worker = Object.assign(new EventEmitter(), { connected: true, stderr: new EventEmitter() })
+  const posts = []
+  const hooks = { worker, post: msg => posts.push(msg), mock: {
+    createAccount: ({ install }) => () => install({ name: '示例', baseUrl: 'https://example.invalid' }, 'sample-key'),
+  } }
+  worker.send = (_, done) => queueMicrotask(() => done(Error('channel closed')))
+  await desktop(setup(t), options(''), hooks)
+  const count = worker.listenerCount('message')
+  await assert.rejects(hooks.account(hooks.event, 'install'), /回执/)
+  assert.equal(worker.listenerCount('message'), count)
+  assert.equal(posts.at(-1).lost, true)
+  assert.ok(!JSON.stringify(posts).includes('sample-key'))
+})
 
 async function until(predicate, ms = 9000) {
   const deadline = Date.now() + ms

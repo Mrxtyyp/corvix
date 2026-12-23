@@ -1,7 +1,7 @@
 // 模型服务的 API Key 只存 macOS 钥匙串，不写进任何文件、任务库或日志。
 // 调度器自身的 HOME 是数据目录，钥匙串要用用户真实的 HOME 才能找到，所以调用 security 时单独传入。
 // 写入走 `security -i` 的标准输入，密钥不出现在命令行参数（进程列表）里。
-// 测试档可以用 CORVIX_SECRET_FILE 指向一个临时 JSON 文件代替钥匙串，避免测试碰到真实钥匙串。
+// 测试档默认只用内存。仅跨重启测试显式指定 CORVIX_SECRET_FILE，禁止退回系统钥匙串。
 const fs = require('node:fs')
 const { spawnSync } = require('node:child_process')
 
@@ -18,6 +18,18 @@ function backend(env = process.env, testProfile = false) {
   if (file) {
     if (!testProfile) throw Error('只有测试档可以用文件代替钥匙串')
     return fileStore(file)
+  }
+  if (testProfile) {
+    const values = new Map()
+    return {
+      get: (id) => values.get(check(id)) ?? null,
+      has: (id) => values.has(check(id)),
+      set(id, value) {
+        guardValue(value)
+        values.set(check(id), value)
+      },
+      remove: (id) => values.delete(check(id)),
+    }
   }
   return keychain(env.CORVIX_USER_HOME)
 }
@@ -59,6 +71,8 @@ function keychain(home, exec) {
     },
     set(id, value) {
       guardValue(value)
+      // 默认库缺失时，直接写入会让系统要求重置整个钥匙串。应用只报告失败，不替用户修复。
+      if (!reachable()) throw Error('默认钥匙串不可用，已停止保存。请检查当前用户的登录钥匙串。')
       // -U：已存在时更新。命令经标准输入交给 security，失败时不回显输入内容。
       const r = run(['-i'], `add-generic-password -U -a ${ACCOUNT} -s ${check(id)} -w "${value}"\n`)
       if (r.status !== 0 || !this.has(id)) throw Error('密钥没能存进钥匙串，请重新输入。不会改用明文保存')

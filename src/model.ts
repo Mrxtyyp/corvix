@@ -394,6 +394,7 @@ declare global {
       // 开窗时已知的主题；浏览器预览里没有
       theme?: string
       command: (msg: object) => void
+      account?: (op: string, input?: unknown) => Promise<import('./account').AccountReply>
       subscribe: (
         cb: (msg: { id?: string; data?: Data; error?: string; lost?: boolean; live?: Live; files?: FileReply; skills?: SkillReply; canvas?: CanvasReply }) => void,
       ) => () => void

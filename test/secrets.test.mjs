@@ -4,9 +4,9 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import test from 'node:test'
-import { tempDir } from './helpers/harness.mjs'
+import { harness, tempDir } from './helpers/harness.mjs'
 
-const { keychain } = createRequire(import.meta.url)('../runtime/secrets.cjs')
+const { keychain, backend } = createRequire(import.meta.url)('../runtime/secrets.cjs')
 const ID = 'p-0a1b2c3d-k-4e5f6a7b'
 const TIMEOUT = { status: null, stdout: '' }
 const DENIED = { status: 51, stdout: '' }
@@ -63,4 +63,46 @@ test('钥匙串本身访问不到时也返回 44：不能当成确认不存在',
     assert.equal(store.lookup(ID), 'unknown')
     assert.throws(() => store.remove(ID), /无法核实/)
   }
+})
+
+test('缺省测试档只在进程内读写，不需要 HOME，不复用系统钥匙串', () => {
+  const s = backend({}, true)
+  assert.equal(s.get(ID), null)
+  s.set(ID, 'local-fixture-only')
+  assert.equal(s.has(ID), true)
+  assert.equal(s.get(ID), 'local-fixture-only')
+  assert.equal(backend({}, true).get(ID), null)
+  s.remove(ID)
+  assert.equal(s.has(ID), false)
+  assert.throws(() => backend({ CORVIX_SECRET_FILE: 'forbidden' }, false), /只有测试档/)
+})
+
+test('系统默认库缺失或拒绝时不调用写入命令，不触发系统重置提示', (t) => {
+  for (const opts of [{ missingKeychain: true }, { fail: { 'default-keychain': DENIED } }]) {
+    const { store, state } = fake(t, opts)
+    assert.throws(() => store.set(ID, 'sample-value-only'), /默认钥匙串不可用/)
+    assert.deepEqual(state.calls, ['default-keychain'])
+  }
+})
+
+test('隔离调度器未传测试凭据文件时，保存模型只写内存，重启后需要重新绑定', async (t) => {
+  // 禁止子进程调用 macOS 的 security 命令。即使发生回归，测试本身也不能弹系统框。
+  const guard = path.join(tempDir(t, 'cx-vault-guard-'), 'block-keychain.cjs')
+  fs.writeFileSync(guard, `
+    const child = require('node:child_process')
+    const run = child.spawnSync
+    child.spawnSync = (file, ...rest) => {
+      if (file === '/usr/bin/security') process.exit(83)
+      return run(file, ...rest)
+    }
+  `)
+  const h = harness(t, { env: { CORVIX_SECRET_FILE: '', NODE_OPTIONS: '--require=' + JSON.stringify(guard) } })
+  const w = h.launch()
+  await w.ready()
+  await w.command('settings', { action: 'save-profile', profile: { name: '内存模拟', baseUrl: 'https://example.invalid/v1', model: 'test' }, key: 'mock-credential-only' })
+  assert.equal(w.data.settings.profiles[0].keySet, true)
+  await w.close()
+  const after = h.launch()
+  await after.ready()
+  assert.equal(after.data.settings.profiles[0].keySet, false)
 })
