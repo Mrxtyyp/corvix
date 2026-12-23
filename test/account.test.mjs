@@ -92,3 +92,77 @@ test('取消后不再轮询，无法保存凭据时撤销而不落明文', async
   assert.match((await account('poll')).error, /钥匙串/)
   assert.ok(calls.at(-1)[0].endsWith('/logout'))
 })
+
+test('轮询瞬断时保留授权码和原始有效期，网络恢复后继续原请求', async () => {
+  const { cfg } = fixture()
+  let outage = true
+  const account = createAccount({ ...cfg, request: (url, options) => {
+    if (outage && url.endsWith('/poll')) return new Response('{}', { status: 500 })
+    return cfg.request(url, options)
+  } })
+  const first = await account('start')
+  const waiting = await account('poll')
+  assert.equal(waiting.code, first.code)
+  assert.equal(waiting.until, first.until)
+  assert.match(waiting.error, /重试/)
+  outage = false
+  assert.equal((await account('poll')).code, first.code)
+  assert.equal((await account('poll')).user.id, 8)
+})
+
+test('未收到模型安装回执时撤销本次模型授权，不返回原始令牌', async () => {
+  const { cfg } = fixture()
+  let revoked = 0
+  const account = createAccount({ ...cfg, install: async () => { throw Error('模拟断开') }, request: (url, opts) => {
+    if (!url.endsWith('/revoke-model')) return cfg.request(url, opts)
+    assert.equal(opts.headers.Authorization, 'Bearer ' + token)
+    assert.match(JSON.parse(opts.body).hash, /^[a-f0-9]{64}$/)
+    revoked++
+    return new Response('{"ok":true}')
+  } })
+  await account('login', { login: 'test-user', password: 'test-passphrase' })
+  const result = await account('install', { ...offer, uid: 8 })
+  assert.equal(revoked, 1)
+  assert.match(result.error, /已撤销/)
+  assert.ok(!JSON.stringify(result).includes(modelKey))
+})
+
+test('刷新暂时失败保留登录能力，网站撤销后安装直接报告过期', async () => {
+  const { cfg, saved, installed } = fixture()
+  let failure = 0
+  const account = createAccount({ ...cfg, request: (url, opts) => {
+    if (failure && url.endsWith('/me')) return new Response('{}', { status: failure })
+    return cfg.request(url, opts)
+  } })
+  await account('login', { login: 'test-user', password: 'test-passphrase' })
+  failure = 500
+  const retry = await account('status')
+  assert.ok(retry.error && !retry.expired)
+  assert.equal(saved.size, 1)
+  failure = 0
+  assert.equal((await account('status')).user.id, 8)
+  failure = 401
+  const result = await account('install', { uid: 8, ...offer })
+  assert.equal(result.expired, true)
+  assert.match(result.error, /登录已过期/)
+  assert.equal(saved.size, 0)
+  assert.equal(installed.length, 0)
+})
+
+test('快捷方式状态缓慢不阻塞密码登录，429 显示限制且保留授权码', async () => {
+  const { cfg } = fixture()
+  let release
+  const account = createAccount({ ...cfg, request: (url, opts) => {
+    if (url.endsWith('/options')) return new Promise((done) => { release = done })
+    if (url.endsWith('/poll') || url.endsWith('/login')) return new Response('{}', { status: 429 })
+    return cfg.request(url, opts)
+  } })
+  const provider = account('providers')
+  assert.match((await account('login', { login: 'test-user', password: 'test-passphrase' })).error, /频繁/)
+  const start = await account('start')
+  const poll = await account('poll')
+  assert.match(poll.error, /频繁/)
+  assert.equal(poll.code, start.code)
+  release(new Response('{"github":"","google":"disabled"}'))
+  assert.equal((await provider).providers.github, true)
+})

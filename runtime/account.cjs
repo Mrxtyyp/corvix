@@ -1,6 +1,6 @@
 // 仅主进程连接账户站。渲染进程看不到设备凭据，也不能指定请求地址或任意系统浏览器链接。
 const { createHash } = require('node:crypto')
-const { keychain } = require('./secrets.cjs')
+const { backend } = require('./secrets.cjs')
 
 const OFFICIAL = 'https://103.171.35.27:8443'
 const codePattern = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/
@@ -10,8 +10,7 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
   if (u.origin !== site || (u.protocol !== 'https:' && !(isolated && u.protocol === 'http:' && u.hostname === '127.0.0.1'))) throw Error('账号站点地址无效')
   const ref = 'desktop-' + createHash('sha256').update(JSON.stringify([site, root])).digest('hex').slice(0, 32)
   // 测试档不读写系统钥匙串，生产环境没有明文降级。
-  const temp = new Map()
-  const store = vault ?? (isolated ? { get: k => temp.get(k), set: (k,v) => temp.set(k,v), remove: k => temp.delete(k) } : keychain(require('node:os').homedir()))
+  const store = vault ?? backend({ CORVIX_USER_HOME: require('node:os').homedir() }, !!isolated)
   let pending, busy = false
   async function api(route, body, bearer) {
     const response = await request(site + '/api/' + route, {
@@ -27,13 +26,14 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
       pending = undefined
       return { expired: true }
     }
+    if (response.status === 429) throw Object.assign(Error('请求过于频繁'), { code: 'RATE_LIMIT' })
     if (!response.ok) throw Error('账号服务暂时不可用')
     return response.json()
   }
   async function current(token) {
     if (!token) return {}
     const x = await api('me', null, token)
-    if (x.expired) return { error: '登录已过期，请重新登录。' }
+    if (x.expired) return { expired: true, error: '登录已过期，请重新登录。' }
     if (!Number.isSafeInteger(x.id) || typeof x.name !== 'string' || !Number.isSafeInteger(x.credits) || !Array.isArray(x.models)) throw Error('账号响应异常')
     const models = x.models.filter(m => typeof m.id === 'string' && m.id.length <= 160 && Number.isSafeInteger(m.points) && m.points > 0)
       .map(({ id, points }) => ({ id, points }))
@@ -41,7 +41,7 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
   }
   const pairing = () => ({ code: pending.code, until: pending.until })
   async function remember(key) {
-    if (!tokenPattern.test(key)) return { error: '授权已失效，请重新登录。' }
+    if (!tokenPattern.test(key)) return { expired: true, error: '授权已失效，请重新登录。' }
     try {
       store.set(ref, key)
       if (store.get(ref) !== key) throw Error('凭据保存失败')
@@ -68,10 +68,6 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
       pending = undefined
       return remember(x.token)
     }
-    if (op === 'providers') {
-      const opts = await api('options')
-      return { providers: { google: opts.google === '', github: opts.github === '' } }
-    }
     if (op === 'start') {
       if (pending && pending.until > Date.now()) return pairing()
       const x = await api('device/start', {})
@@ -82,7 +78,7 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
       return pairing()
     }
     if (op === 'poll') {
-      if (!pending || pending.until <= Date.now()) { pending = undefined; return { error: '授权已过期，请重新获取。' } }
+      if (!pending || pending.until <= Date.now()) { pending = undefined; return { expired: true, error: '授权已过期，请重新获取。' } }
       const x = await api('device/poll', { secret: pending.secret })
       if (x.pending) return pairing()
       pending = undefined
@@ -100,19 +96,44 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
       pending = undefined
       return { signedOut: true, revoked }
     }
-    const { user } = await current(token)
+    if (!token) return { expired: true, error: '登录已过期，请重新登录。' }
+    const state = await current(token)
+    if (state.error) return state
+    const { user } = state
     const model = user?.models.find(m => m.id === input?.id && m.points === input?.points)
     if (!model || input?.uid !== user.id) return { error: '账号、模型或单价已变化，请重新核对。' }
     const x = await api('device/model-key', model, token)
+    if (x.expired) return { expired: true, error: '登录已过期，请重新登录。' }
     if (!tokenPattern.test(x.key)) throw Error('无效的模型授权')
-    await install({ name: 'Corvix 官方 · ' + user.id, baseUrl: site + '/v1', models: [model.id] }, x.key)
+    try {
+      await install({ name: 'Corvix 官方 · ' + user.id, baseUrl: site + '/v1', models: [model.id] }, x.key)
+    } catch {
+      // 即使丢失回执，也要撤销刚签发的授权，不能给一个状态不明的配置留下扣分权限。
+      const hash = createHash('sha256').update(x.key).digest('hex')
+      const revoked = await api('device/revoke-model', { hash }, token).catch(() => null)
+      return { error: revoked?.ok ? '未确认保存，已撤销本次模型授权。请重新核对配置。' : '无法核实模型授权，请在官网撤销桌面会话。' }
+    }
     return { user, installed: true }
   }
   return async (op,input) => {
+    // 公开能力查询与密码登录分离，查询较慢时仍能直接登录。
+    if (op === 'providers') {
+      try {
+        const opts = await api('options')
+        return { providers: { google: opts.google === '', github: opts.github === '' } }
+      } catch { return { error: '快捷登录状态暂不可用。' } }
+    }
     if (busy) return { error: '正在处理上一条账号请求，请稍后重试。', busy: true }
     busy = true
     try { return { site, ...await handle(op,input) } }
-    catch { return { site, error: '无法完成账号操作。请检查网络和钥匙串权限，或稍后重试。' } }
+    catch (e) {
+      const rate = e?.code === 'RATE_LIMIT'
+      if (op === 'poll' && pending?.until > Date.now()) {
+        return { site, ...pairing(), error: rate ? '查询过于频繁，稍后将自动重试。' : '暂时无法查询授权，正在重试。仍可使用当前授权码。' }
+      }
+      if (rate) return { site, error: '请求过于频繁，请稍后重试。' }
+      return { site, error: '无法完成账号操作。请检查网络和钥匙串权限，或稍后重试。' }
+    }
     finally { busy = false }
   }
 }

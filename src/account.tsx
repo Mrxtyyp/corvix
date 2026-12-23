@@ -5,7 +5,7 @@ import './account.css'
 
 type Offer = { id: string; points: number }
 type User = { id: number; name: string; credits: number; models: Offer[] }
-export type AccountReply = { site?: string; error?: string; code?: string; until?: number; user?: User; installed?: boolean; signedOut?: boolean; revoked?: boolean; busy?: boolean; providers?: { google: boolean; github: boolean } }
+export type AccountReply = { site?: string; error?: string; code?: string; until?: number; user?: User; installed?: boolean; signedOut?: boolean; revoked?: boolean; expired?: boolean; busy?: boolean; providers?: { google: boolean; github: boolean } }
 
 export function AccountEntry() {
   const [opened, show] = useState(false)
@@ -22,12 +22,9 @@ export function AccountEntry() {
     try {
       const next = await window.workbench.account(op, input)
       if (next.busy || op === 'open') return warn(next.error ?? '')
-      if (next.error && (op === 'install' || op === 'logout')) return warn(next.error)
+      // 网络异常保留当前账号，只有明确撤销或过期才退回登录页。
+      if (next.error && !next.expired && user) return warn(next.error)
       set(next)
-      if (!next.user && !next.code && ['status', 'logout'].includes(op)) {
-        const flags = await window.workbench.account('providers')
-        setProviders(flags.providers)
-      }
       select(undefined)
     } catch {
       warn('账号服务暂时不可用。仍可使用本地功能。')
@@ -35,6 +32,14 @@ export function AccountEntry() {
       load(false)
     }
   }
+  useEffect(() => {
+    if (!opened || code || user || !window.workbench.account) return
+    let live = true
+    void window.workbench.account('providers').then((r) => {
+      if (live) setProviders(r.providers)
+    }).catch(() => { if (live) setProviders(undefined) })
+    return () => { live = false }
+  }, [opened, code, user])
   useEffect(() => {
     if (!opened || !code || loading || error) return
     const timer = setTimeout(() => void call('poll'), 5000)
@@ -77,7 +82,7 @@ export function AccountEntry() {
             <button disabled={loading} onClick={() => void call('poll')}>我已授权</button>
             <button disabled={loading} className="primary end" onClick={() => void call('open', 'device')}>打开官网授权 <ExternalLink /></button></div>
         </> : <>
-          {result.signedOut && <p role="status">{result.revoked ? '已退出，当前设备的官方模型授权已失效。' : '本机已退出，未能确认服务器撤销。请在官网撤销桌面会话。'}</p>}
+          {result.signedOut && <p role="status">{result.revoked ? '已退出，当前设备的官方模型授权已失效。已添加的服务仍保留在本机设置中。' : '本机已退出，未能确认服务器撤销。请在官网撤销桌面会话。'}</p>}
           <form className="account-login" onSubmit={(e) => {
             e.preventDefault()
             const form = e.currentTarget
