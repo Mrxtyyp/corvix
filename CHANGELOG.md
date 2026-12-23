@@ -4,10 +4,13 @@
 
 ## Alpha · Unreleased
 
-Updated 2026-12-22. Corvix has moved from a built-in order sample to an Alpha that works in real Git repositories. It runs from source only, and the version number is still `0.1.4-rc.5`.
+Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use the separately distributed private test DMG for Apple silicon Macs.
 
 ### Added
 
+- **Infinite canvas.** Connect text and reference images, generate images and videos, compare versions and submit batches. Video jobs with a saved remote ID can resume polling after a restart.
+- **Agent center.** Configure each role's instructions, model, skills, working directory and permissions. Search roles, copy or disable them, and reopen their conversations.
+- **Shared model settings.** Register API services and local CLIs once, then choose a compatible model for each workflow. The Chinese and English READMEs include screenshots of the new tools.
 - **Real repositories.** Each task has its own worktree and `corvix/` branch. Your working directory stays as it was.
 - **Executors.** The local Codex CLI, or a model service compatible with OpenAI Chat Completions. With a service, the built-in agent reads code, proposes patches and asks to run commands, and each one needs approval.
 - **Independent review.** The full request is shown before it is sent, and selected findings can go back for rework. The reviewer can be a model service or a local CLI running read-only.
@@ -29,6 +32,8 @@ Updated 2026-12-22. Corvix has moved from a built-in order sample to an Alpha th
 
 ### Fixed
 
+- Stopping a restored video job now stops local polling. A missing submission acknowledgement pauses the rest of a batch so the original request can be checked.
+- Switching CLI paths requires confirmation for a new recipient. Keys containing whitespace are rejected before saving or fetching chat models.
 - Existing tasks could fail to open after a restart of the computer.
 - The remote check rejected models that think before answering.
 - The interface froze for several seconds when hundreds of files were added at once.
@@ -36,7 +41,7 @@ Updated 2026-12-22. Corvix has moved from a built-in order sample to an Alpha th
 
 ### Limits
 
-Verified only on macOS (Apple silicon). There is no installer or signing, and the system proxy is not used. Claude Code can be selected but has not been verified with the real tool. Skills have not been verified with the real Codex CLI or GitHub. See the [README](README.md#known-limitations) for the full list.
+Verified only on macOS (Apple silicon). The private DMG uses an ad hoc signature and has not been notarized by Apple. macOS may block launch after download. The system proxy is not used for model requests. Claude Code can be selected but has not been verified with the real tool. Skills have not been verified with the real Codex CLI or GitHub. See the [README](README.md#known-limitations) for the full list.
 
 ## 0.1.4 RC5 · Unreleased
 

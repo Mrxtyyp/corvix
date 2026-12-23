@@ -15,11 +15,9 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 > **Alpha · macOS on Apple silicon · Chinese interface**
 > The current development branch is `alpha/integration`. The app version is `0.1.4-rc.5`. You can run it from source. The private test DMG is distributed separately. See the [release notes](CHANGELOG.md).
 
-![Blade theme. Conversations grouped by project on the left, a step-by-step conversation in the middle, and code changes awaiting review on the right.](docs/assets/corvix-alpha-blade.png)
+![Infinite canvas with a reference image and prompts connected to two landscape frames and a video card. The right panel shows the first and last frames.](docs/assets/corvix-alpha-canvas.png)
 
-![Ink theme. The model has proposed a patch and is waiting for approval.](docs/assets/corvix-alpha-ink.png)
-
-*The two themes, 锋刃 (Blade) and 水墨 (Ink), shown with demo data.*
+*The canvas connects two scenes from the same valley, from moonlight to sunrise. These screenshots show the desktop app with sample projects, illustrations and model responses.*
 
 ## What it does
 
@@ -33,7 +31,7 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 - **Acceptance by version.** You record the evidence for each criterion. The executor’s own account and the review findings are for reference only.
 - **Visible usage.** Each turn shows the model, duration, cache hit rate and cost. Codex usage is converted at OpenAI’s list prices as an equivalent, OpenRouter shows the charge it reports, and anything that cannot be worked out is shown as unknown.
 
-![The Skills page. A list of skills with switches in the middle, and the selected skill’s description, content and source on the right.](docs/assets/corvix-alpha-skills.png)
+![Blade theme with the goal and acceptance criteria for an order export task, the implementation summary and a file diff ready for review.](docs/assets/corvix-alpha-blade.png)
 
 ## Quick start
 
@@ -73,6 +71,8 @@ The first launch creates a locally signed `Corvix.app` under `.cache/` and reuse
 3. **Approve changes.** With a model service, you approve every patch and every command. Codex edits the task worktree directly inside its sandbox and asks only when it needs network access or wants to write elsewhere.
 4. **Review and accept.** Request a review under 变更 (Changes) in the right panel, then record your evidence for each criterion under 验收 (Acceptance).
 
+![Ink theme with a three-step proposal in a project chat. A patch to add column definitions is waiting for approval.](docs/assets/corvix-alpha-ink.png)
+
 ### Shared model settings
 
 Under 模型服务 (Model services), enter the base URL without an endpoint, query string or credentials. Use HTTPS for remote services. HTTP is also supported on loopback addresses. Keys stay in the macOS Keychain. Leave the key field empty to retain the key for the original service. If you change the host, enter the key again. Whitespace in the key blocks saving and chat model discovery.
@@ -83,11 +83,15 @@ Under 模型服务 (Model services), enter the base URL without an endpoint, que
 
 If your previous settings used two paths for the same tool, both are preserved. Avoid opening agent conversations or saving the new `cliCatalog` settings with older builds.
 
+![Models and tools with one example service configured for images, video and chat, and separate tabs for local CLIs and role selection.](docs/assets/corvix-alpha-models.png)
+
 ### Agent center
 
 Open 智能体 (Agents) to create a role with instructions, a model from the shared list and up to three enabled skills. The first message includes the skill instructions. Check and rebind a skill if its contents change. Agents are stored locally in the SQLite `agents` table. Copies start without chat history or grants. Editing a role makes previous chats read-only. Disabling a role blocks new messages until you enable it again.
 
 Each chat starts read-only and requires recipient consent. Use a private space, a read-only folder or an isolated worktree for a Git repository with commits. API roles may disallow command requests. Each permitted patch or command still needs approval. Codex uses its own local configuration and sandbox, which does not restrict reads to the selected directory.
+
+![Agent center showing the selected architect role, its model, read-only project access, skills, instructions and chat history.](docs/assets/corvix-alpha-agents.png)
 
 ### Using skills
 
@@ -97,6 +101,8 @@ A skill is a folder whose `SKILL.md` says when to use it and what to do. The for
 - **Install.** On the Skills page, select 导入 (Import) for a folder or ZIP file, or 从 GitHub 安装 (Install from GitHub) and enter `owner/repository`. You can read every file first, and what you read is what gets installed.
 - **Update.** Skills installed from GitHub can be checked for updates. You see the diff before replacing anything, and the old copy is kept.
 - **Share.** Export a ZIP file. Export is blocked if the skill contains a saved key or a credential file, and you are warned about personal paths.
+
+![Skills in the Ink theme. Personal and project skills appear alongside the selected skill’s instructions and source.](docs/assets/corvix-alpha-skills.png)
 
 ## What it touches
 
