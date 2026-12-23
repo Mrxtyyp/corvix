@@ -1382,9 +1382,13 @@ function chatSend(t, req, cmd) {
     const waiting = waitingSkills(t)
     const off = waiting.filter((r) => skills.stale(projectOf(t), r.skills).length)
     if (off.length) rows.push(note(t, '前面没发成功的消息里，选用的技能 ' + [...new Set(off.flatMap((r) => r.skills.map((s) => s.title)))].join('、') + ' 已停用或内容变了，这次没有带上'))
-    // 这次又选了同一份的，正文只跟着这次走，不重复带。
-    const again = waiting.filter((r) => r.skills.every((s) => picked.some((p) => p.id === s.id && p.hash === s.hash)))
-    const drop = [...new Set([...off, ...again])]
+    // 那条消息里有技能这次又选了：以这次的选择为准，正文只跟着这次走，不重复带。同一条里没重选的也不再带，并说明。
+    const chosen = (s) => picked.some((p) => p.id === s.id && p.hash === s.hash)
+    const again = waiting.filter((r) => !off.includes(r) && r.skills.some(chosen))
+    const drop = [...off, ...again]
+    const kept = waiting.filter((r) => !drop.includes(r)).flatMap((r) => r.skills)
+    const left = again.flatMap((r) => r.skills).filter((s) => !chosen(s) && !kept.some((k) => k.id === s.id && k.hash === s.hash))
+    if (left.length) rows.push(note(t, '前面没发成功的消息里，选用的技能 ' + [...new Set(left.map((s) => s.title))].join('、') + ' 没有重新选，这次没有带上'))
     rows.push(row(t, 'user', { role: 'user', content, ...(picked.length ? { said: value, skills: picked.map((s) => s.mark), to: makerOf(tool) } : {}), ...(drop.length ? { drop: drop.map((r) => r.id) } : {}) }, req.id))
     if (!t.chat.titled) {
       t.title = value.split('\n')[0].slice(0, 40)
