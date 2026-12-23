@@ -14,6 +14,7 @@ export * from './panes'
 export { Overview } from './overview'
 export { AgentPending, ChangesPane, RepoAcceptance, ReviewsPane, RunActions } from './repo'
 export { ChatTab } from './chat'
+export { TaskCenter } from './task-center'
 export { SkillsPage } from './skills'
 export { createElement } from 'react'
 export { renderToStaticMarkup } from 'react-dom/server'`,
@@ -235,4 +236,135 @@ test('Skills 页面：内容只当文字显示；坏的说明原因且不能启�
   assert.match(toggle(page({ blocked: true }), 'good'), /disabled/)
   assert.match(button(page({ blocked: true }), '新建技能')[1], /disabled/)
   assert.match(plainText(page({}, { list: [], ready: true })), /把常用的做法写成技能/)
+})
+
+// 在同一次服务端渲染中依次触发控件回调，保留 TaskCenter 的本地状态。
+function center(...steps) {
+  const backend = { id: 'backend', role: 'dev', title: 'Java 后端', access: 'write' }
+  const qa = { id: 'qa', role: 'qa', title: '支付测试', access: 'read' }
+  const people = [
+    [{ id: 'app', role: 'dev', title: '客户端开发', access: 'write' }],
+    [backend, qa],
+    [{ id: 'web', role: 'dev', title: '前端开发', access: 'write' }],
+  ]
+  const tasks = ['旧任务', '订单API 导出', '订单api 修复'].map((title, i) =>
+    model({ id: 't' + i, title, team: { at: i + 1, limit: 1, people: people[i] } }).t)
+  const teams = tasks.map(({ id }, i) => ({ id, status: i === 1 ? '执行中' : '待开始', turns: [], round: 1, stage: 'dev' }))
+  teams[0].status = '待审批'
+  teams[0].preview = { id: 'preview-0', kind: 'dev', round: 1, packets: [{ role: 'dev', text: '旧任务派发正文', bytes: 21 }] }
+  tasks.push(model({ id: 'child', parentTeam: 't1', operations: [{ id: 'op' }] }).t)
+  teams[1].turns.push({ id: 'op', task: 'child', role: 'dev', kind: 'ask', round: 1, at: 1, version: 1, text: '核实库存', summary: '库存充足' })
+  const data = { tasks, teams, agents: [{ id: 'ops', enabled: true, name: '运维专家' }] }
+  let chosen = 't0'
+  function find(node, match, path) {
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        const found = find(child, match, path)
+        if (found) return found
+      }
+    } else if (node?.props) {
+      path?.push(node.props)
+      const found = match(node.props) ? node.props : find(node.props.children, match, path)
+      if (!found) path?.pop()
+      return found
+    }
+  }
+  function Scenario() {
+    const tree = ui.TaskCenter({ data, chosen, choose(id) { chosen = id }, send: assert.fail })
+    const step = steps.shift()
+    if (step) step((match, path) => find(tree, match, path))
+    return tree
+  }
+  const html = render(Scenario)
+  assert.equal(steps.length, 0)
+  return html
+}
+const isTaskSearch = (p) => p['aria-label'] === '搜索任务标题或岗位名称'
+const searchTasks = (value) => (get) => get(isTaskSearch).onChange({ target: { value } })
+const statusTab = (name) => (get) => get((p) => 'aria-pressed' in p && p.children[0] === name).onClick()
+
+test('任务搜索：排除待审批任务后切换详情或显示空结果，不保留派发控件', () => {
+  const pending = center()
+  assert.match(pending, /<h2>旧任务<\/h2>/)
+  assert.match(plainText(pending), /待审批 1/)
+  assert.doesNotMatch(button(pending, '确认派发')[1], /disabled/)
+  const switched = center(searchTasks('导出'))
+  assert.match(switched, /<h2>订单API 导出<\/h2>/)
+  const empty = center(searchTasks('不存在'))
+  assert.match(empty, /未找到匹配的任务/)
+  for (const html of [switched, empty]) {
+    assert.match(plainText(html), /待审批 0/)
+    assert.doesNotMatch(html, /旧任务|核对派发|确认派发|<dialog/)
+  }
+})
+
+test('任务搜索：中文输入法回车确认候选词不会审批或派发', () => {
+  // 服务端渲染没有 DOM 事件传播，沿搜索框路径调用捕获和冒泡回调。任何 send 都会使测试失败。
+  function searchEvents(get, target) {
+    const path = []
+    assert.ok(get(isTaskSearch, path))
+    return (name, fields) => {
+      const event = { target, nativeEvent: fields, ...fields, preventDefault() {}, stopPropagation() { this.stopped = true } }
+      for (const p of path) if (!event.stopped) p[name + 'Capture']?.(event)
+      for (const p of path.toReversed()) if (!event.stopped) p[name]?.(event)
+    }
+  }
+  const compose = (target) => center(
+    (get) => {
+      const dispatch = searchEvents(get, target)
+      dispatch('onCompositionStart', { data: '' })
+      dispatch('onCompositionUpdate', { data: target.value })
+      dispatch('onChange', { isComposing: true })
+    },
+    (get) => {
+      const dispatch = searchEvents(get, target)
+      dispatch('onKeyDown', { key: 'Enter', code: 'Enter', keyCode: 229, isComposing: true })
+      dispatch('onCompositionEnd', { data: target.value })
+      dispatch('onKeyUp', { key: 'Enter', code: 'Enter', keyCode: 13, isComposing: false })
+    },
+  )
+  assert.ok(button(compose({ value: '旧' }), '确认派发'))
+  const html = compose({ value: '订单' })
+  assert.match(html, /<h2>订单api 修复<\/h2>/)
+  assert.doesNotMatch(html, /旧任务|核对派发|确认派发/)
+})
+
+test('任务标题搜索：中文、大小写、首尾空白、状态计数和详情同步切换', () => {
+  const search = searchTasks('  订单Api　')
+  const html = center(search, statusTab('执行中'))
+  assert.match(plainText(html), /全部 2 待开始 1 执行中 1 待审批 0 已完成 0 失败 0/)
+  assert.match(html, /<h2>订单API 导出<\/h2>/)
+  assert.doesNotMatch(html, /旧任务|订单api 修复/)
+  assert.match(center(search, (get) => get((p) => p['aria-label'] === '清空搜索').onClick()), /<h2>旧任务<\/h2>/)
+  assert.match(plainText(center(searchTasks('　 '))), /全部 3/)
+})
+
+test('任务搜索：无命中时隐藏操作，能恢复全部，新建成功清除两种筛选', () => {
+  const miss = searchTasks('目标')
+  const html = center(miss)
+  assert.match(html, /未找到匹配的任务，请检查任务标题或岗位名称/)
+  assert.doesNotMatch(html, /旧任务|订单|打开工作区|终止任务|预览开发任务|核对派发/)
+  const running = statusTab('执行中')
+  assert.match(center(running, searchTasks('旧任务')), /没有匹配的“执行中”协作任务/)
+  assert.match(center(running, miss, (get) => get((p) => p.children === '查看全部').onClick()), /<h2>旧任务<\/h2>/)
+  const created = center(running, miss, (get) => get((p) => p.className === 'end primary').onClick(),
+    (get) => get((p) => p.created).created({ selected: 't2' }))
+  assert.match(created, /<h2>订单api 修复<\/h2>/)
+})
+
+test('任务搜索：每个关键词可分别命中同一任务的标题和已分配岗位', () => {
+  for (const query of ['支付测试', '订单 导出', '订单 java', '后端 支付', '  测试　订单  JAVA  ']) {
+    const html = center(searchTasks(query))
+    assert.match(plainText(html), /全部 1 待开始 0 执行中 1/, query)
+    assert.match(html, /<h2>订单API 导出<\/h2>/, query)
+    assert.doesNotMatch(html, /旧任务|订单api 修复/, query)
+  }
+})
+
+test('任务搜索：排除跨任务组合、未分配岗位、对话、路径和回复', () => {
+  for (const query of ['订单 不存在', '前端 支付', '运维专家', '核实库存', '/repo/demo', '库存充足']) {
+    const html = center(searchTasks(query))
+    assert.match(html, /未找到匹配的任务，请检查任务标题或岗位名称/, query)
+    assert.doesNotMatch(html, /<h2>|终止任务|核对派发/, query)
+  }
 })

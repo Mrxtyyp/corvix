@@ -1,4 +1,6 @@
 /* 任务中心沿用智能体页导航和主题，详情与任务列表分别滚动。 */
+.tc-search { flex: none; margin: 10px 18px 0; }
+.tc-search button { flex: none; padding: 4px; }
 .tc .tc-tabs { display: flex; align-items: stretch; padding: 0 18px; gap: 14px; overflow-x: auto; flex: none; border-bottom: var(--line); }
 .tc-tabs button { background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 12px 4px; color: var(--muted); white-space: nowrap; }
 .tc-tabs button[aria-pressed=true] { border-color: var(--cx-accent-400); color: var(--cx-text-primary); }
@@ -44,6 +46,7 @@
 .tc-consent > div { padding-block: 14px; border-top: var(--line); }
 .tc-consent small { display: block; margin-top: 5px; }
 @media (max-width: 780px) {
+  .tc-search { margin-inline: 8px; }
   .tc .ac-body { display: flex; flex-direction: column; }
   .tc .ac-list { display: flex; flex: none; gap: 6px; overflow: auto; padding: 8px; border-bottom: var(--line); }
   .tc .tc-item { flex: 0 0 192px; margin: 0; padding: 8px; }

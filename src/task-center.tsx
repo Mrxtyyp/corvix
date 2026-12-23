@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Code2, Files, GitBranch, Layers, ListChecks, Plus, Send, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Code2, Files, GitBranch, Layers, ListChecks, Plus, Search, Send, ShieldCheck, X } from 'lucide-react'
 import type { AgentProfile, Command, Data, Job, Task, TeamView } from './model'
 import { money, tokens, totalMoney } from './usage'
 import { Modal } from './views'
@@ -56,6 +56,7 @@ function suggest(list: AgentProfile[]) {
 
 export function TaskCenter({ data, chosen, choose, open, agents, menu, send, blocked, notice }: Props) {
   const [filter, setFilter] = useState('全部')
+  const [query, setQuery] = useState('')
   const [editing, edit] = useState(false)
   const [busy, wait] = useState(false)
   const unsub = useRef<() => void>(() => {})
@@ -63,8 +64,15 @@ export function TaskCenter({ data, chosen, choose, open, agents, menu, send, blo
   const list = data.agents?.filter((a) => a.enabled) ?? []
   const tasks = new Map(data.tasks.map((t) => [t.id, t]))
   const teams = [...(data.teams ?? [])].sort((a, b) => tasks.get(b.id)!.team!.at - tasks.get(a.id)!.team!.at)
-  const filtered = teams.filter((x) => filter === '全部' || x.status === filter)
+  const keywords = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const matches = keywords.length ? teams.filter(({ id }) => {
+    const task = tasks.get(id)!
+    const fields = [task.title, ...task.team!.people.map((p) => p.title)].map((s) => s.toLowerCase())
+    return keywords.every((word) => fields.some((field) => field.includes(word)))
+  }) : teams
+  const filtered = filter === '全部' ? matches : matches.filter((x) => x.status === filter)
   const view = filtered.find((x) => x.id === chosen) ?? filtered[0]
+  const showAll = () => { setQuery(''); setFilter('全部') }
   const off = blocked || busy
   const submit: Submit = (action, fields, after) => {
     if (off) return
@@ -97,7 +105,7 @@ export function TaskCenter({ data, chosen, choose, open, agents, menu, send, blo
       {!editing && teams.length > 0 && <button className="end primary" disabled={off} onClick={start}><Plus />新建协作</button>}
     </header>
     {notice && <div role="alert">{notice}</div>}
-    {editing ? <Plan list={list} off={off} submit={submit} created={(d) => { edit(false); setFilter('全部'); choose(d.selected!) }} cancel={() => edit(false)} /> :
+    {editing ? <Plan list={list} off={off} submit={submit} created={(d) => { edit(false); showAll(); choose(d.selected!) }} cancel={() => edit(false)} /> :
       !teams.length ? <div className="ac-scroll"><div className="ac-blank">
         <span className="ac-face"><ListChecks /></span>
         <h2>把第一项工作交给团队</h2>
@@ -109,9 +117,16 @@ export function TaskCenter({ data, chosen, choose, open, agents, menu, send, blo
         })}</div>
       </div></div> :
         <>
+          <div className="ac-search tc-search">
+            <Search /><input aria-label="搜索任务标题或岗位名称" placeholder="搜索任务标题或岗位名称" value={query} onChange={(e) => setQuery(e.target.value)} />
+            {query && <button type="button" className="quiet" aria-label="清空搜索" onClick={() => setQuery('')}><X /></button>}
+          </div>
           <nav className="tc-tabs" aria-label="按状态筛选">{filters.map((f) =>
-            <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}<small>{f === '全部' ? teams.length : teams.filter((b) => b.status === f).length}</small></button>)}</nav>
-          {!view ? <div className="ac-missing"><p>没有{filter}的协作任务</p><button onClick={() => setFilter('全部')}>查看全部</button></div> :
+            <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}<small>{f === '全部' ? matches.length : matches.filter((b) => b.status === f).length}</small></button>)}</nav>
+          {!view ? <div className="ac-missing">
+            <p role="status">{!matches.length ? '未找到匹配的任务，请检查任务标题或岗位名称' : keywords.length ? `没有匹配的“${filter}”协作任务` : `没有${filter}的协作任务`}</p>
+            <button type="button" onClick={showAll}>查看全部</button>
+          </div> :
             <div className="ac-body">
               <div className="ac-list">{filtered.map((x) => {
                 const t = tasks.get(x.id)!

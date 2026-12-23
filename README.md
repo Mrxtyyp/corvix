@@ -110,6 +110,10 @@ Each chat starts read-only and requires recipient consent. Use a private space, 
 
 ### Task center
 
+**Find a task.** Search by title or the names of assigned roles. Separate terms with spaces to require every term to match the same task. For example, `导出 架构` finds an export task with an architect assigned. Matching ignores case. You can filter the results by status, and each tab shows the matching count.
+
+Clear the search box to keep the current status filter. If nothing matches, choose 查看全部 (Show all) to reset both filters. Searches stay local and are not saved. Goals, conversations, worktree paths and model replies are excluded.
+
 For an order export, the developer writes a CSV exporter, the tester checks Chinese text, quotes and line breaks, and the architect checks compatibility with the existing interface. You can then request an optional UTF-8 BOM for Excel and have both reviewers check the same new version.
 
 1. Configure roles in 智能体 (Agents). Editing code requires write access to a Git repository with a commit. Reviewers can use the same project or an independent space.
@@ -127,7 +131,7 @@ After delivery, select any new files to include with the diff and approve the pa
 
 Retrying a developer run that did not deliver requires fresh approval and stays in the same round. Parallel checks share one approval and can succeed or fail independently. Keep older builds without the task center away from the new data directory.
 
-![The second review of a CSV export in the task center. Both read-only reviewers have replied and Corvix is waiting for their process groups to exit.](docs/assets/corvix-alpha-task-center.png)
+![The task center shows two matches for the export and architecture search terms, with acceptance criteria and read-only review progress for the selected CSV export.](docs/assets/corvix-alpha-task-center.png)
 
 ### Using skills
 
@@ -179,14 +183,14 @@ npm run build
 npm test
 ```
 
-On 2026-12-23, type checking, the build and all 693 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
+On 2026-12-23, type checking, the build and all 698 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
 
 After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately. All four simulated canvas receipt scenarios passed and are counted separately.
 
 In [the real multi-agent trial #30](https://github.com/iquhe/corvix/issues/30), candidate `3616af5` completed six role runs using a signed-in Codex CLI and synthetic orders. A tester and an architect reviewed the CSV exporter in parallel, then checked the updated version after the developer added the BOM option. Neither restart resent work. The integrated desktop build was checked with offline fixtures. [Installation on a second Mac](https://github.com/iquhe/corvix/issues/43) remains open.
 
 - **Automated tests** use local stand-ins for Codex, the model services and GitHub. They never call a real model or touch the keychain.
-- **Real tools** have had small-scale checks only. The real Codex CLI and DeepSeek on OpenRouter each completed small tasks and short conversations, and we switched between them within one conversation.
+- **Building Corvix with Corvix.** In [repository trial #33](https://github.com/iquhe/corvix/issues/33), Corvix created an isolated worktree from its clean client repository. Codex CLI implemented task search, reviewed it in read-only sessions and made two rounds of revisions. Earlier reviews became read-only after changes. The maintainer checked each criterion on the final version. Codex and DeepSeek on OpenRouter have also been tested in the same conversation.
 - **Not covered yet:** large repositories, long runs, other platforms, the full path from plan to automatic commit with the real Codex CLI, and skills in real use.
 
 ## Product and architecture
