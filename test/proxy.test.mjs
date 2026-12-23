@@ -64,6 +64,39 @@ test('认不出的例外不生效并计数，不影响别的项', () => {
   assert.deepEqual(route('https://a.test/', { HTTPS_PROXY: P, NO_PROXY: '<local>,a.test' }), direct('exception', { ignored: 1 }))
 })
 
+test('方括号没配对或里面不是 IPv6 的例外不生效，不会变成直连；正常写法照旧', () => {
+  for (const bad of ['[api.example.com', 'api.example.com]', '[api.example.com]', '[[api.example.com]]', '[example.com:443', 'example.com]:443', '[]', '[]:443']) assert.deepEqual(route(API, { HTTPS_PROXY: P, NO_PROXY: bad }), { ...via, ignored: 1 }, bad)
+  for (const bad of ['[2001:db8::1', '2001:db8::1]', '[2001:db8::1]]', '[2001:db8::1]:', '[2001:db8::1]:0', '[2001:db8::/32', '2001:db8::1%en0', '[2001:db8::1%en0]']) assert.deepEqual(route('https://[2001:db8::1]/', { HTTPS_PROXY: P, NO_PROXY: bad }), { ...via, ignored: 1 }, bad)
+  for (const bad of ['[10.0.0.5]', '[10.0.0.5', '10.0.0.0]/8']) assert.deepEqual(route('https://10.0.0.5/', { HTTPS_PROXY: P, NO_PROXY: bad }), { ...via, ignored: 1 }, bad)
+  for (const ok of ['[2001:db8::1]', '[2001:DB8::1]:443', '2001:db8::1', '[2001:db8::]/32', '2001:db8::/32']) assert.deepEqual(route('https://[2001:db8::1]/', { HTTPS_PROXY: P, NO_PROXY: ok }), direct('exception'), ok)
+  assert.deepEqual(route(API, { HTTPS_PROXY: P, NO_PROXY: '[api.example.com,example.com:443' }), direct('exception', { ignored: 1 }), '坏的一项不影响后面的')
+})
+
+test('代理地址残缺、端口为零或留空、夹着控制字符：不发送；相近的正常写法照旧', () => {
+  const SECRET = 'pw-7f3a'
+  for (const bad of ['https:', 'http:', 'HTTPS:', 'https:8080', 'http:proxy.test', 'http:/proxy.test', 'http:///proxy.test', 'http:\\\\proxy.test', 'http://?x', 'socks5:proxy.test', 'http://proxy.test:0', 'http://proxy.test:00', 'proxy.test:0', 'proxy.test:', 'http://proxy.test:/', 'http://pro\txy.test:8080', 'http://proxy.test:80\n80', 'http://pro\rxy.test', 'http://proxy .test', `http://u:${SECRET}@proxy.test:0`, `http://u:${SECRET}\n@proxy.test:8080`]) {
+    const r = route(API, { HTTPS_PROXY: bad })
+    assert.equal(r.mode, 'error', JSON.stringify(bad))
+    assert.ok(!inspect(r, { showHidden: true }).includes(SECRET))
+  }
+  for (const ok of [' http://proxy.test:8080\n', 'http://proxy.test:8080/', 'HTTP://Proxy.test:8080', 'proxy.test:8080']) assert.deepEqual(route(API, { HTTPS_PROXY: ok }), via, JSON.stringify(ok))
+  assert.deepEqual(route(API, { HTTPS_PROXY: 'http://proxy.test' }), { mode: 'proxy', proxy: 'http://proxy.test', label: 'proxy.test' }, '没写端口用协议默认值')
+  assert.deepEqual(route(API, { HTTPS_PROXY: 'https-proxy:8080' }), { mode: 'proxy', proxy: 'http://https-proxy:8080', label: 'https-proxy:8080' }, '主机名只是以 https 开头')
+})
+
+test('目标端口：显式的 0 是错的，不当成默认端口；没写和写明 443 一样', () => {
+  for (const url of ['https://api.example.com:0/', 'http://127.0.0.1:0/', 'https://api.exam\tple.com/', 'https://api.example.com:44\n3/']) assert.equal(route(url, { HTTPS_PROXY: P, NO_PROXY: 'example.com:443' }).mode, 'error', JSON.stringify(url))
+  for (const url of ['https://api.example.com/', 'https://api.example.com:443/']) assert.deepEqual(route(url, { HTTPS_PROXY: P, NO_PROXY: 'example.com:443' }), direct('exception'), url)
+})
+
+test('漏传配置和确实没有配置是两回事：漏传不发送，空对象直连，回环都直连', () => {
+  for (const env of [undefined, null]) {
+    assert.equal(route(API, env).mode, 'error')
+    assert.deepEqual(route('http://127.0.0.1:9/', env), direct('loopback'))
+  }
+  assert.deepEqual(route(API, {}), direct('unset'))
+})
+
 test('代理写错就不发送：不改成直连，不换用另一个变量，说明里没有原文；例外仍然直连', () => {
   const SECRET = 'pw-7f3a'
   for (const [bad, want] of [
