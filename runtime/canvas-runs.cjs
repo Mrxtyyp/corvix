@@ -459,9 +459,15 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
         store.doc(id)
         return { canvas: id, pictures: [store.addMedia(id, Buffer.from(req.data, 'base64'), 'image')], bad: [] }
       }
+      case 'catalog':
       case 'models': {
-        const s = connect(req.profile)
-        const list = await models(s.base, req.fresh === true)
+        // 新增服务时只查公开目录。既不查钥匙串中的绑定，也不把输入的 Key 交给网络层。
+        const preview = req.kind === 'catalog'
+        if (preview) {
+          guard(typeof req.baseUrl === 'string' && req.baseUrl.length <= 500 && !/[?#]/.test(req.baseUrl) && !exposes(req.baseUrl), '请检查 Base URL，地址中不能包含密钥或参数')
+        }
+        const s = preview ? { base: api.root(req.baseUrl), name: '这个服务' } : connect(req.profile)
+        const list = await models(s.base, preview || req.fresh === true)
         guard(list.length, s.name + ' 没有图片和视频的生成接口')
         return { profile: s.id, models: list.map(({ skus, needs, fallback, format, ...m }) => ({ ...m, picture: needs?.includes('image') || m.refs.min > 0 || undefined })) }
       }

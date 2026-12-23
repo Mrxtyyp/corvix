@@ -84,6 +84,9 @@ function normalize(raw) {
       name: text(p.name, 60) || '模型服务',
       baseUrl: text(p.baseUrl, 500),
       model: text(p.model, 200),
+      // 画布与对话共享连接，媒体模型不会进入对话模型候选列表。
+      imageModel: text(p.imageModel, 200) || undefined,
+      videoModel: text(p.videoModel, 200) || undefined,
       // 主机一律由地址推出，不信任文件里记的 host（防止手改文件绕过绑定主机核对）。
       host: hostOf(p.baseUrl),
       keyRef: /^p-[a-f0-9]{8}-k-[a-f0-9]{8}$/.test(p.keyRef) && p.keyRef.startsWith(p.id + '-k-') ? p.keyRef : undefined,
@@ -115,13 +118,13 @@ function role(v, profiles) {
   if (v.kind === 'api') {
     const p = profiles.find((x) => x.id === v.profile)
     // 没写模型就用这个服务的默认模型；写了但已经不在列表里，算失效，不悄悄换成别的。
-    if (p && v.model === undefined) return { kind: 'api', profile: p.id }
+    if (p?.model && v.model === undefined) return { kind: 'api', profile: p.id }
     if (p && modelsOf(p).some((x) => x.model === v.model)) return { kind: 'api', profile: p.id, model: v.model }
   }
   return null
 }
 
-const modelsOf = (p) => [{ model: p.model, check: p.check }, ...(p.extra ?? [])]
+const modelsOf = (p) => p.model ? [{ model: p.model, check: p.check }, ...(p.extra ?? [])] : []
 // 所选的模型服务、模型和它的检测结果。
 function resolve(s, r) {
   const p = r?.kind === 'api' ? s.profiles.find((x) => x.id === r.profile) : null

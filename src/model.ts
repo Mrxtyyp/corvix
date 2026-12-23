@@ -308,13 +308,15 @@ export type Profile = {
   name: string
   baseUrl: string
   model: string
+  imageModel?: string
+  videoModel?: string
   host: string
   keySet: boolean
   check?: ModelCheck
   // 同一个服务的其他模型
   extra?: { model: string; check?: ModelCheck }[]
 }
-export const modelsOf = (p: Profile) => [{ model: p.model, check: p.check }, ...(p.extra ?? [])]
+export const modelsOf = (p: Profile) => p.model ? [{ model: p.model, check: p.check }, ...(p.extra ?? [])] : []
 export type CliStatus = Tools & { tool: CliTool; at?: number }
 export type Theme = 'blade' | 'ink'
 export type Settings = {

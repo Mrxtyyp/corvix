@@ -354,7 +354,7 @@ function Switcher({ m, data, disabled }: { m: Model; data: Data; disabled: boole
   const now = m.t.chat?.executor ?? s.executor
   const codex = JSON.stringify({ kind: 'cli', tool: 'codex' })
   const api = (profile: string, model: string) => JSON.stringify({ kind: 'api', profile, model })
-  const groups = s.profiles.map((p) => ({
+  const groups = s.profiles.filter((p) => p.model).map((p) => ({
     p,
     options: modelsOf(p).map(({ model, check }) => ({ model, value: api(p.id, model), why: !p.keySet ? '未设置 API Key' : !check ? '未检测' : check.stage === '检测中' ? '检测中' : !check.ok ? '检测未通过' : !check.tools ? '不支持工具调用' : '' })),
   }))

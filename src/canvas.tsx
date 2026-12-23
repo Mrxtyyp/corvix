@@ -1,11 +1,11 @@
 // 图像视频画布：移动、缩放、摆卡片、连线。生成的参数、价格和版本在右栏（canvas-panel.tsx）。
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as Pointer, type ReactNode } from 'react'
-import { AlertTriangle, ChevronLeft, Film, Frame, ImagePlus, ImageUp, Minus, PanelRight, Play, Plus, Redo2, Type, Undo2 } from 'lucide-react'
+import { AlertTriangle, ChevronLeft, Film, Frame, ImagePlus, ImageUp, KeyRound, Minus, PanelRight, Play, Plus, Redo2, Type, Undo2 } from 'lucide-react'
 import { askCanvas, reconcile, watchRuns } from './canvas-api'
 import { Card } from './canvas-cards'
 import { createCanvasSave } from './canvas-save'
 import { Batch, knownModel, Panel } from './canvas-panel'
-import { boxOf, busy, change, depthsOf, duplicate, fit, freeSpot, fresh, HEIGHT, isGen, link, notMade, overlap, remember, roomOf, spentText, srcOf, step, toBoard, WIDTH, whyNot, wire, without, zoomAt, type Past } from './canvas-view'
+import { boxOf, busy, change, depthsOf, duplicate, fit, freeSpot, fresh, generationDefaults, HEIGHT, isGen, link, notMade, overlap, remember, roomOf, spentText, srcOf, step, toBoard, WIDTH, whyNot, wire, without, zoomAt, type Past } from './canvas-view'
 import { Boundary } from './boundary'
 import { when } from './sidebar'
 import { dollars } from './usage'
@@ -50,7 +50,7 @@ export function CanvasPage({ changed, ...shared }: Shared & { changed: () => voi
 }
 
 // ---------- 全部画布 ----------
-function Gallery({ open, blocked, notice, menu }: Shared & { open: (id: string) => void }) {
+function Gallery({ open, blocked, notice, menu, configure }: Shared & { open: (id: string) => void }) {
   const [list, set] = useState<CanvasBrief[] | null>(null)
   const [error, warn] = useState('')
   useEffect(() => {
@@ -67,6 +67,7 @@ function Gallery({ open, blocked, notice, menu }: Shared & { open: (id: string) 
         {menu}
         <h1>画布</h1>
         <span className="end" />
+        <button onClick={configure} disabled={blocked}><KeyRound />模型服务</button>
         <button className="primary" disabled={blocked} onClick={make}>
           <Plus />
           新建画布
@@ -311,6 +312,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     if (t.closest('textarea, video, button')) return
     start({ type: 'move', px: e.clientX, py: e.clientY, ids: next, moved: false, only: add ? '' : card })
   }
+  const targetCard = (e: Pointer) => document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-card]')?.dataset.card ?? ''
   const move = (e: Pointer) => {
     const a = act.current
     if (!a) return
@@ -324,7 +326,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
       if (a.moved) setShift({ ids: a.ids, dx: snap((e.clientX - a.px) / z), dy: snap((e.clientY - a.py) / z) })
     } else if (a.type === 'size') setSizing({ id: a.id, w: Math.round(Math.min(1200, Math.max(160, a.w + (e.clientX - a.px) / z))) })
     else if (a.type === 'link') {
-      const over = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-card]')?.dataset.card ?? ''
+      const over = targetCard(e)
       setLine({ from: a.from, ...at(e), over: over === a.from ? '' : over })
     } else {
       const p = at(e)
@@ -348,13 +350,15 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
       if (sizing && dropped) edit((d) => change(d, sizing.id, { w: sizing.w }))
       setSizing(null)
     } else if (a.type === 'link') {
-      if (line?.over && dropped) {
-        const no = whyNot(doc!, a.from, line.over)
+      // 快速松手时 React 可能还没有绘制最后一帧，以松手落点为准。
+      const target = dropped ? targetCard(e) : ''
+      if (target && target !== a.from) {
+        const no = whyNot(doc!, a.from, target)
         if (no) warn(no)
         else {
           warn('')
-          edit((d) => link(d, a.from, line.over, knownModel(d.cards.find((c) => c.id === line.over))))
-          select(new Set([line.over]))
+          edit((d) => link(d, a.from, target, knownModel(d.cards.find((c) => c.id === target))))
+          select(new Set([target]))
         }
       }
       setLine(null)
@@ -383,7 +387,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
       const size = { w: WIDTH[kind], h: HEIGHT[kind] }
       const want = spot ?? (into ? { x: into.x - size.w - 80, y: into.y } : from.length ? { x: Math.max(...from.map((c) => c.x + c.w)) + 80, y: Math.min(...from.map((c) => c.y)) } : { x: mid.x - size.w / 2, y: mid.y - size.h / 2 })
       const like = [...d.cards].reverse().find((c) => c.kind === kind && c.model) ?? lastUsed.get(kind)
-      const base = isGen({ kind }) ? { profile: like?.profile ?? profiles.find((p) => p.keySet)?.id, model: like?.model, params: like?.params } : {}
+      const base = generationDefaults(kind, profiles, like)
       const card: CanvasCard = { id, kind, x: 0, y: 0, w: size.w, ...JSON.parse(JSON.stringify(base)), ...more }
       Object.assign(card, freeSpot(d.cards, sizes, want, { w: card.w, h: roomOf(card, sizes) }))
       edit((d) => {
@@ -463,6 +467,8 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   useEffect(() => {
     const key = (e: KeyboardEvent) => keys.current(e)
     const paste = (e: ClipboardEvent) => {
+      // 弹窗中粘贴的密钥或地址不能变成文字卡片。
+      if (document.querySelector('dialog[open]')) return
       const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'))
       if (files.length) return e.preventDefault(), void takeFiles(files)
       const text = e.clipboardData?.getData('text/plain').trim()
@@ -532,6 +538,9 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
           </span>
           <span className="end" />
           {spent && <span className="small cv-spent">这张画布{spent}</span>}
+          <button className="quiet cv-service" title="配置模型服务、Base URL 和 API Key" aria-label="模型服务" disabled={blocked} onClick={configure}>
+            <KeyRound /><span>模型服务</span>
+          </button>
           <button className="quiet" aria-label="撤销" title="撤销（⌘Z）" disabled={!past.undo.length} onClick={() => travel(true)}>
             <Undo2 />
           </button>
@@ -539,7 +548,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
             <Redo2 />
           </button>
           {left.length > 0 && (
-            <button disabled={blocked} onClick={() => setBatch(true)}>
+            <button disabled={blocked} title={`运行没生成的 ${left.length} 张`} onClick={() => setBatch(true)}>
               <Play />
               运行没生成的 {left.length} 张
             </button>
@@ -619,7 +628,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
                   const r = rect()
                   const mid = toBoard(live.current, r.width / 2, r.height / 2)
                   const [a, b] = [crypto.randomUUID(), crypto.randomUUID()]
-                  const base = lastUsed.get('gen-image') ?? { profile: profiles.find((p) => p.keySet)?.id }
+                  const base = generationDefaults('gen-image', profiles, lastUsed.get('gen-image'))
                   edit((d) => link({ ...d, cards: [{ id: a, kind: 'text', x: mid.x - 290, y: mid.y - 140, w: WIDTH.text, text: '一只折纸质感的乌鸦，水墨晕染，留白多，宣纸纹理，一点朱红' }, { id: b, kind: 'gen-image', x: mid.x + 20, y: mid.y - 160, w: WIDTH['gen-image'], ...base }] }, a, b))
                   select(new Set([b]))
                 }}

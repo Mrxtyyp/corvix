@@ -37,7 +37,7 @@ function App() {
   const [creating, create] = useState<'' | 'task' | 'chat'>('')
   // 从某个项目的分组里点“新对话”时，先填好它的路径
   const [from, setFrom] = useState('')
-  const [configuring, configure] = useState(false)
+  const [configuring, configure] = useState<false | 'roles' | 'profiles'>(false)
   const [live, setLive] = useState<Live>()
   const [mentioned, bump] = useState(0)
   // Skills 页面：开没开，选中了哪个；carry 是要带进下一个新对话的技能
@@ -184,10 +184,10 @@ function App() {
   return (
     <div className={'shell ' + (page === 'canvas' ? '' : skilling ? (library.list.some((s) => s.id === skill) ? 'aside' : '') : t && side ? (['changes', 'reviews', 'accept'].includes(at) ? 'wide' : 'aside') : '')}>
       {drawer && <button className="shade" aria-label="关闭任务导航" onClick={() => toggle(false)} />}
-      <Sidebar tasks={tasks} chosen={t} state={state} lost={lost} failure={failure} theme={theme} opened={drawer} skills={{ count: library.list.length, on: skilling, show: toSkills }} boards={{ count: boards.count, active: boards.active, on: page === 'canvas', show: toCanvas }} select={(id) => select(id)} open={open} configure={() => configure(true)} send={send} />
+      <Sidebar tasks={tasks} chosen={t} state={state} lost={lost} failure={failure} theme={theme} opened={drawer} skills={{ count: library.list.length, on: skilling, show: toSkills }} boards={{ count: boards.count, active: boards.active, on: page === 'canvas', show: toCanvas }} select={(id) => select(id)} open={open} configure={() => configure('roles')} send={send} />
       {page === 'canvas' ? (
         <Boundary>
-          <CanvasPage profiles={data.settings?.profiles ?? []} blocked={!!failure} notice={failure || undefined} menu={drawerButton} configure={() => configure(true)} changed={() => void boards.reload()} />
+          <CanvasPage profiles={data.settings?.profiles ?? []} blocked={!!failure} notice={failure || undefined} menu={drawerButton} configure={() => configure('profiles')} changed={() => void boards.reload()} />
         </Boundary>
       ) : skilling ? (
         <SkillsPage library={library} task={data.selected ?? null} blocked={!!failure} notice={failure || undefined} chosen={skill} choose={chooseSkill} use={useSkill} menu={drawerButton} />
@@ -268,7 +268,7 @@ function App() {
               // 对话页不随版本变化重建，否则每写入一次补丁就会丢掉滚动位置。
               <div className="center chat" key={t?.id}>
                 <Boundary>
-                  <ChatTab m={m} data={data} live={live} error={error} mentioned={mentioned} configure={() => configure(true)} skills={library} manage={toSkills} />
+                  <ChatTab m={m} data={data} live={live} error={error} mentioned={mentioned} configure={() => configure('roles')} skills={library} manage={toSkills} />
                 </Boundary>
               </div>
             ) : (
@@ -350,7 +350,7 @@ function App() {
             if (!started) setCarry(undefined)
           }}
         />}
-      {configuring && !lost && <SettingsPage data={data} send={send} error={error} close={() => configure(false)} />}
+      {configuring && !lost && <SettingsPage data={data} send={send} initialTab={configuring} error={error} close={() => configure(false)} />}
     </div>
   )
 }

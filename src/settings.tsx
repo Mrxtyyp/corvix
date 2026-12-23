@@ -2,6 +2,7 @@
 // API Key 只在输入框里停留到保存为止：保存后立刻清空，界面只显示“已设置 / 未设置”。
 import { useEffect, useState } from 'react'
 import { Bot, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
+import { ProfileForm } from './model-service'
 import { Badge, Modal } from './views'
 import { modelsOf, time, type CliTool, type Command, type Data, type Profile, type Role, type Settings } from './model'
 
@@ -28,32 +29,43 @@ function sameSource(data: Data): string {
   return ''
 }
 
-export function SettingsPage({ data, send, error, close }: { data: Data; send: Command; error: string; close: () => void }) {
+type SettingsTab = 'roles' | 'profiles'
+export function SettingsPage({ data, send, error, close, initialTab = 'roles' }: { initialTab?: SettingsTab; data: Data; send: Command; error: string; close: () => void }) {
   const s = data.settings
+  const [tab, select] = useState(initialTab)
+  const [saving, setSaving] = useState(false)
   useEffect(() => {
-    if (!s?.clis) send('settings', { action: 'detect' })
-  }, [])
+    if (tab === 'roles' && !s?.clis) send('settings', { action: 'detect' })
+  }, [tab])
   if (!s) return null
   const warn = sameSource(data)
   return (
-    <Modal title="设置" close={close}>
-      {error && <p role="alert">{error}</p>}
-      <RoleCard data={data} send={send} role="executor" />
-      <RoleCard data={data} send={send} role="reviewer" />
-      {warn && <p className="conflict">{warn}，复核的独立性会打折。建议复核选另一家的模型或工具。</p>}
-      <Profiles data={data} send={send} />
-      <div className="actions">
-        <span className="small">Corvix {__CORVIX_VERSION__}</span>
-        <button className="end" onClick={close}>
-          完成
-        </button>
+    <Modal title="设置" close={() => { if (!saving) close() }}>
+      <div className="service-tabs" role="group" aria-label="设置分类">
+        <button disabled={saving} aria-pressed={tab === 'profiles'} onClick={() => select('profiles')}><KeyRound />模型服务</button>
+        <button disabled={saving} aria-pressed={tab === 'roles'} onClick={() => select('roles')}><Bot />执行与复核</button>
       </div>
+      {tab === 'profiles' ? (
+        <Profiles data={data} send={send} error={error} close={close} saving={saving} setSaving={setSaving} />
+      ) : (
+        <>
+          {error && <p role="alert">{error}</p>}
+          <RoleCard data={data} send={send} role="executor" />
+          <RoleCard data={data} send={send} role="reviewer" />
+          {warn && <p className="conflict">{warn}，复核的独立性会打折。建议复核选另一家的模型或工具。</p>}
+          <div className="actions">
+            <span className="small">Corvix {__CORVIX_VERSION__}</span>
+            <button className="end" onClick={close}>完成</button>
+          </div>
+        </>
+      )}
     </Modal>
   )
 }
 
 function RoleCard({ data, send, role }: { data: Data; send: Command; role: 'executor' | 'reviewer' }) {
   const s = data.settings!
+  const profiles = s.profiles.filter((p) => p.model)
   const current = s[role]
   const env = role === 'reviewer' ? s.envReviewer : null
   const fromEnv = role === 'reviewer' && current?.kind === 'api' && 'origin' in current && current.origin === 'env'
@@ -61,7 +73,7 @@ function RoleCard({ data, send, role }: { data: Data; send: Command; role: 'exec
   const [tool, setTool] = useState<CliTool>(current?.kind === 'cli' && 'tool' in current ? current.tool : role === 'executor' ? 'codex' : 'claude')
   const [cliPath, setCliPath] = useState(current?.kind === 'cli' && 'path' in current ? (current.path ?? '') : '')
   const [cliModel, setCliModel] = useState(current?.kind === 'cli' && 'model' in current ? (current.model ?? '') : '')
-  const [profile, setProfile] = useState(current?.kind === 'api' && 'profile' in current ? current.profile : (s.profiles[0]?.id ?? ''))
+  const [profile, setProfile] = useState(current?.kind === 'api' && 'profile' in current ? current.profile : (profiles[0]?.id ?? ''))
   // 空字符串表示这个服务的默认模型：以后改了默认模型，这里跟着变。
   const [apiModel, setApiModel] = useState(current?.kind === 'api' && 'profile' in current ? (current.model ?? '') : '')
   const chosen = s.profiles.find((p) => p.id === profile)
@@ -122,7 +134,7 @@ function RoleCard({ data, send, role }: { data: Data; send: Command; role: 'exec
         </>
       )}
       {mode === 'api' &&
-        (s.profiles.length ? (
+        (profiles.length ? (
           <div className="row">
             <select
               aria-label="模型服务"
@@ -133,7 +145,7 @@ function RoleCard({ data, send, role }: { data: Data; send: Command; role: 'exec
                 setApiModel(e.target.value.slice(cut + 1))
               }}
             >
-              {s.profiles.flatMap((p) =>
+              {profiles.flatMap((p) =>
                 modelsOf(p).map((x, i) => (
                   <option key={p.id + x.model} value={p.id + ' ' + (i ? x.model : '')}>
                     {p.name} · {x.model}
@@ -144,7 +156,7 @@ function RoleCard({ data, send, role }: { data: Data; send: Command; role: 'exec
             {!chosen?.keySet && <Badge text="未设置 API Key" />}
           </div>
         ) : (
-          <p className="muted">还没有模型服务，先在下方“模型服务”里新增一个。</p>
+          <p className="muted">请先在“模型服务”里添加可用于对话的模型 ID。</p>
         ))}
       {mode === 'api' && role === 'executor' && <p className="muted">内置智能体通过工具读写任务工作树，每个补丁、每条命令都要你逐次批准。所选服务需要先做远程检测，确认支持工具调用。</p>}
       {mode === 'api' && role === 'executor' && !chosenCheck?.tools && profile && <Badge text="尚未确认支持工具调用" />}
@@ -175,15 +187,22 @@ function describe(r: AnyRole, data: Data): string {
   return '模型服务 · ' + (p ? p.name + (r.model ? ' · ' + r.model : '') : '已删除')
 }
 
-function Profiles({ data, send }: { data: Data; send: Command }) {
+function Profiles({ data, send, error, close, saving, setSaving }: {
+  data: Data; send: Command; error: string; close: () => void; saving: boolean; setSaving: (on: boolean) => void
+}) {
   const profiles = data.settings!.profiles
-  const [editing, edit] = useState<Partial<Profile> | null>(null)
+  const [editing, edit] = useState<Partial<Profile> | null>(profiles.length ? null : {})
+  const [saved, say] = useState(false)
   const [checking, check] = useState<{ p: Profile; model: string } | null>(null)
+  if (editing) return <ProfileForm initial={editing} send={send} saving={saving} setSaving={setSaving}
+    cancel={() => profiles.length ? edit(null) : close()} saved={() => { edit(null); say(true) }} />
   return (
-    <section className="form">
+    <section className="form service-list">
+      {error && <p role="alert">{error}</p>}
+      {saved && !error && <p className="service-saved" role="status">服务已保存。已有卡片和对话的选择保持不变。</p>}
       <h3>
         <KeyRound />
-        模型服务
+        我的服务
         <span className="end" />
         <button onClick={() => edit({ name: '', baseUrl: '', model: '' })}>
           <Plus />
@@ -207,6 +226,8 @@ function Profiles({ data, send }: { data: Data; send: Command }) {
             <Badge text={p.keySet ? 'API Key 已设置' : '未设置 API Key'} />
           </div>
           <p className="muted">{p.baseUrl}</p>
+          {p.imageModel && <div className="row"><span className="muted">图片</span><code>{p.imageModel}</code></div>}
+          {p.videoModel && <div className="row"><span className="muted">视频</span><code>{p.videoModel}</code></div>}
           <ul className="models">
             {modelsOf(p).map(({ model, check: c }, i) => (
               <li key={model}>
@@ -235,7 +256,7 @@ function Profiles({ data, send }: { data: Data; send: Command }) {
           </div>
         </article>
       ))}
-      {editing && <ProfileForm initial={editing} send={send} close={() => edit(null)} />}
+      <div className="actions"><button className="end primary" onClick={close}>完成</button></div>
       {checking && (
         <Modal title="远程检测" close={() => check(null)}>
           <p>
@@ -256,62 +277,5 @@ function Profiles({ data, send }: { data: Data; send: Command }) {
         </Modal>
       )}
     </section>
-  )
-}
-
-function ProfileForm({ initial, send, close }: { initial: Partial<Profile>; send: Command; close: () => void }) {
-  const [name, setName] = useState(initial.name ?? '')
-  const [baseUrl, setBaseUrl] = useState(initial.baseUrl ?? '')
-  // 每行一个，第一个是默认模型。
-  const [models, setModels] = useState(initial.model ? modelsOf(initial as Profile).map((x) => x.model).join('\n') : '')
-  const list = models.split('\n').map((x) => x.trim()).filter(Boolean)
-  const [key, setKey] = useState('')
-  const editingExisting = !!initial.id
-  return (
-    <Modal title={editingExisting ? '编辑模型服务' : '新增模型服务'} close={close}>
-      <section className="form">
-        <label className="field">
-          服务名称
-          <input value={name} maxLength={60} placeholder="例如 OpenRouter" onChange={(e) => setName(e.target.value)} />
-        </label>
-        <label className="field">
-          baseUrl
-          <input value={baseUrl} placeholder="https://openrouter.ai/api/v1（不要带 /chat/completions）" onChange={(e) => setBaseUrl(e.target.value)} />
-        </label>
-        <label className="field">
-          模型 ID（每行一个，第一个是默认模型）
-          <textarea rows={3} value={models} placeholder={'例如\ndeepseek/deepseek-v4.1-flash-1214'} onChange={(e) => setModels(e.target.value)} />
-        </label>
-        <label className="field">
-          API Key
-          <input
-            type="password"
-            autoComplete="off"
-            value={key}
-            placeholder={editingExisting && initial.keySet ? '已设置，留空则不修改' : '保存到系统钥匙串，界面不会再显示'}
-            onChange={(e) => setKey(e.target.value)}
-          />
-        </label>
-        <p className="muted">远程地址只允许 https；本机回环地址可以用 http。改了地址的主机，原来的 API Key 会解除绑定，需要重新输入。</p>
-      </section>
-      <div className="actions">
-        <button onClick={close}>取消</button>
-        <button
-          className="primary"
-          disabled={!baseUrl.trim() || !list.length || (!editingExisting && !key)}
-          onClick={() => {
-            send('settings', {
-              action: 'save-profile',
-              profile: { id: initial.id, name: name.trim() || '模型服务', baseUrl: baseUrl.trim(), models: list },
-              ...(key ? { key } : {}),
-            })
-            setKey('')
-            close()
-          }}
-        >
-          保存
-        </button>
-      </div>
-    </Modal>
   )
 }

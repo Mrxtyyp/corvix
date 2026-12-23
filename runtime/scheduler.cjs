@@ -330,32 +330,43 @@ function applySettings(req) {
     const name = profileText(input.name ?? '模型服务', 60, '服务名称')
     const baseUrl = profileText(input.baseUrl, 500, 'baseUrl').replace(/\/+$/, '')
     // models：第一个是默认模型。只给 model 的是单个模型。
-    const models = [...new Set((Array.isArray(input.models) ? input.models : [input.model]).map((x) => profileText(x, 200, '模型 ID')))]
-    guard(models.length && models.length <= settingsStore.MAX_MODELS, '一个服务要配 1 到 ' + settingsStore.MAX_MODELS + ' 个模型')
-    const model = models[0]
+    const models = [...new Set((Array.isArray(input.models) ? input.models : input.model ? [input.model] : []).map((x) => profileText(x, 200, '模型 ID')))]
+    // 旧客户端未提供媒体字段时保留已有值，显式空串才清除默认模型。
+    const mediaModel = (field) => {
+      const value = input[field] ?? existing?.[field]
+      return value ? profileText(value, 200, '画布模型 ID') : undefined
+    }
+    const imageModel = mediaModel('imageModel')
+    const videoModel = mediaModel('videoModel')
+    guard(models.length || imageModel || videoModel, '对话服务要配 1 到 20 个模型，或至少填写一个画布模型 ID')
+    guard(models.length <= settingsStore.MAX_MODELS, '一个服务要配 1 到 ' + settingsStore.MAX_MODELS + ' 个模型')
+    const model = models[0] ?? ''
     const key = typeof req.key === 'string' && req.key.length ? req.key : null
     // 地址规则与复核发送时相同；“地址里不能含密钥”用真实密钥检查。
     const cfg = review.config({
       CORVIX_REVIEW_BASE_URL: baseUrl,
-      CORVIX_REVIEW_MODEL: model,
+      CORVIX_REVIEW_MODEL: model || imageModel || videoModel,
       CORVIX_REVIEW_API_KEY: key || PROFILE_PLACEHOLDER,
     })
     guard(cfg.ok, cfg.reason)
+    guard(!/[?#]/.test(baseUrl), 'Base URL 不能包含查询参数或片段')
+    guard(!/\/(chat\/completions|images|videos|models|images\/generations)$/i.test(baseUrl), '请填写 Base URL，不要包含具体接口路径')
     // 名称、地址、模型里都不能出现任何已知密钥（已存的、环境变量里的、本次输入的）。
     const secrets = [...knownSecrets(), key].filter(Boolean)
-    for (const [field, value] of [['服务名称', name], ['地址', baseUrl], ...models.map((x) => ['模型 ID', x])])
+    for (const [field, value] of [['服务名称', name], ['地址', baseUrl], ...[...models, imageModel, videoModel].filter(Boolean).map((x) => ['模型 ID', x])])
       guard(!redaction.exposes(value, secrets), field + '里不能包含密钥')
     const id = existing?.id ?? settingsStore.newId()
     const hostChanged = !!existing && existing.host !== cfg.host
     if (existing)
       for (const [k, label] of [['executor', '开发执行者'], ['reviewer', '独立复核者']]) {
         const r = settings[k]
+        guard(!(r?.kind === 'api' && r.profile === id && !model), '该服务正在被' + label + '使用，请保留对话模型')
         guard(!(r?.kind === 'api' && r.profile === id && r.model && !models.includes(r.model)), r?.model + ' 正在被' + label + '使用，先改用别的模型再移除')
       }
     // 地址和密钥都没变时，留下的模型保留原来的检测结果。
     const keep = existing && !hostChanged && !key && existing.baseUrl === baseUrl ? settingsStore.modelsOf(existing) : []
     const checked = (m) => keep.find((x) => x.model === m)?.check
-    const next = { id, name, baseUrl, model, host: cfg.host, keyRef: existing?.keyRef, keyHost: existing?.keyHost, check: checked(model), extra: models.slice(1).map((m) => ({ model: m, check: checked(m) })) }
+    const next = { id, name, baseUrl, model, imageModel, videoModel, host: cfg.host, keyRef: existing?.keyRef, keyHost: existing?.keyHost, check: checked(model), extra: models.slice(1).map((m) => ({ model: m, check: checked(m) })) }
     let fresh = null
     if (key) {
       // 新密钥放进新条目，不覆盖旧条目；配置写盘成功后才切换。

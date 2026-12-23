@@ -1,5 +1,5 @@
 // 画布的纯逻辑：坐标换算、连线规则、摆放、撤销、文字写法。不碰界面，也不发请求。
-import type { CanvasCard, CanvasDoc, CanvasEdge, CanvasModel, CanvasRun, CanvasView, CardKind, Estimate, LinkRole } from './model'
+import type { CanvasCard, CanvasDoc, CanvasEdge, CanvasModel, CanvasRun, CanvasView, CardKind, Estimate, LinkRole, Profile } from './model'
 import { dollars } from './usage'
 
 export type Size = { w: number; h: number }
@@ -10,6 +10,18 @@ export const HEIGHT: Record<CardKind, number> = { text: 110, image: 200, 'gen-im
 export const isGen = (c: { kind: CardKind }) => c.kind === 'gen-image' || c.kind === 'gen-video'
 export const isPicture = (c: { kind: CardKind }) => c.kind === 'image' || c.kind === 'gen-image'
 export const busy = (r?: CanvasRun) => r?.status === 'queued' || r?.status === 'working'
+
+// 只给新卡片或主动选择的服务套用默认值。已有卡片不随设置变化自动换服务。
+export function generationDefaults(kind: CardKind, profiles: Profile[], previous?: Pick<CanvasCard, 'profile' | 'model' | 'params'>) {
+  if (!isGen({ kind })) return {}
+  const field = kind === 'gen-image' ? 'imageModel' : 'videoModel'
+  const service = profiles.find((p) => p.keySet && p[field])
+  if (service) return { profile: service.id, model: service[field] }
+  if (previous?.profile && profiles.some((p) => p.id === previous.profile && p.keySet)) {
+    return { profile: previous.profile, model: previous.model, params: previous.params }
+  }
+  return { profile: profiles.find((p) => p.keySet)?.id }
+}
 
 // ---------- 视图 ----------
 export const ZOOM = { min: 0.1, max: 3 }

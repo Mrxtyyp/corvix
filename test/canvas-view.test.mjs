@@ -9,7 +9,7 @@ import { build } from 'esbuild'
 const require = createRequire(import.meta.url)
 const store = require('../runtime/canvas-store.cjs')
 const out = await build({
-  stdin: { contents: `export { createCanvasSave } from './canvas-save'\nexport * from './canvas-view'\nexport { suited, Panel } from './canvas-panel'\nexport { sendAll, sendOne, batchSummary, lookupIntent, askCanvas, reconcile } from './canvas-api'\nexport { Card } from './canvas-cards'\nexport { createElement } from 'react'\nexport { renderToStaticMarkup } from 'react-dom/server'`, resolveDir: path.resolve(import.meta.dirname, '../src'), loader: 'ts' },
+  stdin: { contents: `export { addressError, ProfileForm } from './model-service'\nexport { createCanvasSave } from './canvas-save'\nexport * from './canvas-view'\nexport { suited, Panel } from './canvas-panel'\nexport { sendAll, sendOne, batchSummary, lookupIntent, askCanvas, reconcile } from './canvas-api'\nexport { Card } from './canvas-cards'\nexport { createElement } from 'react'\nexport { renderToStaticMarkup } from 'react-dom/server'`, resolveDir: path.resolve(import.meta.dirname, '../src'), loader: 'ts' },
   bundle: true, format: 'cjs', platform: 'node', jsx: 'automatic', write: false, loader: { '.svg': 'dataurl', '.css': 'empty' },
 })
 const mod = { exports: {} }
@@ -373,4 +373,23 @@ test('保存失败时只有明确确认放弃才关窗', async (t) => {
   win.close()
   await new Promise((r) => setTimeout(r, 25))
   assert.deepEqual([asked, win.closed()], [1, 1])
+})
+
+test('模型服务表单区分三种模型，地址须是服务根路径，已有密钥只显示状态', () => {
+  for (const base of ['http://remote.invalid/v1', 'https://a.invalid/chat/completions', 'https://a.invalid/images/generations', 'https://a.invalid/v1?token=x', 'https://user@a.invalid', '']) assert.ok(v.addressError(base), base)
+  for (const base of ['http://127.0.0.1:8484/v1', 'https://a.invalid/api/v1']) assert.equal(v.addressError(base), '')
+  const initial = { id: 'p', baseUrl: 'https://a.invalid/api/v1', keySet: true, model: '', imageModel: 'acme/paint', videoModel: 'acme/film' }
+  const html = v.renderToStaticMarkup(v.createElement(v.ProfileForm, { initial }))
+  for (const item of ['Base URL', 'API Key', '图片模型 ID', '视频模型 ID', '对话模型 ID', 'acme/paint', 'acme/film', 'type="password"', '留空保留原密钥', '读取模型列表', '保存服务']) assert.ok(html.includes(item), item)
+})
+
+test('新增图片和视频卡选用各自服务默认值，跳过未绑定服务，保留旧版选型回退', () => {
+  const image = { id: 'a', keySet: true, imageModel: 'acme/paint' }
+  const video = { id: 'b', keySet: true, videoModel: 'acme/film' }
+  const profiles = [{ ...image, id: 'x', keySet: false }, image, video]
+  assert.deepEqual(v.generationDefaults('gen-image', profiles), { profile: 'a', model: 'acme/paint' })
+  assert.deepEqual(v.generationDefaults('gen-video', profiles), { profile: 'b', model: 'acme/film' })
+  assert.deepEqual(v.generationDefaults('text', profiles), {})
+  const previous = { profile: 'b', model: 'old-image', params: { n: 2 } }
+  assert.deepEqual(v.generationDefaults('gen-image', [video], previous), previous)
 })

@@ -158,3 +158,55 @@ test('重启后打开画布，按失联前的点击编号核对已完成记录�
   const result = runs.find((r) => r.intent === intent)
   assert.deepEqual([result?.status, result?.cost, posts().length], ['done', 0.03, 1])
 })
+
+test('设置页只读公开模型目录，不带凭据，保存仅画布服务后重开可报价，不触发生成', async (t) => {
+  const s = await studio(t)
+  const h = harness(t)
+  const w = h.launch()
+  await w.ready()
+  const key = randomUUID()
+  const preview = await ask(w, 'catalog', { baseUrl: s.base })
+  assert.deepEqual(preview.models.map((m) => m.id), ['acme/paint', 'acme/film'])
+  assert.ok(s.seen.every((r) => !r.auth && r.method === 'GET'))
+  assert.equal(s.seen.length, 2)
+  const profile = { name: '图和视频', baseUrl: s.base, models: [], imageModel: 'acme/paint', videoModel: 'acme/film' }
+  await w.command('settings', { action: 'save-profile', key, profile })
+  assert.equal(s.seen.length, 2)
+  const id = w.data.settings.profiles[0].id
+  await w.command('settings', { action: 'set-role', role: 'executor', value: { kind: 'api', profile: id } }, /无效/)
+  await w.command('settings', { action: 'set-role', role: 'reviewer', value: { kind: 'api', profile: id, model: profile.videoModel } }, /无效/)
+  assert.ok((await ask(w, 'catalog', { baseUrl: s.base + '/' + key })).error)
+  assert.equal(s.seen.length, 2)
+  await w.close()
+  const x = h.launch()
+  await x.ready()
+  const p = x.data.settings.profiles[0]
+  assert.deepEqual([p.keySet, p.model, p.imageModel, p.videoModel], [true, '', 'acme/paint', 'acme/film'])
+  assert.ok(!JSON.stringify(x.data).includes(key))
+  assert.ok(!fs.readFileSync(path.join(h.root, 'settings.json'), 'utf8').includes(key))
+  const { canvas } = await ask(x, 'create', { title: '模型复验' })
+  const cards = [{ id: 'g', ...at, kind: 'gen-image', profile: id, model: p.imageModel, text: '风景' }]
+  assert.equal((await ask(x, 'save', { canvas, rev: 1, doc: { cards, edges: [] } })).error, undefined)
+  const { quote } = await ask(x, 'quote', { canvas, card: 'g' })
+  assert.ok(quote.hash)
+  assert.equal(quote.granted, false)
+  assert.equal(s.posts().length, 0)
+})
+
+test('媒体模型不能包含已知密钥，旧版编辑不会擦掉画布默认值，使用中的对话角色不能被清空', async (t) => {
+  const h = harness(t)
+  const w = h.launch()
+  await w.ready()
+  const key = randomUUID()
+  const profile = { name: '共享', baseUrl: 'https://mock.invalid/api/v1', model: 'chat' }
+  for (const field of ['imageModel', 'videoModel']) await w.command('settings', { action: 'save-profile', key, profile: { ...profile, [field]: key } }, /不能包含密钥/)
+  await w.command('settings', { action: 'save-profile', key, profile: { ...profile, imageModel: 'paint' } })
+  const id = w.data.settings.profiles[0].id
+  await w.command('settings', { action: 'save-profile', profile: { ...profile, id } })
+  assert.equal(w.data.settings.profiles[0].imageModel, 'paint')
+  await w.command('settings', { action: 'set-role', role: 'reviewer', value: { kind: 'api', profile: id } })
+  await w.command('settings', { action: 'save-profile', profile: { ...profile, id, models: [] } }, /保留对话模型/)
+  assert.equal(w.data.settings.profiles[0].model, 'chat')
+  await w.command('settings', { action: 'save-profile', profile: { ...profile, id, imageModel: '' } })
+  assert.equal(w.data.settings.profiles[0].imageModel, undefined)
+})

@@ -120,6 +120,7 @@ main > header .small {
   stroke-width: 2.5;
 }
 .cv-wires .draft {
+  pointer-events: none;
   stroke: var(--cx-text-primary);
   stroke-dasharray: 5 4;
 }
@@ -575,4 +576,17 @@ video.cv-media {
   .cv-zoom button {
     padding-inline: 7px;
   }
+}
+
+/* 按实际画布宽度摆放，右栏展开后“看全部”也不能被遮住。 */
+.board { container-type: inline-size; }
+@container (max-width: 780px) {
+  .cv-dock { left: auto; right: 14px; translate: none; }
+}
+@container (max-width: 570px) {
+  .cv-zoom { bottom: 66px; }
+  .cv-dock { left: 14px; right: auto; }
+}
+@media (max-width: 1370px) {
+  main > header .cv-service span { display: none; }
 }

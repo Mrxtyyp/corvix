@@ -4,7 +4,7 @@ import { AlertTriangle, Check, Download, PanelRight, Play, RefreshCw, Settings a
 import { Modal } from './views'
 import { askCanvas, batchSummary, sendAll, sendOne } from './canvas-api'
 import { Elapsed, Media } from './canvas-cards'
-import { busy, bytes, change, costText, filesOf, isGen, isPicture, link, long, NAMES, nowText, paramText, quoteKey, runsOf, shownFile, sourcesOf, spentText, totalText, whyNot } from './canvas-view'
+import { busy, bytes, change, costText, filesOf, generationDefaults, isGen, isPicture, link, long, NAMES, nowText, paramText, quoteKey, runsOf, shownFile, sourcesOf, spentText, totalText, whyNot } from './canvas-view'
 import { dollars } from './usage'
 import type { CanvasCard, CanvasDoc, CanvasEdge, CanvasModel, CanvasParams, CanvasQuote, CanvasRun, LinkRole, Profile } from './model'
 
@@ -260,10 +260,10 @@ function Make({ id, doc, runs, c, mine, profiles, blocked, edit, flush, remove, 
   if (!profiles.length || !usable.length)
     return (
       <section className="block">
-        <p>还没有能用的模型服务。先在设置里加一个，比如 OpenRouter，再回来生成。</p>
+        <p>还没有能用的模型服务。添加 Base URL、API Key 和模型 ID 后即可选择。</p>
         <button className="primary" onClick={configure}>
           <Gear />
-          打开设置
+          打开设置 · 模型服务
         </button>
       </section>
     )
@@ -272,11 +272,15 @@ function Make({ id, doc, runs, c, mine, profiles, blocked, edit, flush, remove, 
       <section className="block cv-form">
         <div className="title">
           <h3>{NAMES[c.kind]}</h3>
+          <button className="quiet end" onClick={configure} title="配置模型服务" aria-label="配置模型服务"><Gear /></button>
           {last && <span className={'mark ' + (busy(last) ? 'run' : last.status === 'done' ? 'green' : 'red')}>{nowText(last)}</span>}
         </div>
         <label>
           模型服务
-          <select value={profile?.id ?? ''} onChange={(e) => set({ profile: e.target.value, model: undefined, params: undefined })}>
+          <select value={profile?.id ?? ''} onChange={(e) => {
+            const chosen = profiles.find((p) => p.id === e.target.value)
+            if (chosen) set({ model: undefined, params: undefined, ...generationDefaults(c.kind, [chosen]) })
+          }}>
             {!profile && <option value="">请选择</option>}
             {profiles.map((p) => (
               <option key={p.id} value={p.id} disabled={!p.keySet}>
@@ -296,7 +300,7 @@ function Make({ id, doc, runs, c, mine, profiles, blocked, edit, flush, remove, 
               if (m) set({ model: m.id, params: suited(m, c.params) })
             }}
           >
-            {!model && <option value="">{loading ? '正在读取模型列表…' : c.model ? '原来的模型不在了，请重新选' : `请选择，共 ${options.length} 个`}</option>}
+            {!model && <option value="">{loading ? '正在读取模型列表…' : !profile ? '请先选择服务' : c.model ? '模型不在目录中，请重新选' : !options.length ? '服务未提供这类模型' : `请选择，共 ${options.length} 个`}</option>}
             {options.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.name}
