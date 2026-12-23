@@ -8,6 +8,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 
 ### Added
 
+- **Desktop sign-in.** Sign in with your website username or email and password, or authorize the device in a browser. Check credits and manage device sessions. Signing in does not upload local projects or artwork.
 - **Infinite canvas.** Connect text and reference images, generate images and videos, compare versions and submit batches. Video jobs with a saved remote ID can resume polling after a restart.
 - **Agent center.** Configure each role's instructions, model, skills, working directory and permissions. Search roles, copy or disable them, and reopen their conversations.
 - **Shared model settings.** Register API services and local CLIs once, then choose a compatible model for each workflow. The Chinese and English READMEs include screenshots of the new tools.

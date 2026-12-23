@@ -64,6 +64,8 @@ Select 登录 / 注册 (Sign in / Register) at the bottom left. Enter the userna
 
 Sign-in is optional. The desktop session lasts 30 days and is stored in macOS Keychain. Signing in does not sync projects, chats or boards. If you choose a hosted chat model, requests pass through the Corvix service to the provider. Each request spends credits, including model checks and additional calls within a turn. Your own API services and local CLIs do not spend Corvix credits. Earlier private test DMGs lack this sign-in screen.
 
+![Desktop sign-in with a website username or email, password and an optional browser authorization flow.](docs/assets/corvix-alpha-account.png)
+
 ### Try the canvas
 
 1. Select 画布 → 新建画布 (Canvas → New canvas). Choose 放一组示例 (Add example cards), drag in a local image or add a text card. You can arrange, connect and save cards without a model.
@@ -147,7 +149,7 @@ npm run build
 npm test
 ```
 
-On 2026-12-23, type checking, the build and all 555 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
+On 2026-12-23, type checking, the build and all 574 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
 
 After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately to check how the canvas handles lost submission acknowledgements and interrupted batches.
 
