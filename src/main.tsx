@@ -9,6 +9,7 @@ import { Overview } from './overview'
 import { Boundary } from './boundary'
 import { paneList, type Pane } from './panes'
 import { SettingsPage } from './settings'
+import { AgentCenter } from './agent-center'
 import { mark, Sidebar } from './sidebar'
 import { pickSkill, SkillsPage, useLibrary, type Pick } from './skills'
 import { CanvasPage, useBoards } from './canvas'
@@ -20,6 +21,7 @@ import './themes.css'
 import './style.css'
 import './workbench.css'
 import './canvas.css'
+import './agent-center.css'
 
 // 窄窗口里右栏默认收起，需要时盖在对话上面。
 const NARROW = 940
@@ -41,7 +43,8 @@ function App() {
   const [live, setLive] = useState<Live>()
   const [mentioned, bump] = useState(0)
   // Skills 页面：开没开，选中了哪个；carry 是要带进下一个新对话的技能
-  const [page, turn] = useState<'' | 'skills' | 'canvas'>('')
+  const [page, turn] = useState<'' | 'skills' | 'canvas' | 'agents'>('')
+  const [agentId, chooseAgent] = useState('')
   const skilling = page === 'skills'
   const showSkills = (on: boolean) => turn(on ? 'skills' : '')
   const [skill, chooseSkill] = useState('')
@@ -160,6 +163,12 @@ function App() {
     showSkills(true)
     void library.reload()
   }
+  const toAgents = (id?: string) => {
+    toggle(false)
+    warn('')
+    if (id) chooseAgent(id)
+    turn('agents')
+  }
   const toCanvas = () => {
     toggle(false)
     turn('canvas')
@@ -167,6 +176,11 @@ function App() {
   }
   // 正开着对话就放进它的输入框，否则先开一个新对话。
   const useSkill = (s: Pick) => {
+    if (t?.chat?.agent && !history) {
+      toAgents(t.chat.agent.id)
+      warn('岗位对话使用独立技能，请在智能体中编辑绑定。')
+      return
+    }
     if (t && chat && !history) {
       pickSkill(t.id, s)
       bump((n) => n + 1)
@@ -182,10 +196,16 @@ function App() {
     </button>
   )
   return (
-    <div className={'shell ' + (page === 'canvas' ? '' : skilling ? (library.list.some((s) => s.id === skill) ? 'aside' : '') : t && side ? (['changes', 'reviews', 'accept'].includes(at) ? 'wide' : 'aside') : '')}>
+    <div className={'shell ' + (page === 'canvas' || page === 'agents' ? '' : skilling ? (library.list.some((s) => s.id === skill) ? 'aside' : '') : t && side ? (['changes', 'reviews', 'accept'].includes(at) ? 'wide' : 'aside') : '')}>
       {drawer && <button className="shade" aria-label="关闭任务导航" onClick={() => toggle(false)} />}
-      <Sidebar tasks={tasks} chosen={t} state={state} lost={lost} failure={failure} theme={theme} opened={drawer} skills={{ count: library.list.length, on: skilling, show: toSkills }} boards={{ count: boards.count, active: boards.active, on: page === 'canvas', show: toCanvas }} select={(id) => select(id)} open={open} configure={() => configure('roles')} send={send} />
-      {page === 'canvas' ? (
+      <Sidebar tasks={tasks} chosen={t} state={state} lost={lost} failure={failure} theme={theme} opened={drawer} agents={{ count: data.agents?.length ?? 0, on: page === 'agents', show: toAgents }} skills={{ count: library.list.length, on: skilling, show: toSkills }} boards={{ count: boards.count, active: boards.active, on: page === 'canvas', show: toCanvas }} select={(id) => select(id)} open={open} configure={() => configure('profiles')} send={send} />
+      {page === 'agents' ? (
+        <Boundary>
+          <AgentCenter data={data} send={send} blocked={!!failure} notice={failure || error} menu={drawerButton}
+            chosen={agentId} choose={(id) => { warn(''); chooseAgent(id) }} select={select} started={() => { turn(''); show(false) }}
+            settings={() => configure('profiles')} />
+        </Boundary>
+      ) : page === 'canvas' ? (
         <Boundary>
           <CanvasPage profiles={data.settings?.profiles ?? []} blocked={!!failure} notice={failure || undefined} menu={drawerButton} configure={() => configure('profiles')} changed={() => void boards.reload()} />
         </Boundary>
@@ -195,10 +215,11 @@ function App() {
       <main>
         <header>
           {drawerButton}
+          {t?.chat?.agent && <button className="quiet agent-return" onClick={() => toAgents(t.chat!.agent!.id)} title="返回智能体中心">{t.chat.agent.title}</button>}
           <h1 title={t?.title}>{t?.title || 'Corvix 鸦序'}</h1>
           {t && (
             <>
-              <span className="small project">{t.repo.source?.split('/').pop()}</span>
+              {!t.chat?.agent && <span className="small project">{t.repo.source?.split('/').pop()}</span>}
               <select
                 aria-label="切换版本"
                 disabled={lost}

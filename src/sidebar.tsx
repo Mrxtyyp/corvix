@@ -1,6 +1,6 @@
 // 左栏：按项目分组，一行一条对话或任务。状态需要你处理时直接写在右边，否则显示最近活动时间。
 import { useState } from 'react'
-import { ChevronRight, FolderOpen, MessageSquare, Plus, Settings as Gear, Sparkles, SquareDashedMousePointer } from 'lucide-react'
+import { Bot, ChevronRight, FolderOpen, MessageSquare, Plus, Settings as Gear, Sparkles, SquareDashedMousePointer } from 'lucide-react'
 import { tone } from './views'
 import type { Command, Task, Theme } from './model'
 import logo from './logo.svg'
@@ -26,12 +26,13 @@ export function mark(t: Task, state = t.state): { text: string; tone: string } {
   return { text: state.split(' · ')[0], tone: kind === 'neutral' ? 'yellow' : /只读/.test(state) ? '' : kind }
 }
 
-type Group = { key: string; name: string; tasks: Task[]; at: number }
+type Group = { agentId?: string; key: string; name: string; tasks: Task[]; at: number }
 function grouped(tasks: Task[]): Group[] {
   const map = new Map<string, Group>()
   for (const t of tasks) {
-    const key = t.repo.source ?? ''
-    const g = map.get(key) ?? { key, name: key.split('/').pop() || '未知项目', tasks: [], at: 0 }
+    const agent = t.chat?.agent
+    const key = agent ? 'agent:' + agent.id : t.repo.source ?? ''
+    const g = map.get(key) ?? { key, agentId: agent?.id, name: agent?.title || key.split('/').pop() || '未知项目', tasks: [], at: 0 }
     g.tasks.push(t)
     g.at = Math.max(g.at, activeAt(t))
     map.set(key, g)
@@ -40,7 +41,7 @@ function grouped(tasks: Task[]): Group[] {
   return [...map.values()].sort((a, b) => b.at - a.at)
 }
 
-export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, skills, boards, select, open, configure, send }: { tasks: Task[]; chosen?: Task; state: string; lost: boolean; failure: string; theme: Theme; opened: boolean; skills: { count: number; on: boolean; show: () => void }; boards: { count: number; active: number; on: boolean; show: () => void }; select: (id: string) => void; open: (kind: 'task' | 'chat', path?: string) => void; configure: () => void; send: Command }) {
+export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, agents, skills, boards, select, open, configure, send }: { tasks: Task[]; chosen?: Task; state: string; lost: boolean; failure: string; theme: Theme; opened: boolean; agents?: { on: boolean; count: number; show: (id?: string) => void }; skills: { count: number; on: boolean; show: () => void }; boards: { count: number; active: number; on: boolean; show: () => void }; select: (id: string) => void; open: (kind: 'task' | 'chat', path?: string) => void; configure: () => void; send: Command }) {
   const [folded, fold] = useState<Set<string>>(new Set())
   const flip = (key: string) => {
     const next = new Set(folded)
@@ -63,6 +64,9 @@ export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, sk
           新建任务
         </button>
       </div>
+      {agents && <button className={'item skills-entry ' + (agents.on ? 'chosen' : '')} aria-current={agents.on || undefined} onClick={() => agents.show()}>
+        <Bot /><span className="name">智能体</span><span className="mark">{agents.count || ''}</span>
+      </button>}
       <button className={'item skills-entry ' + (skills.on ? 'chosen' : '')} aria-current={skills.on || undefined} title="把常用的做法写成技能，在对话里选用，也能分享给别人" onClick={skills.show}>
         <Sparkles />
         <span className="name">Skills</span>
@@ -80,15 +84,16 @@ export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, sk
             <div className="group">
               <button className="fold" aria-expanded={!folded.has(g.key)} title={g.key} onClick={() => flip(g.key)}>
                 <ChevronRight />
-                <span>{g.name}</span>
+                {g.agentId && <Bot />}<span>{g.name}</span>
               </button>
+              {g.agentId ? <button className="quiet" title="管理智能体" aria-label={'管理 ' + g.name} onClick={() => agents?.show(g.agentId)}><Gear /></button> :
               <button className="quiet" aria-label={'在 ' + g.name + ' 里开始新对话'} title="在这个项目里开始新对话" disabled={!!failure} onClick={() => open('chat', g.key)}>
                 <Plus />
-              </button>
+              </button>}
             </div>
             {!folded.has(g.key) &&
               g.tasks.map((t) => {
-                const on = t === chosen
+                const on = t === chosen && !agents?.on
                 const m = failure ? { text: '失联', tone: 'red' } : mark(t, on ? state : t.state)
                 return (
                   <button key={t.id} className={'item ' + (on && !skills.on && !boards.on ? 'chosen' : '')} aria-current={(on && !skills.on && !boards.on) || undefined} disabled={lost} title={t.title + ' · ' + (on ? state : t.state)} onClick={() => select(t.id)}>
@@ -111,7 +116,7 @@ export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, sk
         </div>
         <button className="quiet" disabled={lost} onClick={configure}>
           <Gear />
-          设置
+          模型与工具
         </button>
       </div>
     </aside>

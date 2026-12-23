@@ -12,7 +12,7 @@ const TOOLS = ['codex', 'claude']
 const MAX_MODELS = 20
 // 界面主题：blade 锋刃（深色），ink 水墨（浅色）。
 const THEMES = ['blade', 'ink']
-const DEFAULTS = { version: 1, theme: 'blade', executor: { kind: 'cli', tool: 'codex' }, reviewer: null, profiles: [], trash: [], rev: { executor: null, reviewer: null } }
+const DEFAULTS = { version: 1, theme: 'blade', executor: { kind: 'cli', tool: 'codex' }, reviewer: null, profiles: [], cliCatalog: TOOLS.map((tool) => ({ id: tool, tool, models: [] })), trash: [], rev: { executor: null, reviewer: null } }
 
 const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 const hostOf = (u) => {
@@ -98,19 +98,55 @@ function normalize(raw) {
         .filter((x, i, all) => x.model && x.model !== text(p.model, 200) && all.findIndex((y) => y.model === x.model) === i)
         .slice(0, MAX_MODELS - 1),
     }))
+  // 旧版把路径放在角色中。首次加载时按工具、路径归集；同一工具有两个不同路径时分别保留。
+  if (Array.isArray(raw?.cliCatalog)) {
+    s.cliCatalog = raw.cliCatalog.filter((c) => TOOLS.includes(c?.tool) && [c.tool, c.tool + '-alt'].includes(c.id)).map((c) => ({
+      id: c.id, tool: c.tool,
+      ...(c.path ? { path: text(c.path, 1024) } : {}),
+      models: [...new Set((Array.isArray(c.models) ? c.models : []).map((m) => text(m, 200)).filter(Boolean))].slice(0, MAX_MODELS),
+    }))
+  } else {
+    for (const tool of TOOLS) {
+      const previous = [raw?.executor, raw?.reviewer].filter((r) => r?.kind === 'cli' && r.tool === tool && !r.cliId)
+      const paths = [...new Set(previous.map((r) => r.path || ''))]
+      for (const [index, bin] of paths.entries()) {
+        const c = { id: index ? tool + '-alt' : tool, tool, models: [...new Set(previous.filter((r) => (r.path || '') === bin).map((r) => text(r.model, 200)).filter(Boolean))] }
+        if (bin && typeof bin === 'string' && path.isAbsolute(bin)) c.path = bin
+        if (index) s.cliCatalog.push(c)
+        else s.cliCatalog[TOOLS.indexOf(tool)] = c
+      }
+    }
+  }
   // 删除失败、等待重试的旧密钥条目名（非敏感）。
   s.trash = [...new Set((Array.isArray(raw?.trash) ? raw.trash : []).filter((r) => /^p-[a-f0-9]{8}-k-[a-f0-9]{8}$/.test(r)))].slice(0, 100)
   // 只有明确写着 null 才是“没选复核者”；字段缺失或认不出来都算失效。执行者必须有一个，不能为空。
-  s.executor = role(raw?.executor, s.profiles) ?? { ...INVALID }
-  s.reviewer = raw?.reviewer === null ? null : (role(raw?.reviewer, s.profiles) ?? { ...INVALID })
+  s.executor = role(raw?.executor, s.profiles, s.cliCatalog) ?? { ...INVALID }
+  s.reviewer = raw?.reviewer === null ? null : (role(raw?.reviewer, s.profiles, s.cliCatalog) ?? { ...INVALID })
   for (const k of ['executor', 'reviewer']) s.rev[k] = /^[a-f0-9]{16}$/.test(raw?.rev?.[k]) ? raw.rev[k] : null
   return s
 }
 
-function role(v, profiles) {
+// 新配置只持有 CLI 编号与模型名。执行前从目录解析，不能让请求指定可执行文件。
+function resolveCli(s, r) {
+  if (r?.kind !== 'cli' || !r.cliId) return r
+  const c = s.cliCatalog.find((x) => x.id === r.cliId && x.tool === r.tool)
+  if (!c || (c.path && !path.isAbsolute(c.path)) || (r.model && !c.models.includes(r.model))) return INVALID
+  return { ...r, path: c.path }
+}
+
+function role(v, profiles, cliCatalog = []) {
   if (!v || typeof v !== 'object') return null
   if (v.kind === 'cli' && TOOLS.includes(v.tool)) {
     const out = { kind: 'cli', tool: v.tool }
+    if (v.cliId !== undefined) {
+      if (typeof v.cliId !== 'string' || !v.cliId) return null
+      out.cliId = v.cliId
+      if (v.model !== undefined) {
+        if (typeof v.model !== 'string' || !v.model.trim() || v.model.length > 200) return null
+        out.model = v.model.trim()
+      }
+      return resolveCli({ cliCatalog }, out).kind === 'cli' ? out : null
+    }
     if (text(v.path, 1024) && path.isAbsolute(v.path)) out.path = text(v.path, 1024)
     if (text(v.model, 200)) out.model = text(v.model, 200)
     return out
@@ -144,7 +180,7 @@ function pickCheck(c) {
 
 // 某个角色实际生效的配置：选了什么，以及所选服务的地址、模型和密钥条目名（都不是密钥）。
 function signature(s, k) {
-  const r = s[k]
+  const r = resolveCli(s, s[k])
   const x = resolve(s, r)
   return JSON.stringify([r ?? null, x ? [x.p.baseUrl, x.model, x.p.keyRef ?? null, x.p.keyHost ?? null] : null])
 }
@@ -152,4 +188,4 @@ const newRev = () => randomBytes(8).toString('hex')
 const newId = () => 'p-' + randomBytes(4).toString('hex')
 const newKeyRef = (id) => id + '-k-' + randomBytes(4).toString('hex')
 
-module.exports = { FILE, TOOLS, THEMES, readTheme, MAX_MODELS, modelsOf, resolve, DEFAULTS, load, save, normalize, role, signature, newRev, newId, newKeyRef }
+module.exports = { FILE, TOOLS, THEMES, readTheme, MAX_MODELS, modelsOf, resolve, resolveCli, DEFAULTS, load, save, normalize, role, signature, newRev, newId, newKeyRef }

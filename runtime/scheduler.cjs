@@ -33,6 +33,7 @@ const { settle } = require('./usage.cjs')
 const skillKit = require('./skills.cjs')
 const skillStore = require('./skill-store.cjs')
 const skillCopies = require('./skill-copies.cjs')
+const agentProfiles = require('./agent-profiles.cjs')
 const canvasStore = require('./canvas-store.cjs')
 const canvasRuns = require('./canvas-runs.cjs')
 const localPaths = require('./local-paths.cjs')
@@ -162,6 +163,12 @@ function sweepStore() {
         const bones = ({ op, ...x }) => JSON.stringify(redaction.skeleton({ ...x, op: op && { ...op, masked: undefined } }, kind(isTask)))
         return bones(before) === bones(after)
       },
+      (a) => {
+        // 后来才绑定的密钥也不能留在岗位提示词里。被遮蔽的配置要重新核对后才能再用。
+        const safe = redaction.deepScrub(a, clean)
+        if (JSON.stringify(a) === JSON.stringify(safe)) return a
+        return { ...safe, id: a.id, enabled: false, version: uuid(), rev: a.rev + 1 }
+      },
     )
     chatCache = null
     if (store.flush()) todo.store = false
@@ -268,6 +275,7 @@ function settingsShape(bound) {
     pendingDelete: (settings.trash ?? []).length,
     // 启动命令里带的复核配置（不含密钥）；只在设置里没选复核者时使用。
     envReviewer: envReviewer(),
+    cliCatalog: settings.cliCatalog,
     clis: clis,
   }
 }
@@ -317,10 +325,33 @@ function applySettings(req) {
   if (a === 'detect') {
     clis = {}
     for (const tool of settingsStore.TOOLS) {
-      const own = [settings.executor, settings.reviewer].find((r) => r?.kind === 'cli' && r.tool === tool && r.path)?.path
+      const own = settings.cliCatalog.find((c) => c.id === tool)?.path ??
+        [settings.executor, settings.reviewer].find((r) => r?.kind === 'cli' && r.tool === tool && !r.cliId && r.path)?.path
       clis[tool] = clis_.detect(tool, process.env, own)
     }
     return
+  }
+  if (a === 'save-cli') {
+    const c = settings.cliCatalog.find((x) => x.id === req.cliId)
+    guard(c, '本机工具不存在')
+    guard(!busy.some((t) => t.op.tool?.name === c.tool), '有对话正在使用这个工具，请先停止或等待完成')
+    const bin = req.path ? profileText(req.path, 1024, '路径') : ''
+    guard(!bin || path.isAbsolute(bin), '工具路径必须是绝对路径')
+    guard(Array.isArray(req.models) && req.models.length <= settingsStore.MAX_MODELS, '一个工具最多配置 20 个模型')
+    const models = [...new Set(req.models.map((m) => profileText(m, 200, '模型 ID')))]
+    guard(![bin, ...models].some((v) => /[\r\n\0]/.test(v)), '工具路径和模型 ID 不能包含换行或空字符')
+    guard(!redaction.exposes([bin, ...models].join('\n'), knownSecrets()), '工具路径或模型里不能包含密钥')
+    const uses = (r) => r?.kind === 'cli' && r.tool === c.tool && (r.cliId ? r.cliId === c.id : (r.path || '') === (c.path || ''))
+    const users = ROLES.filter((k) => uses(settings[k]))
+    for (const k of users) guard(!settings[k].model || models.includes(settings[k].model), '执行或复核正在使用这个模型，请先更换选择')
+    for (const k of users) {
+      settings[k] = { kind: 'cli', tool: c.tool, cliId: c.id, ...(settings[k].model ? { model: settings[k].model } : {}) }
+    }
+    c.path = bin || undefined
+    c.models = models
+    clis = null
+    tools = null
+    return commitSettings()
   }
   if (a === 'save-profile') {
     const input = req.profile && typeof req.profile === 'object' ? req.profile : {}
@@ -421,7 +452,7 @@ function applySettings(req) {
   }
   if (a === 'set-role') {
     guard(['executor', 'reviewer'].includes(req.role), '无效的角色')
-    const value = req.value == null ? null : settingsStore.role(req.value, settings.profiles)
+    const value = req.value == null ? null : settingsStore.role(req.value, settings.profiles, settings.cliCatalog)
     guard(req.value == null || value, '无效的接入方式')
     guard(req.role === 'reviewer' || value, '开发执行者必须选一种接入方式')
     if (value?.kind === 'cli')
@@ -559,7 +590,8 @@ function send(id, error) {
   const all = store.all()
   const tasks = all.map(projection)
   // masks：已知密钥的个数。变多了，界面手里旧的文件名和内容就可能不该再显示。
-  const data = { tasks, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
+  const agents = redaction.deepScrub(roster.all(), redactAll())
+  const data = { tasks, agents, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
   try {
     process.send({ id, data, error }, (e) => {
       if (e) closeIPC('callback', e)
@@ -1247,19 +1279,29 @@ function chatView(t) {
   return { task: t.id, items, earlier: total - items.length, retry: !t.op && !!tail && (tail.kind !== 'assistant' || tail.calls || broken) }
 }
 // 这个对话用谁来做：自己选过就用选的，没选过跟着设置里的开发执行者。
-const chatRole = (t) => t?.chat?.executor ?? settings.executor
+const chatRole = (t) => settingsStore.resolveCli(settings, t?.chat?.executor ?? settings.executor)
 // 对话的接收方。bind 标明内容会交给谁：换了服务、地址、Key 或执行者就要同意一次，同一个服务里换模型不用。
 // 每个对话记住同意过谁，换回来不用再问。
 function chatTarget(t, e = chatRole(t)) {
+  if (t?.chat?.agent && e?.kind === 'invalid') return { ok: false, reason: '岗位使用的工具或模型已失效，请重新编辑智能体' }
+  if (t?.chat?.agent) {
+    try {
+      roster.available(t.chat.agent)
+    } catch (error) {
+      return { ok: false, reason: error.message }
+    }
+  }
   const as = (who) => {
     const bind = sha(JSON.stringify(who)).slice(0, 24)
     return { bind, granted: !!t?.chat && (t.chat.grants ?? []).includes(bind) }
   }
   if (e?.kind === 'cli' && e.tool === 'codex') {
+    e = settingsStore.resolveCli(settings, e)
+    if (e.kind !== 'cli') return { ok: false, reason: '本机工具或模型已变更，请重新选择' }
     // 用最近一次的检测结果；没检测过就先放行，发送前一定会重新检测。
-    if (tools?.status === 'missing') return { ok: false, reason: '未找到 Codex。请安装 Codex，或在设置里手选路径' }
-    if (tools?.status === 'login-unknown') return { ok: false, reason: 'Codex 尚未登录，请先在终端运行 codex login，再到设置里重新检测' }
-    return { ok: true, kind: 'codex', name: 'Codex', host: 'OpenAI', model: 'Codex · ' + (e.model || '默认模型'), ...as(['codex', e.path ?? '']) }
+    if (!e.path && tools?.status === 'missing') return { ok: false, reason: '未找到 Codex。请安装 Codex，或在设置里手选路径' }
+    if (!e.path && tools?.status === 'login-unknown') return { ok: false, reason: 'Codex 尚未登录，请先在终端运行 codex login，再到设置里重新检测' }
+    return { ok: true, kind: 'codex', name: 'Codex', host: 'OpenAI', cliPath: e.path, model: 'Codex · ' + (e.model || '默认模型'), ...as(['codex', e.path ?? '']) }
   }
   if (e?.kind !== 'api') return { ok: false, reason: e?.kind === 'cli' ? '项目对话支持 Codex 和模型服务，暂不支持 Claude Code。请改选别的模型，或在设置里改选开发执行者' : '请先在设置里选择开发执行者' }
   const x = settingsStore.resolve(settings, e)
@@ -1306,7 +1348,16 @@ function chatSend(t, req, cmd) {
   guard(target.granted, '还没有同意把这个对话发给 ' + target.host + '，请先确认')
   // 技能只跟着用户自己写的话走；返工、开始一步和重试不带。要在动任务之前判断。
   guard(!req.skills?.length || (!req.retry && !req.review && !req.step), '技能要和你写的消息一起发')
-  const picked = labelled(t, skills.choose(projectOf(t), req.skills))
+  const agent = t.chat.agent && roster.available(t.chat.agent)
+  if (agent) {
+    guard(!req.skills?.length, '岗位对话只能使用绑定的技能，请到智能体中心编辑')
+    guard(t.chat.access === 'read' || agent.access === 'write', '这个岗位只允许读取')
+    guard(!skills.stale(projectOf(t), agent.skills).length, '绑定的技能已停用、移走或内容有变化，请重新核对岗位')
+  }
+  // 首条消息带入用户绑定的技能；后续轮次沿用该对话的历史，重试不会再附一份。
+  const ids = agent ? (!t.chat.titled && !req.retry ? agent.skills.map((x) => x.id) : undefined) : req.skills
+  const picked = labelled(t, skills.choose(projectOf(t), ids))
+  if (agent) guard(picked.every((s, i) => s.hash === agent.skills[i].hash), '技能内容已变化，请重新核对岗位')
   const rows = []
   let value
   if (req.retry === true) guard(chatView(t).retry, '上一轮已经正常结束，没有可以重试的内容')
@@ -1318,6 +1369,12 @@ function chatSend(t, req, cmd) {
   } else if (req.step) value = startStep(t, req.step)
   else value = chatText(req.text)
   const tool = ensureExecutor(chatRole(t))
+  if (tool.name === 'codex') {
+    // 中央目录也能更换 CLI。新接收方从本地对话重建上下文，不能拿旧工具的会话编号去恢复。
+    const owner = sha(JSON.stringify([target.bind, tool.path, tool.model]))
+    if (t.chat.threadOwner && t.chat.threadOwner !== owner) delete t.chat.thread
+    t.chat.threadOwner = owner
+  }
   if (value) {
     // content 是发给模型的全文；said 是用户写的原话，用来显示。
     const content = skillKit.attach(value, picked)
@@ -1458,6 +1515,11 @@ function finishStep(t, { step, commit }) {
 // 对话的设置：同意接收方、切换权限、补写目标和验收条件、确认计划。都要在没有运行时进行。
 function chatConfigure(t, req, cmd) {
   const rows = []
+  if (t.chat.agent) {
+    const agent = roster.available(t.chat.agent)
+    guard(req.type !== 'chat-executor', '岗位对话的模型由智能体配置决定')
+    guard(req.type !== 'chat-access' || req.access === 'read' || agent.access === 'write', '这个岗位只允许读取')
+  }
   if (req.type === 'chat-grant') {
     const target = chatTarget(t)
     guard(target.ok, target.reason)
@@ -1469,13 +1531,18 @@ function chatConfigure(t, req, cmd) {
     // 只换这个对话的，不动设置。Codex 沿用设置里的路径和模型（如果设置里选的就是它）。
     const v = req.value
     const own = settings.executor?.kind === 'cli' && settings.executor.tool === 'codex' ? settings.executor : { kind: 'cli', tool: 'codex' }
-    const role = v?.kind === 'cli' && v.tool === 'codex' ? own : v?.kind === 'api' && typeof v.model === 'string' ? settingsStore.role(v, settings.profiles) : null
+    const role = v?.kind === 'cli' && v.tool === 'codex'
+      ? (v.cliId ? settingsStore.role(v, settings.profiles, settings.cliCatalog) : own)
+      : v?.kind === 'api' && typeof v.model === 'string' ? settingsStore.role(v, settings.profiles) : null
     guard(role, '这个模型已不在设置里，请刷新后重新选择')
     const target = chatTarget(t, role)
     guard(target.ok, target.reason)
     if (JSON.stringify(role) === JSON.stringify(t.chat.executor)) return
     const from = settingsStore.resolve(settings, chatRole(t))
-    const same = role.kind === 'api' ? from?.p.id === role.profile && from.model === role.model : chatRole(t)?.kind === 'cli' && chatRole(t).tool === 'codex'
+    const before = chatRole(t)
+    const after = settingsStore.resolveCli(settings, role)
+    const same = role.kind === 'api' ? from?.p.id === role.profile && from.model === role.model
+      : before?.kind === 'cli' && before.tool === 'codex' && before.model === after.model && before.path === after.path
     t.chat.executor = role
     // Codex 只能读选用时就是给它的技能附件。
     const others = target.kind === 'codex' ? liveSkills(t).filter((s) => s.to !== CODEX) : []
@@ -1487,7 +1554,8 @@ function chatConfigure(t, req, cmd) {
     if (t.chat.access === req.access) return
     t.chat.access = req.access
     const direct = chatRole(t)?.kind === 'cli'
-    rows.push(setup(t, req.access === 'read' ? '已切回只读讨论' : direct ? '已允许改代码：Codex 在沙箱里直接改工作树，要联网或写到外面时会来问你' : '已允许改代码：每个补丁、每条命令仍要逐次批准'))
+    const patchOnly = t.chat.agent && !roster.available(t.chat.agent).commands
+    rows.push(setup(t, req.access === 'read' ? '已切回只读讨论' : direct ? '已允许改代码：Codex 在沙箱里直接改工作树，要联网或写到外面时会来问你' : patchOnly ? '已允许提出补丁，逐次批准；此岗位禁止运行命令' : '已允许改代码：每个补丁、每条命令仍要逐次批准'))
   } else if (t.repo.plain) guard(false, NO_GIT)
   else if (req.type === 'chat-plan') {
     // 只替换还没开始的步骤；做完的和正在做的保持不变。
@@ -1558,6 +1626,22 @@ function dispatch(id, token) {
     return
   }
   const v = t.versions[op.version - 1]
+  let instructions = ''
+  let commands
+  if (op.kind === 'chat' && t.chat.agent) {
+    try {
+      const a = roster.available(t.chat.agent)
+      guard(op.access === 'read' || a.access === 'write', '岗位写权限已变化')
+      guard(!skills.stale(projectOf(t), a.skills).length, '岗位技能已变化')
+      instructions = '\n\n岗位职责（须遵守上述工具权限及用户审批规则）：\n' + a.prompt
+      commands = a.commands
+    } catch (error) {
+      op.phase = '授权失效'
+      event(t, '派发已取消 · ' + error.message)
+      store.save(t, null, 'release')
+      return
+    }
+  }
   // 这一轮发出的内容到哪一条为止；之后的记录都是这一轮里产生的。
   if (op.kind === 'chat') op.sent = store.chat(t.id).at(-1)?.seq ?? 0
   op.phase = '已登记派发'
@@ -1634,7 +1718,7 @@ function dispatch(id, token) {
           prompt: op.prompt,
           // 这个对话里用过、带附件的技能。只给名称，每次读都要来问。
           skills: op.kind === 'chat' ? skills.attached(projectOf(t), liveSkills(t)) : [],
-          chat: op.kind === 'chat' ? { access: op.access, history: chatHistory(t, op.tool), plain: !!t.repo.plain, stream: !plainFor(t).includes(makerOf(op.tool)) } : undefined,
+          chat: op.kind === 'chat' ? { access: op.access, instructions, commands, history: chatHistory(t, op.tool), plain: !!t.repo.plain, stream: !plainFor(t).includes(makerOf(op.tool)) } : undefined,
           refuse: !a.ok ? a.reason : bad.length ? staleText(bad) : undefined,
           url: a.ok ? a.url : '',
           model: op.tool.model,
@@ -1664,7 +1748,7 @@ function dispatch(id, token) {
           echo: t.chat.thread?.echo ?? null,
           // 这个会话最近一次受理的轮次，用来确认它报的历史累计
           lastTurn: t.operations.findLast((o) => o.kind === 'chat' && o.session === t.chat.thread?.id && o.turn)?.turn ?? '',
-          instructions: codex.chatInstructions(op.access, !!t.repo.plain),
+          instructions: codex.chatInstructions(op.access, !!t.repo.plain) + instructions,
           secrets: knownSecrets(),
         }) + '\n',
       )
@@ -1754,6 +1838,7 @@ const roleBind = (k) => (settings.rev[k] ?? '-') + ' ' + settingsStore.signature
 const executorBind = () => roleBind('executor')
 // 按设置确认开发执行者可用。预览前重新检测，避免沿用过期的登录状态。
 function ensureExecutor(e = settings.executor) {
+  e = settingsStore.resolveCli(settings, e)
   // 执行者配置会进任务记录和子进程参数：出现已保存的密钥就拒绝（防止旧配置或手改文件绕过设置页的检查）。
   for (const v of [e?.model, e?.path]) guard(!v || !redaction.exposes(v, knownSecrets()), '执行者配置里出现了已保存的密钥，请在设置里改掉')
   if (e?.kind === 'api') {
@@ -1836,7 +1921,7 @@ function pickFindings(t, req, hash) {
 // 当前的复核目标：模型服务（环境变量或设置），或本机 CLI（只读）。
 // bind 标明“这份配置是哪一份”：角色版本号加上实际配置（都不是密钥）。预览时记下，批准时必须相同。
 function reviewerTarget() {
-  const r = settings.reviewer
+  const r = settingsStore.resolveCli(settings, settings.reviewer)
   if (r?.kind === 'invalid') return { ok: false, reason: '未配置复核服务：设置里原来选的复核者已失效，请在设置里重新选择' }
   const p0 = r?.kind === 'api' ? settings.profiles.find((x) => x.id === r.profile) : null
   const bind = roleBind('reviewer') + (r ? '' : ' env:' + BOOT)
@@ -1991,15 +2076,15 @@ function text(value, max, name) {
   return value.trim()
 }
 // 只基于已提交的代码建工作树。源仓库有未提交改动时拒绝建任务，避免用户以为这些改动也在任务里。
-function createRepoTask(req, cmd) {
-  const plain = req.item === 'chat' && !!opened?.plain
-  const source = plain ? openPlain(req.path) : openRepo(req.path)
+function createRepoTask(req, cmd, agent) {
+  const source = agent ? roster.sourceFor(agent) : req.item === 'chat' && opened?.plain ? openPlain(req.path) : openRepo(req.path)
+  const plain = !!source.plain
   // 只能给界面上最近一次成功打开的那个仓库建任务；界面带了打开请求的编号时，编号也要对得上。
   guard(
-    opened && opened.path === source.path && (req.openReq == null || req.openReq === opened.req),
+    agent || (opened && opened.path === source.path && (req.openReq == null || req.openReq === opened.req)),
     '要建任务的仓库和界面上最近打开的仓库不一致，请重新打开后再建',
   )
-  opened = { ...source, req: opened.req }
+  if (!agent) opened = { ...source, req: opened.req }
   const chat = req.item === 'chat'
   guard(
     !source.dirty || (chat && req.withoutChanges === true),
@@ -2035,10 +2120,14 @@ function createRepoTask(req, cmd) {
     changed: false,
     ...(chat ? { mode: 'chat', chat: { access: 'read', grant: null } } : {}),
   }
+  if (agent) {
+    t.chat.agent = { id: agent.id, version: agent.version, title: agent.name }
+    t.chat.executor = agent.executor
+  }
   scan(t)
   guard(!t.issue, '工作树初始化失败 · ' + t.issue)
   event(t, plain ? '打开文件夹 · 只对话' : '创建工作树 · 分支 ' + repo.branch + ' · 基线 ' + repo.baseline.slice(0, 7))
-  store.save(t, cmd, undefined, plain ? [note(t, source.plain + '，只能对话，不能改代码。要改代码，先建仓库并提交一次，再重新打开')] : chat && source.dirty ? [note(t, '源仓库有 ' + source.dirtyCount + ' 处未提交改动，不在这个对话里。对话从提交 ' + repo.baseline.slice(0, 7) + ' 开始')] : [])
+  store.save(t, cmd, undefined, agent && !agent.directory ? [] : plain ? [note(t, source.plain + '，只能对话，不能改代码。要改代码，先建仓库并提交一次，再重新打开')] : chat && source.dirty ? [note(t, '源仓库有 ' + source.dirtyCount + ' 处未提交改动，不在这个对话里。对话从提交 ' + repo.baseline.slice(0, 7) + ' 开始')] : [])
   selected = id
   epoch++
 }
@@ -2061,6 +2150,22 @@ function action(req) {
     return
   }
   guard(req.epoch === epoch, '视图已切换')
+  if (type === 'agent-profile') {
+    guard(!outage, '数据库不可用')
+    return roster.change(req, cmd, store.all())
+  }
+  if (type === 'agent-start') {
+    guard(!outage, '数据库不可用')
+    const agent = roster.available(roster.checked(req.agentId, req.agentRev))
+    guard(settingsStore.role(agent.executor, settings.profiles, settings.cliCatalog), '岗位使用的工具或模型已失效，请重新编辑智能体')
+    // 在创建工作树前检查服务，避免缺密钥、未通过工具检测时留下无法使用的对话。
+    const target = chatTarget(null, agent.executor)
+    guard(target.ok, target.reason)
+    // 不采纳调用方提供的路径、执行者、权限、分支等覆盖字段。
+    createRepoTask({ item: 'chat', withoutChanges: req.withoutChanges === true }, cmd, agent)
+    history = 0
+    return
+  }
   if (type === 'select') {
     const t = store.get(req.task)
     guard(Number.isInteger(req.history) && req.history >= 0 && req.history < t.versions.length + 1)
@@ -2124,6 +2229,7 @@ function action(req) {
   }
   guard(req.task === selected, '任务已切换')
   const t = store.get(selected)
+  if (t.chat?.agent && !['stop', 'verify', 'refresh', 'agent-decide', 'reject'].includes(type)) roster.available(t.chat.agent)
   if (type === 'chat-send' || CHAT_CONFIG.includes(type)) {
     guard(t.mode === 'chat', '这不是项目对话')
     if (type === 'chat-send') return t.op ? chatSteer(t, req, cmd) : chatSend(t, req, cmd)
@@ -2276,6 +2382,18 @@ const skills = skillStore.create({
 const copies = skillCopies.create({ root, share: skills.share, known: skills.all, log: (x) => audit(root, x) })
 let copiesAt = 0
 const projectOf = (t) => (t?.repo?.workspace ? { source: t.repo.source ?? t.repo.workspace, dir: t.repo.workspace } : null)
+function agentDirectory(dir) {
+  try {
+    return openRepo(dir)
+  } catch (error) {
+    if (!/不是 Git 仓库|还没有任何提交/.test(error.message)) throw error
+    return openPlain(dir)
+  }
+}
+const roster = agentProfiles.create({
+  db: store.db, root, skills, settings: () => settings, open: agentDirectory,
+  exposed: (value) => redaction.exposes(value, knownSecrets()),
+})
 recover()
 // 当前版本里每个文件是新增、修改还是删除。后面的层说了算：暂存后又删掉的算删除。
 function fileMarks(v) {
@@ -2353,7 +2471,12 @@ async function viewSkills(req) {
     guard((req.task ?? null) === (selected ?? null), '任务已切换')
     // 请求编号以我们自己的为准，不能被结果里的同名字段盖掉。
     // 名称、许可、警告、路径……全部文字在这里统一遮一遍已保存的密钥，免得漏掉哪个字段。
-    const done = await skills.handle(req, selected ? projectOf(store.get(selected)) : null)
+    let done
+    if (req.kind === 'agent-list') {
+      // 技能必须来自岗位明确选择的目录，不能沿用侧栏当前任务的项目技能。
+      const source = req.directory ? agentDirectory(req.directory) : null
+      done = await skills.handle({ kind: 'list' }, source && { source: source.path, dir: source.path })
+    } else done = await skills.handle(req, selected ? projectOf(store.get(selected)) : null)
     if (['toggle', 'save', 'remove', 'update'].includes(req.kind) && pruneCopies()) done.note = '已生效，但正在运行的 Codex 手里那份副本没能删掉，会自动再试'
     out = { ...redaction.deepScrub(done, redactAll()), ...out }
   } catch (e) {
@@ -2402,6 +2525,10 @@ async function viewCanvas(req) {
   const head = { id: String(req.id).slice(0, 64), kind: String(req.kind).slice(0, 20) }
   try {
     guard(req.protocol === 1, '无效请求')
+    if (req.kind === 'chat-catalog') {
+      const ids = await require('./model-catalog.cjs').list(req, { profile: boards.connect, known: knownSecrets })
+      return sendCanvas({ ...head, ids })
+    }
     sendCanvas({ ...(await boards.handle(req)), ...head })
   } catch (e) {
     sendCanvas({ ...head, error: e.code && !/[\u4e00-\u9fff]/.test(e.message) ? '操作失败 · ' + e.code : e.message })

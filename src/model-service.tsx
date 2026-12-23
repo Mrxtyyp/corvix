@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Film, Image as Picture, KeyRound, RefreshCw, ShieldCheck } from 'lucide-react'
+import { Modal } from './views'
 import { askCanvas } from './canvas-api'
 import { modelsOf, type CanvasModel, type Command, type Profile } from './model'
 
@@ -35,6 +36,10 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
   const [video, setVideo] = useState(initial.videoModel ?? '')
   const [error, warn] = useState('')
   const [loading, load] = useState(false)
+  const [asking, ask] = useState(false)
+  const [ids, setIds] = useState<string[]>([])
+  const [filter, search] = useState('')
+  const [chatNotice, report] = useState('')
   const [catalog, show] = useState<CanvasModel[]>([])
   const [notice, note] = useState('')
   const lookup = useRef(0)
@@ -46,16 +51,20 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
   const changedHost = !!initial.host && !invalid && new URL(baseUrl).host !== initial.host
   const needsKey = !initial.keySet || changedHost
   const chat = [...new Set(models.split('\n').map((s) => s.trim()).filter(Boolean))]
+  const results = ids.filter((id) => id.toLowerCase().includes(filter.trim().toLowerCase())).slice(0, 100)
   const address = (value: string) => {
     lookup.current++
     setBase(value)
     show([])
+    setIds([])
+    report('')
+    search('')
     load(false)
     note('')
     warn('')
   }
 
-  const fetchModels = async () => {
+  const fetchModels = async (dialog = false) => {
     if (invalid) return warn(invalid)
     if (key && baseUrl.includes(key)) return warn('请把密钥从地址中移除。')
     try {
@@ -67,6 +76,14 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
     load(true)
     warn('')
     note('')
+    if (dialog) {
+      const r = await askCanvas('chat-catalog', { baseUrl, confirm: true, ...(key ? { key } : { profile: initial.id }) })
+      if (request !== lookup.current) return
+      load(false)
+      setIds(r.ids ?? [])
+      report(r.error ? r.error + '。也可手动填写。' : '共 ' + r.ids?.length + ' 个候选，点击添加或移除，再保存服务。')
+      return
+    }
     const r = await askCanvas('catalog', { baseUrl })
     if (request !== lookup.current) return
     load(false)
@@ -115,12 +132,12 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
           <label className="field">Base URL<input value={base} maxLength={500} spellCheck={false} placeholder="https://openrouter.ai/api/v1" onChange={(e) => address(e.target.value)} /></label>
         </div>
         <label className="field"><span><KeyRound /> API Key</span>
-          <input type="password" autoComplete="off" maxLength={512} value={key} placeholder={needsKey ? '粘贴服务提供的 API Key' : '已设置，留空保留原密钥'} onChange={(e) => setKey(e.target.value)} />
+          <input type="password" autoComplete="off" maxLength={512} value={key} placeholder={needsKey ? '粘贴服务提供的 API Key' : '已设置，留空保留原密钥'} onChange={(e) => { setKey(e.target.value); setIds([]); report(''); lookup.current++; load(false) }} />
         </label>
         {changedHost && <p className="conflict">主机已更换。请重新输入新服务的密钥。</p>}
         <div className="row service-heading">
           <h3>画布模型</h3>
-          <button className="end" disabled={loading || !baseUrl} onClick={fetchModels}><RefreshCw />{loading ? '正在读取…' : '读取模型列表'}</button>
+          <button className="end" disabled={loading || !baseUrl} onClick={() => fetchModels()}><RefreshCw />{loading ? '正在读取…' : '读取模型列表'}</button>
         </div>
         <p className="small" role="status">{notice || '手动填写 ID，或读取服务的公开目录。读取时不发送 API Key。'}</p>
         <div className="service-media">
@@ -128,10 +145,33 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
           <MediaField kind="video" models={catalog} value={video} change={setVideo} />
         </div>
         <p className="small">用于新卡片。服务需支持画布的图片或视频接口，生成前会核对模型能力。</p>
+        <div className="row service-heading">
+          <h3>对话模型</h3>
+          <button className="end" disabled={loading || !!invalid} onClick={() => ask(true)}><RefreshCw />读取对话模型</button>
+        </div>
+        {chatNotice && <p className="small" role="status">{chatNotice}</p>}
+        {!!ids.length && <div className="model-catalog">
+          <input aria-label="搜索对话模型" placeholder="按厂商或模型 ID 搜索" value={filter} onChange={(e) => search(e.target.value)} />
+          {!results.length && <small>没有匹配的模型，请更换关键词。</small>}
+          <div>{results.map((id) => {
+            const on = chat.includes(id)
+            return <button key={id} aria-pressed={on} disabled={!on && chat.length >= 20} onClick={() => setModels((on ? chat.filter((x) => x !== id) : [...chat, id]).join('\n'))}>
+              {on ? '✓ ' : '+ '}{id}
+            </button>
+          })}</div>
+          <small>已选 {chat.length}/20 · 每次显示前 100 项，可搜索其余模型</small>
+        </div>}
         <label className="field service-chat">对话模型 ID
           <textarea rows={2} spellCheck={false} value={models} placeholder="每行一个，首行为默认模型。仅使用画布可留空。" onChange={(e) => setModels(e.target.value)} />
         </label>
       </fieldset>
+      {asking && <Modal title="读取对话模型" close={() => ask(false)}>
+        <p>向 <code>{baseUrl}/models</code> 发送一次 GET 请求，{key || initial.keySet ? '携带此服务的 API Key' : '不携带密钥'}。不发送项目、提示词或聊天记录。</p>
+        <div className="actions">
+          <button onClick={() => ask(false)}>取消</button>
+          <button className="primary" onClick={() => { ask(false); void fetchModels(true) }}>确认读取</button>
+        </div>
+      </Modal>}
       {error && <p role="alert">{error}</p>}
       <div className="actions">
         <span className="small grow"><ShieldCheck /> 密钥存入 macOS 钥匙串，保存不会发起生成。</span>

@@ -31,7 +31,7 @@ const SYSTEM = [
 ].join('\n')
 
 // 项目对话的系统提示。只读讨论时不提供补丁和命令工具。
-const chatSystem = (access, plain) =>
+const chatSystem = (access, plain, commands) =>
   [
     plain
       ? '你在和用户就一个本地文件夹对话，帮用户看懂内容、理清思路。它不是 Git 仓库，这个对话只能看，不能修改任何文件。'
@@ -42,7 +42,7 @@ const chatSystem = (access, plain) =>
     ...(access === 'write'
       ? [
           '- propose_patch 提出文件改动（给出每个文件的完整新内容），用户批准后才会写入，拒绝时先问清原因，不要重复提交同样的改动。',
-          '- run_command 提出要运行的检查命令（argv 形式，不经过 shell），用户批准后才会运行。',
+          commands === false ? '- 岗位禁止运行命令，只能提出补丁。' : '- run_command 提出要运行的检查命令（argv 形式，不经过 shell），用户批准后才会运行。',
         ]
       : [plain ? '- 需要改文件时，告诉用户先在这个文件夹里建 Git 仓库并提交一次，再重新打开。' : '- 现在是只读讨论，不能改文件，也不能运行命令。需要动手时，请用户在输入框旁边切换到“允许改代码”。']),
     '- 不需要再调用工具时，直接回复用户，这一轮就结束了。',
@@ -264,12 +264,12 @@ async function main() {
   }
   say('session', '内置智能体会话 ' + sessionId + ' · ' + model, { sessionId })
   messages = chat
-    ? [{ role: 'system', content: chatSystem(chat.access, chat.plain) }, ...chat.history.map((h) => h.message)]
+    ? [{ role: 'system', content: chatSystem(chat.access, chat.plain, chat.commands) + (chat.instructions ?? '') }, ...chat.history.map((h) => h.message)]
     : [
         { role: 'system', content: SYSTEM },
         { role: 'user', content: prompt },
       ]
-  const allowed = chat ? [...READ_TOOLS, ...(chat.access === 'write' ? WRITE_TOOLS : [])] : TOOL_DEFS.map((d) => d.function.name)
+  const allowed = chat ? [...READ_TOOLS, ...(chat.access === 'write' ? WRITE_TOOLS.filter((x) => x !== 'run_command' || chat.commands !== false) : [])] : TOOL_DEFS.map((d) => d.function.name)
   if (skills.length) allowed.push('read_skill_file')
   const toolDefs = [...TOOL_DEFS, SKILL_TOOL].filter((d) => allowed.includes(d.function.name))
   // 对话消息的编号：历史的由调度器给出，新消息在这里生成。整理摘要时用它标明从哪一条开始保留原文。
@@ -566,6 +566,7 @@ async function main() {
     return { error: what + '里出现了已知密钥，没有执行。不要在内容里写入密钥' }
   }
   async function runTool(name, a) {
+    if (name === 'run_command' && chat?.commands === false) return { error: '岗位禁止运行命令' }
     if (!allowed.includes(name)) return { error: WRITE_TOOLS.includes(name) ? '现在是只读讨论，不能改文件或运行命令。请用户切换到“允许改代码”' : '未知工具：' + name }
     if (name === 'list_dir') {
       say('command', '查看目录 · ' + (a.path || '.'))
