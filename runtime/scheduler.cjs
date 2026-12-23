@@ -531,6 +531,8 @@ function settleDrops(ok) {
   guard(ok, '绑定已解除，但旧密钥没能从钥匙串删除，或无法核实是否已删除。已记下，可在设置里点“重试删除旧密钥”')
 }
 const running = new Map()
+// 只跟踪本次调度器亲自收到的退出回执。重启后保留磁盘记录，等待人工核实。
+const draining = new Map()
 const log = (t, kind, extra = {}) =>
   audit(root, {
     event: kind,
@@ -703,9 +705,14 @@ function matches(pid, op) {
     return false
   }
 }
+function processes({ pid, child, groups = [] }) {
+  // 无权确认进程状态时不能把未知当成已退出。
+  const states = [pid, ...groups].map((g) => alive(-g))
+  const group = states.includes(true) ? true : states.includes(null) ? null : false
+  return { leader: alive(pid), group, child: child ? alive(child) : false }
+}
 function observe(t) {
-  const { pid, child, groups = [] } = t.op
-  const obs = { leader: alive(pid), group: alive(-pid) || groups.some((g) => alive(-g)), child: child ? alive(child) : false }
+  const obs = processes(t.op)
   log(t, 'observe', obs)
   return obs
 }
@@ -752,6 +759,32 @@ function blockDB(t, point) {
   log(t, 'fault', { point })
   store.db.exec('PRAGMA query_only=ON')
 }
+// 包装进程正常结束不代表整个进程组都已退出。只保存本轮核实所需的标识和退出码，
+// 不把模型原文、stdout、命令参数等额外写进任务。协作结论仍要由最后一条完整回复给出。
+function teamExit(t, receipt) {
+  const op = t.op
+  if (!op.turnInfo || !op.consumed || op.stopping || op.unverified || t.issue || t.scanError) return
+  if (op.tool.name === 'codex' && (!op.delivered || !op.settled)) return
+  const done = receipt?.done
+  if (receipt?.code !== 0 || receipt.signal || done?.code !== 0 || done.signal || done.failed || done.stopped) return
+  return {
+    task: t.id, id: op.id, generation: op.generation, version: t.versions.length,
+    hash: t.versions.at(-1).hash, code: receipt.code, signal: receipt.signal, toolExit: done.code,
+  }
+}
+function sameDelivery(t, saved) {
+  const op = t.op
+  if (!op.turnInfo || op.stopping || op.unverified || t.issue || t.scanError ||
+      saved.task !== t.id || saved.id !== op.id || saved.generation !== op.generation ||
+      saved.version !== t.versions.length || saved.hash !== t.versions.at(-1)?.hash ||
+      saved.code !== 0 || saved.signal || saved.toolExit !== 0) return false
+  if (!t.parentTeam) return true
+  // 只读复验任务本身使用空快照，需另核对实际交付工作树。
+  const parent = store.get(t.parentTeam)
+  refresh(parent)
+  return !parent.issue && !parent.scanError && parent.versions.length === op.turnInfo.version &&
+    parent.versions.at(-1)?.hash === op.turnInfo.hash
+}
 function reconcile(t, receipt, cmd) {
   store.own(t)
   const op = t.op
@@ -768,7 +801,35 @@ function reconcile(t, receipt, cmd) {
     (v.hash === before.hash || wrote || op.kind !== 'write') &&
     !t.scanError
   op.observation = live
+  if (op.teamExit) {
+    const saved = op.teamExit
+    if (!sameDelivery(t, saved)) {
+      draining.delete(op.id)
+      delete op.teamExit
+      event(t, '收尾期间版本或运行状态变化，原退出回执已失效')
+      if (!cmd) {
+        op.phase = '状态未知 · 待核实'
+        store.save(t)
+        return
+      }
+    } else if (verified) {
+      receipt = { code: saved.code, signal: saved.signal, done: { code: saved.toolExit } }
+    }
+  }
   if (!verified) {
+    if (live.group && live.leader === false && live.child === false && receipt) {
+      const saved = teamExit(t, receipt)
+      if (saved) {
+        op.teamExit = saved
+        draining.set(op.id, { task: t.id, generation: op.generation })
+        event(t, '已收到退出回执，等待同组进程退出')
+      }
+    }
+    if (op.teamExit) {
+      op.phase = draining.has(op.id) ? '等待进程组退出' : '重启待核实'
+      store.save(t, cmd)
+      return
+    }
     op.phase = op.stopping ? '正在停止' : !op.pid ? '重启待核实' : '失联 · 只读'
     event(
       t,
@@ -781,6 +842,8 @@ function reconcile(t, receipt, cmd) {
     store.save(t, cmd)
     return
   }
+  draining.delete(op.id)
+  delete op.teamExit
   if (wrote) {
     t.changed = true
     scan(t)
@@ -1842,8 +1905,8 @@ function recover() {
     } else {
       op.observation = observe(t)
       scan(t)
-      op.phase = op.stopping ? '正在停止' : op.observation.group ? '失联 · 只读' : '重启待核实'
-      event(t, '重启恢复 · 结果未知，保留占用')
+      op.phase = op.stopping ? '正在停止' : op.observation.group && !op.teamExit ? '失联 · 只读' : '重启待核实'
+      event(t, op.teamExit ? '重启恢复 · 已保存退出回执，请核实进程与磁盘' : '重启恢复 · 结果未知，保留占用')
       store.save(t)
     }
   }
@@ -2621,11 +2684,28 @@ function stopTimeouts() {
   }
   return changed
 }
+// 并行复验不一定在当前选中的对话内。只重新核实已退出进程的回执，绝不再次派发。
+function finishDraining() {
+  let changed = false
+  for (const [id, token] of draining) {
+    const t = store.get(token.task)
+    if (t.op?.id !== id || t.op.generation !== token.generation || !t.op.teamExit) {
+      draining.delete(id)
+      continue
+    }
+    const live = processes(t.op)
+    if (live.group !== false || live.leader !== false || live.child !== false) continue
+    reconcile(t, null)
+    changed = true
+  }
+  return changed
+}
 const poll = setInterval(() => {
   if (closing || outage) return
   let changed = false
   try {
     changed = stopTimeouts()
+    if (finishDraining()) changed = true
   } catch (e) {
     return fail(e)
   }
@@ -2646,7 +2726,7 @@ const poll = setInterval(() => {
   try {
     const t = store.get(selected)
     if (!t.op && refresh(t, false)) changed = true
-    if (t.op?.observation?.group === true && !running.has(t.op.id) && alive(-t.op.pid) === false) {
+    if (t.op?.observation?.group === true && !t.op.teamExit && !running.has(t.op.id) && processes(t.op).group === false) {
       t.op.observation = observe(t)
       t.op.phase = '重启待核实'
       event(t, '原进程组已退出，请核实磁盘')

@@ -328,7 +328,7 @@ export function RunActions({ m }: { m: Model }) {
       <>
         {unknown && (
           <p className="conflict">
-            {op.phase}。占用会一直保留。请先在“活动监视器”里确认进程 {op.pid ?? '（未知）'} 及其子进程都已退出，再点“核实进程与磁盘”。
+            {op.phase}。{op.teamExit ? '本轮退出回执已保存，核实后会检查版本是否一致。' : '占用会一直保留。'}请先在“活动监视器”里确认进程 {op.pid ?? '（未知）'} 及其子进程都已退出，再点“核实进程与磁盘”。
           </p>
         )}
         <div className="actions inline">
@@ -336,7 +336,7 @@ export function RunActions({ m }: { m: Model }) {
             <ShieldCheck />
             核实进程与磁盘
           </button>
-          {op.pid && !op.stopping && (
+          {op.pid && !op.stopping && !op.teamExit && (
             <button className="red" onClick={() => send('stop')}>
               <Square />
               请求停止

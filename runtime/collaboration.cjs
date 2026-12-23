@@ -44,6 +44,7 @@ function board(parent, tasks) {
   if (live.length) {
     if (live.some((o) => o.pending)) return state('待审批', '等待操作审批')
     if (live.some((o) => /未知|核实|失联/.test(o.phase))) return state('待审批', '执行结果待核实')
+    if (live.every((o) => o.phase === '等待进程组退出')) return state('执行中', '等待进程组退出')
     return state('执行中', live.map((o) => labels[o.role]).join(' · ') + '进行中')
   }
   if (team.closed?.accepted === false) return state('失败', '负责人已终止')

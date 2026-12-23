@@ -15,6 +15,7 @@
 //   swap-skill 开始一轮时原来的技能文件夹刚好被改写
 //   old-item 本轮开始后混入旧轮次的回复              old-done 回执之前先到旧轮次的结束通知
 import fs from 'node:fs'
+import { spawn } from 'node:child_process'
 import path from 'node:path'
 import readline from 'node:readline'
 import { randomUUID } from 'node:crypto'
@@ -73,6 +74,17 @@ export function serve(record) {
     const line = text.split('用户现在说：').at(-1)
     thread.seen = [...(thread.seen ?? []), text]
     const write = p.sandboxPolicy.type === 'workspaceWrite'
+    if (mode === 'team-drain' || mode === 'team-drain-fail') {
+      // 模拟 CLI 主进程已正常返回，同进程组的辅助程序还在收尾。标记在仓库外，
+      // 测试控制退出时机，无需赌计时器和调度器轮询的先后顺序。
+      const flag = path.join(path.dirname(control), 'release-' + (write ? 'dev' : 'check'))
+      const wait = "const fs = require('node:fs'); setInterval(() => { if (fs.existsSync(process.argv[1])) process.exit() }, 40); setTimeout(() => process.exit(1), 30000)"
+      spawn(process.execPath, ['-e', wait, flag], { stdio: 'ignore' }).unref()
+      if (write) fs.writeFileSync('delivery.txt', '交付内容')
+      say(write ? '已写入交付文件\n[交付]' : '已检查交付文件\n[通过]')
+      if (mode === 'team-drain-fail') return end('failed', { message: '收尾失败' })
+      return end('completed')
+    }
     if (mode === 'crash') process.exit(9)
     // 像真实的那样，用绝对路径看技能附件和项目文件，回复里也带绝对路径的链接。命令没有真的运行。
     if (/看附件/.test(line)) {

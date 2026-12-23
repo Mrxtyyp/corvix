@@ -345,7 +345,7 @@ function Working({ op, thinking }: { op: NonNullable<Task['op']>; thinking: bool
   return (
     <p className="note working">
       <Loader />
-      {op.stopping ? '正在停止' : (!thinking && op.step) || '思考中'} · {s} 秒
+      {op.stopping ? '正在停止' : op.teamExit ? '等待进程组退出' : (!thinking && op.step) || '思考中'} · {s} 秒
     </p>
   )
 }

@@ -118,6 +118,8 @@ After delivery, select any new files to include with the diff and approve the pa
 
 Changing the worktree invalidates earlier conclusions. A failed developer run needs fresh approval and stays in the same round. The app validates the entire batch and stores it in a single local transaction before starting the checks. Once started, each request can succeed or fail independently. Set a limit of zero to three rework rounds. Each new delivery needs fresh checks. Acceptance only records your decision. On restart, check any outstanding operations. Corvix does not resend them automatically. Older private builds do not support team tasks. Keep them away from the new data directory.
 
+If a role has replied while other processes in its group are still finishing, the task center shows that it is waiting for the group to exit. The worktree stays locked until Corvix verifies the exit receipt and the delivery version. After a restart, confirm the processes have exited and use the process and disk check. A missing receipt or a version mismatch prevents Corvix from accepting the previous verdict.
+
 ![Task center showing acceptance criteria for an order export, three roles, a diff selector and the files awaiting review.](docs/assets/corvix-alpha-task-center.png)
 
 ### Using skills
