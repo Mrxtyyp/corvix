@@ -12,6 +12,7 @@ function record(t, rows) {
   const op = t.op
   const turn = op.turnInfo
   if (!turn || op.phase !== '正常退出' || t.issue || t.scanError) return
+  if (op.toolExit !== 0 || (op.tool?.name === 'codex' && (!op.delivered || !op.settled))) return
   const last = rows.filter((r) => r.op === op.id && ['user', 'assistant', 'tool', 'partial'].includes(r.kind)).at(-1)
   if (last?.kind !== 'assistant' || last.body.tool_calls?.length || typeof last.body.content !== 'string') return
   const output = last.body.content.trim()

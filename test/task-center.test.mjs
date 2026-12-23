@@ -363,7 +363,7 @@ test('有操作在途时重启保留占用，人工核实也不能据此通过�
   assert.equal(h.calls().filter((x) => x.rpc === 'turn/start').length, 1)
 })
 
-async function slowTeam(t, mode = 'team-drain') {
+async function cliTeam(t, mode = 'team-drain') {
   const h = harness(t, { vars: { FAKE_CODEX_APP: mode } })
   const w = h.launch()
   await w.ready()
@@ -381,8 +381,13 @@ async function slowTeam(t, mode = 'team-drain') {
   const calls = () => h.calls().filter((x) => x.rpc === 'turn/start').length
   await team(w, 'prepare')
   await approve(w)
-  await until(() => w.task().op?.observation?.group === true)
   return { h, w, release, calls }
+}
+
+async function slowTeam(t, mode) {
+  const ctx = await cliTeam(t, mode)
+  await until(() => ctx.w.task().op?.observation?.group === true)
+  return ctx
 }
 
 test('进程组晚退，保持占用，开发及未选中的并行复验均只收尾一次', async (t) => {
@@ -422,13 +427,20 @@ test('已收到退出回执后重启，只在人工核实同代进程和版本�
   const { h, w, release, calls } = await slowTeam(t)
   const { pid, id, generation } = w.task().op
   await w.close()
-  release('dev')
-  await until(() => !alive(-pid))
   const next = h.launch()
   await next.ready()
   assert.equal(next.task().op.id, id)
   assert.equal(board(next).label, '执行结果待核实')
   await next.command('verify', { generation: generation + 1 }, /占用已改变/)
+  await next.command('verify')
+  assert.equal(next.task().op.phase, '进程组仍在运行 · 待核实')
+  assert.match(next.task().events.at(-1).title, /进程组仍存活/)
+  assert.equal(next.task().operations.length, 0)
+  release('dev')
+  await until(() => !alive(-pid))
+  await until(() => next.task().op?.phase === '进程组已退出 · 待核实')
+  assert.equal(next.task().operations.length, 0)
+  assert.equal(board(next).turns[0].verdict, undefined)
   await next.command('verify')
   assert.equal(board(next).stage, 'check')
   assert.equal(next.task().operations[0].toolExit, 0)
@@ -451,14 +463,44 @@ test('已收到回执但同组进程退出前文件变化，旧交付不能覆�
   assert.equal(calls(), 1)
 })
 
-test('协作包装进程非零退出，即使模型文本有交付标记也不采纳', async (t) => {
-  const { w, release, calls } = await slowTeam(t, 'team-drain-fail')
-  assert.equal(w.task().op.teamExit, undefined)
-  assert.equal(board(w).label, '执行结果待核实')
+test('工作树在离线期间变化，重启立即提示回执失效，人工核实不能恢复旧结论', async (t) => {
+  const { h, w, release, calls } = await slowTeam(t)
+  const { op, repo } = w.task()
+  await w.close()
   release('dev')
-  await until(() => !alive(-w.task().op.pid))
-  await w.command('verify')
+  await until(() => !alive(-op.pid))
+  fs.writeFileSync(path.join(repo.workspace, 'delivery.txt'), '离线变更')
+  const next = h.launch()
+  await next.ready()
+  assert.equal(next.task().op.phase, '回执已失效 · 待核实')
+  assert.equal(next.task().op.teamExit, undefined)
+  assert.equal(board(next).label, '执行结果待核实')
+  await next.command('verify')
+  assert.equal(board(next).stage, 'retry')
+  assert.equal(board(next).turns[0].verdict, undefined)
+  assert.equal(calls(), 1)
+})
+
+for (const status of ['fail', 'interrupted']) {
+  test('协作 CLI 返回 ' + status + '，即使已有交付标记，晚退时也不采纳', async (t) => {
+    const { w, release, calls } = await slowTeam(t, 'team-drain-' + status)
+    assert.equal(w.task().op.teamExit, undefined)
+    assert.equal(board(w).label, '执行结果待核实')
+    release('dev')
+    await until(() => w.task().op?.observation?.group === false)
+    assert.equal(w.task().op.phase, '状态未知 · 待核实')
+    await w.command('verify')
+    assert.equal(board(w).stage, 'retry')
+    assert.equal(board(w).turns[0].verdict, undefined)
+    assert.equal(calls(), 1)
+  })
+}
+
+test('协作 CLI 结束事件缺少终态，不能凭最后一条消息判通过', async (t) => {
+  const { w, calls } = await cliTeam(t, 'team-unknown')
+  await done(w)
   assert.equal(board(w).stage, 'retry')
+  assert.equal(w.task().operations[0].phase, '非零退出')
   assert.equal(board(w).turns[0].verdict, undefined)
   assert.equal(calls(), 1)
 })
@@ -609,9 +651,18 @@ test('焦点在子对话时复验结束也重新核实工作树版本', async (t
   assert.equal(board(w).stage, 'repair')
 })
 
+test('协作缺少工具退出码、受理或终态时不能采纳交付标记', () => {
+  for (const missing of ['toolExit', 'delivered', 'settled']) {
+    const op = { id: 'x', tool: { name: 'codex' }, phase: '正常退出', toolExit: 0, delivered: true, settled: true, turnInfo: { kind: 'dev' } }
+    delete op[missing]
+    collaboration.record({ op, versions: [{ hash: 'h' }] }, [{ op: 'x', kind: 'assistant', body: { content: '完成\n[交付]' } }])
+    assert.equal(op.turnInfo.verdict, undefined)
+  }
+})
+
 test('不同角色不可相互冒用结论标签', () => {
   for (const [kind, label] of [['dev', '通过'], ['check', '交付'], ['dev', '返工']]) {
-    const op = { id: 'x', phase: '正常退出', turnInfo: { kind } }
+    const op = { id: 'x', phase: '正常退出', toolExit: 0, turnInfo: { kind } }
     collaboration.record({ op }, [{ op: 'x', kind: 'assistant', body: { content: '样例\n[' + label + ']' } }])
     assert.equal(op.turnInfo.verdict, undefined)
     assert.equal(op.turnInfo.delivered, undefined)

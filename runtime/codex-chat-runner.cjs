@@ -262,9 +262,11 @@ async function main() {
       if (p.willRetry) say('command', 'Codex 正在重试 · ' + lastError)
     }
     if (m.method === 'turn/completed') {
+      if (over) return
       over = true
       withdraw()
-      print({ settled: true })
+      // 结束通知也可能是中断或失败。只有明确的终态才表明会话处理过本轮。
+      if (['completed', 'interrupted', 'failed'].includes(p.turn?.status)) print({ settled: true })
       finishTurn(p.turn)
     }
   }
@@ -432,7 +434,8 @@ async function main() {
     if (stopping) ask('turn/interrupt', { threadId, turnId }).catch(() => {})
     for (const u of early.splice(0)) steer(u)
     result = await Promise.race([finished, closed.then((x) => Promise.reject(Error(x.error)))])
-    if (result.status === 'failed') failure = String(result.error?.message || lastError || '原因未知')
+    if (result?.status === 'failed' || result?.error) failure = String(result?.error?.message || lastError || '原因未知')
+    else if (result?.status !== 'completed') failure = result?.status === 'interrupted' ? '本轮已中断' : '没有收到明确的完成状态'
   } catch (e) {
     failure = e.message
   }

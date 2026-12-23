@@ -151,6 +151,11 @@ test('协作主进程已结束时不再提示停止，重启后能看见保存�
     assert.equal(button(html, '请求停止'), undefined)
     if (phase === '重启待核实') assert.match(html, /退出回执已保存/)
   }
+  const interrupted = { id: 'o', kind: 'chat', pid: 9, phase: '状态未知 · 待核实', observation: { leader: false, child: false, group: false } }
+  const html = render(ui.RunActions, { m: model({ op: interrupted }, { locked: true }) })
+  assert.ok(button(html, '核实进程与磁盘'))
+  assert.equal(button(html, '请求停止'), undefined)
+  assert.doesNotMatch(html, /重启|回执已保存/)
 })
 
 test('差异默认展开：累计不超过 400 行，结尾有没有换行结果一样', () => {

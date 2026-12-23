@@ -74,7 +74,11 @@ export function serve(record) {
     const line = text.split('用户现在说：').at(-1)
     thread.seen = [...(thread.seen ?? []), text]
     const write = p.sandboxPolicy.type === 'workspaceWrite'
-    if (mode === 'team-drain' || mode === 'team-drain-fail') {
+    if (mode === 'team-unknown') {
+      say('已写入交付文件\n[交付]')
+      return end(undefined)
+    }
+    if (['team-drain', 'team-drain-fail', 'team-drain-interrupted'].includes(mode)) {
       // 模拟 CLI 主进程已正常返回，同进程组的辅助程序还在收尾。标记在仓库外，
       // 测试控制退出时机，无需赌计时器和调度器轮询的先后顺序。
       const flag = path.join(path.dirname(control), 'release-' + (write ? 'dev' : 'check'))
@@ -83,6 +87,7 @@ export function serve(record) {
       if (write) fs.writeFileSync('delivery.txt', '交付内容')
       say(write ? '已写入交付文件\n[交付]' : '已检查交付文件\n[通过]')
       if (mode === 'team-drain-fail') return end('failed', { message: '收尾失败' })
+      if (mode === 'team-drain-interrupted') return end('interrupted')
       return end('completed')
     }
     if (mode === 'crash') process.exit(9)
