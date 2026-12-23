@@ -25,6 +25,9 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 
 ### Changed
 
+- The [install and upgrade checklist](docs/product/install-checklist.en.md) now covers stored worktree paths, moves within one volume and rollback compatibility.
+- Added checks for canvas versions and media on reopen, model usage and cost sources, and review proxy selection. Requests do not use the new proxy rules yet.
+
 - **New layout.** Conversations are grouped by project on the left and stay in the middle. Overview, files, changes, reviews and acceptance are in the right panel. There are two themes, 锋刃 (Blade) and 水墨 (Ink).
 - Buttons, fields and switches now have rounded corners and clearer emphasis. Consecutive setting changes collapse into one line, while notices such as the worktree scope and automatic rejections stay separate.
 - Switching models mid-conversation no longer hands over command output or old summaries, and recognized local paths become relative. In very long conversations, the earlier part keeps only what you said.

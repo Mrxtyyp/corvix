@@ -8,12 +8,14 @@
 
 # Corvix
 
-**Manage coding agents, review code changes and create images and videos on a local canvas.**
+**Build, test and review code with a team of agents on your Mac. Create images and videos on a local canvas.**
 
 Corvix is a local-first desktop workbench. Set up a service or CLI once and pick a compatible model for each agent, conversation, task, review or canvas card. Coding tasks use separate Git worktrees, with reviews and acceptance records tied to each version. The canvas works without a repository.
 
 > **Alpha · macOS on Apple silicon · Chinese interface**
 > The current development branch is `alpha/integration`. The app version is `0.1.4-rc.5`. You can run it from source. The private test DMG is distributed separately. See the [release notes](CHANGELOG.md).
+
+[Quick start](#quick-start) · [Task center](#task-center) · [Install and upgrade](docs/product/install-checklist.en.md) · [Project board](https://github.com/users/iquhe/projects/1/views/1) · [Available tasks](https://github.com/users/iquhe/projects/1/views/5)
 
 ![Infinite canvas with a reference image and prompts connected to two landscape frames and a video card. The right panel shows the first and last frames.](docs/assets/corvix-alpha-canvas.png)
 
@@ -21,6 +23,7 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 
 ## What it does
 
+- **Task center.** Send one delivery to separate testing and architecture roles in parallel. Review findings by version, request rework and make the final decision yourself.
 - **Infinite canvas.** Connect text and reference images to image or video generation cards. Run cards in batches, compare results and choose a version for downstream cards.
 - **Agent center.** Start from a template and configure a role's instructions, model, skills, working directory and permissions. Browse chat history by role.
 - **Project conversations.** Open a project and talk it through before changing anything. For larger work, ask for a step-by-step plan, confirm it, then review and accept one step at a time.
@@ -42,6 +45,8 @@ The DMG targets Macs with Apple silicon and declares macOS 13 as its minimum ver
 1. In Finder, press `Shift + Command + H` and create a writable local folder in your home directory.
 2. Open the DMG, drag `Corvix.app` into that folder, eject the disk image and launch the copy. The app needs write access to the folder beside it to create its data directory.
 3. To update, quit the app and replace only `Corvix.app`. Keep the adjacent `CorvixData` folder. The app includes Electron and runs without a separate installation of Node.js or npm.
+
+**Updates and rollback.** Keep the data folder and its parent at their original paths. Moving either can break the worktree paths stored in existing tasks. Read the [install and upgrade checklist](docs/product/install-checklist.en.md) before switching builds. If compatibility has not been verified, preserve the data and do not open it with an older build.
 
 ### Run from source
 
@@ -103,19 +108,24 @@ Each chat starts read-only and requires recipient consent. Use a private space, 
 
 ### Task center
 
-Open 任务中心 → 新建协作. Enter a goal, constraints and one acceptance criterion per line. Pick an existing developer and optionally assign separate testing and architecture roles. Editing code requires a Git repository and write access. Creating the plan stays local. Check the recipients, permissions and message before approving each round. Costs may be unknown and a single turn may make multiple model requests.
+For an order export, a developer can add a notes column, a tester can check commas and line breaks, and an architect can review compatibility with the default template.
+
+1. Configure roles in 智能体 (Agents). Editing code requires write access to a Git repository with a commit. Reviewers can use the same project or an independent space.
+2. Open 任务中心 → 新建协作. Enter the goal, constraints and one acceptance criterion per line. Confirm the suggested roles or select your own. Creating a plan stays local.
+3. Check the recipients, permissions and material before approving each round. One turn can make multiple model requests and the cost may be unknown.
 
 After delivery, select any new files to include with the diff and approve the parallel checks. Reviewers assigned to the same project can read the worktree, including files omitted from the message. Roles with an independent space receive no project mount. Reviewers reply separately. Check the evidence behind their reports before accepting. Use @ to ask a private question or forward a selected reply.
 
 Changing the worktree invalidates earlier conclusions. A failed developer run needs fresh approval and stays in the same round. The app validates the entire batch and stores it in a single local transaction before starting the checks. Once started, each request can succeed or fail independently. Set a limit of zero to three rework rounds. Each new delivery needs fresh checks. Acceptance only records your decision. On restart, check any outstanding operations. Corvix does not resend them automatically. Older private builds do not support team tasks. Keep them away from the new data directory.
 
-![Task center showing an export task, three assigned roles and a file awaiting review.](docs/assets/corvix-alpha-task-center.png)
+![Task center showing acceptance criteria for an order export, three roles, a diff selector and the files awaiting review.](docs/assets/corvix-alpha-task-center.png)
 
 ### Using skills
 
 A skill is a folder whose `SKILL.md` says when to use it and what to do. The format follows the open [Agent Skills specification](https://agentskills.io/specification), so Codex and other tools can read it too.
 
 - **Use.** Type `/` in the message box and pick up to three. They are sent with that message.
+- **Reselecting skills.** After a failed send, reselecting some skills from that message keeps your original words and includes only those skills. A direct retry keeps the original selection if it is still valid.
 - **Install.** On the Skills page, select 导入 (Import) for a folder or ZIP file, or 从 GitHub 安装 (Install from GitHub) and enter `owner/repository`. You can read every file first, and what you read is what gets installed.
 - **Update.** Skills installed from GitHub can be checked for updates. You see the diff before replacing anything, and the old copy is kept.
 - **Share.** Export a ZIP file. Export is blocked if the skill contains a saved key or a credential file, and you are warned about personal paths.
@@ -146,7 +156,7 @@ Limits to be aware of:
 ## Known limitations
 
 - Verified on macOS 27.3 (Apple silicon) only. First launch of the private build on other machines remains unverified.
-- API chat and review use Chat Completions-compatible services. The canvas uses the media endpoints described above. These requests do not use the system proxy.
+- API chat and review use Chat Completions-compatible services. The canvas uses the media endpoints described above. Review proxy selection has unit tests. [Connecting it to the request layer](https://github.com/iquhe/corvix/issues/45) is still pending. Current requests do not use the system proxy.
 - Claude Code can be selected in the settings but has not been verified with the real tool.
 - Codex conversations rely on an interface that Codex marks as experimental. It was verified with codex-cli 0.179.0 and may need changes after an upgrade.
 - Skills have been tested with local stand-ins only, not with the real Codex CLI or GitHub. Only public repositories are supported.
@@ -160,9 +170,11 @@ npm run build
 npm test
 ```
 
-On 2026-12-23, type checking, the build and all 596 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
+On 2026-12-23, type checking, the build and all 670 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
 
-After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately to check how the canvas handles lost submission acknowledgements and interrupted batches.
+After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately. All four simulated canvas receipt scenarios passed and are counted separately.
+
+Task center checks used isolated data and model stand-ins for dispatch, rework, restarts and acceptance. [A real multi-agent trial](https://github.com/iquhe/corvix/issues/30) and [installation on a second Mac](https://github.com/iquhe/corvix/issues/43) are tracked separately.
 
 - **Automated tests** use local stand-ins for Codex, the model services and GitHub. They never call a real model or touch the keychain.
 - **Real tools** have had small-scale checks only. The real Codex CLI and DeepSeek on OpenRouter each completed small tasks and short conversations, and we switched between them within one conversation.
@@ -174,6 +186,10 @@ After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs
 - [Modules and where the code lives](docs/architecture/modules.en.md)
 - [Acceptance scenarios and coverage](docs/product/acceptance.en.md)
 - [Install and upgrade checklist for a second Mac](docs/product/install-checklist.en.md)
+
+## Contributing
+
+Check the [roadmap](https://github.com/users/iquhe/projects/1/views/2), choose an [available task](https://github.com/users/iquhe/projects/1/views/5) and coordinate in the issue before starting. Branch from `alpha/integration`. Include verification steps, results and remaining gaps in your PR. Use `Closes #number` only for a task the PR completes. Leave the parent issue open when delivering a subtask.
 
 ## Feedback
 
