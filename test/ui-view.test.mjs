@@ -437,6 +437,7 @@ test('任务中心收到缺失 ID、未关联主任务或缺失子记录的摘�
   const incomplete = [
     { ...good, id: undefined }, { ...good, id: 'removed' }, { ...good, id: 'ordinary' },
     { ...good, id: 'bad', turns: [{ id: 'old', task: 'missing' }] },
+    { ...good, id: 'bad', turns: [null] },
   ].map((row) => ({ ...row, preview: { id: 'wrong', packets: [] } }))
   const tasks = [model({ team, title: '可用订单任务' }).t, model({ id: 'ordinary' }).t, model({ id: 'bad', team }).t]
   for (const teams of [incomplete, [...incomplete, good]]) {
@@ -463,6 +464,19 @@ test('在途重启与工具审批在工作流图和操作栏保持一致，不�
     assert.ok(button(html, pending ? '测试员 · 处理审批' : '测试员 · 核实执行结果'))
     assert.match(html, pending ? /data-state="待审批"/ : /data-state="待核实"/)
     assert.doesNotMatch(html, /预览派发|确认通过|退回返工/)
+    for (const fault of [{ turns: [null] }, { gate: 'other' }, { next: [{ node: 'n1', role: 'dev' }] },
+      { preview: { packets: [{ node: 'missing', role: 'qa' }] } }]) {
+      const broken = [{ ...teams[0], ...fault }]
+      const fallback = render(ui.TaskCenter, { data: { tasks, teams: broken }, chosen: 't1', send: assert.fail })
+      assert.match(fallback, /部分协作任务信息不完整/)
+      assert.doesNotMatch(fallback, /核对工作流派发|核实执行结果/)
+    }
+    for (const incomplete of [{ ...team, people: [] }, { ...team, flow: { ...flow, nodes: flow.nodes.slice(1) } }]) {
+      const broken = [{ ...tasks[0], team: incomplete }, tasks[1]]
+      const fallback = render(ui.TaskCenter, { data: { tasks: broken, teams }, chosen: 't1', send: assert.fail })
+      assert.match(fallback, /部分协作任务信息不完整/)
+      assert.doesNotMatch(fallback, /预览派发|核实执行结果/)
+    }
   }
 })
 

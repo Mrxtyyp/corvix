@@ -352,6 +352,60 @@ test('工作流 · 纯只读模板支持分析岗；外部漂移撤销旧结论�
   await team(w, 'accept', {}, /工作流/)
 })
 
+test('工作流 · 已获批写入后开发提问允许同轮续答，不消耗返工，未交付前不能复验', async (t) => {
+  const { w, create, seen } = await setup(t, (b, n) => {
+    if (n === 1) return call('propose_patch', { summary: '示例', files: [{ path: 'notes.txt', action: 'create', content: '初稿' }] })
+    if (n === 2) return { content: '空备注怎么处理？\n[提问]' }
+    return role(b) === 'dev' ? delivered : passed
+  })
+  await create({ workflow: delivery(), limit: 0 })
+  await team(w, 'prepare')
+  await approve(w)
+  await waitPending(w, 'patch')
+  await decideOn(w, 'approve')
+  await done(w)
+  assert.equal(w.task().versions.length, 2)
+  assert.deepEqual(board(w).next, [{ node: 'n1', role: 'dev', retry: true }])
+  await team(w, 'confirm-node', { confirm: true, node: 'n3' }, /未到/)
+  await run(w, { text: '保留空列' })
+  assert.equal(board(w).round, 1)
+  assert.equal(board(w).turns[1].delivered.version, 2)
+  assert.deepEqual(board(w).next.map((n) => n.role), ['qa', 'arch'])
+  await run(w)
+  await confirmNode(w)
+  assert.equal(board(w).status, '已完成')
+  assert.equal(seen.length, 5)
+})
+
+test('工作流 · 已写入但无交付的续答许可不接受退出后漂移，达到上限明确失败', async (t) => {
+  const { w, create, seen } = await setup(t, (_, n) => n === 1
+    ? call('propose_patch', { summary: '草稿', files: [{ path: 'notes.txt', action: 'create', content: '草稿' }] })
+    : { content: '本次未完成' })
+  await create({ workflow: delivery(), limit: 0 })
+  await team(w, 'prepare')
+  await approve(w)
+  await waitPending(w, 'patch')
+  await decideOn(w, 'approve')
+  await done(w)
+  await team(w, 'prepare')
+  const preview = board(w).preview.id
+  fs.appendFileSync(path.join(w.task().repo.workspace, 'notes.txt'), '其他改动')
+  await team(w, 'approve', { preview }, /已变化|失效/)
+  assert.equal(board(w).status, '失败')
+  assert.match(board(w).label, /已到返工上限/)
+  assert.deepEqual(board(w).next, [])
+  assert.equal(seen.length, 2)
+})
+
+test('工作流 · 岗位要求返工且上限为零时不挂在待审批', async (t) => {
+  const { w, create, people } = await setup(t, () => ({ content: '请修正\n[返工]' }))
+  await create({ workflow: template(step('test', 'qa'), gate('done', 'test')), people: { qa: people.qa }, limit: 0 })
+  await run(w)
+  assert.equal(board(w).status, '失败')
+  assert.match(board(w).label, /已到返工上限/)
+  await team(w, 'restart-flow', { confirm: true, text: '重做' }, /上限/)
+})
+
 test('工作流 · 在途重开保留未知占用，不能重复派发或提前确认', async (t) => {
   const { h, w, create, seen } = await setup(t, () => new Promise(() => {}))
   await create({ workflow: delivery() })

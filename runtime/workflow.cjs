@@ -37,8 +37,21 @@ function board(t, rev, turns) {
   if (t.issue || t.scanError) return state('失败', '工作树待核实')
   if (closed) return same(t, closed) ? state('已完成', '已验收') : state('失败', '验收后版本变化')
   const back = round <= limit
-  if (!same(t, base)) return state('待审批', '工作树版本已变化，请重新核实', { back })
-  if (rows.some((r) => r.status === 'rework')) return state('待审批', '岗位要求返工', { back })
+  const repair = (why) => back ? state('待审批', why, { back }) : state('失败', why + ' · 已到返工上限', { back })
+  if (!same(t, base)) {
+    // 开发可能先写入获批的补丁再提问。退出时核实的版本只能用于续答该节点，
+    // 不算交付；一旦此后又有改动，仍按外部漂移处理，不能放行下游。
+    const op = t.operations.findLast((o) => o.consumed && o.turnInfo?.round === round && o.turnInfo.kind === 'dev')
+    const id = op?.turnInfo.node
+    if (op?.access === 'write' && !op.turnInfo.delivered && op.end === t.versions.length &&
+      rows.some((r) => r.id === id && r.status === 'retry' && r.pending.includes('dev'))) {
+      return state('待审批', '开发尚未交付，请先核对已有改动', {
+        back, write: true, next: [{ node: id, role: 'dev', retry: true }],
+      })
+    }
+    return repair('工作树版本已变化，请重新核实')
+  }
+  if (rows.some((r) => r.status === 'rework')) return repair('岗位要求返工')
   const gate = rows.find((r) => r.status === 'approval')
   if (gate) return state('待审批', '等待人工确认', { gate: gate.id, back })
 

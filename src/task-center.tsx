@@ -7,6 +7,7 @@ import { HandoffButton } from './handoff'
 import { ParallelPage } from './parallel'
 import { WorkflowEditor } from './workflow-editor'
 import { WorkflowRun, WorkflowSetup } from './workflow-run'
+import { analyze } from './workflow-plan'
 import { when } from './sidebar'
 
 const jobs = ['dev', 'qa', 'arch'] as const
@@ -67,15 +68,30 @@ export function TaskCenter({ data, chosen, choose, open, agents, menu, send, blo
   const unsub = useRef<() => void>(() => {})
   useEffect(() => () => unsub.current(), [])
   const list = data.agents?.filter((a) => a.enabled) ?? []
-  const tasks = new Map(data.tasks.map((t) => [t.id, t]))
+  const tasks = new Map(data.tasks.filter((t) => t?.id).map((t) => [t.id, t]))
   // 只展示能和主任务、操作记录配对的条目，避免残缺投影让整个列表崩溃或误展示审批。
   const summaries = data.teams ?? []
   const teams = summaries.filter((item) => {
     const task = item?.id && tasks.get(item.id)
-    if (!task || !task.team || !task.versions?.length || !Array.isArray(task.team.people)) return false
-    return Array.isArray(item.turns) && item.turns.every((turn) => {
+    if (!task || !task.team || !task.versions?.at(-1) || !Array.isArray(task.team.people)) return false
+    const { flow, people } = task.team
+    if (!people.every((p) => p?.id && p.role && p.title) || !Array.isArray(item.turns)) return false
+    if (flow) {
+      if (analyze({ version: flow.version, name: flow.title, nodes: flow.nodes }).issues.length ||
+        !Array.isArray(flow.approvals) || !Array.isArray(flow.resets)) return false
+      const hasNode = (id?: string) => flow.nodes.some((n) => n.id === id)
+      const hasRole = (r: Job) => people.some((p) => p.role === r)
+      const bound = (x: { node?: string; role: Job }) => flow.nodes.some((n) => n.id === x?.node && n.roles.includes(x.role))
+      if (flow.nodes.some((n) => !n.roles.every(hasRole)) || !flow.approvals.every((a) => hasNode(a?.node)) ||
+        !flow.resets.every(Boolean) || (item.gate && !flow.nodes.some((n) => n.id === item.gate && n.kind === 'approval')) ||
+        !Array.isArray(item.rows) || !item.rows.every((r) => hasNode(r?.id)) ||
+        !item.turns.every(bound) || !(item.next ?? []).every(bound) ||
+        (item.preview && (!Array.isArray(item.preview.packets) || !item.preview.packets.every(bound)))) return false
+    }
+    return item.turns.every((turn) => {
+      if (!turn?.id || !turn.task) return false
       const source = tasks.get(turn.task)
-      return source && (turn.active ? source.op?.id === turn.id : source.operations?.some((op) => op.id === turn.id))
+      return source && (turn.active ? source.op?.id === turn.id : source.operations?.some((op) => op?.id === turn.id))
     })
   }).sort((a, b) => tasks.get(b.id)!.team!.at - tasks.get(a.id)!.team!.at)
   const keywords = query.toLowerCase().split(/\s+/).filter(Boolean)
