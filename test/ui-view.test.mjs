@@ -15,6 +15,7 @@ export { Overview } from './overview'
 export { AgentPending, ChangesPane, RepoAcceptance, RepoApproval, ReviewsPane, RunActions } from './repo'
 export { ChatTab, mentionFile } from './chat'
 export { TaskCenter } from './task-center'
+export { WorkflowEditor } from './workflow-editor'
 export { ParallelPage } from './parallel'
 export { HandoffButton, HandoffCenter } from './handoff'
 export { SkillsPage, pickSkill, applyPendingPick, draftSkills } from './skills'
@@ -427,6 +428,20 @@ test('准备只能勾选启用的原 API 岗位，过期未知项可单独归档
   const archived = page({}, 3)
   assert.match(archived, /已人工核实并归档/)
   assert.doesNotMatch(archived, /核实并归档 · 待核实用例|账单待核实/)
+})
+
+test('离线模板不依赖真实岗位或调度连接，存储不可用时仍可预览，禁止覆盖', () => {
+  const page = render(ui.TaskCenter, { data: { tasks: [], teams: [], agents: [] }, blocked: true, send: assert.fail })
+  assert.doesNotMatch(button(page, '流程模板')[1], /disabled/)
+  const html = render(ui.WorkflowEditor, { close: assert.fail })
+  const text = plainText(html)
+  assert.match(text, /无法读取本地模板/)
+  assert.match(text, /常规研发.*缺陷修复/)
+  assert.match(text, /并行分工.*人工确认/)
+  assert.match(text, /依赖校验通过.*4 个阶段.*5 个节点/)
+  assert.match(button(html, '保存副本')[1], /disabled/)
+  assert.doesNotMatch(button(html, '预览计划')[1], /disabled/)
+  assert.doesNotMatch(text, /确认派发|开始执行|同意授权|运行流程/)
 })
 
 // 在同一次服务端渲染中依次触发控件回调，保留 TaskCenter 的本地状态。

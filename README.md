@@ -122,6 +122,10 @@ Each chat starts read-only and requires recipient consent. Use a private space, 
 
 ### Task center
 
+**Plan a workflow offline.** Open 任务中心 → 流程模板 (Workflow templates) and choose a development or bug-fix example. Edit steps, assign simulated roles and connect prerequisites. The preview identifies parallel work and mandatory human decisions. Cycles, missing roles and unchecked exits must be fixed before saving. Use 保存副本 to keep a local copy. The editor never runs a task, sends a model request or records a real approval. [Examples and design notes](docs/product/workflow-templates.md).
+
+![The offline workflow editor shows testing and architecture review alongside a documentation branch. Both feed a human decision.](docs/assets/corvix-alpha-workflows.png)
+
 **Find a task.** Search by title or the names of assigned roles. Separate terms with spaces to require every term to match the same task. For example, `导出 架构` finds an export task with an architect assigned. Matching ignores case. You can filter the results by status, and each tab shows the matching count.
 
 Clear the search box to keep the current status filter. If nothing matches, choose 查看全部 (Show all) to reset both filters. Searches stay local and are not saved. Goals, conversations, worktree paths and model replies are excluded.
@@ -222,7 +226,7 @@ npm run build
 npm test
 ```
 
-On 2026-12-24, type checking, the build and all 787 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
+On 2026-12-24, type checking, the build and all 804 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
 
 After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately. All four simulated canvas receipt scenarios passed and are counted separately.
 
