@@ -12,7 +12,7 @@ import { SettingsPage } from './settings'
 import { TaskCenter, TeamNotice } from './task-center'
 import { AgentCenter } from './agent-center'
 import { mark, Sidebar } from './sidebar'
-import { pickSkill, SkillsPage, useLibrary, type Pick } from './skills'
+import { applyPendingPick, pickSkill, SkillsPage, useLibrary, type PendingPick, type Pick } from './skills'
 import { CanvasPage, useBoards } from './canvas'
 import { type Data, type Live, type Model, type Command } from './model'
 import logo from './logo.svg'
@@ -51,24 +51,17 @@ function App() {
   const skilling = page === 'skills'
   const showSkills = (on: boolean) => turn(on ? 'skills' : '')
   const [skill, chooseSkill] = useState('')
-  const [carry, setCarry] = useState<Pick>()
+  const [carry, setCarry] = useState<PendingPick>()
   const library = useLibrary(data?.selected ?? null, !!data)
   const boards = useBoards(!!data)
   const latest = useRef({ serial: 0, epoch: 0, request: '' })
-  // 点“在对话里用”时正开着的任务，换到别的才算新对话
-  const carried = useRef<string | undefined>(undefined)
+  // 只消费本次创建命令的成功回执，其他任务的切换和刷新不能接走技能。
+  const creatingWith = useRef<{ id: string; pick: PendingPick } | null>(null)
   const tasks = data?.tasks.filter((r) => r.type === 'repo') ?? []
   const t = tasks.find((r) => r.id === data?.selected)
   const draftBind = data?.chatTarget?.ok ? data.chatTarget.bind : ''
   // 换了任务（包括刚建好的新任务）就回到“概况”。
   useEffect(() => setPane('info'), [t?.id])
-  // 从 Skills 页面开的新对话：建好以后把技能放进它的输入框。
-  useEffect(() => {
-    if (!carry || !t || t.mode !== 'chat' || carried.current === t.id) return
-    pickSkill(t.id, carry, draftBind)
-    setCarry(undefined)
-    bump((n) => n + 1)
-  }, [t?.id])
   const theme = data?.settings?.theme ?? 'blade'
   useEffect(() => {
     if (data) document.documentElement.dataset.theme = theme
@@ -82,16 +75,23 @@ function App() {
   useEffect(() => {
     const unbind = window.workbench.subscribe((msg) => {
       if (msg.lost) {
+        creatingWith.current = null
         disconnect(true)
         return
       }
       if (msg.live) return setLive(msg.live)
       const d = msg.data
+      const pending = creatingWith.current
+      if (pending && pending.id === msg.id) creatingWith.current = null
       if (!d || d.serial <= latest.current.serial) return
       if (latest.current.epoch !== d.epoch || !msg.id) warn('')
       latest.current.serial = d.serial
       latest.current.epoch = d.epoch
       update(d)
+      if (pending && pending.id === msg.id && !msg.error && d.selected && d.chat?.task === d.selected) {
+        if (!applyPendingPick(d.selected, pending.pick, d.chatTarget?.ok ? d.chatTarget.bind : '')) warn('对话接收方已变化或尚未确定，请重新选用技能')
+        else bump((n) => n + 1)
+      }
       if (msg.error && msg.id === latest.current.request) warn(msg.error)
     })
     window.workbench.command({ type: 'read', protocol: 1, id: crypto.randomUUID() })
@@ -196,8 +196,7 @@ function App() {
       bump((n) => n + 1)
       return showSkills(false)
     }
-    carried.current = t?.id
-    setCarry(s)
+    setCarry({ skill: s, bind: draftBind })
     open('chat')
   }
   const drawerButton = (
@@ -381,7 +380,15 @@ function App() {
           from={from}
           send={(type, extra) => {
             // 真的开始了新对话才离开 Skills 页面
-            if (type === 'new') turn('')
+            if (type === 'new') {
+              turn('')
+              setCarry(undefined)
+              if (carry) {
+                const id = crypto.randomUUID()
+                creatingWith.current = { id, pick: carry }
+                return send(type, { ...extra, id })
+              }
+            }
             send(type, extra)
           }}
           close={(started) => {

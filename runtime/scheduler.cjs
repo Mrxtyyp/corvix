@@ -458,6 +458,7 @@ function applySettings(req) {
     const value = req.value == null ? null : settingsStore.role(req.value, settings.profiles, settings.cliCatalog)
     guard(req.value == null || value, '无效的接入方式')
     guard(req.role === 'reviewer' || value, '开发执行者必须选一种接入方式')
+    if (req.role === 'executor' && settings.executor?.kind === 'api' && value.kind === 'api') rememberDefaultApi()
     settings[req.role] = value
     return commitSettings()
   }
@@ -1426,14 +1427,36 @@ function chatTarget(t, e = chatRole(t)) {
   if (!check?.ok || !check?.tools) return { ok: false, reason: '先在设置里对“' + p.name + ' · ' + model + '”做远程检测，确认它支持工具调用' }
   return { ok: true, kind: 'api', name: p.name, host: p.host, model, ...as(['api', p.id, p.baseUrl, p.keyRef, p.keyHost]) }
 }
+// 后台对话也跟随默认服务切换。回到已授权服务时不会再次授权，所以离开前要记住实际目标。
+function rememberDefaultApi() {
+  const current = chatTarget(null, settings.executor)
+  if (!current.ok) return
+  const { bind, model } = current
+  const batch = []
+  for (const t of store.all()) {
+    if (t.mode !== 'chat' || t.chat.agent || t.chat.executor || t.op || !t.chat.grants?.includes(bind)) continue
+    const last = t.chat.previousApi
+    if (last?.bind === bind && last.role.model === model) continue
+    t.chat.previousApi = { bind, role: { ...settings.executor, model } }
+    batch.push({ t, rows: [] })
+  }
+  if (batch.length) store.saveBatch(batch)
+}
+function previousApi(t) {
+  const { previousApi: previous, grant } = t.chat
+  const bind = previous?.bind ?? grant?.bind
+  if (!bind) return
+  // 旧版只存最后一次同意的绑定和模型。用完整绑定回查，绝不按相同主机或模型名猜测。
+  const roles = previous ? [previous.role] : settings.profiles.map((p) => ({ kind: 'api', profile: p.id, model: grant.model }))
+  for (const role of roles) {
+    const back = chatTarget(t, role)
+    if (back.ok && back.granted && back.bind === bind) return { role, bind, name: back.name }
+  }
+}
 function chatData(all) {
   const t = all.find((x) => x.id === selected && x.mode === 'chat')
   const target = chatTarget(t)
-  const previous = t?.chat?.previousApi
-  if (target.ok && target.kind === 'api' && !target.granted && previous && !t.chat.agent) {
-    const back = chatTarget(t, previous.role)
-    if (back.ok && back.granted && back.bind === previous.bind) target.previous = { ...previous, name: back.name }
-  }
+  if (t && !t.chat.agent && target.ok && target.kind === 'api' && !target.granted) target.previous = previousApi(t)
   return { chatTarget: redaction.deepScrub(target, redactAll()), chat: t ? chatView(t) : null }
 }
 // 有对话正在运行，或已经受理、马上要派发。
@@ -1450,6 +1473,15 @@ function chatSteer(t, req, cmd) {
   guard(!op.stopping, '正在停止，请等这一轮结束后再发')
   // 插话只能带文字。不能悄悄丢掉选好的技能。
   guard(!req.skills?.length, '它正在工作，技能要等这一轮结束再用')
+  if (req.bind !== undefined) {
+    const target = chatTarget(t)
+    guard(target.ok && target.granted && req.bind === target.bind, '接收方刚刚变了，请重新核对后再发送')
+    if (op.tool.name === 'agent') {
+      const active = settingsStore.resolve(settings, chatRole(t))
+      guard(active && active.p.id === op.tool.profile && active.p.baseUrl === op.tool.baseUrl &&
+        active.p.keyRef === op.tool.keyRef && active.model === op.tool.model, '正在执行的服务已变化，不能插话')
+    }
+  }
   const child = running.get(op.id)?.child
   guard(child?.stdin?.writable, '这一轮还没开始或已经结束，请稍后再发')
   guard((op.queued ?? []).length < 10, '排队的消息太多，请等它们处理完')
@@ -1468,7 +1500,7 @@ function prepareChat(t, req, turnInfo) {
   const target = chatTarget(t)
   guard(target.ok, target.reason)
   guard(target.granted, '还没有同意把这个对话发给 ' + target.host + '，请先确认')
-  // 旧版纯文字消息没有绑定。草稿技能必须明确对应当前服务，不能借用其他已同意过的接收方。
+  // 兼容旧客户端无绑定的纯文字。显式指定接收方的请求即使只有文字也不能改投其他服务。
   const needsBind = target.kind === 'api' && !t.chat.agent && req.skills?.length
   if (needsBind || req.bind !== undefined) guard(req.bind === target.bind, '接收方刚刚变了，请重新核对后再发送')
   // 技能只跟着用户自己写的话走；返工、开始一步和重试不带。要在动任务之前判断。
@@ -1676,7 +1708,12 @@ function chatConfigure(t, req, cmd) {
     guard(role, '这个模型已不在设置里，请刷新后重新选择')
     const target = chatTarget(t, role)
     guard(target.ok, target.reason)
-    if (req.returnBind !== undefined) guard(target.granted && target.bind === req.returnBind && target.bind === t.chat.previousApi?.bind, '原服务已变化，请重新选择')
+    if (req.returnBind !== undefined) {
+      const pending = chatTarget(t)
+      guard(pending.ok && !pending.granted && pending.bind === req.pendingBind, '待确认的接收方已变化，请重新选择')
+      const back = previousApi(t)
+      guard(back && target.bind === req.returnBind && target.bind === back.bind && target.model === back.role.model, '原服务已变化，请重新选择')
+    }
     if (JSON.stringify(role) === JSON.stringify(t.chat.executor)) return
     const from = settingsStore.resolve(settings, chatRole(t))
     const before = chatRole(t)

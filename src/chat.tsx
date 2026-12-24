@@ -474,6 +474,9 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
         ) : (
           <p>
             你的消息和模型读到的项目文件会发给 <strong>{target.name}</strong>（<code>{target.host}</code>）的 <code>{target.model}</code>，按服务计费。
+            {t.chat?.grant?.host === target.host && target.bind !== t.chat.grant.bind && (
+              <>主机相同，但服务配置、地址或凭据已变。授权标识 <code>{t.chat.grant.bind.slice(0, 8)} → {target.bind.slice(0, 8)}</code>。</>
+            )}
             同意后，这个对话里的消息直接发送。{agent?.access === 'read' ? '此岗位只读，不能写入或执行命令。' : agent && !agent.commands ? '补丁需逐次批准，此岗位禁止运行命令。' : '每个补丁、每条命令仍要你逐次批准。'}
             {!agent && '之后换成这个服务的其他模型，不再另外询问。'}
           </p>
@@ -484,7 +487,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
         <div className="actions inline">
           {switcher}
           {target.previous && (
-            <button disabled={blocked || !!op} onClick={() => send('chat-executor', { value: target.previous?.role, returnBind: target.previous?.bind })}>
+            <button disabled={blocked || !!op} onClick={() => send('chat-executor', { value: target.previous?.role, returnBind: target.previous?.bind, pendingBind: target.bind })}>
               取消切换，回到 {target.previous.name} · {target.previous.role.model}
             </button>
           )}

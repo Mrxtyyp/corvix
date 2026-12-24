@@ -15,7 +15,7 @@ export { Overview } from './overview'
 export { AgentPending, ChangesPane, RepoAcceptance, RepoApproval, ReviewsPane, RunActions } from './repo'
 export { ChatTab, mentionFile } from './chat'
 export { TaskCenter } from './task-center'
-export { SkillsPage, pickSkill } from './skills'
+export { SkillsPage, pickSkill, applyPendingPick, draftSkills } from './skills'
 export { createElement } from 'react'
 export { renderToStaticMarkup } from 'react-dom/server'`,
     resolveDir: path.resolve(import.meta.dirname, '../src'),
@@ -51,6 +51,15 @@ const calls = (...list) => list.flatMap(([args, result], i) => [
   ...(result === undefined ? [] : [{ id: 'r' + i, kind: 'tool', at: 1, call: 'call_0', text: result }]),
 ])
 
+test('从技能页新建对话期间切换接收方，必须重新选择技能', () => {
+  const pending = { skill: { id: 's', name: '核对' }, bind: 'a' }
+  assert.equal(ui.applyPendingPick('new-chat', pending, 'b'), false)
+  assert.deepEqual(ui.draftSkills('new-chat', 'b'), [])
+  assert.equal(ui.applyPendingPick('new-chat', { ...pending, bind: '' }, ''), false)
+  assert.equal(ui.applyPendingPick('new-chat', pending, 'a'), true)
+  assert.deepEqual(ui.draftSkills('new-chat', 'a'), [pending.skill])
+})
+
 test('技能页选用的草稿重挂后只属于当时的接收方，换服务保留文字，不能沿用技能', () => {
   const id = 'draft-switch'
   const show = (bind, granted = true) => {
@@ -75,11 +84,12 @@ test('技能页选用的草稿重挂后只属于当时的接收方，换服务�
 test('切换 API 显示接收方和发送范围，只有原服务有效时才显示取消入口', () => {
   const target = { ...data().chatTarget, granted: false, name: '乙服务', host: 'api.example', model: '乙模型' }
   const show = (previous) => render(ui.ChatTab, {
-    m: model({ chat: { access: 'read', grant: { bind: 'a' } } }),
+    m: model({ chat: { access: 'read', grant: { bind: 'a', host: 'api.example' } } }),
     data: { ...data(), chatTarget: { ...target, previous } }, error: '', mentioned: 0, configure() {},
   })
   const html = show({ name: '甲服务', bind: 'a', role: { kind: 'api', profile: 'a', model: '甲模型' } })
   assert.match(plainText(html), /乙服务.*api\.example.*乙模型/)
+  assert.match(plainText(html), /主机相同.*授权标识.*a → b/)
   assert.match(plainText(html), /不会立即发送.*历史消息.*公开回复.*操作摘要.*不转交.*命令输出.*技能正文或附件.*重新选用/)
   assert.ok(button(html, '取消切换，回到 甲服务 · 甲模型'))
   assert.ok(button(html, '同意，继续'))

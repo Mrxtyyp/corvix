@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { chat, decideOn, service, waitPending } from './helpers/agent.mjs'
 import { call, idle, items, openChat, say } from './helpers/chat.mjs'
@@ -120,7 +121,7 @@ test('跨服务切换：取消、授权和重启都不会发送，技能按接�
   assert.deepEqual(previous.role, api('other-m'))
   assert.equal(previous.bind, bindA)
   await w.command('chat-send', { text: '不能发送' }, /还没有同意/)
-  await w.command('chat-executor', { value: previous.role, returnBind: previous.bind })
+  await w.command('chat-executor', { value: previous.role, returnBind: previous.bind, pendingBind: bind })
   assert.equal(w.data.chatTarget.bind, bindA)
   assert.equal(w.data.chatTarget.granted, true)
   await w.command('chat-grant', { bind }, /接收方刚刚变了/)
@@ -138,6 +139,8 @@ test('跨服务切换：取消、授权和重启都不会发送，技能按接�
   assert.equal(next.data.chatTarget.granted, true)
   await next.command('chat-send', { text: '旧草稿', skills, bind: bindA }, /接收方刚刚变了/)
   await next.command('chat-send', { text: '无绑定旧草稿', skills }, /接收方刚刚变了/)
+  // 旧调用方没传绑定时纯文字仍可发；明确指定了 A 的消息绝不能送给 B。
+  await next.command('chat-send', { text: '指定甲的文字', bind: bindA }, /接收方刚刚变了/)
   assert.deepEqual(counts(), before)
   await say(next, '乙公开原话')
   assert.equal(b.requests.length, before[1] + 1)
@@ -151,7 +154,7 @@ test('跨服务切换：取消、授权和重启都不会发送，技能按接�
   assert.match(b.requests.at(-1).body, /没有选用过这个技能/)
   const beforeReselect = b.requests.slice(before[1])
   assert.equal(beforeReselect.length, 3)
-  for (const req of beforeReselect) assert.doesNotMatch(req.body, /私有技能正文|私有附件内容|旧草稿/)
+  for (const req of beforeReselect) assert.doesNotMatch(JSON.stringify(req.headers) + req.body, /私有技能正文|私有附件内容|旧草稿/)
   await say(next, '乙重新选用', { skills })
   assert.match(b.requests.at(-1).body, /私有技能正文/)
   assert.match(b.requests.at(-1).body, /私有附件内容/)
@@ -166,9 +169,91 @@ test('跨服务切换：取消、授权和重启都不会发送，技能按接�
     for (const { headers, body } of server.requests) {
       assert.equal(headers.authorization, 'Bearer ' + own)
       assert.ok(!JSON.stringify(headers).includes(foreign) && !body.includes(foreign))
-      if (server === b) assert.doesNotMatch(body, /PRIVATE-RESULT/)
+      if (server === b) assert.doesNotMatch(JSON.stringify(headers) + body, /PRIVATE-RESULT/)
     }
   }
+})
+
+test('只改地址或密钥后，即便配置编号不变也要重新同意并重选技能', async (t) => {
+  const { h, w, profile, key, mock, check } = await openChat(t, () => ({ content: '已记录' }))
+  put(path.join(h.dir, '.agents', 'skills'), 'audit', { 'SKILL.md': md('audit', { body: '旧服务技能标记' }), 'note.md': '旧附件标记' })
+  const skills = [(await find(w, 'audit')).id]
+  const newKey = 'sk-other-' + randomUUID()
+  for (const [url, replacement] of [[mock.base + '/v2', undefined], [mock.base + '/v2', newKey]]) {
+    await say(w, '公开核查项', { skills })
+    const last = () => mock.requests.at(-1)
+    assert.match(last().body, /旧服务技能标记/)
+    const old = w.data.chatTarget.bind
+    await settings(w, 'save-profile', { profile: { id: profile, name: '服务', baseUrl: url, model: 'chat-m' }, key: replacement })
+    await check(profile)
+    const { granted, bind } = w.data.chatTarget
+    assert.equal(granted, false)
+    assert.notEqual(bind, old)
+    await w.command('chat-grant', { bind })
+    await say(w, '继续')
+    assert.equal(last().headers.authorization, 'Bearer ' + (replacement ?? key))
+    assert.ok(!last().body.includes(key) && !last().body.includes(newKey))
+    assert.match(last().body, /公开核查项/)
+    assert.doesNotMatch(last().body, /旧服务技能标记|旧附件标记|read_skill_file/)
+  }
+})
+
+test('旧版只记最后一次授权，默认服务切换后可核实并取消，原模型不能按同名猜测', async (t) => {
+  const { h, w, mock, profile, save, check, use } = await openChat(t, () => ({ content: '好' }))
+  const bind = w.data.chatTarget.bind
+  await save('同地址同模型', 'chat-m')
+  const other = w.data.settings.profiles.find((p) => p.id !== profile).id
+  await check(other)
+  await use(other)
+  await w.close()
+  const db = new DatabaseSync(path.join(h.root, 'state.db'))
+  try {
+    db.exec("UPDATE tasks SET body=json_remove(body, '$.chat.previousApi')")
+  } finally {
+    db.close()
+  }
+  const before = mock.requests.length
+  const next = h.launch()
+  await next.ready()
+  const { previous, granted } = next.data.chatTarget
+  assert.equal(granted, false)
+  assert.equal(previous?.bind, bind)
+  assert.equal(previous.role.profile, profile)
+  await next.command('chat-executor', { value: previous.role, returnBind: bind, pendingBind: next.data.chatTarget.bind })
+  assert.equal(next.data.chatTarget.granted, true)
+  assert.equal(next.data.chatTarget.bind, bind)
+  assert.equal(mock.requests.length, before)
+})
+
+test('默认服务从甲到乙、回到甲再到丙，重启后取消要返回甲', async (t) => {
+  const { h, w, repo, mock, profile: a, save, check, use } = await openChat(t, () => ({ content: '好' }))
+  const original = w.task().id
+  for (const name of ['乙', '丙']) await save(name, 'chat-m')
+  const [, b, c] = w.data.settings.profiles.map((p) => p.id)
+  await check(b)
+  await check(c)
+  const before = mock.requests.length
+  await use(b)
+  await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  // 原对话退到后台，再通过设置切换两次默认服务。
+  await w.command('new', { item: 'chat', path: repo })
+  assert.notEqual(w.task().id, original)
+  await use(a)
+  assert.equal(w.data.chatTarget.granted, false)
+  await use(c)
+  await w.close()
+  const next = h.launch()
+  await next.ready()
+  await next.command('select', { task: original, history: 0 })
+  const { previous, granted } = next.data.chatTarget
+  assert.equal(granted, false)
+  assert.equal(previous.role.profile, a)
+  const cancel = { value: previous.role, returnBind: previous.bind, pendingBind: next.data.chatTarget.bind }
+  await next.command('chat-executor', { ...cancel, pendingBind: 'stale' }, /待确认的接收方已变化/)
+  assert.equal(next.data.chatTarget.granted, false)
+  await next.command('chat-executor', cancel)
+  assert.equal(next.data.chatTarget.granted, true)
+  assert.equal(mock.requests.length, before)
 })
 
 test('未确认的切换重启后仍可取消，原服务换 Key 后不能用旧授权返回', async (t) => {
@@ -189,7 +274,7 @@ test('未确认的切换重启后仍可取消，原服务换 Key 后不能用旧
   await settings(next, 'check-profile', { profile, confirm: true })
   await until(() => next.data.settings.profiles.find((p) => p.id === profile).check?.tools)
   assert.equal(next.data.chatTarget.previous, undefined)
-  await next.command('chat-executor', { value: previous.role, returnBind: bind }, /原服务已变化/)
+  await next.command('chat-executor', { value: previous.role, returnBind: bind, pendingBind: next.data.chatTarget.bind }, /原服务已变化/)
   assert.equal(next.data.chatTarget.name, '乙服务')
   assert.equal(next.data.chatTarget.granted, false)
 })

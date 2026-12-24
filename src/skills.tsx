@@ -801,6 +801,12 @@ function Remove({ s, task, close, done }: Part & { s: Skill }) {
 // ---------- 输入框里选用 ----------
 
 export type Pick = { id: string; name: string }
+export type PendingPick = { skill: Pick; bind: string }
+export function applyPendingPick(task: string, pending: PendingPick, bind: string) {
+  if (!pending.bind || pending.bind !== bind) return false
+  pickSkill(task, pending.skill, bind)
+  return true
+}
 // 技能页和输入框共享一份草稿。绑定在选择时记录，不能等发送时再用当前服务补上。
 const picked = new Map<string, { bind: string; list: Pick[] }>()
 export function draftSkills(task: string, bind: string): Pick[] {
