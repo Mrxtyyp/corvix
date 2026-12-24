@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import collaboration from '../runtime/collaboration.cjs'
+import preparation from '../runtime/preparation.cjs'
+import { sha } from '../runtime/repository.cjs'
 import path from 'node:path'
 import test from 'node:test'
 import { call, openChat } from './helpers/chat.mjs'
@@ -816,6 +818,16 @@ test('未消费的批准留在时间线，不占用开发轮或返工名额', ()
   assert.equal(view().stage, 'repair')
   assert.equal(view().round, 1)
   assert.equal(view().turns.length, 4)
+  const digest = sha(JSON.stringify({ title: '订单', goal: '导出', note: '', conditions: ['两百行'] }))
+  Object.assign(parent, { title: '订单', goal: '导出', conditions: [{ text: '两百行' }], preparations: [{ id: 'old', digest }] })
+  parent.team.note = ''
+  parent.operations[1].id = 'old'
+  assert.equal(preparation.history(parent)[0].expired, false)
+  parent.conditions[0].text = '三百行'
+  assert.equal(preparation.history(parent)[0].expired, true)
+  parent.conditions[0].text = '两百行'
+  parent.operations.at(-1).consumed = 3
+  assert.equal(preparation.history(parent)[0].expired, true)
 })
 
 test('焦点在子对话时复验结束也重新核实工作树版本', async (t) => {

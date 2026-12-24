@@ -22,7 +22,8 @@ function recover(t) {
 }
 
 function history(t) {
-  const latest = [...t.operations, t.op].findLast((op) => op?.turnInfo?.kind === 'dev')
+  // 未消费的批准只进审计，不能改变清单归属。已派发的新操作即使同轮也会替代旧需求。
+  const latest = [...t.operations, t.op].findLast((op) => op?.consumed && op.turnInfo?.kind === 'dev')
   const key = revision(t)
   return t.preparations.map(({ id, round, digest, items }) => ({
     id, round, items, expired: id !== latest?.id || digest !== key,

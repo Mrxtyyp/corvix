@@ -1915,6 +1915,9 @@ function dispatch(id, token, prepare) {
       // 上一条没发成功、这次重试：里面的技能停用或变了就不发。
       const allowed = op.kind === 'chat' && apiMakers(t, op.tool)
       const bad = op.kind === 'chat' ? skills.stale(projectOf(t), waitingSkills(t, allowed).flatMap((r) => r.skills)) : []
+      // 启动进程后还可能因接收方或技能失效拒绝开发。此时同批准备也不能发出。
+      const refuse = !a.ok ? a.reason : bad.length ? staleText(bad) : undefined
+      if (refuse) beginPreparation = undefined
       child.stdin.write(
         JSON.stringify({
           workspace: t.repo.workspace,
@@ -1922,7 +1925,7 @@ function dispatch(id, token, prepare) {
           // 这个对话里用过、带附件的技能。只给名称，每次读都要来问。
           skills: op.kind === 'chat' ? skills.attached(projectOf(t), liveSkills(t, allowed)) : [],
           chat: op.kind === 'chat' ? { access: op.access, instructions, commands, history: chatHistory(t, op.tool, allowed), plain: !!t.repo.plain, stream: !plainFor(t).includes(makerOf(op.tool)) } : undefined,
-          refuse: !a.ok ? a.reason : bad.length ? staleText(bad) : undefined,
+          refuse,
           url: a.ok ? a.url : '',
           model: op.tool.model,
           key: a.ok ? a.key : '',
