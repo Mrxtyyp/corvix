@@ -152,7 +152,7 @@ Open **交接中心** in a project conversation or on the parent task in Task ce
 1. Preview the destination, model and material. Expand the request to inspect the role prompt. Cancel to send nothing. Approval sends one independent text request, subject to the provider’s charges.
 2. The receiving agent can only read the selected text. It gets no previous conversation, working directory, file contents, skills, CLI session or command access. Check free text for sensitive information before sending.
 3. Pick individual lines from the reply, preview and confirm the return. Corvix saves it in the source task’s local handoff records. This step sends no second request, changes no code and leaves acceptance to the owner.
-4. A changed source version makes old results historical. Restarting discards pending approvals. If delivery is uncertain, check the provider’s records and charges before archiving. Archiving never resends the request.
+4. A changed source version makes old results historical. Restarting discards pending approvals. If delivery is uncertain, check the provider’s records and charges before archiving. Archiving never resends the request. Closed team tasks only allow viewing records. The panel loads ten records at a time. Local history is retained until you remove the associated data.
 
 ![The handoff center lets you select goals, steps and relative paths on the left, then choose a receiving agent and add a note on the right.](docs/assets/corvix-alpha-handoff-center.png)
 
@@ -206,7 +206,7 @@ npm run build
 npm test
 ```
 
-On 2026-12-24, type checking, the build and all 747 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
+On 2026-12-24, type checking, the build and all 749 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
 
 After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately. All four simulated canvas receipt scenarios passed and are counted separately.
 

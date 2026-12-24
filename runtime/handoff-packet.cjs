@@ -135,7 +135,9 @@ function choose(rows, ids, note, unsafe) {
 // 仅调度器有权传入快照候选。纯文本调用没有来源证明，不能推断带中文的路径是可信的。
 function request(model, prompt, text, unsafe, rows = []) {
   check(typeof unsafe === 'function' && safe(model, unsafe) && model.trim() && !model.includes('\n'))
-  check(safe(prompt, unsafe) && prompt.trim() && safe(text, unsafe, MAX_TEXT, fileLines(rows)) && text.trim())
+  if (!safe(prompt, unsafe) || !prompt.trim())
+    throw new Error('交接材料无效，请在智能体中心检查岗位提示词，移除敏感内容、路径和加减号列表后再试')
+  check(safe(text, unsafe, MAX_TEXT, fileLines(rows)) && text.trim())
   const system = RULES + '\n' + prompt
   check(unsafe(system) === false)
   const body = JSON.stringify({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: text }] })

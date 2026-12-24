@@ -15,7 +15,7 @@ type Item = {
 }
 export type Exchange = {
   task: string; title: string; rev: number; version: number; hash?: string; blocked: string
-  returning: boolean; targets: Target[]; records: Item[]; notice?: string
+  returning: boolean; targets: Target[]; records: Item[]; total: number; closed: boolean; notice?: string
   rows: { id: string; group: keyof typeof groups; text: string }[]
   preview?: { id: string; target?: Target; text: string; body?: string; bytes: number }
 }
@@ -31,8 +31,9 @@ export function HandoffButton({ task, send, disabled }: { task: Task; send: Comm
   </button>
 }
 
-function Records({ items }: { items: Item[] }) {
+function Records({ items, total, more, off }: { items: Item[]; total: number; more: () => void; off: boolean }) {
   return <div className="ho-records">
+    {!items.length && <p>还没有交接记录。</p>}
     {items.map((r, i) => {
       const cost = money(r.usage)
       return <details key={r.id} open={i === 0}>
@@ -48,6 +49,7 @@ function Records({ items }: { items: Item[] }) {
         {r.result && <><h3>已交回原任务 · 仅本地</h3><pre>{r.result.text}</pre></>}
       </details>
     })}
+    {items.length < total && <button disabled={off} onClick={more}>显示更早记录（已显示 {items.length} / {total}）</button>}
   </div>
 }
 
@@ -90,6 +92,8 @@ function Workspace({ h, submit, off }: { h: Exchange; submit: Submit; off: boole
   const toggle = (id: string) => select((old) => old.includes(id) ? old.filter((x) => x !== id) : [...old, id])
   const incoming = item?.status === 'sending' || item?.status === 'unknown'
   const valid = back ? !!ids.length : !!target && (!!ids.length || !!note.trim())
+  const records = <Records items={h.records} total={h.total} more={() => submit('more')} off={off} />
+  if (h.closed) return <><p>协作已结束，只能查看交接记录。</p>{records}</>
   const prepare = () => submit('prepare', {
     ids, note, sourceRev: h.rev, ...(back ? { record: item.id } : { agentId: target?.id, agentRev: target?.rev, bind: target?.bind }),
   })
@@ -114,10 +118,10 @@ function Workspace({ h, submit, off }: { h: Exchange; submit: Submit; off: boole
     <div className="ho-toolbar">
       <span><LockKeyhole />只读交接 · 原任务保留写入权</span>
       {!!h.records.length && <button className="quiet" onClick={() => show(!history)}>
-        {history ? <><ChevronLeft />{back ? '继续交回' : incoming ? '返回进度' : '新建交接'}</> : <><History />交接记录 {h.records.length}</>}
+        {history ? <><ChevronLeft />{back ? '继续交回' : incoming ? '返回进度' : '新建交接'}</> : <><History />交接记录 {h.total}</>}
       </button>}
     </div>
-    {history ? <Records items={h.records} /> : <>
+    {history ? records : <>
       {h.blocked && <p className="conflict">{h.blocked}</p>}
       {item?.status === 'failed' && <p className="conflict">{item.error}。请核实后重新发起。</p>}
       {item?.status === 'ready' && item.stale && <p className="conflict">来源版本已变化，旧回复只能在记录中查看。</p>}

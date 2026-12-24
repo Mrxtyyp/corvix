@@ -590,7 +590,7 @@ function projection(t) {
   const task = view(t, h)
   // 交接正文只投影给当前打开的交接中心，避免随全部任务和普通对话广播。
   if (task.handoffs) {
-    task.handoffStatus = task.handoffs.at(-1)?.status
+    task.handoffStatus = handoff.badge(t)
     delete task.handoffs
   }
   if (staleReason) task.preview = { id: p.id, kind: p.kind, version: p.version, staleReason }

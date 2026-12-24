@@ -182,6 +182,32 @@ test('协作主任务可交接；原任务占用、复验结果与写入权不�
   assert.equal(w.data.teams[0].turns.length, 0)
   assert.equal(w.task().team.closed, undefined)
   assert.equal(seen.length, 1)
+  await w.command('team', { action: 'close', teamId: id, teamRev: w.data.teams[0].rev })
+  assert.equal(panel(w).closed, true)
+  await prepare(w, {}, /已结束/)
+  assert.equal(last(w).result.text, '补充空值用例')
+  assert.equal(seen.length, 1)
+})
+
+test('交接记录只先展示最近十条，按需加载更早记录，重开面板不删历史', async (t) => {
+  const { w, h, seen } = await setup(t, () => ({ status: 403, text: '禁止' }))
+  for (let i = 1; i <= 11; i++) {
+    await prepare(w, { note: '核实第' + i + '次' })
+    await approve(w)
+    await until(() => last(w)?.status === 'failed')
+  }
+  assert.equal(panel(w).records.length, 10)
+  assert.equal(panel(w).total, 11)
+  assert.equal(last(w).text, '核实第11次')
+  await consult(w, 'more')
+  assert.equal(panel(w).records.at(-1).text, '核实第1次')
+  await w.close()
+  const next = h.launch()
+  await next.ready()
+  await consult(next, 'open')
+  assert.equal(panel(next).records.length, 10)
+  assert.equal(panel(next).total, 11)
+  assert.equal(seen.length, 11)
 })
 
 test('中文相对路径只从工作树候选生成，拒绝伪造的路径前缀', async (t) => {
@@ -214,6 +240,7 @@ test('变更源版本后迟到答复只可查阅，不能按新版本交回', as
   await until(() => last(w).status === 'ready')
   assert.equal(last(w).stale, true)
   assert.equal(panel(w).returning, false)
+  assert.equal(w.task().handoffStatus, undefined)
   await prepare(w, { record: last(w).id }, /已变化/)
   assert.equal(seen.length, 1)
 })
@@ -303,5 +330,16 @@ test('新保存的密钥命中预览时收回许可，不把遮蔽前的材料�
   await w.command('settings', { action: 'save-profile', profile: { name: '新服务', model: 'other', baseUrl: mock.base }, key: marker })
   assert.ok(!JSON.stringify(panel(w)).includes(marker))
   await approve(w, id, /失效/)
+  assert.equal(seen.length, 0)
+})
+
+test('岗位提示词不适合交接时明确指出应修改岗位，预览不发送也不回显正文', async (t) => {
+  const { w, agent, seen } = await setup(t)
+  const current = panel(w).targets[0]
+  await w.command('agent-profile', { action: 'save', agentId: current.id, agentRev: current.rev,
+    profile: { ...agent, prompt: '- 核对表头顺序' } })
+  const r = await prepare(w, {}, /岗位提示词/)
+  assert.ok(!r.error.includes('核对表头顺序'))
+  assert.ok(!panel(w).preview)
   assert.equal(seen.length, 0)
 })

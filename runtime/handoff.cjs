@@ -5,7 +5,14 @@ const { meter } = require('./usage.cjs')
 const packet = require('./handoff-packet.cjs')
 
 const latest = (t) => t.handoffs?.at(-1)
+const PAGE = 10
 const same = (t, record) => record.version === t.versions.length && record.hash === t.versions.at(-1)?.hash
+function badge(t) {
+  if (t.team?.closed) return
+  const record = latest(t)
+  if (record?.status === 'ready' && !same(t, record)) return
+  return record?.status
+}
 const badResult = (error) => ({ status: 'unknown', error })
 
 // 不跟随重定向，不重试，不留原始回复、工具参数或推理记录。
@@ -56,6 +63,7 @@ function create({ store, roster, refresh, destination, unsafe, finish }) {
   // 只有一个窗口可以持有当前预览。退出、关闭或切换来源都不保留授权。
   let panel
   function blocked(t, all) {
+    if (t.team?.closed) return '协作已结束，只能查看交接记录'
     if (t.issue || t.scanError || !t.versions.length) return '来源版本无法核实，请先检查工作树'
     if (t.op || t.preview || t.reviews?.some((r) => r.status === 'sending') ||
       (t.team && all.some((x) => x.parentTeam === t.id && x.op))) return '原任务仍在执行或等待确认，请先处理'
@@ -99,7 +107,8 @@ function create({ store, roster, refresh, destination, unsafe, finish }) {
     if (!panel || panel.epoch !== epoch) return
     const t = all.find((x) => x.id === panel.task)
     if (!t) return
-    const records = (t.handoffs ?? []).map((r) => ({ ...r, stale: !same(t, r) })).reverse()
+    const total = t.handoffs?.length ?? 0
+    const records = (t.handoffs ?? []).slice(-panel.limit).reverse().map((r) => ({ ...r, stale: !same(t, r) }))
     const item = records[0]
     const version = t.versions.length
     let reason = blocked(t, all)
@@ -121,7 +130,7 @@ function create({ store, roster, refresh, destination, unsafe, finish }) {
         panel.notice = '旧预览已失效，请核对来源与接收方后重新预览'
       }
     }
-    return { task: t.id, title: t.title, rev: t.rev, version, hash: t.versions.at(-1)?.hash, records, rows,
+    return { task: t.id, title: t.title, rev: t.rev, version, hash: t.versions.at(-1)?.hash, records, total, rows, closed: !!t.team?.closed,
       targets: roster.all().map(available).filter(Boolean), blocked: reason, returning, preview, notice: panel.notice }
   }
   function complete(task, id, result) {
@@ -142,10 +151,15 @@ function create({ store, roster, refresh, destination, unsafe, finish }) {
     guard(t.type === 'repo' && t.mode === 'chat' && !t.parentTeam, '仅支持项目对话或协作主任务')
     if (action === 'open') {
       if (!t.op) refresh(t)
-      panel = { task, epoch }
+      panel = { task, epoch, limit: PAGE }
       return
     }
     guard(panel?.task === task && panel.epoch === epoch, '交接窗口已变化，请重新打开')
+    if (action === 'more') {
+      panel.limit += PAGE
+      return
+    }
+    guard(!t.team?.closed, '协作已结束，只能查看交接记录')
     if (action === 'cancel') {
       guard(panel.pending && panel.pending.id === req.preview, '预览已变化')
       panel.pending = null
@@ -196,4 +210,4 @@ function create({ store, roster, refresh, destination, unsafe, finish }) {
   }
   return { action, view, close: () => lifetime.abort() }
 }
-module.exports = { create, recover }
+module.exports = { create, recover, badge }

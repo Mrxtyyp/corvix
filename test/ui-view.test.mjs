@@ -70,6 +70,9 @@ test('只读交接界面区分不可用、外发核对、结果未知与本地�
   const local = panel({ returning: true, records: [{ ...item, status: 'ready' }], preview: { text: '保留空值', bytes: 12 } })
   assert.match(plainText(local), /仅本地保存.*保留空值.*确认交回/)
   assert.doesNotMatch(local, /仅批准本次发送/)
+  const closed = panel({ closed: true, records: [{ ...item, status: 'returned', result: { text: '原交接结果' } }] })
+  assert.match(plainText(closed), /已结束.*原交接结果/)
+  assert.doesNotMatch(closed, /新建交接|仅批准本次发送|确认交回/)
 })
 
 test('从技能页新建对话期间切换接收方，必须重新选择技能', () => {
