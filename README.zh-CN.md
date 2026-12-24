@@ -90,6 +90,10 @@ npm start
 
 **在长对话中换模型。** 切到 API 模型时，其他模型的交接文字共用 [72,000 个 UTF-16 码元的上限](https://github.com/iquhe/corvix/issues/54)，包含段头、分隔符和省略提示。系统先保留最近的完整轮次，再按剩余空间保留较早的用户原话。放不下的内容按完整单元省略，避免截断技能和操作说明。连续换模型重试时，当前需求会保留。这个上限不含当前需求、接收模型自己的历史和摘要，也不代表整次请求的 token 数。切到 Codex CLI 时使用独立的背景整理规则。
 
+[交接验收 #32](https://github.com/iquhe/corvix/issues/32) 用三个本机模拟模型跑了 A → B → C → A。B 的三轮问答超过 75,000 个 UTF-16 码元。C 收到的交接文字为 62,361 个码元，读取文件后请求失败，切回 A 手动重试时为 62,400 个。最近的决定、需求和技能正文都保留了。A 能看到 C 读过哪个文件，收不到文件原文和 C 的私有推理。运行 `node --test --test-name-pattern="共享交接预算按 UTF-16" test/chat-models.test.mjs` 可查看每个请求的实测值。
+
+![在项目对话中切换模型后，新模型按之前确定的列名和顺序给出示例。](docs/assets/corvix-alpha-handoff.png)
+
 ![水墨主题的项目对话。模型给出三步计划，新增列定义的补丁正在等待批准。](docs/assets/corvix-alpha-ink.png)
 
 ### 集中管理模型与工具
@@ -186,7 +190,7 @@ npm run build
 npm test
 ```
 
-2026-12-24 在 macOS 27.3（arm64）、Node.js 22.14.0、npm 11.8.0、Git 2.54.0、Electron 45.8.1 上完成类型检查和构建，704 项自动化测试全部通过，无跳过。
+2026-12-24 在 macOS 27.3（arm64）、Node.js 22.14.0、npm 11.8.0、Git 2.54.0、Electron 45.8.1 上完成类型检查和构建，705 项自动化测试全部通过，无跳过。
 
 构建后另行运行 `node_modules/.bin/electron test/canvas-receipt.electron.cjs`，4 个模拟回执场景均通过。这 4 项单独计数。
 

@@ -90,6 +90,10 @@ Sign-in is optional. The desktop session lasts 30 days and is stored in macOS Ke
 
 **Switching models in a long conversation.** When you switch to an API model, text handed over from other models shares a [72,000 UTF-16 code unit limit](https://github.com/iquhe/corvix/issues/54). This includes headings, separators and omission notices. Corvix keeps recent turns first and fits older user messages into the remaining space. It drops whole units to avoid cutting through skills or tool summaries. Your current request survives retries across models. The limit excludes that request and the receiving model’s own history and summary. It measures only the handoff text. Codex CLI uses a separate rule for background context.
 
+[Handoff test #32](https://github.com/iquhe/corvix/issues/32) used three local mock models in the order A → B → C → A. Three turns with B exceeded 75,000 UTF-16 code units. C received 62,361 units of handoff text. After a file read and a failed request, a manual retry with A carried 62,400 units. The latest decision, request and skill text stayed intact. A could see which file C read without receiving its contents or C’s private reasoning. Run `node --test --test-name-pattern="共享交接预算按 UTF-16" test/chat-models.test.mjs` to see the measurements for each request.
+
+![After a model switch, the next model uses the agreed column names and order in a sample CSV.](docs/assets/corvix-alpha-handoff.png)
+
 ![Ink theme with a three-step proposal in a project chat. A patch to add column definitions is waiting for approval.](docs/assets/corvix-alpha-ink.png)
 
 ### Shared model settings
@@ -187,7 +191,7 @@ npm run build
 npm test
 ```
 
-On 2026-12-24, type checking, the build and all 704 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
+On 2026-12-24, type checking, the build and all 705 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
 
 After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately. All four simulated canvas receipt scenarios passed and are counted separately.
 

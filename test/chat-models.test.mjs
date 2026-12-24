@@ -7,6 +7,7 @@ import test from 'node:test'
 import { decideOn, waitPending } from './helpers/agent.mjs'
 import { call, idle, items, openChat, say } from './helpers/chat.mjs'
 import { until } from './helpers/harness.mjs'
+import { find, md, put } from './helpers/skills.mjs'
 
 const settings = (w, action, extra, expected) => w.command('settings', { action, ...extra }, expected)
 const pick = (w, value, expected) => w.command('chat-executor', { value }, expected)
@@ -322,6 +323,66 @@ test('连续换模型共享交接预算，工具中断后换模型重试完整�
   await pick(w, api('fourth-m'))
   await say(w, undefined, { retry: true })
   assert.match(check(seen.at(-1)), /（操作）读取 orders\.csv\n\n最后这一轮没有完成/)
+})
+
+test('共享交接预算按 UTF-16 码元裁剪，切回重试保留技能和决定，只转交公开操作', async (t) => {
+  const body = '核对 qty 📦\n保留原始订单号。'
+  const block = '<skill name="audit">\n' + body + '\n</skill>'
+  const decision = '最终决定：按 id 去重，保留最新值。'
+  const demand = '请读取订单并导出 CSV 🚀' + '逐行 check 📦'.repeat(500) + '，末尾列出差异。'
+  const { h, w, seen, api } = await setup(t, (b, n) => {
+    if (n === 1) return { content: '先核对', reasoning_content: '甲的私有思考' }
+    if (n <= 4) return { content: ['旧方案', '待定', decision][n - 2] + '答OK🚀'.repeat(2600), reasoning_content: '乙的私有思考' }
+    if (n === 5) return { ...fixed('read_file', { path: 'orders.csv' }), reasoning_content: '丙的私有思考' }
+    if (n === 6) return { status: 500, text: 'boom' }
+    return { content: '核对完成' }
+  }, ['chat-m', 'other-m', 'third-m'])
+  put(path.join(h.dir, '.agents', 'skills'), 'audit', { 'SKILL.md': md('audit', { body }) })
+  await say(w, '开始审计')
+  await pick(w, api('other-m'))
+  // 乙三轮问答合计至少 3 × (12000 + 13000)，切回甲时乙自己就超预算。
+  const question = '问ID📦'.repeat(2400)
+  await say(w, '第一轮' + question)
+  await say(w, '第二轮' + question)
+  await say(w, '第三轮' + question, { skills: [(await find(w, 'audit')).id] })
+  assert.equal(seen[3].messages.at(-2).reasoning_content, '乙的私有思考')
+  assert.ok(seen[3].messages.at(-1).content.includes(block))
+  await pick(w, api('third-m'))
+  await say(w, demand)
+  assert.equal(w.data.chat.retry, true)
+  const raw = seen[5].messages
+  assert.equal(raw.at(-2).reasoning_content, '丙的私有思考')
+  assert.equal(raw.at(-2).tool_calls[0].id, 'call_1')
+  assert.equal(raw.at(-1).role, 'tool')
+  assert.equal(raw.at(-1).tool_call_id, 'call_1')
+  assert.match(raw.at(-1).content, /A001/)
+  await pick(w, api('chat-m'))
+  await say(w, undefined, { retry: true })
+  assert.equal(items(w, 'assistant').at(-1).text, '核对完成')
+  assert.deepEqual(seen.map((b) => b.model), ['chat-m', 'other-m', 'other-m', 'other-m', 'third-m', 'third-m', 'chat-m'])
+
+  // 按原生问答的位置剔除首尾，外来消息整条计数，包含段头、分隔符和提示。
+  for (const [i, start, end] of [[1, 1, -1], [2, 1, -3], [3, 1, -5], [4, 1, -1], [5, 1, -3], [6, 3, -1]]) {
+    const { model, messages } = seen[i]
+    const history = messages.slice(start, end)
+    const text = history.map((m) => m.content).join('')
+    t.diagnostic(`第 ${i + 1} 包 ${model} 外来段合计 ${text.length} UTF-16 码元`)
+    assert.ok(text.length > 0 && text.length <= 72000)
+    assert.ok(history.every((m) => m.role === 'user'))
+    const packet = JSON.stringify(messages)
+    if (i !== 6) assert.ok(!packet.includes('甲的私有思考'))
+    if (i <= 3) continue
+    assert.ok(!packet.includes('乙的私有思考'))
+    assert.ok(text.includes('部分记录已省略') && !text.includes('旧方案'))
+    assert.ok(text.includes(block) && text.includes(decision))
+    assert.equal(messages.at(end).content, demand)
+    for (const marker of ['<skill name=', '核对 qty 📦', decision, '请读取订单']) assert.equal(packet.split(marker).length, 2, marker)
+  }
+  const retry = seen[6].messages
+  assert.equal(retry[1].content, '开始审计')
+  assert.equal(retry[2].reasoning_content, '甲的私有思考')
+  assert.ok(retry.slice(3, -1).some((m) => m.content.includes('（操作）读取 orders.csv\n\n最后这一轮没有完成')))
+  assert.doesNotMatch(JSON.stringify(retry), /A001|id,qty|call_1|tool_calls|tool_call_id|丙的私有思考/)
 })
 
 test('连续跨模型工具中断，摘要成功后请求失败，再重试只发一次完整需求', async (t) => {
