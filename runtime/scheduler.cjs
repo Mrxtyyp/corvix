@@ -578,10 +578,15 @@ const shown = (value) => redaction.scrubFields(value, redaction.cleaner(knownSec
 const maskedPending = (op) => !!op?.pending && (op.masked === op.pending.id || JSON.stringify(shown(op.pending)) !== JSON.stringify(op.pending))
 function projection(t) {
   const h = t.id === selected ? history : 0
-  const mark = [t.rev, h, knownSecrets().length].join('-')
+  // 改选角色不会修改任务版本。先比较绑定，避免缓存继续展示旧接收方和正文。
+  const p = t.preview
+  const staleReason = t.type === 'repo' && p && previewStaleReason(p)
+  const mark = [t.rev, h, knownSecrets().length, staleReason].join('-')
   const hit = projected.get(t.id)
   if (hit?.mark === mark) return hit.value
-  const value = shown(view(t, h))
+  const task = view(t, h)
+  if (staleReason) task.preview = { id: p.id, kind: p.kind, version: p.version, staleReason }
+  const value = shown(task)
   if (maskedPending(t.op)) value.op.masked = t.op.pending.id
   projected.set(t.id, { mark, value })
   return value
@@ -1959,6 +1964,16 @@ function agentTarget(tool) {
 // 预览时记下当时的角色版本和配置；批准前改选过执行者、路径或模型（哪怕又改回来），旧预览都作废。
 const roleBind = (k) => (settings.rev[k] ?? '-') + ' ' + settingsStore.signature(settings, k)
 const executorBind = () => roleBind('executor')
+const reviewerBind = () => roleBind('reviewer') + (settings.reviewer ? '' : ' env:' + BOOT)
+// 刷新只比较本地绑定，不探测 CLI 或读取钥匙串。批准时仍须完整校验实际目标。
+function previewStaleReason(p) {
+  if (p.kind === 'review') {
+    if (p.bind === reviewerBind()) return
+    if (!settings.reviewer && p.bind?.startsWith(roleBind('reviewer') + ' env:')) return '重启后需重新确认环境变量中的复核配置，请重新预览'
+    return '复核服务配置已变化，请重新预览'
+  }
+  if (p.bind !== executorBind()) return '开发执行者的设置已变化，请重新预览'
+}
 // 按设置确认开发执行者可用。预览前重新检测，避免沿用过期的登录状态。
 function ensureExecutor(e = settings.executor) {
   e = settingsStore.resolveCli(settings, e)
@@ -2049,7 +2064,7 @@ function reviewerTarget() {
   const r = settingsStore.resolveCli(settings, settings.reviewer)
   if (r?.kind === 'invalid') return { ok: false, reason: '未配置复核服务：设置里原来选的复核者已失效，请在设置里重新选择' }
   const p0 = r?.kind === 'api' ? settings.profiles.find((x) => x.id === r.profile) : null
-  const bind = roleBind('reviewer') + (r ? '' : ' env:' + BOOT)
+  const bind = reviewerBind()
   if (!reviewFromEnv() && r?.kind === 'cli')
     for (const v of [r.model, r.path])
       if (v && redaction.exposes(v, knownSecrets())) return { ok: false, reason: '复核者配置里出现了已保存的密钥，请在设置里改掉' }
@@ -2429,25 +2444,34 @@ function action(req) {
   const v = t.versions.at(-1)
   const basis = { version: t.versions.length, criteria: t.criteria, hash: v.hash }
   if (fault && (type === 'preview' || type === 'approve')) checkRoot(launch.profile, root)
+  const p = t.preview
+  const retryPreview = type === 'preview' && t.type === 'repo' && req.retry === true
+  if (type === 'reject' || type === 'approve' || retryPreview) {
+    guard(
+      p && req.op === p.id && v.hash === p.hash && p.version === basis.version && p.criteria === t.criteria,
+      '许可已失效',
+    )
+  }
   if (type === 'preview' && t.type === 'repo') {
     guard(['implement', 'review', 'rework'].includes(item), '不支持此操作')
     guard(t.mode !== 'chat' || item === 'review', '项目对话里请直接发消息；返工用“交回对话”')
     guard(t.conditions.length, '还没有验收条件。请先写好目标和验收条件，再申请复核')
     // 复核请求在途时不再申请新操作，避免结果回来时对不上版本。
     guard(!(t.reviews ?? []).some((r) => r.status === 'sending'), '复核请求还在进行中')
-    if (item === 'review') previewReview(t, req, basis)
-    else previewCodex(t, req, basis, item)
+    // 只沿用原选择，重新走快照、目标和内容检查，成功后才替换旧预览。
+    let selection = req
+    if (retryPreview) {
+      guard(item === p.kind && previewStaleReason(p), '待确认的预览已变化')
+      selection = { files: p.selected, review: p.review, findings: p.findings?.map((f) => f.id) }
+    }
+    if (item === 'review') previewReview(t, selection, basis)
+    else previewCodex(t, selection, basis, item)
   } else if (type === 'preview') {
     guard(['C1', 'C2', 'write'].includes(item))
     guard(item !== 'write' || (v.clean && !t.changed), '仅可写入干净样例一次')
     t.preview = { ...basis, id: uuid(), kind: item, patch: item === 'write' ? addition(fault) : undefined }
     event(t, '申请' + (item === 'write' ? '修改订单代码' : item + ' 本地检查'))
   } else if (type === 'reject' || type === 'approve') {
-    const p = t.preview
-    guard(
-      p && req.op === p.id && v.hash === p.hash && p.version === basis.version && p.criteria === t.criteria,
-      '许可已失效',
-    )
     guard(!req.alias || path.basename(root).startsWith('test-'))
     checkWorkspace(t, req.alias)
     if (type === 'approve' && p.tool?.name === 'agent') {

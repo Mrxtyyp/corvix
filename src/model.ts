@@ -67,6 +67,7 @@ export type Op = {
   version: number
   patch?: string
   // 真实仓库任务
+  staleReason?: string
   prompt?: string
   tool?: { path: string; version: string; name?: string; model?: string; host?: string }
   session?: string

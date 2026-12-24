@@ -868,10 +868,55 @@ export function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void })
 
 // ---------- 批准弹窗 ----------
 
+function StaleApproval({ m }: { m: Model }) {
+  const p = m.t.preview!
+  const [error, warn] = useState('')
+  const [busy, setBusy] = useState(false)
+  const unsubscribe = useRef<() => void>(() => {})
+  useEffect(() => () => unsubscribe.current(), [])
+
+  function reject() {
+    // 重新预览可能已替换旧编号，等待回执期间也要拦住关闭按钮和 Esc。
+    if (!busy) m.send('reject')
+  }
+
+  function retry() {
+    if (busy) return
+    const id = crypto.randomUUID()
+    warn('')
+    setBusy(true)
+    // 弹窗遮住了页面提示，只接收本次重新预览的回执，忽略后台刷新和其他命令。
+    unsubscribe.current = window.workbench.subscribe((msg) => {
+      if (msg.id !== id && !msg.lost) return
+      unsubscribe.current()
+      setBusy(false)
+      warn(msg.error ?? '')
+    })
+    m.send('preview', { id, item: p.kind, retry: true })
+  }
+  return (
+    <Modal title="预览已失效" close={reject}>
+      <p className="conflict">{p.staleReason}</p>
+      {error && <p role="alert" className="conflict">{error}</p>}
+      <p>
+        {p.kind === 'review' ? '将沿用已选文件。' : p.kind === 'rework' ? '将沿用已选返工问题。' : ''}
+        重新预览后仍需你批准才会执行。
+      </p>
+      <div className="actions">
+        <button onClick={reject} disabled={busy}>取消</button>
+        <button className="primary" onClick={retry} disabled={busy}>
+          重新预览
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
 export function RepoApproval({ m }: { m: Model }) {
   const { t, v, n, send } = m
   const p = t.preview!
   const reject = () => send('reject')
+  if (p.staleReason) return <StaleApproval key={p.id} m={m} />
   if (p.kind === 'review')
     return (
       <Modal title="确认外发复核" close={reject}>

@@ -12,7 +12,7 @@ const out = await build({
 export * from './runs'
 export * from './panes'
 export { Overview } from './overview'
-export { AgentPending, ChangesPane, RepoAcceptance, ReviewsPane, RunActions } from './repo'
+export { AgentPending, ChangesPane, RepoAcceptance, RepoApproval, ReviewsPane, RunActions } from './repo'
 export { ChatTab } from './chat'
 export { TaskCenter } from './task-center'
 export { SkillsPage } from './skills'
@@ -50,6 +50,72 @@ const calls = (...list) => list.flatMap(([args, result], i) => [
   { id: 'a' + i, kind: 'assistant', at: 1, text: '', calls: [{ id: 'call_0', name: 'run_command', args }] },
   ...(result === undefined ? [] : [{ id: 'r' + i, kind: 'tool', at: 1, call: 'call_0', text: result }]),
 ])
+
+test('仓库任务和项目对话：失效预览只显示原因和恢复入口，新预览仍需批准', () => {
+  for (const [mode, kind] of [['chat', 'review'], [undefined, 'review'], [undefined, 'implement'], [undefined, 'rework']]) {
+    const preview = { kind, body: '旧正文', prompt: '旧提示词', url: '旧地址', tool: { path: '旧路径' } }
+    const show = (staleReason) => render(ui.RepoApproval, { m: model({ mode, preview: { ...preview, staleReason } }) })
+    const html = show('接收方配置已变化')
+    assert.match(html, /预览已失效/)
+    assert.match(html, /接收方配置已变化/)
+    assert.doesNotMatch(html, /旧正文|旧提示词|旧地址|旧路径|仅批准|class="primary approve"/)
+    for (const label of ['取消', '重新预览']) assert.doesNotMatch(button(html, label)[1], /disabled/)
+    assert.match(show(), /仅批准本次/)
+  }
+})
+
+test('重新预览期间拦截取消和关闭，仅在本次命令失败后显示原因并恢复操作', () => {
+  let reply, request
+  let rejects = 0
+  const preview = { id: 'old', kind: 'review', staleReason: '接收方已变化', body: '旧正文' }
+  const m = model({ preview }, { send(type, extra) {
+    if (type === 'reject') {
+      rejects++
+      return
+    }
+    assert.equal(type, 'preview')
+    assert.equal(extra.item, 'review')
+    assert.equal(extra.retry, true)
+    assert.ok(extra.id)
+    request = extra.id
+  } })
+  // 和任务中心一样，在一次服务端渲染内触发按钮并模拟命令回执。
+  function Scenario() {
+    const dialog = ui.RepoApproval({ m })
+    const tree = dialog.type(dialog.props)
+    const actions = tree.props.children.find((c) => c?.props?.className === 'actions')
+    const cancel = actions.props.children.find((c) => c.props.children === '取消')
+    const retry = actions.props.children.find((c) => c.props.children === '重新预览')
+    if (!request) {
+      retry.props.onClick()
+      reply({ id: 'other', error: '其他命令失败' })
+    } else if (retry.props.disabled) {
+      assert.equal(cancel.props.disabled, true)
+      cancel.props.onClick()
+      // 关闭按钮和 Esc 共用 Modal 的 close 回调。
+      tree.props.close()
+      assert.equal(rejects, 0)
+      assert.ok(reply)
+      reply({ id: request, error: '未配置复核服务' })
+    } else {
+      cancel.props.onClick()
+    }
+    return tree
+  }
+  const previous = globalThis.window
+  globalThis.window = { workbench: { subscribe(cb) { reply = cb; return () => { reply = undefined } } } }
+  try {
+    const html = render(Scenario)
+    assert.equal(reply, undefined)
+    assert.equal(rejects, 1)
+    assert.match(html, /role="alert"[^>]*>未配置复核服务/)
+    assert.doesNotMatch(html, /其他命令失败|旧正文|仅批准/)
+    for (const label of ['取消', '重新预览']) assert.doesNotMatch(button(html, label)[1], /disabled/)
+  } finally {
+    if (previous === undefined) delete globalThis.window
+    else globalThis.window = previous
+  }
+})
 
 test('写坏的命令参数：概况和对话照常显示，只列真正运行过的命令', () => {
   const bad = '{"error":"args 必须是字符串数组"}'
