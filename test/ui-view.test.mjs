@@ -73,6 +73,9 @@ test('单工作树索引冲突独立预警，重叠文件能定位双方任务',
   assert.match(plainText(html), /1 项冲突预警/)
   assert.match(plainText(html), /docs\/order.md.*Git 未解决/)
   assert.match(plainText(html), /src\/export.ts.*仅路径重叠.*修正列名.*补充导出/)
+  const solo = render(ui.ParallelPage, { report: { ...report, pairs: [], trees: [trees[0]] }, data: { tasks: [{ id: 'a', title: '修正列名' }] }, send() {} })
+  assert.match(plainText(solo), /重叠与冲突 1 .*1 项冲突预警/)
+  assert.doesNotMatch(plainText(solo), /只有一项任务|未发现路径重叠/)
 })
 
 test('只读交接界面区分不可用、外发核对、结果未知与本地交回', () => {

@@ -14,7 +14,7 @@ export type ParallelReport = {
 } | { loading: true } | { error: string }
 const rank = { unmerged: 0, conflict: 1, unknown: 2, same: 3, clean: 4 }
 const labels = { unmerged: 'Git 未解决', conflict: '试算冲突', unknown: '待核实', same: '内容相同', clean: '仅路径重叠' }
-const tabs = ['文件重叠', '任务变更', '回收预览'] as const
+const tabs = ['重叠与冲突', '任务变更', '回收预览'] as const
 type Tab = typeof tabs[number]
 type Props = { report: ParallelReport; data: Data; send: Command; menu: ReactNode; off: boolean; open: (id: string) => void }
 
@@ -68,7 +68,7 @@ function Worktree({ task, tree, preview, off, visit, stale }: {
 export function ParallelPage({ report, data, menu, send, off, open }: Props) {
   const [repo, setRepo] = useState('')
   const [focused, focus] = useState('')
-  const [tab, setTab] = useState<Tab>('文件重叠')
+  const [tab, setTab] = useState<Tab>('重叠与冲突')
   const loading = 'loading' in report
   const current = 'trees' in report ? report : undefined
   const groups = new Map<string, Tree[]>()
@@ -125,8 +125,8 @@ export function ParallelPage({ report, data, menu, send, off, open }: Props) {
             <nav>{tabs.map((key) => <button key={key} aria-pressed={tab === key} onClick={() => {
               setTab(key)
               if (key === '回收预览' && tab !== key && !off) refresh()
-            }}>{key}{key === '文件重叠' && <small>{overlaps.length}</small>}</button>)}</nav>
-            {tab === '文件重叠' ? <>
+            }}>{key}{key === '重叠与冲突' && <small>{overlaps.length + unresolved.length}</small>}</button>)}</nav>
+            {tab === '重叠与冲突' ? <>
               <h2><GitCompare />{stale || current?.incomplete ? '核对不完整 · 已发现 ' : ''}{overlaps.filter((p) => rank[p.kind] < 2).length + unresolved.length} 项冲突预警</h2>
               <p>按相对路径比较本机任务。试算使用同基线的工作区最终文本，不预测整个分支的合并结果。</p>
               {unresolved.map(({ id, file }, i) => <article key={i} className="pc-pair unmerged">

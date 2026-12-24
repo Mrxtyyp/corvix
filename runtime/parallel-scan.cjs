@@ -145,6 +145,10 @@ function checkPair(a, b, dirs) {
   const file = a.change.file
   if (a.change.stages.includes('未解决') || b.change.stages.includes('未解决'))
     return { kind: 'unmerged', reason: 'Git 索引存在未合并项' }
+  // 同时存在两层本地变化时，不能用最终磁盘内容替暂存结果下结论。
+  if ([a, b].some(({ change: { stages } }) => stages.includes('已暂存') &&
+    (stages.includes('未暂存') || stages.includes('未跟踪'))))
+    return unknown('索引与工作区内容不一致，请分别核对')
   if (file !== b.change.file) return unknown('路径大小写或 Unicode 形式不同')
   if (a.tree.baseline !== b.tree.baseline) return unknown('基线不同，请先核对共同祖先')
   if (a.tree.diverged || b.tree.diverged) return unknown('分支偏离创建基线')

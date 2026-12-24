@@ -109,6 +109,26 @@ test('提交但未合入、不同基线和分支异常不能误报可回收', as
   assert.ok(current.incomplete && current.trees.find(x => x.invalid)?.reasons.length)
 })
 
+test('同一路径的索引与工作区分离时，即使磁盘内容相同也不能据此排除冲突', async (t) => {
+  const { w, left, right } = await open(t)
+  const original = fs.readFileSync(path.join(left, 'orders.csv'))
+  write(right, 'orders.csv', 'id,quantity\n')
+  write(left, 'orders.csv', 'id,count\n')
+  git(left, 'add', 'orders.csv')
+  write(left, 'orders.csv', original)
+  for (const local of ['未暂存', '未跟踪']) {
+    // 仅移除这个隔离样例的索引条目，不改磁盘文件。
+    if (local === '未跟踪') git(left, 'update-index', '--force-remove', '--', 'orders.csv')
+    const before = evidence(left)
+    const report = await scan(w)
+    assert.ok(report.trees.some((x) => x.changes.some((f) => f.stages.includes('已暂存') && f.stages.includes(local))))
+    assert.equal(report.pairs[0].kind, 'unknown')
+    assert.match(report.pairs[0].reason, /索引与工作区/)
+    assert.deepEqual(fs.readFileSync(path.join(left, 'orders.csv')), original)
+    assert.deepEqual(evidence(left), before)
+  }
+})
+
 test('Git 索引中的真实未合并项与只读试算结果分开', async (t) => {
   const { w, left, right } = await open(t)
   write(left, 'orders.csv', 'id,quantity\n')
