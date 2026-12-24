@@ -1134,9 +1134,9 @@ function byMaker(t, rows, mine) {
   }
   return groups.toReversed().map((g) => ({ ...g, rows: g.rows.toReversed() }))
 }
-function chatHistory(t, tool) {
+function chatHistory(t, tool, allowed) {
   const local = withoutPaths(t)
-  const all = outgoing(t, store.chat(t.id), makerOf(tool), local)
+  const all = outgoing(t, store.chat(t.id), makerOf(tool), local, allowed)
   // 摘要是当时的模型看着全部内容写的，里面可能有停用的技能、命令输出。只给写它的那个模型用；
   // 换了模型就不用它，从过滤过的原始记录重新整理。
   const wrote = new Map([...t.operations, ...(t.op ? [t.op] : [])].map((o) => [o.id, makerOf(o.tool)]))
@@ -1249,28 +1249,36 @@ function sendable(rows) {
 }
 // 只处理附加的技能内容，用户自己写的话不动。分不开时宁可不带技能内容。
 const attachedPart = ({ said, content }, change) => said + (content.startsWith(said) ? change(content.slice(said.length)) : '\n\n（当时选用的技能内容已省略）')
-// 准备交给 maker 的对话记录，chatHistory 和 codexRows 都从这里取。用户自己写的话始终原样。附加的技能内容分两种：
-// 当初就是发给它的，它已经看过，历史保持原样；当初发给别的接收方的，现在停用、改过或移走了就不带，仍可用的去掉本机路径。
-function outgoing(t, rows, maker, local) {
+// 技能记录保存的是完整的 maker。用实际执行过的配置找出同一服务的模型，旧记录也能匹配，无需拆解字符串。
+function apiMakers(t, tool) {
+  const allowed = new Set([makerOf(tool), CODEX])
+  for (const { tool: x } of t.operations) {
+    if (x?.name === 'agent' && x.profile === tool.profile && x.baseUrl === tool.baseUrl && x.keyRef === tool.keyRef) allowed.add(makerOf(x))
+  }
+  return allowed
+}
+// 同一模型保留原文，换模型先检查停用状态、清理路径。跨 API 服务只留用户原话和停用说明。
+function outgoing(t, rows, maker, local, allowed) {
   const list = sendable(rows)
   const other = (r) => r.kind === 'user' && r.body.skills && r.body.to !== maker
   const bad = new Set(skills.stale(projectOf(t), list.filter(other).flatMap((r) => r.body.skills)))
   return list.map((r) => {
     if (!other(r)) return r
     const off = r.body.skills.filter((s) => bad.has(s)).map((s) => s.title)
+    if (!off.length && allowed && !allowed.has(r.body.to)) return { ...r, body: { role: 'user', content: r.body.said } }
     const rest = r.body.skills.length > off.length ? '。同一条消息里选用的 ' + r.body.skills.map((s) => s.title).filter((x) => !off.includes(x)).join('、') + ' 也没有附上' : ''
     const content = off.length ? r.body.said + '\n\n（当时选用的技能 ' + off.join('、') + ' 已停用或内容变了，没有附上' + rest + '）' : attachedPart(r.body, local.text)
     return { ...r, body: { ...r.body, content } }
   })
 }
 // 现在仍算在这个对话里的技能，去掉已经移除的。to 是当初选用时的接收方。
-const liveSkills = (t) => sendable(store.chat(t.id)).flatMap((r) => (r.body.skills ?? []).map((s) => ({ ...s, to: r.body.to })))
+const liveSkills = (t, allowed) => sendable(store.chat(t.id)).filter((r) => !allowed || allowed.has(r.body.to)).flatMap((r) => (r.body.skills ?? []).map((s) => ({ ...s, to: r.body.to })))
 const CODEX = makerOf({ name: 'codex' })
 // 可以给 Codex 副本的，只有选用时就是发给它的。原来发给别的模型的，换过来时只给清理过的正文，副本是没清理的原文，不能给。
 const codexSkills = (t) => liveSkills(t).filter((s) => s.to === CODEX)
 // 最后一段还没有得到回复的用户消息里，带着技能的那几条。
-function waitingSkills(t) {
-  const rows = codexRows(t, 0)
+function waitingSkills(t, allowed) {
+  const rows = codexRows(t, 0, allowed)
   return rows.slice(rows.findLastIndex((r) => r.kind !== 'user') + 1).filter((r) => r.skills)
 }
 const staleText = (list) => '选用的技能 ' + [...new Set(list.map((s) => s.title))].join('、') + ' 已停用或内容变了，没有发送消息。重新启用后再重试，或直接写一条新消息，就不会再带它'
@@ -1322,11 +1330,12 @@ function answerSkill(t, ask) {
       const bad = skills.stale(projectOf(t), ask.check)
       reply = bad.length ? { error: staleText(bad) } : giveCodex(t, ask.check)
     } else {
-      const used = liveSkills(t).findLast((u) => u.label === ask.label)
+      const available = liveSkills(t, apiMakers(t, t.op.tool))
+      const used = available.findLast((u) => u.label === ask.label)
       guard(used, '这个对话里没有选用过这个技能')
       reply = skills.readFor(projectOf(t), used, ask.path, ask.start, ask.end)
       // 选用时不是发给现在这个模型的，附件和正文一样去掉本机路径。
-      if (reply.content && !liveSkills(t).some((u) => u.label === ask.label && u.to === makerOf(t.op.tool))) reply.content = withoutPaths(t).text(reply.content)
+      if (reply.content && !available.some((u) => u.label === ask.label && u.to === makerOf(t.op.tool))) reply.content = withoutPaths(t).text(reply.content)
     }
   } catch (e) {
     reply = { error: redactAll()(e.message) }
@@ -1336,7 +1345,7 @@ function answerSkill(t, ask) {
 
 // Codex 会话还没看过的对话记录。会话由 Codex 自己保存，这里只记它看到哪一条（thread.upto）：
 // unsure：上一轮已受理、但没等到结束就断了，不知道有没有存进会话，下次接续时先核实；echo：那一轮的回复已经在会话里，不用再带。
-function codexRows(t, after) {
+function codexRows(t, after, allowed) {
   const scrub = redactAll()
   const local = withoutPaths(t)
   const rows = outgoing(t, store.chat(t.id, after), CODEX, local)
@@ -1345,7 +1354,7 @@ function codexRows(t, after) {
   const userText = (r) => (r.body.skills && r.body.content.startsWith(r.body.said) ? attachedPart(r.body, skillKit.withoutFiles) : String(r.body.content ?? ''))
   return rows
     .filter((r) => ['user', 'assistant'].includes(r.kind))
-    .map((r) => ({ id: r.id, seq: r.seq, kind: r.kind, op: r.op, text: scrub(r.kind === 'user' ? userText(r) : local.text(spoken(r, results))), ...(r.body.skills ? { said: scrub(String(r.body.said ?? '')), skills: r.body.skills.map((s) => ({ id: s.id, hash: s.hash, title: s.title, ...(r.body.to === CODEX ? {} : { plain: true }) })) } : {}) }))
+    .map((r) => ({ id: r.id, seq: r.seq, kind: r.kind, op: r.op, text: scrub(r.kind === 'user' ? userText(r) : local.text(spoken(r, results))), ...(r.body.skills && (!allowed || allowed.has(r.body.to)) ? { said: scrub(String(r.body.said ?? '')), skills: r.body.skills.map((s) => ({ id: s.id, hash: s.hash, title: s.title, ...(r.body.to === CODEX ? {} : { plain: true }) })) } : {}) }))
     .filter((r) => r.text.trim())
 }
 
@@ -1419,7 +1428,13 @@ function chatTarget(t, e = chatRole(t)) {
 }
 function chatData(all) {
   const t = all.find((x) => x.id === selected && x.mode === 'chat')
-  return { chatTarget: redaction.deepScrub(chatTarget(t), redactAll()), chat: t ? chatView(t) : null }
+  const target = chatTarget(t)
+  const previous = t?.chat?.previousApi
+  if (target.ok && target.kind === 'api' && !target.granted && previous && !t.chat.agent) {
+    const back = chatTarget(t, previous.role)
+    if (back.ok && back.granted && back.bind === previous.bind) target.previous = { ...previous, name: back.name }
+  }
+  return { chatTarget: redaction.deepScrub(target, redactAll()), chat: t ? chatView(t) : null }
 }
 // 有对话正在运行，或已经受理、马上要派发。
 const busyChats = () => store.all().filter((t) => t.mode === 'chat' && t.op && (running.has(t.op.id) || !t.op.consumed))
@@ -1453,6 +1468,9 @@ function prepareChat(t, req, turnInfo) {
   const target = chatTarget(t)
   guard(target.ok, target.reason)
   guard(target.granted, '还没有同意把这个对话发给 ' + target.host + '，请先确认')
+  // 旧版纯文字消息没有绑定。草稿技能必须明确对应当前服务，不能借用其他已同意过的接收方。
+  const needsBind = target.kind === 'api' && !t.chat.agent && req.skills?.length
+  if (needsBind || req.bind !== undefined) guard(req.bind === target.bind, '接收方刚刚变了，请重新核对后再发送')
   // 技能只跟着用户自己写的话走；返工、开始一步和重试不带。要在动任务之前判断。
   guard(!req.skills?.length || (!req.retry && !req.review && !req.step), '技能要和你写的消息一起发')
   const agent = t.chat.agent && roster.available(t.chat.agent)
@@ -1645,6 +1663,8 @@ function chatConfigure(t, req, cmd) {
     guard(req.bind === target.bind, '接收方刚刚变了，请重新核对后再同意')
     t.chat.grants = [...new Set([...(t.chat.grants ?? []), target.bind])].slice(-50)
     t.chat.grant = { bind: target.bind, host: target.host, model: target.model, at: Date.now() }
+    // 跟随默认执行者的对话也要记下实际模型，以便设置变更后能选回。
+    if (!t.chat.agent && target.kind === 'api') t.chat.previousApi = { bind: target.bind, role: { ...chatRole(t), model: target.model } }
     rows.push(setup(t, '已同意把这个对话的消息和读到的文件发给 ' + target.host + ' · ' + target.model))
   } else if (req.type === 'chat-executor') {
     // 旧客户端只传工具名。优先沿用已选的 Codex，否则引用主项，不能跳过目录或采信请求里的路径和模型。
@@ -1656,17 +1676,26 @@ function chatConfigure(t, req, cmd) {
     guard(role, '这个模型已不在设置里，请刷新后重新选择')
     const target = chatTarget(t, role)
     guard(target.ok, target.reason)
+    if (req.returnBind !== undefined) guard(target.granted && target.bind === req.returnBind && target.bind === t.chat.previousApi?.bind, '原服务已变化，请重新选择')
     if (JSON.stringify(role) === JSON.stringify(t.chat.executor)) return
     const from = settingsStore.resolve(settings, chatRole(t))
     const before = chatRole(t)
     const after = settingsStore.resolveCli(settings, role)
     const same = role.kind === 'api' ? from?.p.id === role.profile && from.model === role.model
       : before?.kind === 'cli' && before.tool === 'codex' && before.model === after.model && before.path === after.path
+    if (target.kind === 'api' && target.granted) t.chat.previousApi = { bind: target.bind, role }
+    else if (from && target.kind === 'api') {
+      const current = chatTarget(t)
+      if (current.ok && current.granted) t.chat.previousApi = { bind: current.bind, role: { kind: 'api', profile: from.p.id, model: from.model } }
+    }
     t.chat.executor = role
     // Codex 只能读选用时就是给它的技能附件。
     const others = target.kind === 'codex' ? liveSkills(t).filter((s) => s.to !== CODEX) : []
     const files = [...new Set(others.filter((s) => skills.attached(projectOf(t), [s]).length).map((s) => s.title))]
-    if (!same) rows.push(setup(t, '已换成 ' + (target.kind === 'codex' ? target.model : target.name + ' · ' + target.model) + (store.chat(t.id).some((r) => r.kind === 'user') ? '，前面的对话会一起交给它' : '') + (files.length ? '。技能 ' + files.join('、') + ' 附带的文件不会带过去，需要时请重新选用' : '')))
+    const handoff = from && role.kind === 'api' && from.p.id !== role.profile
+      ? '，下次发送会带上对话和操作摘要，原服务的技能请重新选用'
+      : '，前面的对话会一起交给它'
+    if (!same) rows.push(setup(t, '已换成 ' + (target.kind === 'codex' ? target.model : target.name + ' · ' + target.model) + (store.chat(t.id).some((r) => r.kind === 'user') ? handoff : '') + (files.length ? '。技能 ' + files.join('、') + ' 附带的文件不会带过去，需要时请重新选用' : '')))
   } else if (req.type === 'chat-access') {
     guard(['read', 'write'].includes(req.access), '无效的权限')
     guard(req.access === 'read' || !t.repo.plain, NO_GIT)
@@ -1831,14 +1860,15 @@ function dispatch(id, token) {
       // 派发时再核一次接收目标；对不上就让智能体直接报错结束，不发任何请求。
       const a = agentTarget(op.tool)
       // 上一条没发成功、这次重试：里面的技能停用或变了就不发。
-      const bad = op.kind === 'chat' ? skills.stale(projectOf(t), waitingSkills(t).flatMap((r) => r.skills)) : []
+      const allowed = op.kind === 'chat' && apiMakers(t, op.tool)
+      const bad = op.kind === 'chat' ? skills.stale(projectOf(t), waitingSkills(t, allowed).flatMap((r) => r.skills)) : []
       child.stdin.write(
         JSON.stringify({
           workspace: t.repo.workspace,
           prompt: op.prompt,
           // 这个对话里用过、带附件的技能。只给名称，每次读都要来问。
-          skills: op.kind === 'chat' ? skills.attached(projectOf(t), liveSkills(t)) : [],
-          chat: op.kind === 'chat' ? { access: op.access, instructions, commands, history: chatHistory(t, op.tool), plain: !!t.repo.plain, stream: !plainFor(t).includes(makerOf(op.tool)) } : undefined,
+          skills: op.kind === 'chat' ? skills.attached(projectOf(t), liveSkills(t, allowed)) : [],
+          chat: op.kind === 'chat' ? { access: op.access, instructions, commands, history: chatHistory(t, op.tool, allowed), plain: !!t.repo.plain, stream: !plainFor(t).includes(makerOf(op.tool)) } : undefined,
           refuse: !a.ok ? a.reason : bad.length ? staleText(bad) : undefined,
           url: a.ok ? a.url : '',
           model: op.tool.model,

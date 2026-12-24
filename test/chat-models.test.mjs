@@ -4,9 +4,9 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
-import { decideOn, waitPending } from './helpers/agent.mjs'
+import { chat, decideOn, service, waitPending } from './helpers/agent.mjs'
 import { call, idle, items, openChat, say } from './helpers/chat.mjs'
-import { until } from './helpers/harness.mjs'
+import { mockReview, until } from './helpers/harness.mjs'
 import { find, md, put } from './helpers/skills.mjs'
 
 const settings = (w, action, extra, expected) => w.command('settings', { action, ...extra }, expected)
@@ -70,6 +70,128 @@ test('旧请求沿用已选 Codex 的模型，显式传错编号时拒绝回退'
     await pick(w, { ...CODEX, cliId }, /已不在设置里/)
     assert.deepEqual(w.task().chat.executor, selected)
   }
+})
+
+test('跨服务切换：取消、授权和重启都不会发送，技能按接收方隔离', async (t) => {
+  // 乙会在不同轮次请求同一附件，每次需要新的工具调用编号。
+  const readAudit = () => call('read_skill_file', { skill: 'audit', path: 'note.md' })
+  const { h, w, mock: a, key, api, check } = await setup(t, (body, n) => {
+    if (n === 1) return call('run_command', { cmd: 'node', args: ['-e', "console.log(['PRIVATE','RESULT'].join('-'))"], purpose: '生成测试标记' })
+    if (n === 2) return readAudit()
+    return { content: '甲公开回复' }
+  })
+  const keyB = 'sk-b-' + randomUUID()
+  const probe = service([])
+  const b = await mockReview(t, (raw) => {
+    const body = JSON.parse(raw)
+    if (!body.tools || body.tools.some((x) => x.function.name === 'echo_number')) return probe(raw)
+    const last = body.messages.at(-1)
+    const read = last.role === 'user' && ['乙重新选用', '乙只选别的'].some((x) => last.content.startsWith(x))
+    return { text: chat(read ? readAudit() : { content: '乙公开回复' }) }
+  })
+  await settings(w, 'save-profile', { profile: { name: '乙服务', baseUrl: b.base, model: 'chat-m' }, key: keyB })
+  const other = w.data.settings.profiles.find((p) => p.name === '乙服务').id
+  await check(other)
+  const roleB = api('chat-m', other)
+  const bindA = w.data.chatTarget.bind
+  put(path.join(h.dir, '.agents', 'skills'), 'audit', { 'SKILL.md': md('audit', { body: '私有技能正文' }), 'note.md': '私有附件内容' })
+  const skills = [(await find(w, 'audit')).id]
+  await w.command('chat-access', { access: 'write' })
+  await w.command('chat-send', { text: '甲公开原话', skills, bind: bindA })
+  await waitPending(w, 'command')
+  assert.doesNotMatch(a.requests.at(-1).body, /PRIVATE-RESULT/)
+  await decideOn(w, 'approve')
+  await idle(w)
+  const lastA = () => a.requests.at(-1).body
+  assert.match(lastA(), /PRIVATE-RESULT/)
+  assert.match(lastA(), /私有技能正文/)
+  assert.match(lastA(), /私有附件内容/)
+  await pick(w, api('other-m'))
+  await say(w, '同服务换模型')
+  assert.match(lastA(), /私有技能正文/)
+  assert.ok(JSON.parse(lastA()).tools.some((x) => x.function.name === 'read_skill_file'))
+
+  const counts = () => [a.requests.length, b.requests.length]
+  const before = counts()
+  await pick(w, roleB)
+  const { bind, previous, granted } = w.data.chatTarget
+  assert.equal(granted, false)
+  assert.notEqual(bind, bindA)
+  assert.deepEqual(previous.role, api('other-m'))
+  assert.equal(previous.bind, bindA)
+  await w.command('chat-send', { text: '不能发送' }, /还没有同意/)
+  await w.command('chat-executor', { value: previous.role, returnBind: previous.bind })
+  assert.equal(w.data.chatTarget.bind, bindA)
+  assert.equal(w.data.chatTarget.granted, true)
+  await w.command('chat-grant', { bind }, /接收方刚刚变了/)
+  await pick(w, roleB)
+  assert.equal(w.data.chatTarget.granted, false)
+  await w.command('chat-grant', { bind: bindA }, /接收方刚刚变了/)
+  assert.equal(w.data.chatTarget.granted, false)
+  await w.command('chat-grant', { bind })
+  assert.equal(w.data.chatTarget.granted, true)
+  assert.deepEqual(counts(), before)
+  await w.close()
+  const next = h.launch()
+  await next.ready()
+  assert.equal(next.data.chatTarget.bind, bind)
+  assert.equal(next.data.chatTarget.granted, true)
+  await next.command('chat-send', { text: '旧草稿', skills, bind: bindA }, /接收方刚刚变了/)
+  await next.command('chat-send', { text: '无绑定旧草稿', skills }, /接收方刚刚变了/)
+  assert.deepEqual(counts(), before)
+  await say(next, '乙公开原话')
+  assert.equal(b.requests.length, before[1] + 1)
+  const first = b.requests.at(-1).body
+  for (const text of ['甲公开原话', '甲公开回复', '乙公开原话']) assert.ok(first.includes(text))
+  assert.doesNotMatch(first, /私有技能正文|私有附件内容|旧草稿/)
+  assert.ok(!JSON.parse(first).tools.some((x) => x.function.name === 'read_skill_file'))
+  // 即使乙有别的附件工具，也不能靠猜名称读取甲的附件。
+  put(path.join(h.dir, '.agents', 'skills'), 'other', { 'SKILL.md': md('other'), 'note.md': '其他附件' })
+  await say(next, '乙只选别的', { skills: [(await find(next, 'other')).id] })
+  assert.match(b.requests.at(-1).body, /没有选用过这个技能/)
+  const beforeReselect = b.requests.slice(before[1])
+  assert.equal(beforeReselect.length, 3)
+  for (const req of beforeReselect) assert.doesNotMatch(req.body, /私有技能正文|私有附件内容|旧草稿/)
+  await say(next, '乙重新选用', { skills })
+  assert.match(b.requests.at(-1).body, /私有技能正文/)
+  assert.match(b.requests.at(-1).body, /私有附件内容/)
+  assert.equal(a.requests.length, before[0])
+  await pick(next, api('chat-m'))
+  assert.equal(next.data.chatTarget.granted, true)
+  await say(next, '回到甲')
+  assert.match(lastA(), /乙公开原话/)
+  assert.match(lastA(), /PRIVATE-RESULT/)
+  assert.equal(lastA().split('私有技能正文').length, 2)
+  for (const [server, own, foreign] of [[a, key, keyB], [b, keyB, key]]) {
+    for (const { headers, body } of server.requests) {
+      assert.equal(headers.authorization, 'Bearer ' + own)
+      assert.ok(!JSON.stringify(headers).includes(foreign) && !body.includes(foreign))
+      if (server === b) assert.doesNotMatch(body, /PRIVATE-RESULT/)
+    }
+  }
+})
+
+test('未确认的切换重启后仍可取消，原服务换 Key 后不能用旧授权返回', async (t) => {
+  const { h, w, mock, profile, save, check, use } = await openChat(t, () => ({ content: '好' }))
+  const bind = w.data.chatTarget.bind
+  await save('乙服务', 'chat-m')
+  const other = w.data.settings.profiles.find((p) => p.id !== profile).id
+  await check(other)
+  await use(other)
+  assert.equal(w.data.chatTarget.granted, false)
+  await w.close()
+  const next = h.launch()
+  await next.ready()
+  const { previous } = next.data.chatTarget
+  assert.equal(next.data.chatTarget.granted, false)
+  assert.equal(previous.bind, bind)
+  await settings(next, 'save-profile', { profile: { id: profile, name: '模拟服务', baseUrl: mock.base, model: 'chat-m' }, key: 'sk-new-' + randomUUID() })
+  await settings(next, 'check-profile', { profile, confirm: true })
+  await until(() => next.data.settings.profiles.find((p) => p.id === profile).check?.tools)
+  assert.equal(next.data.chatTarget.previous, undefined)
+  await next.command('chat-executor', { value: previous.role, returnBind: bind }, /原服务已变化/)
+  assert.equal(next.data.chatTarget.name, '乙服务')
+  assert.equal(next.data.chatTarget.granted, false)
 })
 
 test('同一服务里换模型：不用重新同意，请求用新模型，前面的对话整理成文字交给它', async (t) => {
@@ -263,8 +385,9 @@ test('R 复核反例：两个模型用同一个工具编号，结果各归各的
 })
 
 test('R 复核反例：两份配置的地址和模型相同、账号不同，思考记录不互带', async (t) => {
-  const { w, mock, seen, api, profile } = await setup(t, () => ({ content: '答', reasoning_content: '甲账号的思考' }))
-  await say(w, '第一问')
+  const { h, w, mock, seen, api, profile } = await setup(t, () => ({ content: '答', reasoning_content: '甲账号的思考' }))
+  put(path.join(h.dir, '.agents', 'skills'), 'private', { 'SKILL.md': md('private', { body: '甲账号技能' }), 'note.md': '甲附件' })
+  await say(w, '第一问', { skills: [(await find(w, 'private')).id] })
   await settings(w, 'save-profile', { profile: { name: '乙账号', baseUrl: mock.base, models: ['chat-m'] }, key: 'sk-b-' + randomUUID() })
   const other = w.data.settings.profiles.find((p) => p.id !== profile).id
   await settings(w, 'check-profile', { profile: other, confirm: true })
@@ -273,7 +396,7 @@ test('R 复核反例：两份配置的地址和模型相同、账号不同，思
   assert.equal(w.data.chatTarget.granted, false, '换了账号要同意')
   await w.command('chat-grant', { bind: w.data.chatTarget.bind })
   await say(w, '第二问')
-  assert.ok(!JSON.stringify(seen.at(-1)).includes('甲账号的思考'))
+  assert.doesNotMatch(JSON.stringify(seen.at(-1)), /甲账号的思考|甲账号技能|read_skill_file/)
   assert.match(seen.at(-1).messages[1].content, /【用户】第一问\n\n【助手】答$/)
 })
 

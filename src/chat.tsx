@@ -9,7 +9,7 @@ import { AgentPending, PickRepo, RunActions } from './repo'
 import { ModelPicker } from './model-picker'
 import { time, type ChatItem, type Command, type Data, type Live, type Model, type Op, type PlanStep, type Task } from './model'
 import * as pick from './open-request'
-import { menuId, picked, SkillChips, SkillMenu, type Library } from './skills'
+import { draftSkills, menuId, saveDraftSkills, SkillChips, SkillMenu, type Library } from './skills'
 import { cutSlash, matchSkills, slashAt } from './skill-view'
 
 // ---------- 打开项目 ----------
@@ -173,7 +173,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
       ) : t.team || t.parentTeam ? (
         <div className="tc-back">{op && !unknown && <RunActions m={m} />}<span>协作对话 · 请在任务中心派发或回复</span></div>
       ) : (
-        <Composer key={t.id} m={m} data={data} error={error} mentioned={mentioned} granted={granted} blocked={!!failure || unknown || t.readOnly === true} configure={configure} skills={skills} manage={manage} />
+        <Composer key={t.id + ':' + (target?.ok ? target.bind : '')} m={m} data={data} error={error} mentioned={mentioned} granted={granted} blocked={!!failure || unknown || t.readOnly === true} configure={configure} skills={skills} manage={manage} />
       )}
     </>
   )
@@ -371,9 +371,11 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
   }
   const box = useRef<HTMLTextAreaElement>(null)
   // 选用的技能。“/”菜单按光标位置打开；at 是菜单里选中的第几个。
-  const [picks, setPicks] = useState(() => picked.get(t.id) ?? [])
+  // 文字按对话保留，草稿技能只属于选用时的接收方。切换页签后重新挂载也要核对。
+  const bind = target?.ok ? target.bind : ''
+  const [picks, setPicks] = useState(() => draftSkills(t.id, bind))
   const keep = (list: typeof picks) => {
-    picked.set(t.id, list)
+    saveDraftSkills(t.id, bind, list)
     setPicks(list)
   }
   const [slash, setSlash] = useState<ReturnType<typeof slashAt>>(null)
@@ -409,7 +411,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
     if (seen.current === mentioned) return
     seen.current = mentioned
     setText(drafts.get(t.id) ?? '')
-    setPicks(picked.get(t.id) ?? [])
+    setPicks(draftSkills(t.id, bind))
     box.current?.focus()
   }, [mentioned])
   // 从 Skills 页面带着技能过来时，直接就能接着打字。
@@ -471,14 +473,21 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
           </p>
         ) : (
           <p>
-            你的消息，以及模型读到的项目文件，会发给 <code>{target.host}</code> 的 <code>{target.model}</code>，按服务计费。
+            你的消息和模型读到的项目文件会发给 <strong>{target.name}</strong>（<code>{target.host}</code>）的 <code>{target.model}</code>，按服务计费。
             同意后，这个对话里的消息直接发送。{agent?.access === 'read' ? '此岗位只读，不能写入或执行命令。' : agent && !agent.commands ? '补丁需逐次批准，此岗位禁止运行命令。' : '每个补丁、每条命令仍要你逐次批准。'}
             {!agent && '之后换成这个服务的其他模型，不再另外询问。'}
           </p>
         )}
-        {!!data.chat?.items.some((x) => x.kind === 'user') && <p>前面的对话会一起交给它。</p>}
+        {target.kind === 'api' && !link ? (
+          <p>确认只授权，不会立即发送。下次发送会带上历史消息、公开回复和操作摘要，不转交其他 API 服务的命令输出、技能正文或附件。需要的技能请在新服务重新选用。</p>
+        ) : !!data.chat?.items.some((x) => x.kind === 'user') && <p>前面的对话会一起交给它。</p>}
         <div className="actions inline">
           {switcher}
+          {target.previous && (
+            <button disabled={blocked || !!op} onClick={() => send('chat-executor', { value: target.previous?.role, returnBind: target.previous?.bind })}>
+              取消切换，回到 {target.previous.name} · {target.previous.role.model}
+            </button>
+          )}
           <button className="primary" disabled={blocked || !!op} onClick={() => send('chat-grant', { bind: target.bind })}>
             <ShieldCheck />
             同意，继续
@@ -492,7 +501,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
     if (!can) return
     const id = crypto.randomUUID()
     setSent(id)
-    send('chat-send', { id, text: draft.trim(), ...(picks.length ? { skills: picks.map((s) => s.id) } : {}) })
+    send('chat-send', { id, bind: target.bind, text: draft.trim(), ...(picks.length ? { skills: picks.map((s) => s.id) } : {}) })
   }
   return (
     <div className="composer">

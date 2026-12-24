@@ -265,7 +265,7 @@ export type CanvasReply = {
   kept?: string
   saved?: string
 }
-export type ChatTarget = { ok: true; kind: 'api' | 'codex'; cliPath?: string; name: string; host: string; model: string; bind: string; granted: boolean } | { ok: false; reason: string }
+export type ChatTarget = { ok: true; kind: 'api' | 'codex'; cliPath?: string; name: string; host: string; model: string; bind: string; granted: boolean; previous?: { role: Role; bind: string; name: string } } | { ok: false; reason: string }
 export type Job = 'dev' | 'qa' | 'arch'
 export type Member = { id: string; role: Job; title: string; detail: string; project: boolean; access: 'read' | 'write' }
 export type Team = { people: Member[]; note: string; limit: number; at: number; closed?: { accepted: boolean; at: number; version: number; hash: string } }

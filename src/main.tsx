@@ -59,12 +59,13 @@ function App() {
   const carried = useRef<string | undefined>(undefined)
   const tasks = data?.tasks.filter((r) => r.type === 'repo') ?? []
   const t = tasks.find((r) => r.id === data?.selected)
+  const draftBind = data?.chatTarget?.ok ? data.chatTarget.bind : ''
   // 换了任务（包括刚建好的新任务）就回到“概况”。
   useEffect(() => setPane('info'), [t?.id])
   // 从 Skills 页面开的新对话：建好以后把技能放进它的输入框。
   useEffect(() => {
     if (!carry || !t || t.mode !== 'chat' || carried.current === t.id) return
-    pickSkill(t.id, carry)
+    pickSkill(t.id, carry, draftBind)
     setCarry(undefined)
     bump((n) => n + 1)
   }, [t?.id])
@@ -191,7 +192,7 @@ function App() {
       return
     }
     if (t && chat && !history) {
-      pickSkill(t.id, s)
+      pickSkill(t.id, s, draftBind)
       bump((n) => n + 1)
       return showSkills(false)
     }

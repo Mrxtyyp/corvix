@@ -41,7 +41,7 @@ export async function openChat(t, answer, { env, repo = makeRepo(t), grant = tru
 export const idle = (w) => until(() => w.task() && !w.task().op)
 // 发一条消息并等这一轮结束。
 export async function say(w, text, extra = {}) {
-  await w.command('chat-send', { text, ...extra })
+  await w.command('chat-send', { text, ...(extra.skills?.length ? { bind: w.data.chatTarget.bind } : {}), ...extra })
   await idle(w)
 }
 export const items = (w, kind) => w.data.chat.items.filter((x) => !kind || x.kind === kind)

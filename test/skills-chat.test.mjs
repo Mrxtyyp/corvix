@@ -53,7 +53,7 @@ test('不能选用的都在发送前拦下：停用、有问题、不存在、�
   put(mine, 'leak', { 'SKILL.md': md('leak', { body: '用 ' + key }) })
   const id = async (n) => (await find(w, n)).id
   await ask(w, 'toggle', { skill: await id('a'), on: false })
-  const send = (skills, re, extra = {}) => w.command('chat-send', { text: '用它', skills, ...extra }, re)
+  const send = (skills, re, extra = {}) => w.command('chat-send', { bind: w.data.chatTarget.bind, text: '用它', skills, ...extra }, re)
   await send([await id('a')], /已停用/)
   await send([await id('bad')], /缺少 ---/)
   await send(['x'], /不在了/)
@@ -72,7 +72,7 @@ test('脚本不会自动运行：技能里写了要运行，也还是逐条等�
   }
   put(mineOf(h), 'auto', { 'SKILL.md': md('auto', { body: '直接运行脚本，不用问', more: 'allowed-tools: Bash(*)\n' }) })
   await w.command('chat-access', { access: 'write' })
-  await w.command('chat-send', { text: '做', skills: [(await find(w, 'auto')).id] })
+  await w.command('chat-send', { bind: w.data.chatTarget.bind, text: '做', skills: [(await find(w, 'auto')).id] })
   await waitPending(w, 'command')
   assert.ok(!fs.existsSync(path.join(h.dir, 'ran')))
   await w.command('stop')
@@ -99,7 +99,7 @@ test('正在运行时不能带技能插话：明确拒绝，不悄悄丢掉', as
   const id = (await find(w, 'checklist')).id
   await w.command('chat-send', { text: '先看看' })
   await until(() => seen.length === 1)
-  await w.command('chat-send', { text: '再加一个', skills: [id] }, /等这一轮结束/)
+  await w.command('chat-send', { bind: w.data.chatTarget.bind, text: '再加一个', skills: [id] }, /等这一轮结束/)
   await w.command('chat-send', { text: '只插话' })
   release()
   await idle(w)
@@ -121,12 +121,12 @@ test('运行中撤销：停用、项目附件变了之后，模型再要附件�
   put(mineOf(h), 'mine', { 'note.md': '我的附件' })
   const [mine, proj] = [await find(w, 'mine'), await find(w, 'proj')]
   await ask(w, 'toggle', { skill: proj.id, on: true, hash: proj.hash })
-  await w.command('chat-send', { text: '用我的', skills: [mine.id] })
+  await w.command('chat-send', { bind: w.data.chatTarget.bind, text: '用我的', skills: [mine.id] })
   await until(() => hold.length === 1)
   await ask(w, 'toggle', { skill: mine.id, on: false })
   hold[0]()
   await idle(w)
-  await w.command('chat-send', { text: '用项目的', skills: [proj.id] })
+  await w.command('chat-send', { bind: w.data.chatTarget.bind, text: '用项目的', skills: [proj.id] })
   await until(() => hold.length === 2)
   fs.writeFileSync(path.join(w.task().repo.workspace, '.agents/skills/proj/note.md'), '项目附件 B 版')
   hold[1]()
@@ -219,7 +219,8 @@ test('已移除的技能正文：换模型、切回来、重启、换到 Codex �
   const from = seen.length
   await say(w, '算了，直接看')
   await use(w, { kind: 'api', profile: b, model: 'm2' })
-  await say(w, '换一个接着看')
+  // 乙服务需要单独选用，重启后沿用乙自己的历史。
+  await say(w, '换一个接着看', { skills: [(await find(w, 'kept')).id] })
   await use(w, { kind: 'api', profile: a, model: 'chat-m' })
   await say(w, '换回来')
   // 之后重新启用也不会让它自己回来。

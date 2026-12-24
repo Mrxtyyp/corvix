@@ -801,11 +801,19 @@ function Remove({ s, task, close, done }: Part & { s: Skill }) {
 // ---------- 输入框里选用 ----------
 
 export type Pick = { id: string; name: string }
-// 选好的技能和草稿一样，按对话保存。
-export const picked = new Map<string, Pick[]>()
-export function pickSkill(task: string, s: Pick) {
-  const now = picked.get(task) ?? []
-  if (!now.some((x) => x.id === s.id)) picked.set(task, [...now, { id: s.id, name: s.name }].slice(-3))
+// 技能页和输入框共享一份草稿。绑定在选择时记录，不能等发送时再用当前服务补上。
+const picked = new Map<string, { bind: string; list: Pick[] }>()
+export function draftSkills(task: string, bind: string): Pick[] {
+  const entry = picked.get(task)
+  return entry?.bind === bind ? entry.list : []
+}
+export function saveDraftSkills(task: string, bind: string, list: Pick[]) {
+  if (bind && list.length) picked.set(task, { bind, list })
+  else picked.delete(task)
+}
+export function pickSkill(task: string, s: Pick, bind: string) {
+  const now = draftSkills(task, bind)
+  if (!now.some((x) => x.id === s.id)) saveDraftSkills(task, bind, [...now, { id: s.id, name: s.name }].slice(-3))
 }
 export function SkillChips({ list, drop }: { list: Pick[]; drop?: (id: string) => void }) {
   if (!list.length) return null

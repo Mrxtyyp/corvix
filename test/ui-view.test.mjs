@@ -13,9 +13,9 @@ export * from './runs'
 export * from './panes'
 export { Overview } from './overview'
 export { AgentPending, ChangesPane, RepoAcceptance, RepoApproval, ReviewsPane, RunActions } from './repo'
-export { ChatTab } from './chat'
+export { ChatTab, mentionFile } from './chat'
 export { TaskCenter } from './task-center'
-export { SkillsPage } from './skills'
+export { SkillsPage, pickSkill } from './skills'
 export { createElement } from 'react'
 export { renderToStaticMarkup } from 'react-dom/server'`,
     resolveDir: path.resolve(import.meta.dirname, '../src'),
@@ -50,6 +50,41 @@ const calls = (...list) => list.flatMap(([args, result], i) => [
   { id: 'a' + i, kind: 'assistant', at: 1, text: '', calls: [{ id: 'call_0', name: 'run_command', args }] },
   ...(result === undefined ? [] : [{ id: 'r' + i, kind: 'tool', at: 1, call: 'call_0', text: result }]),
 ])
+
+test('技能页选用的草稿重挂后只属于当时的接收方，换服务保留文字，不能沿用技能', () => {
+  const id = 'draft-switch'
+  const show = (bind, granted = true) => {
+    const d = data()
+    d.chat.task = id
+    return render(ui.ChatTab, { m: model({ id }), data: { ...d, chatTarget: { ...d.chatTarget, bind, granted } }, error: '', mentioned: 0, configure() {} })
+  }
+  ui.mentionFile(id, 'orders.csv')
+  ui.pickSkill(id, { id: 'audit', name: '甲专用清单' }, 'a')
+  assert.match(show('a'), /甲专用清单/)
+  assert.doesNotMatch(show('b', false), /甲专用清单/)
+  assert.match(show('a'), /甲专用清单/)
+  for (const html of [show('b'), show('b')]) {
+    assert.match(html, /orders\.csv/)
+    assert.doesNotMatch(html, /甲专用清单/)
+  }
+  ui.pickSkill(id, { id: 'check', name: '乙专用清单' }, 'b')
+  assert.match(show('b'), /乙专用清单/)
+  assert.doesNotMatch(show('a'), /乙专用清单/)
+})
+
+test('切换 API 显示接收方和发送范围，只有原服务有效时才显示取消入口', () => {
+  const target = { ...data().chatTarget, granted: false, name: '乙服务', host: 'api.example', model: '乙模型' }
+  const show = (previous) => render(ui.ChatTab, {
+    m: model({ chat: { access: 'read', grant: { bind: 'a' } } }),
+    data: { ...data(), chatTarget: { ...target, previous } }, error: '', mentioned: 0, configure() {},
+  })
+  const html = show({ name: '甲服务', bind: 'a', role: { kind: 'api', profile: 'a', model: '甲模型' } })
+  assert.match(plainText(html), /乙服务.*api\.example.*乙模型/)
+  assert.match(plainText(html), /不会立即发送.*历史消息.*公开回复.*操作摘要.*不转交.*命令输出.*技能正文或附件.*重新选用/)
+  assert.ok(button(html, '取消切换，回到 甲服务 · 甲模型'))
+  assert.ok(button(html, '同意，继续'))
+  assert.doesNotMatch(show(), /取消切换/)
+})
 
 test('仓库任务和项目对话：失效预览只显示原因和恢复入口，新预览仍需批准', () => {
   for (const [mode, kind] of [['chat', 'review'], [undefined, 'review'], [undefined, 'implement'], [undefined, 'rework']]) {
