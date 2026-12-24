@@ -458,7 +458,7 @@ function applySettings(req) {
     const value = req.value == null ? null : settingsStore.role(req.value, settings.profiles, settings.cliCatalog)
     guard(req.value == null || value, '无效的接入方式')
     guard(req.role === 'reviewer' || value, '开发执行者必须选一种接入方式')
-    if (req.role === 'executor' && settings.executor?.kind === 'api' && value.kind === 'api') rememberDefaultApi()
+    if (req.role === 'executor' && settings.executor?.kind === 'api') rememberDefaultApi()
     settings[req.role] = value
     return commitSettings()
   }
@@ -1434,7 +1434,8 @@ function rememberDefaultApi() {
   const { bind, model } = current
   const batch = []
   for (const t of store.all()) {
-    if (t.mode !== 'chat' || t.chat.agent || t.chat.executor || t.op || !t.chat.grants?.includes(bind)) continue
+    // 在途切换已由 busyChats 拦截。待核实的旧任务只记返回目标，不释放占用、不重新派发。
+    if (t.mode !== 'chat' || t.chat.agent || t.chat.executor || !t.chat.grants?.includes(bind)) continue
     const last = t.chat.previousApi
     if (last?.bind === bind && last.role.model === model) continue
     t.chat.previousApi = { bind, role: { ...settings.executor, model } }

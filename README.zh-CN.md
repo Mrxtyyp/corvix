@@ -194,7 +194,7 @@ npm run build
 npm test
 ```
 
-2026-12-24 在 macOS 27.3（arm64）、Node.js 22.14.0、npm 11.8.0、Git 2.54.0、Electron 45.8.1 上完成类型检查和构建，713 项自动化测试全部通过，无跳过。
+2026-12-24 在 macOS 27.3（arm64）、Node.js 22.14.0、npm 11.8.0、Git 2.54.0、Electron 45.8.1 上完成类型检查和构建，715 项自动化测试全部通过，无跳过。
 
 构建后另行运行 `node_modules/.bin/electron test/canvas-receipt.electron.cjs`，4 个模拟回执场景均通过。这 4 项单独计数。
 

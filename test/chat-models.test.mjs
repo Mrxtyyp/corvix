@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { chat, decideOn, service, waitPending } from './helpers/agent.mjs'
 import { call, idle, items, openChat, say } from './helpers/chat.mjs'
-import { mockReview, until } from './helpers/harness.mjs'
+import { alive, mockReview, until } from './helpers/harness.mjs'
 import { find, md, put } from './helpers/skills.mjs'
 
 const settings = (w, action, extra, expected) => w.command('settings', { action, ...extra }, expected)
@@ -255,6 +255,48 @@ test('默认服务从甲到乙、回到甲再到丙，重启后取消要返回�
   assert.equal(next.data.chatTarget.granted, true)
   assert.equal(mock.requests.length, before)
 })
+
+for (const via of ['重启待核实', '默认执行者经 Codex 中转']) {
+  test(via + '时改默认服务，取消仍返回最近的甲，不能复用更早的乙或自动重发', async (t) => {
+    const { h, w, seen, mock, profile: a, save, check, use } = await openChat(t, () => call('run_command', { cmd: 'node', args: ['--version'], purpose: '模拟等待审批' }))
+    for (const name of ['乙', '丙']) await save(name, 'chat-m')
+    const [, b, c] = w.data.settings.profiles.map((p) => p.id)
+    await check(b)
+    await check(c)
+    await use(b)
+    await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+    await use(a)
+    let current = w
+    if (via === '重启待核实') {
+      await w.command('chat-access', { access: 'write' })
+      await w.command('chat-send', { text: '查看版本' })
+      await waitPending(w, 'command')
+      const { pid, id } = w.task().op
+      await w.close()
+      await until(() => !alive(pid))
+      current = h.launch()
+      await current.ready()
+      assert.equal(current.task().op?.id, id)
+      assert.equal(seen.length, 1)
+    } else {
+      await settings(w, 'set-role', { role: 'executor', value: CODEX })
+    }
+    const before = mock.requests.length
+    const held = current.task().op?.id
+    await settings(current, 'set-role', { role: 'executor', value: { kind: 'api', profile: c } })
+    if (held) {
+      assert.equal(current.task().op?.id, held)
+      await current.command('verify')
+      await idle(current)
+    }
+    const { granted, previous, bind } = current.data.chatTarget
+    assert.equal(granted, false)
+    assert.equal(previous.role.profile, a)
+    await current.command('chat-executor', { value: previous.role, returnBind: previous.bind, pendingBind: bind })
+    assert.equal(current.data.chatTarget.granted, true)
+    assert.equal(mock.requests.length, before)
+  })
+}
 
 test('未确认的切换重启后仍可取消，原服务换 Key 后不能用旧授权返回', async (t) => {
   const { h, w, mock, profile, save, check, use } = await openChat(t, () => ({ content: '好' }))
