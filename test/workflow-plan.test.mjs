@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { analyze } from '../runtime/workflow-plan.mjs'
+import { analyze } from '../runtime/workflow-plan.cjs'
 
 const step = (id, needs = [], roles = ['dev']) => ({ id, title: '开发', kind: 'step', roles, needs })
 const approval = (needs, id = 'ok') => ({ id, title: '负责人确认', kind: 'approval', roles: [], needs })

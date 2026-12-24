@@ -1,6 +1,6 @@
 // 计划是协作主任务的快照。只根据已落库的决定和操作回执推导进度，渲染、刷新和恢复都不派发。
 const { requireThat: guard } = require('./repository.cjs')
-const { analyze } = require('./workflow-plan.mjs')
+const { analyze } = require('./workflow-plan.cjs')
 const { progress } = require('./workflow-progress.cjs')
 
 const pin = (t) => ({ version: t.versions.length, hash: t.versions.at(-1).hash })

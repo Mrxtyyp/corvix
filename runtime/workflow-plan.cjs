@@ -25,7 +25,7 @@ function list(value, max) {
   return true
 }
 
-export function analyze(input) {
+function analyze(input) {
   const issues = []
   const invalid = { levels: [], issues }
   if (!record(input, ['version', 'name', 'nodes'])) {
@@ -112,3 +112,5 @@ export function analyze(input) {
   }
   return { levels, issues }
 }
+
+module.exports = { analyze }
