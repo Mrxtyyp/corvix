@@ -872,23 +872,25 @@ function StaleApproval({ m }: { m: Model }) {
   const p = m.t.preview!
   const [error, warn] = useState('')
   const [busy, setBusy] = useState(false)
-  const unsubscribe = useRef<() => void>(() => {})
-  useEffect(() => () => unsubscribe.current(), [])
+  // 订阅立即生效，渲染禁用按钮前的同帧点击也不能覆盖它。
+  const unsubscribe = useRef<(() => void) | null>(null)
+  useEffect(() => () => unsubscribe.current?.(), [])
 
   function reject() {
     // 重新预览可能已替换旧编号，等待回执期间也要拦住关闭按钮和 Esc。
-    if (!busy) m.send('reject')
+    if (!unsubscribe.current) m.send('reject')
   }
 
   function retry() {
-    if (busy) return
+    if (unsubscribe.current) return
     const id = crypto.randomUUID()
     warn('')
     setBusy(true)
     // 弹窗遮住了页面提示，只接收本次重新预览的回执，忽略后台刷新和其他命令。
     unsubscribe.current = window.workbench.subscribe((msg) => {
       if (msg.id !== id && !msg.lost) return
-      unsubscribe.current()
+      unsubscribe.current?.()
+      unsubscribe.current = null
       setBusy(false)
       warn(msg.error ?? '')
     })

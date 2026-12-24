@@ -1948,13 +1948,19 @@ function recover() {
     }
   }
 }
-// 内置智能体的接收目标：必须与预览时冻结的完全一致（地址、模型、密钥条目、检测时间），否则不发任何请求。
-function agentTarget(tool) {
+// 预览展示与批准共用本地校验，避免重新检测后界面仍显示可以批准。
+function agentBinding(tool) {
   const p = settings.profiles.find((x) => x.id === tool?.profile)
   if (!p) return { ok: false, reason: '模型服务已被删除，请重新预览' }
   const check = settingsStore.modelsOf(p).find((x) => x.model === tool.model)?.check
   if (p.baseUrl !== tool.baseUrl || p.keyRef !== tool.keyRef || !check?.tools || check.at !== tool.checkedAt)
     return { ok: false, reason: '模型服务的地址、模型、密钥或检测结果在预览后变了，请重新检测并预览' }
+  return { ok: true, profile: p }
+}
+function agentTarget(tool) {
+  const binding = agentBinding(tool)
+  if (!binding.ok) return binding
+  const p = binding.profile
   const key = profileKey(p)
   if (!key) return { ok: false, reason: '模型服务的密钥不可用（未绑定或绑定主机不符）' }
   const cfg = review.config({ CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: tool.model, CORVIX_REVIEW_API_KEY: key })
@@ -1973,6 +1979,7 @@ function previewStaleReason(p) {
     return '复核服务配置已变化，请重新预览'
   }
   if (p.bind !== executorBind()) return '开发执行者的设置已变化，请重新预览'
+  if (p.tool?.name === 'agent' && !agentBinding(p.tool).ok) return '开发模型的检测结果已变化，请重新预览'
 }
 // 按设置确认开发执行者可用。预览前重新检测，避免沿用过期的登录状态。
 function ensureExecutor(e = settings.executor) {

@@ -84,7 +84,7 @@ Sign-in is optional. The desktop session lasts 30 days and is stored in macOS Ke
 3. **Approve changes.** With a model service, you approve every patch and every command. Codex edits the task worktree directly inside its sandbox and asks only when it needs network access or wants to write elsewhere.
 4. **Review and accept.** Request a review under 变更 (Changes) in the right panel, then record your evidence for each criterion under 验收 (Acceptance).
 
-**If a preview expires.** Changing the executor, review service or model invalidates the old approval, even if you switch back. Reviews configured through environment variables also need a fresh preview after a restart. Select 重新预览 (Preview again) to reuse the selected files or findings. Check the new recipient and content before approving. If you removed the recipient, cancel and configure a replacement in Models and tools.
+**If a preview expires.** Changing the executor, review service or model invalidates the old approval, even if you switch back. Running a new capability check for the built-in agent also requires a new preview. Reviews configured through environment variables also need a fresh preview after a restart. Select 重新预览 (Preview again) to reuse the selected files or findings. Check the new recipient and content before approving. If you removed the recipient, cancel and configure a replacement in Models and tools.
 
 ![When the reviewer changes, the expired preview explains why and offers Cancel and Preview again.](docs/assets/corvix-alpha-preview.png)
 
@@ -187,7 +187,7 @@ npm run build
 npm test
 ```
 
-On 2026-12-24, type checking, the build and all 703 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
+On 2026-12-24, type checking, the build and all 704 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
 
 After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately. All four simulated canvas receipt scenarios passed and are counted separately.
 

@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { createRequire } from 'node:module'
+import { agentRequests, setup as setupAgent } from './helpers/agent.mjs'
 import { chatReply, harness, implement, makeRepo, mockReview, newTask, tempDir, until } from './helpers/harness.mjs'
 
 const store = createRequire(import.meta.url)('../runtime/settings.cjs')
@@ -272,6 +273,32 @@ test('R 复核反例：选中的服务记录丢失后重启，不会改用启动
   await until(() => w2.task().reviews?.at(-1)?.status === 'done')
   assert.equal(envMock.requests.length, 1)
   assert.equal(mock.requests.length, 0)
+})
+
+test('内置执行者重新检测后立即隐藏旧预览，只有当前检测通过才能重新预览', async (t) => {
+  let fail = false
+  const { w, mock } = await setupAgent(t, [], {
+    wrap: (serve) => (body) => fail ? { status: 500, text: '失败样例' } : serve(body),
+  })
+  const current = () => w.data.settings.profiles[0]
+  await w.command('preview', { item: 'implement' })
+  const old = w.task().preview.id
+  for (const failed of [true, false]) {
+    fail = failed
+    await settings(w, 'check-profile', { profile: current().id, confirm: true })
+    await until(() => current().check && current().check.stage !== '检测中')
+    assert.equal(!!current().check.tools, !failed)
+    const p = w.task().preview
+    assert.equal(p.id, old)
+    assert.match(p.staleReason, /检测.*重新预览/)
+    assert.equal(p.prompt, undefined)
+    await w.command('approve', {}, /检测结果在预览后变了/)
+    await w.command('preview', { item: 'implement', retry: true, op: old }, failed ? /远程检测/ : undefined)
+  }
+  assert.notEqual(w.task().preview.id, old)
+  assert.equal(w.task().preview.staleReason, undefined)
+  assert.equal(w.task().preview.tool.checkedAt, current().check.at)
+  assert.equal(agentRequests(mock).length, 0)
 })
 
 test('R 复核反例：地址和模型都相同，只换来源或密钥，旧预览也作废；再切回原来的选择也不恢复', async (t) => {

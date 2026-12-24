@@ -77,6 +77,7 @@ test('重新预览期间拦截取消和关闭，仅在本次命令失败后显�
     assert.equal(extra.item, 'review')
     assert.equal(extra.retry, true)
     assert.ok(extra.id)
+    assert.equal(request, undefined, '同帧连点只发起一次重新预览')
     request = extra.id
   } })
   // 和任务中心一样，在一次服务端渲染内触发按钮并模拟命令回执。
@@ -88,6 +89,9 @@ test('重新预览期间拦截取消和关闭，仅在本次命令失败后显�
     const retry = actions.props.children.find((c) => c.props.children === '重新预览')
     if (!request) {
       retry.props.onClick()
+      retry.props.onClick()
+      tree.props.close()
+      assert.equal(rejects, 0)
       reply({ id: 'other', error: '其他命令失败' })
     } else if (retry.props.disabled) {
       assert.equal(cancel.props.disabled, true)
