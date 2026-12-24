@@ -15,6 +15,8 @@ export { Overview } from './overview'
 export { AgentPending, ChangesPane, RepoAcceptance, RepoApproval, ReviewsPane, RunActions } from './repo'
 export { ChatTab, mentionFile } from './chat'
 export { TaskCenter } from './task-center'
+export { taskQueue } from './task-queue'
+export { ReviewFiles } from './task-center-files'
 export { WorkflowEditor } from './workflow-editor'
 export { WorkflowSetup } from './workflow-run'
 export { ParallelPage } from './parallel'
@@ -554,6 +556,84 @@ function center(...steps) {
 const isTaskSearch = (p) => p['aria-label'] === '搜索任务标题或岗位名称'
 const searchTasks = (value) => (get) => get(isTaskSearch).onChange({ target: { value } })
 const statusTab = (name) => (get) => get((p) => 'aria-pressed' in p && p.children[0] === name).onClick()
+
+test('待我处理与状态筛选、关键词和任务跳转共用同一份有效记录', () => {
+  const inbox = statusTab('待我处理')
+  assert.match(plainText(center(inbox)), /待我处理 2/)
+  const one = center(inbox, searchTasks('导出'))
+  assert.match(plainText(one), /待我处理 0/)
+  assert.doesNotMatch(one, /核对派发|旧任务派发正文/)
+  const two = center(inbox, searchTasks('修复'))
+  assert.match(plainText(two), /待我处理 1/)
+  assert.match(two, /<h2>订单api 修复<\/h2>/)
+  const team = { at: 1, people: [{ id: 'test', role: 'dev', title: '开发' }] }
+  const tasks = [model({ team }).t]
+  const teams = [{ id: 't1', stage: 'reply', status: '待审批', turns: [] },
+    { id: 'missing', stage: 'dev', status: '待开始', turns: [] }]
+  const queue = ui.taskQueue({ tasks, teams })
+  assert.equal(queue.incomplete, true)
+  assert.deepEqual([...queue.items.keys()], ['t1'])
+  assert.equal(queue.items.get('t1').label, '待答复')
+})
+
+test('快速新建双击只创建一次，使用新任务回执预览，预览失败不重建或派发', () => {
+  const previous = globalThis.window
+  let reply, phase = 0, chosen = 'old'
+  const requests = []
+  const data = { tasks: [], teams: [], agents: [{ id: 'a', enabled: true }] }
+  globalThis.window = { workbench: { subscribe(cb) { reply = cb; return () => { reply = undefined } } } }
+  function find(node, test) {
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        const hit = find(child, test)
+        if (hit) return hit
+      }
+    } else if (node?.props) return test(node.props) ? node.props : find(node.props.children, test)
+  }
+  function Scenario() {
+    const tree = ui.TaskCenter({ data, chosen, choose(id) { chosen = id }, send(type, req) { requests.push({ type, ...req }) } })
+    if (phase === 0) {
+      phase++
+      find(tree, (p) => p.children?.includes?.('一句话新建')).onClick()
+    } else if (phase === 1) {
+      phase++
+      const { create } = find(tree, (p) => typeof p.create === 'function')
+      create({ goal: '新增备注' })
+      create({ goal: '新增备注' })
+      assert.equal(requests.length, 1)
+      reply({ id: 'other', data: {} })
+      assert.equal(requests.length, 1)
+      reply({ id: requests[0].id, data: { epoch: 7, selected: 'new', tasks: [{ id: 'new', team: { flow: {} } }],
+        teams: [{ id: 'new', rev: 'pinned', next: [{ node: 'n1' }] }] } })
+      assert.equal(chosen, 'new')
+      assert.deepEqual(requests.map((r) => r.action), ['create', 'prepare'])
+      assert.equal(requests[1].teamId, 'new')
+      assert.equal(requests[1].teamRev, 'pinned')
+      assert.equal(requests[1].epoch, 7)
+      reply({ id: requests[1].id, error: '工作树已变化' })
+    }
+    return tree
+  }
+  try {
+    render(Scenario)
+    assert.deepEqual(requests.map((r) => r.action), ['create', 'prepare'])
+    assert.equal(reply, undefined)
+  } finally { globalThis.window = previous }
+})
+
+test('复验时全选只改变新增文件，保留已主动排除的差异', () => {
+  const files = ['old', 'new-a', 'new-b'].map((file) => ({ file, layer: file === 'old' ? '已提交' : '新文件' }))
+  for (const [selected, expected] of [[[], [1, 2]], [[0, 1], [0, 1, 2]], [[1, 2], []]]) {
+    let result
+    function Scenario() {
+      const tree = ui.ReviewFiles({ files, tracked: 1, selected, change: (v) => { result = v } })
+      tree.props.children[1].props.onClick()
+      return tree
+    }
+    render(Scenario)
+    assert.deepEqual(result, expected)
+  }
+})
 
 test('任务搜索：排除待审批任务后切换详情或显示空结果，不保留派发控件', () => {
   const pending = center()

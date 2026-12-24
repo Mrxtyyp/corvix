@@ -7,7 +7,8 @@ import { HandoffButton } from './handoff'
 import { ParallelPage } from './parallel'
 import { WorkflowEditor } from './workflow-editor'
 import { WorkflowRun, WorkflowSetup } from './workflow-run'
-import { analyze } from './workflow-plan'
+import { taskQueue } from './task-queue'
+import { ReviewFiles } from './task-center-files'
 import { when } from './sidebar'
 
 const jobs = ['dev', 'qa', 'arch'] as const
@@ -42,6 +43,7 @@ export function TeamNotice({ data, show, visible }: { data: Data; show: (id: str
   </button>
 }
 type Props = {
+  queue?: ReturnType<typeof taskQueue>
   data: Data; chosen: string; blocked: boolean; notice?: string; menu: ReactNode; send: Command
   choose: (id: string) => void; open: (id: string) => void; agents: () => void
 }
@@ -59,58 +61,38 @@ function suggest(list: AgentProfile[]) {
   return { dev: lead?.id ?? '', qa: fits(qa), arch: qa === arch ? '' : fits(arch) }
 }
 
-export function TaskCenter({ data, chosen, choose, open, agents, menu, send, blocked, notice }: Props) {
+export function TaskCenter({ data, queue, chosen, choose, open, agents, menu, send, blocked, notice }: Props) {
   const [filter, setFilter] = useState('全部')
   const [query, setQuery] = useState('')
   const [editing, edit] = useState(false)
   const [templates, openTemplates] = useState(false)
+  const [quick, openQuick] = useState(false)
+  const sending = useRef(false)
   const [busy, wait] = useState(false)
   const unsub = useRef<() => void>(() => {})
   useEffect(() => () => unsub.current(), [])
   const list = data.agents?.filter((a) => a.enabled) ?? []
-  const tasks = new Map(data.tasks.filter((t) => t?.id).map((t) => [t.id, t]))
-  // 只展示能和主任务、操作记录配对的条目，避免残缺投影让整个列表崩溃或误展示审批。
-  const summaries = data.teams ?? []
-  const teams = summaries.filter((item) => {
-    const task = item?.id && tasks.get(item.id)
-    if (!task || !task.team || !task.versions?.at(-1) || !Array.isArray(task.team.people)) return false
-    const { flow, people } = task.team
-    if (!people.every((p) => p?.id && p.role && p.title) || !Array.isArray(item.turns)) return false
-    if (flow) {
-      if (analyze({ version: flow.version, name: flow.title, nodes: flow.nodes }).issues.length ||
-        !Array.isArray(flow.approvals) || !Array.isArray(flow.resets)) return false
-      const hasNode = (id?: string) => flow.nodes.some((n) => n.id === id)
-      const hasRole = (r: Job) => people.some((p) => p.role === r)
-      const bound = (x: { node?: string; role: Job }) => flow.nodes.some((n) => n.id === x?.node && n.roles.includes(x.role))
-      if (flow.nodes.some((n) => !n.roles.every(hasRole)) || !flow.approvals.every((a) => hasNode(a?.node)) ||
-        !flow.resets.every(Boolean) || (item.gate && !flow.nodes.some((n) => n.id === item.gate && n.kind === 'approval')) ||
-        !Array.isArray(item.rows) || !item.rows.every((r) => hasNode(r?.id)) ||
-        !item.turns.every(bound) || !(item.next ?? []).every(bound) ||
-        (item.preview && (!Array.isArray(item.preview.packets) || !item.preview.packets.every(bound)))) return false
-    }
-    return item.turns.every((turn) => {
-      if (!turn?.id || !turn.task) return false
-      const source = tasks.get(turn.task)
-      return source && (turn.active ? source.op?.id === turn.id : source.operations?.some((op) => op?.id === turn.id))
-    })
-  }).sort((a, b) => tasks.get(b.id)!.team!.at - tasks.get(a.id)!.team!.at)
+  const { tasks, teams, items, incomplete } = queue ?? taskQueue(data)
   const keywords = query.toLowerCase().split(/\s+/).filter(Boolean)
   const matches = keywords.length ? teams.filter(({ id }) => {
     const task = tasks.get(id)!
     const fields = [task.title, ...task.team!.people.map((p) => p.title)].map((s) => s.toLowerCase())
     return keywords.every((word) => fields.some((field) => field.includes(word)))
   }) : teams
-  const filtered = filter === '全部' ? matches : matches.filter((x) => x.status === filter)
+  const inbox = matches.filter((x) => items.has(x.id)).sort((a, b) => items.get(a.id)!.priority - items.get(b.id)!.priority)
+  const filtered = filter === '待我处理' ? inbox : filter === '全部' ? matches : matches.filter((x) => x.status === filter)
   const view = filtered.find((x) => x.id === chosen) ?? filtered[0]
   const showAll = () => { setQuery(''); setFilter('全部') }
   const off = blocked || busy
   const submit: Submit = (action, fields, after) => {
-    if (off) return
+    if (off || sending.current) return
+    sending.current = true
     const id = crypto.randomUUID()
     wait(true)
     unsub.current = window.workbench.subscribe((m) => {
       if (!m.lost && m.id !== id) return
       unsub.current()
+      sending.current = false
       wait(false)
       if (!m.error && !m.lost && m.data) {
         if (['approve', 'accept', 'close', 'confirm-node', 'restart-flow'].includes(action)) {
@@ -121,6 +103,19 @@ export function TaskCenter({ data, chosen, choose, open, agents, menu, send, blo
       }
     })
     send('team', { id, action, teamId: view?.id, teamRev: view?.rev, ...fields })
+  }
+  function createQuick(fields: Record<string, unknown>) {
+    submit('create', fields, (d) => {
+      openQuick(false)
+      showAll()
+      if (!d.selected) return
+      choose(d.selected)
+      // 创建和预览不是一笔写入。预览只取新任务回执里的版本，失败时保留已创建任务供用户重开。
+      const item = d.teams?.find((x) => x.id === d.selected)
+      if (item?.next?.length && !item.preview && d.tasks.some((t) => t.id === item.id && t.team?.flow)) {
+        submit('prepare', { epoch: d.epoch, teamId: item.id, teamRev: item.rev, task: item.id })
+      }
+    })
   }
   const start = () => {
     if (!list.length) return agents()
@@ -135,20 +130,26 @@ export function TaskCenter({ data, chosen, choose, open, agents, menu, send, blo
       <h1>{editing ? '新建协作任务' : '任务中心'}</h1>
       {!editing && <button className="end" disabled={busy} onClick={() => openTemplates(true)}><WorkflowIcon />流程模板</button>}
       {!editing && <button disabled={off} onClick={() => send('parallel', { action: 'scan' })}><GitCompare />同仓并行</button>}
-      {!editing && teams.length > 0 && <button className="primary" aria-label="新建协作" disabled={off} onClick={start}><Plus />新建协作</button>}
+      {!editing && teams.length > 0 && <button className="quiet" aria-label="新建协作" disabled={off} onClick={start}>新建协作</button>}
+      {!editing && teams.length > 0 && <button className="primary" disabled={off} onClick={() => openQuick(true)}><Plus />一句话新建</button>}
     </header>
+    {quick && <Modal title="一句话新建" close={() => { if (!busy) openQuick(false) }}>
+      <div className="wf-setup"><WorkflowSetup list={list} cancel={() => openQuick(false)} off={off}
+        agents={agents} notice={notice} create={createQuick} /></div>
+    </Modal>}
     {templates && <WorkflowEditor close={() => openTemplates(false)} busy={off} setup={(draft, back) =>
       <WorkflowSetup draft={draft} list={list} cancel={back} off={off} notice={notice} agents={agents}
         create={(fields) => submit('create', fields, (d) => { openTemplates(false); showAll(); choose(d.selected!) })} />
     } />}
     {notice && <div role="alert">{notice}</div>}
-    {teams.length < summaries.length && <div role="alert">部分协作任务信息不完整，已暂时隐藏。请重新打开任务中心核对。</div>}
+    {incomplete && <div role="alert">部分协作任务信息不完整，已暂时隐藏。请重新打开任务中心核对。</div>}
     {editing ? <Plan list={list} off={off} submit={submit} created={(d) => { edit(false); showAll(); choose(d.selected!) }} cancel={() => edit(false)} /> :
       !teams.length ? <div className="ac-scroll"><div className="ac-blank">
         <span className="ac-face"><ListChecks /></span>
         <h2>把第一项工作交给团队</h2>
         <p>安排开发，用同一份交付材料并行测试和复核。你可以逐轮确认派发，并在最后验收。</p>
-        <button className="primary" disabled={off} onClick={start}><Plus />{list.length ? '新建协作' : '先设置智能体'}</button>
+        <div className="row">{list.length > 0 && <button className="primary" disabled={off} onClick={() => openQuick(true)}><Plus />一句话新建</button>}
+          <button disabled={off} onClick={start}>{list.length ? '新建协作' : '先设置智能体'}</button></div>
         <div className="tc-guide">{jobs.map((job) => {
           const Icon = icons[job]
           return <div key={job}><Icon /><b>{names[job]}</b><small>{({ dev: '提交工作成果', qa: '验证验收条件', arch: '检查设计风险' })[job]}</small></div>
@@ -159,22 +160,25 @@ export function TaskCenter({ data, chosen, choose, open, agents, menu, send, blo
             <Search /><input aria-label="搜索任务标题或岗位名称" placeholder="搜索任务标题或岗位名称" value={query} onChange={(e) => setQuery(e.target.value)} />
             {query && <button type="button" className="quiet" aria-label="清空搜索" onClick={() => setQuery('')}><X /></button>}
           </div>
-          <nav className="tc-tabs" aria-label="按状态筛选">{filters.map((f) =>
+          <nav className="tc-tabs" aria-label="按状态筛选">
+            <button aria-pressed={filter === '待我处理'} onClick={() => { choose(''); setFilter('待我处理') }}>待我处理<small>{inbox.length}</small></button>
+            {filters.map((f) =>
             <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}<small>{f === '全部' ? matches.length : matches.filter((b) => b.status === f).length}</small></button>)}</nav>
           {!view ? <div className="ac-missing">
-            <p role="status">{!matches.length ? '未找到匹配的任务，请检查任务标题或岗位名称' : keywords.length ? `没有匹配的“${filter}”协作任务` : `没有${filter}的协作任务`}</p>
+            <p role="status">{!matches.length ? '未找到匹配的任务，请检查任务标题或岗位名称' : keywords.length ? `没有匹配的“${filter}”协作任务` : filter === '待我处理' ? '当前没有需要你处理的任务' : `没有${filter}的协作任务`}</p>
             <button type="button" onClick={showAll}>查看全部</button>
           </div> :
             <div className="ac-body">
               <div className="ac-list">{filtered.map((x) => {
                 const t = tasks.get(x.id)!
+                const label = filter === '待我处理' ? items.get(x.id)!.label : x.status
                 return <button className="tc-item" key={x.id} aria-current={x === view || undefined} onClick={() => choose(x.id)}>
-                  <span><small className={'mark ' + color(x.status)}>{x.status}</small><small>{when(t.team!.closed?.at ?? x.turns.at(-1)?.at ?? t.team!.at)}</small></span>
-                  <b>{t.title}</b><small>第 {x.round} 轮 · {x.label}</small>
+                  <span><small className={'mark ' + color(x.status)}>{label}</small><small>{when(t.team!.closed?.at ?? x.turns.at(-1)?.at ?? t.team!.at)}</small></span>
+                  <b>{t.title}</b><small>第 {x.round} 轮 · {items.get(x.id)?.label === '待答复' ? '等待你答复' : x.label}</small>
                 </button>
               })}</div>
               {tasks.get(view.id)?.team?.flow
-                ? <WorkflowRun key={view.id} view={view} tasks={tasks} submit={submit} open={open} off={off} data={data} notice={notice} />
+                ? <WorkflowRun key={view.id} view={view} tasks={tasks} submit={submit} open={open} off={off} data={data} notice={notice} action={items.get(view.id)?.label} />
                 : <Detail key={view.id} view={view} tasks={tasks} data={data} submit={submit} open={open} off={off} send={send} />}
             </div>}
         </>}
@@ -350,13 +354,8 @@ function Detail({ view, tasks, data, submit, open, off, send }: {
       }<ArrowUpRight /></button>)}
       {!live.length && !team.closed && <>
         {stage === 'retry' && <small>先查看对话，核实是否已经写入或计费。重试仍在本轮，须重新确认费用。</small>}
-        {stage === 'check' && files.length > 0 && <details className="tc-files">
-          <summary>随消息附上 {selected.length} / {files.length} 份差异 · 新文件需勾选</summary>
-          <small>同项目岗位仍可读取工作树。凭据类文件和超限内容会从正文省略，请核对预览。</small>
-          {files.map((f, i) => <label key={i}><input type="checkbox" checked={selected.includes(i)} onChange={(e) =>
-            pick({ version: parent.versions.length, files: e.target.checked ? [...selected, i] : selected.filter((n) => n !== i) })} />
-            {f.file} · {f.layer}</label>)}
-        </details>}
+        {stage === 'check' && files.length > 0 && <ReviewFiles files={files} tracked={v.diff.length} selected={selected}
+          change={(files) => pick({ version: parent.versions.length, files })} />}
         {canPrepare && candidates.length > 0 && <div className="tc-prep-pick">
           <div className="row"><b>{stage === 'accept' ? '返工时同步准备' : '开发时同步准备'}</b>
             {candidates.map(({ role, agent }) => <label key={role}>

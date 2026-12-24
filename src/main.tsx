@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AlertTriangle, Menu, MessageSquare, PanelRight, Plus, RefreshCw } from 'lucide-react'
 import { tone } from './views'
@@ -10,6 +10,7 @@ import { Boundary } from './boundary'
 import { paneList, type Pane } from './panes'
 import { SettingsPage } from './settings'
 import { TaskCenter, TeamNotice } from './task-center'
+import { taskQueue } from './task-queue'
 import { HandoffButton, HandoffCenter } from './handoff'
 import { AgentCenter } from './agent-center'
 import { mark, Sidebar } from './sidebar'
@@ -62,6 +63,7 @@ function App() {
   const creatingWith = useRef<{ id: string; pick: PendingPick } | null>(null)
   const tasks = data?.tasks.filter((r) => r.type === 'repo') ?? []
   const t = tasks.find((r) => r.id === data?.selected)
+  const queue = useMemo(() => data ? taskQueue(data) : undefined, [data?.tasks, data?.teams])
   const draftBind = data?.chatTarget?.ok ? data.chatTarget.bind : ''
   // 换了任务（包括刚建好的新任务）就回到“概况”。
   useEffect(() => setPane('info'), [t?.id])
@@ -215,10 +217,10 @@ function App() {
     <div className={'shell ' + (page === 'canvas' || page === 'teams' || page === 'agents' ? '' : skilling ? (library.list.some((s) => s.id === skill) ? 'aside' : '') : t && side ? (['changes', 'reviews', 'accept'].includes(at) ? 'wide' : 'aside') : '')}>
       {drawer && <button className="shade" aria-label="关闭任务导航" onClick={() => toggle(false)} />}
       <TeamNotice data={data} show={toTeams} visible={page !== 'teams' && !failure && !drawer && !configuring} />
-      <Sidebar tasks={tasks} chosen={t} state={state} lost={lost} failure={failure} theme={theme} opened={drawer} teams={{ count: data.teams?.filter((x) => x.status === '待审批').length ?? 0, on: page === 'teams', show: () => toTeams() }} agents={{ count: data.agents?.length ?? 0, on: page === 'agents', show: toAgents }} skills={{ count: library.list.length, on: skilling, show: toSkills }} boards={{ count: boards.count, active: boards.active, on: page === 'canvas', show: toCanvas }} select={(id) => select(id)} open={open} configure={() => configure('profiles')} send={send} />
+      <Sidebar tasks={tasks} chosen={t} state={state} lost={lost} failure={failure} theme={theme} opened={drawer} teams={{ count: queue?.items.size ?? 0, on: page === 'teams', show: () => toTeams() }} agents={{ count: data.agents?.length ?? 0, on: page === 'agents', show: toAgents }} skills={{ count: library.list.length, on: skilling, show: toSkills }} boards={{ count: boards.count, active: boards.active, on: page === 'canvas', show: toCanvas }} select={(id) => select(id)} open={open} configure={() => configure('profiles')} send={send} />
       {page === 'teams' ? (
         <Boundary>
-          <TaskCenter data={data} send={send} blocked={!!failure} notice={failure || error} menu={drawerButton}
+          <TaskCenter data={data} queue={queue} send={send} blocked={!!failure} notice={failure || error} menu={drawerButton}
             chosen={teamId} choose={(id) => { warn(''); chooseTeam(id) }} open={(id) => { select(id); show(false) }} agents={() => toAgents()} />
         </Boundary>
       ) : page === 'agents' ? (

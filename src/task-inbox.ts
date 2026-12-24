@@ -1,0 +1,54 @@
+import type { Task, TeamView, Turn } from './model'
+
+function lastWasQuestion(view: TeamView, node: string, role: Turn['role']) {
+  // 看板按派发顺序排列。未消费的批准不覆盖上一次有效结论。
+  for (let i = view.turns.length - 1; i >= 0; i--) {
+    const turn = view.turns[i]
+    if (turn.skipped || turn.round !== view.round || turn.node !== node || turn.role !== role) continue
+    return turn.phase === '正常退出' && turn.verdict === '提问'
+  }
+  return false
+}
+
+function isFinalGate(view: TeamView, task: Task) {
+  const done = new Set<string>()
+  for (const row of view.rows ?? []) {
+    if (row.id === view.gate) continue
+    if (row.status !== 'done') return false
+    done.add(row.id)
+  }
+  // 后续节点可能尚未列在看板中。除当前确认点外，流程里的节点都应已完成。
+  return !task.team?.flow?.nodes?.some((node) => node.id !== view.gate && !done.has(node.id))
+}
+
+export function inboxItem(view: TeamView, task: Task): { label: string; priority: number } | null {
+  if (task.team?.closed || view.status === '已完成' || view.status === '已关闭') return null
+
+  const active = view.turns.filter((turn) => turn.active)
+  if (active.some((turn) => turn.pending)) return { label: '待批准', priority: 0 }
+  if (active.some((turn) => /未知|失联|核实/.test(turn.phase))) return { label: '待核实', priority: 1 }
+  if (active.length || view.status === '执行中') return null
+
+  // 看板将有重试项的批次标为失败。逐岗区分正常提问和需要核实的失败。
+  let retryWithoutQuestion = view.stage === 'retry'
+  let reply = view.stage === 'reply'
+  for (const { node, role, retry } of view.next ?? []) {
+    if (!retry) continue
+    if (lastWasQuestion(view, node, role)) reply = true
+    else retryWithoutQuestion = true
+  }
+  if (view.status === '失败' && retryWithoutQuestion) return { label: '待核实', priority: 1 }
+  if (reply) return { label: '待答复', priority: 2 }
+
+  // back 也会出现在可派发、待验收的节点，单凭它不能判定需要返工。
+  const workflowRework = view.back && (
+    view.rows?.some((row) => row.status === 'rework') || /要求返工|待返工|版本已?变化/.test(view.label)
+  )
+  if (view.stage === 'repair' || workflowRework) return { label: '待返工', priority: 3 }
+  if (view.stage === 'accept') return { label: '待验收', priority: 4 }
+  if (view.gate) return { label: isFinalGate(view, task) ? '待验收' : '待确认', priority: 4 }
+  if (view.preview || view.stage === 'dev' || view.stage === 'check' || view.next?.length) {
+    return { label: '待派发', priority: 5 }
+  }
+  return null
+}

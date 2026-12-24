@@ -1,0 +1,46 @@
+import type { Data, Job } from './model'
+import { analyze } from './workflow-plan'
+import { inboxItem } from './task-inbox'
+
+// 侧栏、搜索结果和待办列表共用同一份已核对的任务，不把残缺的审批计入数量。
+export function taskQueue(data: Pick<Data, 'teams' | 'tasks'>) {
+  const tasks = new Map(data.tasks.filter((t) => t?.id).map((t) => [t.id, t]))
+  const history = new Map<string, Set<string>>()
+  // 只展示能和主任务、操作记录配对的条目，避免残缺投影让整个列表崩溃或误展示审批。
+  const summaries = data.teams ?? []
+  const teams = summaries.filter((item) => {
+    const task = item?.id && tasks.get(item.id)
+    if (!task || !task.team || !Array.isArray(task.versions) || !task.versions.at(-1) || !Array.isArray(task.team.people)) return false
+    const { flow, people } = task.team
+    if (typeof task.title !== 'string' || !people.every((p) => p?.id && p.role && typeof p.title === 'string') ||
+      !Array.isArray(item.turns) || !Array.isArray(item.next ?? []) || !Array.isArray(item.rows ?? [])) return false
+    if (flow) {
+      if (analyze({ version: flow.version, name: flow.title, nodes: flow.nodes }).issues.length ||
+        !Array.isArray(flow.approvals) || !Array.isArray(flow.resets)) return false
+      const hasNode = (id?: string) => flow.nodes.some((n) => n.id === id)
+      const hasRole = (r: Job) => people.some((p) => p.role === r)
+      const bound = (x: { node?: string; role: Job }) => flow.nodes.some((n) => n.id === x?.node && n.roles.includes(x.role))
+      if (flow.nodes.some((n) => !n.roles.every(hasRole)) || !flow.approvals.every((a) => hasNode(a?.node)) ||
+        !flow.resets.every(Boolean) || (item.gate && !flow.nodes.some((n) => n.id === item.gate && n.kind === 'approval')) ||
+        !Array.isArray(item.rows) || !item.rows.every((r) => hasNode(r?.id)) ||
+        !item.turns.every(bound) || !(item.next ?? []).every(bound) ||
+        (item.preview && (!Array.isArray(item.preview.packets) || !item.preview.packets.every(bound)))) return false
+    }
+    return item.turns.every((turn) => {
+      if (!turn?.id || !turn.task) return false
+      const source = tasks.get(turn.task)
+      if (!source) return false
+      if (turn.active) return source.op?.id === turn.id
+      if (!Array.isArray(source.operations)) return false
+      // 侧栏也显示待办数，长任务每次投影仅索引一次已结束的操作。
+      if (!history.has(source.id)) history.set(source.id, new Set(source.operations.map((op) => op?.id)))
+      return history.get(source.id)!.has(turn.id)
+    })
+  }).sort((a, b) => tasks.get(b.id)!.team!.at - tasks.get(a.id)!.team!.at)
+  const items = new Map<string, NonNullable<ReturnType<typeof inboxItem>>>()
+  for (const view of teams) {
+    const action = inboxItem(view, tasks.get(view.id)!)
+    if (action) items.set(view.id, action)
+  }
+  return { tasks, teams, items, incomplete: teams.length < summaries.length }
+}

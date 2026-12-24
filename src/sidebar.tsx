@@ -68,7 +68,7 @@ export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, te
         </button>
       </div>
       {teams && <button className={'item skills-entry ' + (teams.on ? 'chosen' : '')} aria-current={teams.on || undefined} onClick={teams.show}>
-        <ListChecks /><span className="name">任务中心</span><span className="mark" title="待审批">{teams.count ? '待批 ' + teams.count : ''}</span>
+        <ListChecks /><span className="name">任务中心</span><span className="mark" title="待我处理">{teams.count ? '待办 ' + teams.count : ''}</span>
       </button>}
       {agents && <button className={'item skills-entry ' + (agents.on ? 'chosen' : '')} aria-current={agents.on || undefined} onClick={() => agents.show()}>
         <Bot /><span className="name">智能体</span><span className="mark">{agents.count || ''}</span>

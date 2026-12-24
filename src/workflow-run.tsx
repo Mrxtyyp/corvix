@@ -7,33 +7,21 @@ import { Diagram, labelOf } from './workflow-editor'
 import { money, tokens, totalMoney } from './usage'
 import { Modal } from './views'
 import { when } from './sidebar'
+import { ReviewFiles } from './task-center-files'
+import { quickPlans, recommend, roleOrder, suggestFlow, suggestTitle, usable } from './quick-task'
 
-const matches = { analyst: /分析|产品|需求|analyst/i, qa: /测试|qa\b/i, dev: /开发|工程师|developer/i, arch: /架构|复核|architect/i }
-const roleOrder: Job[] = ['dev', 'analyst', 'qa', 'arch']
-const usable = (a: AgentProfile) => (!a.directory || !a.plain) && (a.executor.kind === 'api' || a.executor.tool === 'codex')
-
-function recommend(roles: Job[], list: AgentProfile[]) {
-  const available = list.filter(usable)
-  const chosen: Partial<Record<Job, string>> = {}
-  // 先选专责岗位，避免把“测试开发工程师”误当开发。
-  for (const role of ['qa', 'arch', 'analyst', 'dev'] as const) {
-    if (!roles.includes(role)) continue
-    const free = available.filter((a) => !Object.values(chosen).includes(a.id))
-    const agent = role === 'dev' ? free.find((a) => a.access === 'write') ?? free.find((a) => matches.dev.test(a.name))
-      : free.find((a) => matches[role].test(a.name))
-    if (agent) chosen[role] = agent.id
-  }
-  return chosen
-}
-
-export function WorkflowSetup({ draft, list, off, create, cancel, notice, agents }: {
-  draft: Workflow; list: AgentProfile[]; off: boolean; create: (fields: Record<string, unknown>) => void
+export function WorkflowSetup({ draft: template, list, off, create, cancel, notice, agents }: {
+  draft?: Workflow; list: AgentProfile[]; off: boolean; create: (fields: Record<string, unknown>) => void
   cancel: () => void; notice?: string; agents: () => void
 }) {
-  const roles = roleOrder.filter((r) => draft.nodes.some((n) => n.roles.includes(r)))
-  const [picked, pick] = useState(() => recommend(roles, list))
-  const [title, rename] = useState(draft.name)
+  const [choice, choose] = useState<Workflow>()
   const [goal, describe] = useState('')
+  const [edited, rename] = useState<string>()
+  const [manual, pick] = useState<Partial<Record<Job, string>>>({})
+  const draft = template ?? choice ?? suggestFlow(goal)
+  const title = edited ?? template?.name ?? suggestTitle(goal)
+  const roles = roleOrder.filter((r) => draft.nodes.some((n) => n.roles.includes(r)))
+  const picked = recommend(roles, list, manual)
   const [criteria, setCriteria] = useState('')
   const [clean, useHead] = useState(false)
   const [limit, setLimit] = useState(1)
@@ -42,29 +30,49 @@ export function WorkflowSetup({ draft, list, off, create, cancel, notice, agents
   const checks = criteria.split('\n').map((c) => c.trim()).filter(Boolean)
   const missing = roles.filter((r) => !assigned(r))
   const mismatch = roles.some((r) => assigned(r)?.directory && lead?.directory !== assigned(r)?.directory)
-  const ready = title.trim() && goal.trim() && !missing.length && !mismatch && checks.length <= 10 && checks.every((c) => c.length <= 300)
+  const noWriter = !template && roles.includes('dev') && assigned('dev')?.access !== 'write'
+  const ready = title.trim() && goal.trim() && !missing.length && !mismatch && !noWriter && checks.length <= 10 && checks.every((c) => c.length <= 300)
   function submit() {
     if (!ready || off) return
     const people = Object.fromEntries(roles.map((r) => [r, { id: assigned(r)!.id, rev: assigned(r)!.rev }]))
     create({ title, goal, people, limit, workflow: draft, withoutChanges: clean,
       conditions: checks.length ? checks : ['逐项核对任务需求，说明实际结果和未验证项'] })
   }
-  return <>
-    <small>{draft.name} · {draft.nodes.length} 个节点 · 建任务后固定本次流程，原模板不受影响。</small>
-    <label>任务名称<input type="text" value={title} maxLength={80} onChange={(e) => rename(e.target.value)} /></label>
-    <label>任务需求<textarea value={goal} maxLength={2000} rows={3} placeholder="例如，给订单导出增加备注列，保留原列顺序" onChange={(e) => describe(e.target.value)} /></label>
-    <div className="wf-bind">{roles.map((r) => <label key={r}>{roleNames[r]}
-      <select value={assigned(r)?.id ?? ''} onChange={(e) => { pick({ ...picked, [r]: e.target.value }); useHead(false) }}>
+  const nameInput = <label>任务名称<input type="text" value={title} maxLength={80} onChange={(e) => rename(e.target.value)} /></label>
+  const bindings = <div className="wf-bind">{roles.map((r) => <label key={r}>{roleNames[r]}
+      <select value={assigned(r)?.id ?? ''} onChange={(e) => { pick({ ...manual, [r]: e.target.value }); useHead(false) }}>
         <option value="">选择智能体</option>
         {list.map((a) => <option key={a.id} value={a.id} disabled={!usable(a) || roles.some((k) => k !== r && picked[k] === a.id)}>
           {a.name}{!usable(a) ? '（不可用）' : ''}</option>)}
       </select>
       <small>{assigned(r)?.executor.model || (assigned(r)?.executor.kind === 'cli' ? 'Codex CLI' : assigned(r) ? '沿用岗位模型' : '尚未选择')}</small>
     </label>)}</div>
+  const quick = !template
+  const active = !!goal.trim() || !!template
+  const editable = missing.length > 0 || mismatch || noWriter
+  const project = <small><GitBranch /> {lead?.directory || '独立对话空间'} · {lead?.access === 'write' && draft.nodes.some((n) => n.kind === 'step' && n.roles[0] === 'dev') ? '仅单独开发步骤可写，其他只读' : '仅只读'}</small>
+  return <>
+    {template && <small>{draft.name} · {draft.nodes.length} 个节点 · 建任务后固定本次流程，原模板不受影响。</small>}
+    {template && nameInput}
+    <label>{template ? '任务需求' : '想让团队完成什么？'}<textarea aria-label="任务需求" value={goal} maxLength={2000} rows={3}
+      placeholder="例如，给订单导出新增备注列，保留原列顺序" onChange={(e) => { describe(e.target.value); useHead(false) }} /></label>
+    {active && <>
+    {quick ? <>
+      <div className="tc-suggest" aria-label="建议流程">{quickPlans.map((plan) =>
+        <button key={plan.name} aria-pressed={draft === plan} onClick={() => { choose(plan); useHead(false) }}>{plan.name}</button>)}
+        {choice && <button className="quiet" onClick={() => { choose(undefined); useHead(false) }}>自动推荐</button>}
+      </div>
+      <small>{draft.nodes.map((node) => node.title).join(' → ')}</small>
+      <details className="tc-adjust" open={editable || undefined}>
+        <summary>调整名称和岗位 · {roles.map((r) => assigned(r)?.name ?? '待选' + roleNames[r]).join('、')}</summary>
+        {nameInput}{bindings}
+      </details>
+    </> : bindings}
     {missing.length > 0 && <div className="row"><small>还需选择{missing.map((r) => roleNames[r]).join('、')}。每个岗位使用不同智能体。</small>
       <button className="quiet end" disabled={off} onClick={agents}>智能体中心<ArrowUpRight /></button></div>}
     {mismatch && <p role="alert">请选择同一仓库的岗位，其他只读岗位也可使用独立空间。</p>}
-    <small><GitBranch /> {lead?.directory || '独立对话空间'} · {lead?.access === 'write' && draft.nodes.some((n) => n.kind === 'step' && n.roles[0] === 'dev') ? '仅单独开发步骤可写，其他只读' : '仅只读'}</small>
+    {noWriter && <small>开发岗位需要已绑定 Git 仓库的写入权限，也可以改为只读复核。</small>}
+    {project}
     <details><summary>验收条件与返工 · 默认按需求核对，可返工 {limit} 轮</summary>
       <textarea aria-label="验收条件" value={criteria} placeholder="可选，每行一条，最多 10 条，每条 300 字" onChange={(e) => setCriteria(e.target.value)} />
       {(checks.length > 10 || checks.some((x) => x.length > 300)) && <small>请将条件限制在 10 条以内，每条最多 300 字。</small>}
@@ -73,20 +81,23 @@ export function WorkflowSetup({ draft, list, off, create, cancel, notice, agents
       </select>
     </details>
     {lead?.directory && <label className="row"><input type="checkbox" checked={clean} onChange={(e) => useHead(e.target.checked)} />若有未提交修改，仅基于 HEAD 建工作树</label>}
+    </>}
     {notice && <p role="alert">{notice}</p>}
-    <div className="actions"><small>确认派发前不调用模型</small><button disabled={off} onClick={cancel}>返回编辑</button>
-      <button disabled={off || !ready} className="primary" onClick={submit}>创建工作流任务<ChevronRight /></button></div>
+    <div className="actions"><small>{quick ? '本机推荐，确认派发前不调用模型' : '确认派发前不调用模型'}</small>
+      <button disabled={off} onClick={cancel}>{quick ? '取消' : '返回编辑'}</button>
+      <button disabled={off || !ready} className="primary" onClick={submit}>{quick ? '创建并预览' : '创建工作流任务'}<ChevronRight /></button></div>
   </>
 }
 
 const labels = { ready: '待派发', blocked: '等前置', approval: '待确认', running: '执行中', retry: '待核实', rework: '需返工', done: '已完成' }
 type Props = {
+  action?: string
   view: TeamView; tasks: Map<string, Task>; data: Data; off: boolean; notice?: string
   open: (id: string) => void
   submit: (action: string, fields?: Record<string, unknown>, after?: (d: Data) => void) => void
 }
 
-export function WorkflowRun({ view, tasks, data, off, notice, open, submit }: Props) {
+export function WorkflowRun({ view, tasks, data, off, notice, open, submit, action }: Props) {
   const parent = tasks.get(view.id)!
   const team = parent.team!
   const flow = team.flow!
@@ -102,6 +113,7 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit }: Pr
   const files = [...tip.diff, ...(tip.untracked ?? []).map((x) => ({ ...x, layer: '新文件' }))]
   const chosen = choice?.version === version ? choice.files : tip.diff.map((_, i) => i)
   const active = turns.filter((x) => x.active)
+  const replying = action === '待答复'
   const currentId = selected || gate || active[0]?.node || next[0]?.node || rows.find((r) => r.status === 'rework')?.id
   const current = nodes.find((n) => n.id === currentId) ?? nodes.at(-1)!
   const name = (id: string) => labelOf(nodes, nodes.find((n) => n.id === id)!)
@@ -112,7 +124,8 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit }: Pr
     const operations = active.filter((x) => x.node === r.id)
     const unknown = operations.some((x) => /未知|核实|失联/.test(x.phase))
     const status = unknown ? '待核实' : operations.some((x) => x.pending) ? '待审批' :
-      team.closed?.accepted === false && r.status !== 'done' ? '已终止' : labels[r.status]
+      team.closed?.accepted === false && r.status !== 'done' ? '已终止' :
+      replying && r.status === 'retry' ? '待答复' : labels[r.status]
     return [r.id, status]
   }))
   const reset = () => { type(''); changeReason(''); decide(undefined); select(''); pick(undefined) }
@@ -132,7 +145,7 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit }: Pr
       {flow.resets.map((x) => <p key={x.round}>第 {x.round} 轮退回 · {x.reason}</p>)}
     </details>
     <div className="tc-next">
-      <div className="row" role="status"><b>{view.label}</b>
+      <div className="row" role="status"><b>{replying ? '等待你答复' : view.label}</b>
         <small>{rows.filter((r) => r.status === 'done').length} / {nodes.length} 个节点</small>
         <button className="quiet end" disabled={off} onClick={() => open(parent.id)}>工作区<ArrowUpRight /></button></div>
       {parent.issue && <p role="alert">{parent.issue}</p>}
@@ -140,10 +153,10 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit }: Pr
         {member(x.role).title} · {x.pending ? '处理审批' : /未知|核实|失联/.test(x.phase) ? '核实执行结果' : x.phase + ' · 查看或停止'}<ArrowUpRight /></button>)}
       {next.length > 0 && <>
         <small>{next.map((x) => name(x.node) + ' · ' + member(x.role).title).join('，')}</small>
-        {next.some((x) => x.retry) && <small>先核实上次输出和账单。重试只包含未完成的岗位，可能再次计费。</small>}
-        {!view.write && files.length > 0 && <details className="tc-files"><summary>随消息附上 {chosen.length} / {files.length} 份差异 · 新文件需勾选</summary>
-          {files.map((f, i) => <label key={i}><input type="checkbox" checked={chosen.includes(i)} onChange={(e) =>
-            pick({ version, files: e.target.checked ? [...chosen, i] : chosen.filter((x) => x !== i) })} />{f.file} · {f.layer}</label>)}</details>}
+        {replying ? <small>请核对节点里的提问。确认后答复会发给本批全部岗位，可能再次计费。</small> :
+          next.some((x) => x.retry) && <small>先核实上次输出和账单。重试只包含未完成的岗位，可能再次计费。</small>}
+        {!view.write && files.length > 0 && <ReviewFiles files={files} tracked={tip.diff.length} selected={chosen}
+          change={(files) => pick({ version, files })} />}
         <details key={next.some((x) => x.retry) ? 'retry' : 'new'} open={next.some((x) => x.retry)}>
           <summary>{message ? '已填写补充说明' : '补充说明或答复（可选）'}</summary>
           <textarea rows={2} aria-label="本批补充" placeholder="仅发送给本批岗位" maxLength={1200} value={message} onChange={(e) => type(e.target.value)} />
