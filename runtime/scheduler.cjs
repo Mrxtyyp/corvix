@@ -1722,7 +1722,7 @@ function chatConfigure(t, req, cmd) {
     const same = role.kind === 'api' ? from?.p.id === role.profile && from.model === role.model
       : before?.kind === 'cli' && before.tool === 'codex' && before.model === after.model && before.path === after.path
     if (target.kind === 'api' && target.granted) t.chat.previousApi = { bind: target.bind, role }
-    else if (from && target.kind === 'api') {
+    else if (from) {
       const current = chatTarget(t)
       if (current.ok && current.granted) t.chat.previousApi = { bind: current.bind, role: { kind: 'api', profile: from.p.id, model: from.model } }
     }

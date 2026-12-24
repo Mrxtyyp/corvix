@@ -256,8 +256,8 @@ test('默认服务从甲到乙、回到甲再到丙，重启后取消要返回�
   assert.equal(mock.requests.length, before)
 })
 
-for (const via of ['重启待核实', '默认执行者经 Codex 中转']) {
-  test(via + '时改默认服务，取消仍返回最近的甲，不能复用更早的乙或自动重发', async (t) => {
+for (const via of ['重启待核实', '默认执行者经 Codex 中转', '对话选择器经 Codex 中转']) {
+  test(via + '时切换服务，取消仍返回最近的甲，不能复用更早的乙或自动重发', async (t) => {
     const { h, w, seen, mock, profile: a, save, check, use } = await openChat(t, () => call('run_command', { cmd: 'node', args: ['--version'], purpose: '模拟等待审批' }))
     for (const name of ['乙', '丙']) await save(name, 'chat-m')
     const [, b, c] = w.data.settings.profiles.map((p) => p.id)
@@ -278,12 +278,15 @@ for (const via of ['重启待核实', '默认执行者经 Codex 中转']) {
       await current.ready()
       assert.equal(current.task().op?.id, id)
       assert.equal(seen.length, 1)
+    } else if (via === '对话选择器经 Codex 中转') {
+      await pick(w, CODEX)
     } else {
       await settings(w, 'set-role', { role: 'executor', value: CODEX })
     }
     const before = mock.requests.length
     const held = current.task().op?.id
-    await settings(current, 'set-role', { role: 'executor', value: { kind: 'api', profile: c } })
+    if (via === '对话选择器经 Codex 中转') await pick(current, { kind: 'api', profile: c, model: 'chat-m' })
+    else await settings(current, 'set-role', { role: 'executor', value: { kind: 'api', profile: c } })
     if (held) {
       assert.equal(current.task().op?.id, held)
       await current.command('verify')
