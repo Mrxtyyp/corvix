@@ -53,16 +53,29 @@ export type Library = { items: Workflow[]; raw: string | null; error?: string }
 type StoragePort = Pick<Storage, 'getItem' | 'setItem'>
 
 // 这里仅保存短标签和结构。禁止把路径、指令正文或明显的凭据当作名称写入本地模板。
-export const validLabel = (name: string) => name.length <= 36 && !!name.trim() &&
+const validLabel = (name: string) => name.length <= 36 && !!name.trim() &&
   /^[\p{L}\p{N} _·.（）()—、-]+$/u.test(name) &&
   !/(?:\bsk-|gh[pousr]_|github_pat_|bearer |[a-zA-Z0-9_-]{24})/i.test(name)
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 export const taken = (name: string, items: Workflow[]) => [...examples, ...items].some((x) => sameName(x.name, name))
-export function unused(base: string, items: Workflow[]) {
-  const root = base.slice(0, 30).replace(/[\ud800-\udbff]$/, '').trimEnd()
+export function unused(base: string, items: Workflow[], copy = false) {
+  const prefix = base.slice(0, copy ? 26 : 30).replace(/[\ud800-\udbff]$/, '').trimEnd()
+  const root = copy ? prefix + ' 副本' : prefix
   let name = root
   for (let i = 2; taken(name, items); i++) name = root + ' ' + i
   return name
+}
+
+// 编辑中的草稿已有固定结构，允许并列呈现全部名称问题。读取存储时仍先检查未知数据的结构。
+export function analyzeDraft(draft: Workflow) {
+  const result = analyze(draft)
+  const hint = '请使用简短名称，不填路径、密钥或指令。'
+  if (draft.name.trim() && !validLabel(draft.name)) result.issues.push({ message: '模板名称 · ' + hint })
+  for (const node of draft.nodes) {
+    if (node.title.trim() && !validLabel(node.title)) result.issues.push({ node: node.id, message: hint })
+  }
+  if (result.issues.length) result.levels = []
+  return result
 }
 
 function validTemplate(item: Workflow) {

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, ArrowDown, Check, ChevronRight, Copy, Eye, GitFork, ListChecks, LockKeyhole, Plus, Trash2, UserCheck } from 'lucide-react'
 import { Modal } from './views'
-import { analyze, type Role, type Workflow, type WorkflowNode } from './workflow-plan'
-import { blank, examples, insert, kindNames, readLibrary, roleNames, unused, updateLibrary, validLabel, withoutNode } from './workflow-library'
+import type { Role, Workflow, WorkflowNode } from './workflow-plan'
+import { analyzeDraft, blank, examples, insert, kindNames, readLibrary, roleNames, unused, updateLibrary, withoutNode } from './workflow-library'
 import './workflow.css'
 
 const icons = { step: ArrowDown, parallel: GitFork, approval: UserCheck }
@@ -19,7 +19,7 @@ function labelOf(nodes: WorkflowNode[], n: WorkflowNode) {
 const toggle = <T,>(list: T[], id: T) => list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
 
 type NodesProps = { nodes: WorkflowNode[]; current: WorkflowNode; select: (id: string) => void }
-type Analysis = ReturnType<typeof analyze>
+type Analysis = ReturnType<typeof analyzeDraft>
 
 // 定位和连线共用同一份依赖层级。跨层连线从外侧绕过中间步骤。
 function Diagram({ nodes, current, select, plan }: NodesProps & { plan: Analysis }) {
@@ -135,11 +135,7 @@ export function WorkflowEditor({ close }: { close: () => void }) {
   const dirty = JSON.stringify(source) !== JSON.stringify(draft)
   const { nodes } = draft
   const current = nodes.find((v) => v.id === id)!
-  const analysis = analyze(draft)
-  const label = nodes.find((v) => v.title.trim() && !validLabel(v.title))
-  if (label || (draft.name.trim() && !validLabel(draft.name))) {
-    analysis.issues.push({ node: label?.id, message: '请使用简短名称，不填路径、密钥或指令。' })
-  }
+  const analysis = analyzeDraft(draft)
   const valid = !analysis.issues.length
   const editable = !library.error && valid
   function load(next: Workflow, fresh = false) {
@@ -204,7 +200,7 @@ export function WorkflowEditor({ close }: { close: () => void }) {
       <div className="wf-top">
         <small><LockKeyhole />离线原型 · 仅模拟岗位，不会派发任务或调用模型</small>
         {preview ? <button onClick={() => show(false)}>返回编辑</button> : <div className="row">
-          <button disabled={!editable} onClick={() => { warn(''); setCopy(unused(draft.name.slice(0, 26).replace(/[\ud800-\udbff]$/, '') + ' 副本', library.items)) }}><Copy />保存副本</button>
+          <button disabled={!editable} onClick={() => { warn(''); setCopy(unused(draft.name, library.items, true)) }}><Copy />保存副本</button>
           {!builtIn && <button disabled={!editable || !dirty} onClick={() => write(source?.name ?? null, { ...draft, name: draft.name.trim() })}><Check />保存模板</button>}
           <button className="primary" disabled={!valid} onClick={() => show(true)}><Eye />预览计划</button></div>}
       </div>

@@ -9,7 +9,7 @@ const out = await build({
     resolveDir: fileURLToPath(new URL('../src', import.meta.url)) },
   platform: 'browser', format: 'esm', bundle: true, write: false,
 })
-const { analyze, examples, blank, insert, withoutNode, readLibrary, updateLibrary, unused } =
+const { analyze, analyzeDraft, examples, blank, insert, withoutNode, readLibrary, updateLibrary, unused } =
   await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'))
 
 function local(raw = null) {
@@ -94,6 +94,18 @@ test('本地损坏、未知版本、超限、并发更新或写入拒绝均保�
   store.setItem = () => { throw new Error('内部存储错误') }
   assert.throws(() => updateLibrary(saved, '测试', null, store), /本地存储不可用/)
   assert.deepEqual(readLibrary(store).items, [item])
+})
+
+test('一次提示全部非法名称，副本名前缀截断不留空格或半个字符', () => {
+  const draft = blank('测试/流程')
+  draft.nodes[0].title = '分析/任务'
+  draft.nodes[1].title = '确认/结果'
+  const { levels, issues } = analyzeDraft(draft)
+  assert.deepEqual(levels, [])
+  assert.deepEqual(issues.map((x) => x.node), [undefined, 'start', 'end'])
+  const prefix = '名'.repeat(25)
+  assert.equal(unused(prefix + ' 后缀', [], true), prefix + ' 副本')
+  assert.equal(unused(prefix + '𠮷', [blank(prefix + ' 副本')], true), prefix + ' 副本 2')
 })
 
 test('最多保存 24 个个人模板，达到上限仍可替换或删除已有项', () => {
