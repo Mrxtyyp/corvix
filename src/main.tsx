@@ -10,6 +10,7 @@ import { Boundary } from './boundary'
 import { paneList, type Pane } from './panes'
 import { SettingsPage } from './settings'
 import { TaskCenter, TeamNotice } from './task-center'
+import { HandoffButton, HandoffCenter } from './handoff'
 import { AgentCenter } from './agent-center'
 import { mark, Sidebar } from './sidebar'
 import { applyPendingPick, pickSkill, SkillsPage, useLibrary, type PendingPick, type Pick } from './skills'
@@ -24,6 +25,7 @@ import './workbench.css'
 import './canvas.css'
 import './agent-center.css'
 import './task-center.css'
+import './handoff.css'
 
 // 窄窗口里右栏默认收起，需要时盖在对话上面。
 const NARROW = 940
@@ -253,6 +255,7 @@ function App() {
                 )}
               </select>
               <span className={'end mark ' + (now?.tone || (label && tone(label) !== 'neutral' ? tone(label) : ''))}>{label}</span>
+              {chat && !history && !t.parentTeam && !t.team && <HandoffButton task={t} send={send} disabled={!!failure || !!t.preview} />}
               {!history && !t.op && (
                 <button className="quiet" aria-label="重新读取工作树" title="重新读取工作树" disabled={!!failure} onClick={() => send('refresh')}>
                   <RefreshCw />
@@ -365,6 +368,7 @@ function App() {
           </div>
         </aside>
       )}
+      {data.handoff && !lost && <HandoffCenter key={data.handoff.task} h={data.handoff} send={send} error={failure || error} blocked={!!failure} />}
       {creating === 'task' && (
         <NewTask
           data={data}

@@ -22,6 +22,7 @@ const checkpoint = require('./repo.cjs')
 const { budgetHandoffs } = require('./handoff-budget.cjs')
 const plans = require('./plan.cjs')
 const collaboration = require('./collaboration.cjs')
+const handoff = require('./handoff.cjs')
 const { excludedFile, excludedDir, resolveIn, browse, readFile } = require('./agent-tools.cjs')
 const snapshots = require('./snapshot.cjs')
 const codex = require('./codex.cjs')
@@ -558,6 +559,7 @@ function closeIPC(stage, error) {
   if (closing) return
   closing = true
   clearInterval(poll)
+  handoffs.close()
   boards.close()
   // 内置智能体和 Codex 对话要等人批准、会继续调用外部服务：调度器断开时主动取消，不让它们自己跑下去。
   for (const [opId, r] of running) {
@@ -586,6 +588,11 @@ function projection(t) {
   const hit = projected.get(t.id)
   if (hit?.mark === mark) return hit.value
   const task = view(t, h)
+  // 交接正文只投影给当前打开的交接中心，避免随全部任务和普通对话广播。
+  if (task.handoffs) {
+    task.handoffStatus = task.handoffs.at(-1)?.status
+    delete task.handoffs
+  }
   if (staleReason) task.preview = { id: p.id, kind: p.kind, version: p.version, staleReason }
   const value = shown(task)
   if (maskedPending(t.op)) value.op.masked = t.op.pending.id
@@ -600,7 +607,8 @@ function send(id, error) {
   // masks：已知密钥的个数。变多了，界面手里旧的文件名和内容就可能不该再显示。
   const agents = redaction.deepScrub(roster.all(), redactAll())
   const teams = shown(center.list(all))
-  const data = { tasks, agents, teams, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
+  const exchange = redaction.deepScrub(handoffs.view(all, epoch), redaction.cleaner(knownSecrets()))
+  const data = { tasks, agents, teams, handoff: exchange, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
   try {
     process.send({ id, data, error }, (e) => {
       if (e) closeIPC('callback', e)
@@ -1396,7 +1404,7 @@ function chatView(t) {
 const chatRole = (t) => settingsStore.resolveCli(settings, t?.chat?.executor ?? settings.executor)
 // 对话的接收方。bind 标明内容会交给谁：换了服务、地址、Key 或执行者就要同意一次，同一个服务里换模型不用。
 // 每个对话记住同意过谁，换回来不用再问。
-function chatTarget(t, e = chatRole(t)) {
+function chatTarget(t, e = chatRole(t), { textOnly = false } = {}) {
   if (t?.chat?.agent && e?.kind === 'invalid') return { ok: false, reason: '岗位使用的工具或模型已失效，请重新编辑智能体' }
   if (t?.chat?.executor && e?.kind === 'invalid') return { ok: false, reason: '这个对话选的模型已不在设置里，请改选一个' }
   if (t?.chat?.agent) {
@@ -1424,7 +1432,7 @@ function chatTarget(t, e = chatRole(t)) {
   const { p, model, check } = x
   if (!secretCache) refreshSecrets()
   if (!boundCache[p.id]) return { ok: false, reason: '“' + p.name + '”还没有绑定 API Key，请在设置里输入' }
-  if (!check?.ok || !check?.tools) return { ok: false, reason: '先在设置里对“' + p.name + ' · ' + model + '”做远程检测，确认它支持工具调用' }
+  if (!check?.ok || (!textOnly && !check.tools)) return { ok: false, reason: '先在设置里对“' + p.name + ' · ' + model + '”做远程检测，确认它支持工具调用' }
   return { ok: true, kind: 'api', name: p.name, host: p.host, model, ...as(['api', p.id, p.baseUrl, p.keyRef, p.keyHost]) }
 }
 // 后台对话也跟随默认服务切换。回到已授权服务时不会再次授权，所以离开前要记住实际目标。
@@ -1989,7 +1997,8 @@ function recover() {
   const tasks = store.all()
   // 先恢复交付工作树，避免在复验岗位核对父任务时写回旧版本。
   for (const t of tasks) {
-    if (loseReviews(t)) store.save(t)
+    const interrupted = handoff.recover(t)
+    if (loseReviews(t) || interrupted) store.save(t)
     if (!t.op) refresh(t)
   }
   for (const t of tasks) {
@@ -2374,6 +2383,11 @@ function action(req) {
     return
   }
   guard(req.epoch === epoch, '视图已切换')
+  if (type === 'handoff') {
+    guard(!outage || req.action === 'close', '数据库不可用')
+    guard(req.action === 'close' || !history || req.task !== selected || store.get(selected).team, '历史版本只能查阅')
+    return handoffs.action(req, cmd, epoch)
+  }
   if (type === 'team') {
     guard(!outage, '数据库不可用')
     return center.action(req, cmd)
@@ -2647,6 +2661,20 @@ const center = collaboration.create({
       return prepareChat(work, { id: uuid(), text: packet.text }, info)
     })
     startChats(chats, cmd)
+  },
+})
+const handoffs = handoff.create({
+  store, roster, refresh, finish: wrap,
+  unsafe: (value) => !redaction.intact(value, knownSecrets()),
+  destination(role, sending) {
+    // 交接请求没有工具定义，仅要求文本检测通过。普通对话和任务执行仍要求工具能力。
+    const target = chatTarget(null, role, { textOnly: true })
+    if (!target.ok || !sending) return target
+    const { p, model } = settingsStore.resolve(settings, role)
+    const key = profileKey(p)
+    const cfg = review.config({ CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: model, CORVIX_REVIEW_API_KEY: key })
+    guard(cfg.ok && cfg.model === model && !redaction.exposes(cfg.url, knownSecrets()), '接收服务不可用，请核对模型配置')
+    return { ...target, url: cfg.url, key }
   },
 })
 recover()

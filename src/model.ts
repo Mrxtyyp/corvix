@@ -279,6 +279,7 @@ export type TeamView = {
   preview?: { id: string; round: number; kind: 'ask' | 'dev' | 'check'; packets: { role: Job; text: string; access: string; bytes: number }[] }
 }
 export type Task = {
+  handoffStatus?: import('./handoff').Status
   team?: Team
   parentTeam?: string
   id: string
@@ -372,6 +373,7 @@ export type AgentProfile = {
   commands: boolean
 }
 export type Data = {
+  handoff?: import('./handoff').Exchange
   agents?: AgentProfile[]
   teams?: TeamView[]
   selected?: string

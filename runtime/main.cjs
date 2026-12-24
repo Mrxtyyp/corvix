@@ -162,6 +162,7 @@ async function start() {
     'chat-plan',
     'pick-repo',
     'agent-profile',
+    'handoff',
     'team',
     'agent-start',
     'files',
@@ -204,7 +205,7 @@ async function start() {
   ipcMain.on('command', async (event, req) => {
     if (!localFrame(event)) return
     // 真实任务要带目标和验收条件，上限 8 KB；对话消息最长 2 万字，单独放宽。
-    if (!req || !allowed.has(req.type) || JSON.stringify(req).length > (req.type === 'canvas' ? (req.kind === 'paste' ? 36 * 1024 * 1024 : 4.5 * 1024 * 1024) : req.type === 'skills' ? 600000 : ['chat-send', 'chat-plan', 'agent-profile', 'team', 'settings'].includes(req.type) ? 65536 : 8192)) return
+    if (!req || !allowed.has(req.type) || JSON.stringify(req).length > (req.type === 'canvas' ? (req.kind === 'paste' ? 36 * 1024 * 1024 : 4.5 * 1024 * 1024) : req.type === 'skills' ? 600000 : ['chat-send', 'chat-plan', 'agent-profile', 'team', 'handoff', 'settings'].includes(req.type) ? 65536 : 8192)) return
     if (lost) return post({ lost })
     if (req.type === 'read' && latest) return post({ data: latest })
     if (!isolated) delete req.alias

@@ -15,6 +15,7 @@ export { Overview } from './overview'
 export { AgentPending, ChangesPane, RepoAcceptance, RepoApproval, ReviewsPane, RunActions } from './repo'
 export { ChatTab, mentionFile } from './chat'
 export { TaskCenter } from './task-center'
+export { HandoffButton, HandoffCenter } from './handoff'
 export { SkillsPage, pickSkill, applyPendingPick, draftSkills } from './skills'
 export { createElement } from 'react'
 export { renderToStaticMarkup } from 'react-dom/server'`,
@@ -50,6 +51,26 @@ const calls = (...list) => list.flatMap(([args, result], i) => [
   { id: 'a' + i, kind: 'assistant', at: 1, text: '', calls: [{ id: 'call_0', name: 'run_command', args }] },
   ...(result === undefined ? [] : [{ id: 'r' + i, kind: 'tool', at: 1, call: 'call_0', text: result }]),
 ])
+
+test('只读交接界面区分不可用、外发核对、结果未知与本地交回', () => {
+  const target = { id: 'r', name: '测试岗', service: '甲服务', host: 'a.example', model: 'demo', rev: 2, bind: 'bind-a' }
+  const panel = (changes) => render(ui.HandoffCenter, {
+    h: { task: 't', title: '订单', rev: 1, version: 2, targets: [], rows: [], records: [], ...changes },
+    blocked: false, error: '', send() {},
+  })
+  assert.match(panel({}), /没有可用的 API 岗位/)
+  assert.match(button(panel({ targets: [target] }), '预览交接')[1], /disabled/)
+  const confirm = panel({ preview: { target, text: '核对字段', bytes: 200, body: '完整文本' } })
+  assert.match(plainText(confirm), /测试岗.*甲服务.*a.example.*demo.*完整文本.*金额未知/)
+  assert.ok(button(confirm, '仅批准本次发送'))
+  const item = { id: 'r', title: '测试岗', status: 'unknown', version: 2 }
+  const unknown = panel({ records: [item] })
+  assert.match(unknown, /可能|核实结果与账单/)
+  assert.doesNotMatch(unknown, /仅批准本次发送|预览交接/)
+  const local = panel({ returning: true, records: [{ ...item, status: 'ready' }], preview: { text: '保留空值', bytes: 12 } })
+  assert.match(plainText(local), /仅本地保存.*保留空值.*确认交回/)
+  assert.doesNotMatch(local, /仅批准本次发送/)
+})
 
 test('从技能页新建对话期间切换接收方，必须重新选择技能', () => {
   const pending = { skill: { id: 's', name: '核对' }, bind: 'a' }

@@ -145,6 +145,17 @@ Retrying a developer run that did not deliver requires fresh approval and stays 
 
 ![The task center shows two matches for the export and architecture search terms, with acceptance criteria and read-only review progress for the selected CSV export.](docs/assets/corvix-alpha-task-center.png)
 
+### Two-way handoff center
+
+Open **交接中心** in a project conversation or on the parent task in Task center. Select goals, completed steps, open questions or file paths. Pick an enabled agent with a verified API model. File entries include only relative paths and change status. You can also send a note on its own.
+
+1. Preview the destination, model and material. Expand the request to inspect the role prompt. Cancel to send nothing. Approval sends one independent text request, subject to the provider’s charges.
+2. The receiving agent can only read the selected text. It gets no previous conversation, working directory, file contents, skills, CLI session or command access. Check free text for sensitive information before sending.
+3. Pick individual lines from the reply, preview and confirm the return. Corvix saves it in the source task’s local handoff records. This step sends no second request, changes no code and leaves acceptance to the owner.
+4. A changed source version makes old results historical. Restarting discards pending approvals. If delivery is uncertain, check the provider’s records and charges before archiving. Archiving never resends the request.
+
+![The handoff center lets you select goals, steps and relative paths on the left, then choose a receiving agent and add a note on the right.](docs/assets/corvix-alpha-handoff-center.png)
+
 ### Using skills
 
 A skill is a folder whose `SKILL.md` says when to use it and what to do. The format follows the open [Agent Skills specification](https://agentskills.io/specification), so Codex and other tools can read it too.
@@ -195,7 +206,7 @@ npm run build
 npm test
 ```
 
-On 2026-12-24, type checking, the build and all 721 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
+On 2026-12-24, type checking, the build and all 747 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
 
 After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately. All four simulated canvas receipt scenarios passed and are counted separately.
 
@@ -209,7 +220,7 @@ In [the real multi-agent trial #30](https://github.com/iquhe/corvix/issues/30), 
 
 Download the repository and open [dev/handoff/index.html](dev/handoff/index.html) directly. In the order export example, select progress notes, open questions and file paths. Check exactly what the reviewer will receive, then confirm. On the review side, select what to send back and confirm again.
 
-This [prototype evaluation](docs/product/handoff-evaluation.md) uses fictional data in memory and resets on reload. No model, account or local server is required. The feature is separate from the desktop app.
+This [prototype evaluation](docs/product/handoff-evaluation.md) uses fictional data in memory and resets on reload. No model, account or local server is required. This demo runs independently of the desktop handoff center.
 
 ![The offline prototype shows a material checklist and a live preview of the text the reviewer will receive.](docs/assets/corvix-handoff-prototype.png)
 

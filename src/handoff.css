@@ -1,0 +1,51 @@
+/* 接收目标和实际正文分开，长内容在面板内滚动，确认按钮始终可见。 */
+.ho-open { flex: none; white-space: nowrap }
+.ho-open small { color: var(--cx-info-text) }
+dialog:has(.ho-frame) { width: min(870px, 94vw); padding: 22px 24px; overflow: auto }
+.ho-frame { overflow-wrap: anywhere; min-width: 0 }
+.ho-frame :is(h3, p, pre) { margin: 0 }
+.ho-frame h3 { display: flex; align-items: center; justify-content: space-between; font-size: 14px; gap: 8px; margin-bottom: 12px }
+.ho-frame :is(small, legend, p, .ho-meta) { font-weight: 400; font-size: 12px; color: var(--muted) }
+.ho-frame p { margin: 12px 0; line-height: 1.65 }
+.ho-frame .conflict { color: var(--cx-warning-text, var(--muted)) }
+.ho-frame :is(.ho-toolbar, .ho-footer, .ho-breadcrumb, .ho-route, .ho-toolbar span) {
+  display: flex; align-items: center; gap: 9px; flex-wrap: wrap; min-width: 0;
+}
+.ho-frame :is(.ho-toolbar,.ho-footer,.ho-breadcrumb) { justify-content: space-between }
+.ho-frame .ho-breadcrumb { margin-top: 6px; color: var(--muted) }
+.ho-breadcrumb > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 }
+.ho-breadcrumb code, .ho-route code { font-size: 12px; color: var(--muted); margin-left: auto }
+.ho-frame .ho-toolbar, .ho-frame > .ho-route { margin: 14px 0; padding: 12px 0; border-block: var(--line); font-size: 13px }
+.ho-frame svg { width: 16px; height: 16px; flex-shrink: 0 }
+.ho-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 20px; min-width: 0 }
+.ho-scroll, .ho-records { max-height: min(51vh, 510px); overflow: auto; min-width: 0; padding-right: 6px }
+.ho-grid > section + section { padding-left: 20px; border-left: var(--line) }
+.ho-frame fieldset { border: none; min-width: 0; margin: 0 0 12px; padding: 0 }
+.ho-frame legend { margin-bottom: 4px; padding: 0 3px }
+.ho-grid label:has(input) {
+  display: flex; align-items: flex-start; gap: 8px; padding: 9px 10px; cursor: pointer;
+  border: 1px solid transparent; border-radius: var(--cx-radius-md); line-height: 1.55; margin: 2px 0;
+}
+.ho-grid label:has(input):hover { background: var(--cx-bg-hover) }
+.ho-grid label:has(input:checked) { background: var(--cx-accent-subtle); border-color: var(--cx-accent-border) }
+.ho-grid input { flex: none; margin: 3px 0 0; accent-color: var(--cx-accent-400) }
+.ho-grid label span { white-space: pre-wrap; min-width: 0 }
+.ho-grid label small { display: block; margin-top: 2px }
+.ho-grid textarea { resize: vertical; min-height: 80px; max-height: 150px }
+.ho-records details { border-block-end: var(--line); padding: 12px 0 }
+.ho-frame summary { cursor: pointer; overflow-wrap: anywhere }
+.ho-frame summary small { margin-left: 12px }
+.ho-records .ho-meta { margin: 4px 0 }
+.ho-records h3 { margin: 12px 0 6px }
+.ho-frame pre { background: var(--base); border: var(--line); padding: 14px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; margin: 10px 0; max-height: none }
+.ho-progress { text-align: center; padding: 40px 20px }
+.ho-progress svg { width: 28px; height: 28px; color: var(--muted) }
+.ho-progress h3 { justify-content: center; margin-top: 14px }
+.ho-footer { margin-top: 18px; border-top: var(--line); padding-top: 16px }
+@media (max-width: 820px) {
+  dialog:has(.ho-frame) { padding: 16px }
+  .ho-grid { display: block; max-height: 48vh; overflow: auto }
+  .ho-grid .ho-scroll { max-height: none; overflow: visible }
+  .ho-grid > section + section { border: none; border-top: var(--line); padding: 14px 0 0 }
+  .ho-open small { display: none }
+}

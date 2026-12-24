@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Code2, Files, GitBranch, 
 import type { AgentProfile, Command, Data, Job, Task, TeamView } from './model'
 import { money, tokens, totalMoney } from './usage'
 import { Modal } from './views'
+import { HandoffButton } from './handoff'
 import { when } from './sidebar'
 
 const jobs = ['dev', 'qa', 'arch'] as const
@@ -135,7 +136,7 @@ export function TaskCenter({ data, chosen, choose, open, agents, menu, send, blo
                   <b>{t.title}</b><small>第 {x.round} 轮 · {x.label}</small>
                 </button>
               })}</div>
-              <Detail key={view.id} view={view} tasks={tasks} data={data} submit={submit} open={open} off={off} />
+              <Detail key={view.id} view={view} tasks={tasks} data={data} submit={submit} open={open} off={off} send={send} />
             </div>}
         </>}
   </main>
@@ -203,7 +204,8 @@ function Plan({ list, off, submit, created, cancel }: { list: AgentProfile[]; of
   </>
 }
 
-function Detail({ view, tasks, data, submit, open, off }: {
+function Detail({ view, tasks, data, submit, open, off, send }: {
+  send: Command
   view: TeamView; tasks: Map<string, Task>; data: Data; submit: Submit; open: (id: string) => void; off: boolean
 }) {
   const parent = tasks.get(view.id)!
@@ -234,6 +236,7 @@ function Detail({ view, tasks, data, submit, open, off }: {
   const cancel = () => !off && submit('cancel', { preview: preview!.id })
   return <div className="ac-scroll"><div className="ac-details tc-detail">
     <div className="row"><span className={'mark ' + color(view.status)}>{view.status}</span><small>第 {view.round} 轮 · 最多返工 {team.limit} 轮</small>
+      <HandoffButton task={parent} send={send} disabled={off || !!preview} />
       {!team.closed && !live.length && <button className="quiet end" disabled={off} onClick={() => decide('close')}>终止任务</button>}</div>
     <h2>{parent.title}</h2>
     <p className="tc-copy">{parent.goal}</p>
