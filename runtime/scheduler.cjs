@@ -23,6 +23,7 @@ const { budgetHandoffs } = require('./handoff-budget.cjs')
 const plans = require('./plan.cjs')
 const collaboration = require('./collaboration.cjs')
 const handoff = require('./handoff.cjs')
+const preparation = require('./preparation.cjs')
 const { excludedFile, excludedDir, resolveIn, browse, readFile } = require('./agent-tools.cjs')
 const snapshots = require('./snapshot.cjs')
 const codex = require('./codex.cjs')
@@ -561,6 +562,7 @@ function closeIPC(stage, error) {
   clearInterval(poll)
   parallel.close()
   handoffs.close()
+  center.close()
   boards.close()
   // 内置智能体和 Codex 对话要等人批准、会继续调用外部服务：调度器断开时主动取消，不让它们自己跑下去。
   for (const [opId, r] of running) {
@@ -589,6 +591,7 @@ function projection(t) {
   const hit = projected.get(t.id)
   if (hit?.mark === mark) return hit.value
   const task = view(t, h)
+  if (t.preparations) task.preparations = preparation.history(t)
   // 交接正文只投影给当前打开的交接中心，避免随全部任务和普通对话广播。
   if (task.handoffs) {
     task.handoffStatus = handoff.badge(t)
@@ -1570,14 +1573,14 @@ function prepareChat(t, req, turnInfo) {
   if (turnInfo) t.op.turnInfo = turnInfo
   return { t, rows, lease: 'acquire' }
 }
-function startChats(batch, cmd) {
+function startChats(batch, cmd, prepare) {
   // 先完成所有岗位的技能拼装与正文检查。整批持久化成功后才可以排队派发。
   store.saveBatch(batch, cmd)
   for (const { t } of batch) log(t, 'approved', { chat: true })
   for (const { t } of batch) {
     const op = t.op
     setImmediate(() => {
-      if (process.connected && !outage) wrap(() => dispatch(t.id, op))
+      if (process.connected && !outage) wrap(() => dispatch(t.id, op, prepare))
     })
   }
 }
@@ -1804,7 +1807,7 @@ function handleOutput(taskId, token, line, receipt) {
   )
   store.save(t)
 }
-function dispatch(id, token) {
+function dispatch(id, token, prepare) {
   const t = current(id, token)
   const op = t.op
   guard(op.phase === '已批准' && op.fault === token.fault)
@@ -1823,11 +1826,13 @@ function dispatch(id, token) {
   }
   const v = t.versions[op.version - 1]
   let instructions = ''
+  let beginPreparation
   let commands
   if (op.kind === 'chat' && t.chat.agent) {
     try {
       const a = roster.available(t.chat.agent)
       if (op.turnInfo) center.validate(t)
+      if (prepare) beginPreparation = prepare(t)
       guard(op.access === 'read' || a.access === 'write', '岗位写权限已变化')
       guard(!skills.stale(projectOf(t), a.skills).length, '岗位技能已变化')
       instructions = '\n\n岗位职责（须遵守上述工具权限及用户审批规则）：\n' + a.prompt
@@ -1977,6 +1982,8 @@ function dispatch(id, token) {
             },
       ),
     )
+    // 开发已启动才允许并行外发。准备请求独立收尾，不等候开发交付，也不会触发正式验证。
+    beginPreparation?.()
   } catch (e) {
     child.stdin.end()
     throw e
@@ -2000,7 +2007,8 @@ function recover() {
   // 先恢复交付工作树，避免在复验岗位核对父任务时写回旧版本。
   for (const t of tasks) {
     const interrupted = handoff.recover(t)
-    if (loseReviews(t) || interrupted) store.save(t)
+    const lostPreparation = preparation.recover(t)
+    if (loseReviews(t) || interrupted || lostPreparation) store.save(t)
     if (!t.op) refresh(t)
   }
   for (const t of tasks) {
@@ -2655,33 +2663,34 @@ const roster = agentProfiles.create({
   db: store.db, root, skills, settings: () => settings, open: agentDirectory,
   exposed: (value) => redaction.exposes(value, knownSecrets()),
 })
+function textDestination(role, sending) {
+  const target = chatTarget(null, role, { textOnly: true })
+  if (!target.ok || !sending) return target
+  const { p, model } = settingsStore.resolve(settings, role)
+  const key = profileKey(p)
+  const cfg = review.config({ CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: model, CORVIX_REVIEW_API_KEY: key })
+  guard(cfg.ok && cfg.model === model && !redaction.exposes(cfg.url, knownSecrets()), '接收服务不可用，请核对模型配置')
+  return { ...target, url: cfg.url, key }
+}
 const center = collaboration.create({
+  destination: textDestination, finish: wrap,
   store, roster, text, conditions: readConditions, refresh, createTask: createRepoTask,
   // 与投影使用同一套截断密钥处理，预览被替换过的材料不得原样派发。
   exposed: (value) => !redaction.intact(value, knownSecrets()),
   target: (a) => chatTarget(null, a.executor),
-  start(batch, cmd) {
+  start(batch, cmd, prepare) {
     const chats = batch.map(({ work, packet, info }) => {
       work.chat.access = packet.access
       work.chat.grants = [chatTarget(work).bind]
       return prepareChat(work, { id: uuid(), text: packet.text }, info)
     })
-    startChats(chats, cmd)
+    startChats(chats, cmd, prepare)
   },
 })
 const handoffs = handoff.create({
   store, roster, refresh, finish: wrap,
   unsafe: (value) => !redaction.intact(value, knownSecrets()),
-  destination(role, sending) {
-    // 交接请求没有工具定义，仅要求文本检测通过。普通对话和任务执行仍要求工具能力。
-    const target = chatTarget(null, role, { textOnly: true })
-    if (!target.ok || !sending) return target
-    const { p, model } = settingsStore.resolve(settings, role)
-    const key = profileKey(p)
-    const cfg = review.config({ CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: model, CORVIX_REVIEW_API_KEY: key })
-    guard(cfg.ok && cfg.model === model && !redaction.exposes(cfg.url, knownSecrets()), '接收服务不可用，请核对模型配置')
-    return { ...target, url: cfg.url, key }
-  },
+  destination: textDestination,
 })
 const parallel = require('./parallel.cjs').create({ store, root, publish: wrap })
 recover()

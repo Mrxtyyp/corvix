@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Code2, Files, GitBranch, GitCompare, Layers, ListChecks, Plus, Search, Send, ShieldCheck, X } from 'lucide-react'
-import type { AgentProfile, Command, Data, Job, Task, TeamView } from './model'
+import type { AgentProfile, Command, Data, Job, Preparation, Task, TeamView } from './model'
 import { money, tokens, totalMoney } from './usage'
 import { Modal } from './views'
 import { HandoffButton } from './handoff'
@@ -207,6 +207,39 @@ function Plan({ list, off, submit, created, cancel }: { list: AgentProfile[]; of
   </>
 }
 
+const prepTitles = { qa: '待核实用例', arch: '架构风险' }
+const prepStates = { sending: '准备中', ready: '待核实', unknown: '结果未知', failed: '请求失败' }
+
+function PreparationList({ records }: { records: Preparation[] }) {
+  const [current, ...past] = [...records].reverse()
+  const contents = (record: Preparation) => <div className="tc-prep-grid">
+    {record.items.map((p) => {
+      const Icon = icons[p.role]
+      const price = money(p.usage)
+      return <div key={p.role}>
+        <div className="row"><Icon /><b>{prepTitles[p.role]}</b><small className="end">{prepStates[p.status]}</small></div>
+        {p.summary && <ul>{p.summary.split('\n').map((s) => <li key={s}>{s}</li>)}</ul>}
+        {p.error && <p role="status">{p.error}。不会自动重发。</p>}
+        <details><summary>{p.title}{p.ended && ' · ' + ((p.ended - p.consumed) / 1000).toFixed(1) + ' 秒'}</summary>
+          <small>{when(p.consumed)} · {p.detail}</small>
+          <small title={price?.title}>输入 {tokens(p.usage?.input)} / 输出 {tokens(p.usage?.output)} tokens · {price?.text ?? '金额未知'}</small>
+        </details>
+      </div>
+    })}
+  </div>
+  if (!current) return null
+  if (current.expired) past.unshift(current)
+  return <section className="tc-prep">
+    <div className="row"><h3>提前准备</h3><span className="mark">仅供参考 · 未执行</span></div>
+    {!current.expired && contents(current)}
+    <small>仅依据本次需求，不读取代码。交付后须针对实际版本独立复验。</small>
+    {past.map((p) => <details key={p.id}>
+      <summary>第 {p.round} 轮 · {when(p.items[0].consumed)} · 已过期，勿沿用</summary>
+      {contents(p)}
+    </details>)}
+  </section>
+}
+
 function Detail({ view, tasks, data, submit, open, off, send }: {
   send: Command
   view: TeamView; tasks: Map<string, Task>; data: Data; submit: Submit; open: (id: string) => void; off: boolean
@@ -221,22 +254,28 @@ function Detail({ view, tasks, data, submit, open, off, send }: {
   const [selection, pick] = useState<{ version: number; files: number[] }>()
   const selected = selection?.version === parent.versions.length ? selection.files : v.diff.map((_, i) => i)
   const { stage, turns, preview } = view
+  const [chosen, setChosen] = useState<Job[]>([])
+  const candidates = team.people.filter((p) => p.role !== 'dev')
+  const canPrepare = !to && (['dev', 'repair', 'retry', 'reply'].includes(stage) || (stage === 'accept' && view.round <= team.limit))
+  const prepareRoles = canPrepare ? chosen : []
+  const requests = preview?.preparation?.requests ?? []
   const live = turns.filter((x) => x.active)
   const member = (role: Job) => team.people.find((x) => x.role === role)!
   const ops = new Map(turns.map((x) => {
     const t = tasks.get(x.task)!
     return [x.id, x.active ? t.op! : t.operations.find((o) => o.id === x.id)!]
   }))
-  const total = totalMoney([...ops.values()])
+  const records = parent.preparations ?? []
+  const total = totalMoney([...ops.values(), ...records.flatMap((r) => r.items)])
   const box = useRef<HTMLTextAreaElement>(null)
   const prepare = () => {
     if (!to && stage === 'accept') decide('accept')
-    else submit(to ? 'ask' : 'prepare', { role: to, text, files: selected })
+    else submit(to ? 'ask' : 'prepare', { role: to, text, files: selected, prepareRoles })
   }
   const disabled = off || !!live.length
-  const reset = () => { change(''); target(''); decide(undefined); pick(undefined) }
+  const reset = () => { change(''); target(''); decide(undefined); pick(undefined); setChosen([]) }
   const confirm = () => submit('approve', { preview: preview!.id }, reset)
-  const cancel = () => !off && submit('cancel', { preview: preview!.id })
+  const cancel = () => !off && submit('cancel', { preview: preview!.id }, () => setChosen([]))
   return <div className="ac-scroll"><div className="ac-details tc-detail">
     <div className="row"><span className={'mark ' + color(view.status)}>{view.status}</span><small>第 {view.round} 轮 · 最多返工 {team.limit} 轮</small>
       <HandoffButton task={parent} send={send} disabled={off || !!preview} />
@@ -268,6 +307,17 @@ function Detail({ view, tasks, data, submit, open, off, send }: {
             pick({ version: parent.versions.length, files: e.target.checked ? [...selected, i] : selected.filter((n) => n !== i) })} />
             {f.file} · {f.layer}</label>)}
         </details>}
+        {canPrepare && candidates.length > 0 && <div className="tc-prep-pick">
+          <div className="row"><b>{stage === 'accept' ? '返工时同步准备' : '开发时同步准备'}</b>
+            {candidates.map((p) => {
+              const api = data.agents?.find((a) => a.id === p.id && a.enabled)?.executor.kind === 'api'
+              return <label key={p.role}><input type="checkbox" disabled={disabled || !api} checked={chosen.includes(p.role)}
+                onChange={(e) => setChosen(e.target.checked ? [...chosen, p.role] : chosen.filter((r) => r !== p.role))} />
+                {p.role === 'qa' ? '测试用例' : '架构风险'}{!api && '（需启用 API 岗位）'}</label>
+            })}
+          </div>
+          <small>可选 · 每岗额外请求一次，仅发送需求与本次补充。不会执行测试或读取文件。</small>
+        </div>}
         <div className="tc-compose">
           <select aria-label="消息接收方" value={to} onChange={(e) => target(e.target.value as Job | '')}>
             <option value="">当前步骤</option>
@@ -278,12 +328,13 @@ function Detail({ view, tasks, data, submit, open, off, send }: {
         </div>
         <div className="row">
           {!to && stage === 'accept' && view.round <= team.limit ?
-            <button disabled={disabled || !text.trim()} onClick={() => submit('return', { text })}>预览返工要求</button> : <small>外发前可核对内容与接收方</small>}
+            <button disabled={disabled || !text.trim()} onClick={() => submit('return', { text, prepareRoles })}>预览返工要求</button> : <small>外发前可核对内容与接收方</small>}
           <button className="end primary" disabled={disabled || (!to && !stage) || ((!!to || stage === 'reply') && !text.trim())} onClick={prepare}>
             {stage === 'accept' && !to ? <Check /> : <Send />}{to ? '预览消息' : stages[stage] || '请选择岗位'}</button></div>
       </>}
       {team.closed && <small>{when(team.closed.at)} · v1.{team.closed.version} · {team.closed.accepted ? '人工验收，代码尚未合并' : '已终止，保留工作记录'}</small>}
     </div>
+    <PreparationList records={records} />
     <section>
       <div className="row"><h3>交付文件</h3><button className="quiet end" onClick={() => open(parent.id)} disabled={off}>打开工作区<ArrowUpRight /></button></div>
       {parent.repo.workspace && <small>{parent.repo.workspace}</small>}
@@ -321,7 +372,8 @@ function Detail({ view, tasks, data, submit, open, off, send }: {
     </section>
     {preview && <Modal title={'核对派发 · 第 ' + preview.round + ' 轮'} close={cancel}>
       <div className="tc-consent">
-        <p>费用未知，按各自服务计费。本次只授权以下 {preview.packets.length} 个岗位各运行一轮，每轮可能多次请求模型。</p>
+        <p>费用未知，按各自服务计费。本次授权 {preview.packets.length} 个岗位各运行一轮，每轮可能多次请求模型。
+          {requests.length > 0 && <strong>另有 {requests.length} 次只读准备请求，随开发启动，可能单独计费。</strong>}</p>
         {preview.packets.map((p) => {
           const a = member(p.role)
           const agent = data.agents?.find((x) => x.id === a.id)
@@ -332,9 +384,14 @@ function Detail({ view, tasks, data, submit, open, off, send }: {
             <details open><summary>本次正文</summary><pre>{p.text}</pre></details>
           </div>
         })}
+        {requests.map((p) => <div key={p.role}>
+          <b>{p.title} · {prepTitles[p.role]}</b>
+          <small>{p.detail} · {p.bytes} 字节 · 仅限一次纯文本请求，不带工具、文件或对话历史</small>
+          <details open><summary>完整请求正文</summary><pre>{p.body}</pre></details>
+        </div>)}
       </div>
       <div className="actions"><button disabled={off} onClick={cancel}>取消</button>
-        <button className="primary" disabled={off} onClick={confirm}>{preview.packets.length > 1 ? '确认并行派发' : '确认派发'}</button></div>
+        <button className="primary" disabled={off} onClick={confirm}>{requests.length ? '确认开发及 ' + requests.length + ' 次准备' : preview.packets.length > 1 ? '确认并行派发' : '确认派发'}</button></div>
     </Modal>}
     {decision && <Modal title={decision === 'accept' ? '验收当前版本' : '终止任务'} close={() => decide(undefined)}>
       <p>{decision === 'accept' ? '请核实岗位报告和产物。验收只记录结论，不会提交、合并或推送代码。' : '终止后不能继续派发，工作树与历史记录会保留。'}</p>

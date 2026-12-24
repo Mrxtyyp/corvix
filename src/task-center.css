@@ -45,6 +45,17 @@
 .tc-consent { margin: 14px 0; overflow-y: auto; max-height: 58vh; overflow-wrap: anywhere; }
 .tc-consent > div { padding-block: 14px; border-top: var(--line); }
 .tc-consent small { display: block; margin-top: 5px; }
+.tc-consent strong { display: block; margin-top: 6px; }
+.tc-prep-pick .row { gap: 10px 18px; }
+.tc-prep-pick label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.tc-prep-pick small, .tc-prep small { display: block; line-height: 1.6; }
+.tc-prep-pick small { margin-top: 5px; }
+.tc-prep-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit,minmax(min(245px,100%),1fr)); margin: 12px 0; }
+.tc-prep-grid > div { padding: 14px 16px 6px; background: var(--card); border: var(--line); border-radius: var(--cx-radius-md); }
+.tc-prep-grid .row svg { color: var(--cx-accent-400); }
+.tc-prep-grid ul { padding-left: 18px; margin: 10px 0 2px; }
+.tc-prep-grid li::marker { color: var(--muted); }
+.tc-prep-grid details { font-size: 12px; }
 @media (max-width: 780px) {
   .tc-search { margin-inline: 8px; }
   .tc .ac-body { display: flex; flex-direction: column; }

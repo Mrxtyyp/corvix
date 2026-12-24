@@ -273,14 +273,26 @@ export type Turn = {
   id: string; role: Job; task: string; round: number; version: number; hash: string; kind: 'dev' | 'check' | 'ask'
   active: boolean; phase: string; pending: boolean; at: number; text: string; summary?: string; verdict?: string
 }
+export type Preparation = {
+  id: string; round: number; expired: boolean
+  items: {
+    role: 'qa' | 'arch'; title: string; detail: string; consumed: number; ended?: number
+    status: 'sending' | 'ready' | 'failed' | 'unknown'; summary?: string; error?: string; usage?: Usage | null
+  }[]
+}
 export type TeamView = {
   id: string; rev: string; label: string; status: string; round: number; turns: Turn[]
   stage: '' | 'dev' | 'repair' | 'retry' | 'check' | 'accept' | 'reply'
-  preview?: { id: string; round: number; kind: 'ask' | 'dev' | 'check'; packets: { role: Job; text: string; access: string; bytes: number }[] }
+  preview?: {
+    id: string; round: number; kind: 'ask' | 'dev' | 'check'
+    packets: { role: Job; text: string; access: string; bytes: number }[]
+    preparation?: { requests: { role: 'qa' | 'arch'; title: string; detail: string; body: string; bytes: number }[] }
+  }
 }
 export type Task = {
   handoffStatus?: import('./handoff').Status
   team?: Team
+  preparations?: Preparation[]
   parentTeam?: string
   id: string
   // 项目对话；没有这个字段的是先定目标的单个任务

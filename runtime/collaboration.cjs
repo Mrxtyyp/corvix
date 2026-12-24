@@ -2,6 +2,7 @@
 const { randomUUID } = require('node:crypto')
 const { requireThat: guard, sha, identity } = require('./repository.cjs')
 const { excludedDir, excludedFile } = require('./agent-tools.cjs')
+const preparation = require('./preparation.cjs')
 const labels = { dev: '开发', qa: '测试', arch: '架构复核' }
 const tip = (t) => t.versions.at(-1)
 const pin = (t) => ({ hash: tip(t).hash, version: t.versions.length })
@@ -34,7 +35,7 @@ function board(parent, tasks) {
     .map((o) => ({ ...o.turnInfo, task: t.id, id: o.id, at: o.approved, active: t.op === o, pending: !!o.pending,
       skipped: t.op !== o && !o.consumed, phase: o.phase })))
     .sort((a, b) => a.seq - b.seq)
-  const rev = sha(JSON.stringify(related.map((t) => [t.id, t.rev])))
+  const rev = sha(JSON.stringify(related.map((t) => [t.id, t.rev - (t.preparationUpdates ?? 0)])))
   const live = turns.filter((o) => o.active)
   // 未消费的批准纳入审计，但不计作已派发的开发或返工。
   const dev = turns.findLast((o) => o.kind === 'dev' && !o.skipped)
@@ -87,8 +88,9 @@ function materials(v, selected) {
   return parts.join('\n') || '无可分享的文件差异'
 }
 
-function create({ store, roster, target, text, conditions, exposed, refresh, createTask, start }) {
+function create({ store, roster, target, text, conditions, exposed, refresh, createTask, start, destination, finish }) {
   const previews = new Map()
+  const prep = preparation.create({ store, check, destination, unsafe: exposed, finish })
   function participant(role, agent) {
     const dest = target(agent)
     guard(dest.ok, dest.reason)
@@ -166,7 +168,8 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
       guard(message.length <= 20000 && !exposed(message), '外发材料过长或包含已保存的密钥')
       return { role, agentRev: agent.rev, text: message, bytes: Buffer.byteLength(message), access: kind === 'dev' ? p.access : 'read' }
     })
-    return { id: randomUUID(), rev: view.rev, kind, round, packets, ...pin(t) }
+    const preparation = prep.preview(t, req.prepareRoles, extra, kind)
+    return { id: randomUUID(), rev: view.rev, kind, round, packets, preparation, ...pin(t) }
   }
   function action(req, cmd) {
     if (req.action === 'create') return plan(req, cmd)
@@ -208,7 +211,7 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
       return { work, packet, info: { ...pin(t), role: p.role, kind: preview.kind, round: preview.round,
         seq: view.turns.length + i + 1, text: packet.text } }
     })
-    start(batch, cmd)
+    start(batch, cmd, prep.approve(t, preview.preparation))
   }
   function validate(t) {
     const parent = t.team ? t : store.get(t.parentTeam)
@@ -225,6 +228,6 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
       return { ...view, id: t.id, preview: previews.get(t.id) }
     })
   }
-  return { action, validate, list }
+  return { action, validate, list, close: prep.close }
 }
 module.exports = { create, record, board }

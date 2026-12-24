@@ -22,6 +22,143 @@ async function run(w, extra = {}) {
 }
 const delivered = { content: '订单导出已完成\n[交付]' }
 const passed = { content: '核对了验收条件\n[通过]' }
+const preparations = (w) => w.data.tasks.find((x) => x.id === board(w).id).preparations
+const both = { prepareRoles: ['qa', 'arch'] }
+
+test('提前准备须逐岗授权，完整正文与发送一致，交付前可并行回包但不能代替正式复验', async (t) => {
+  const dev = Promise.withResolvers()
+  const { w, seen, create } = await setup(t, async (b) => {
+    if (!b.tools) return { content: '待查空备注\n待查导出上限' }
+    if (role(b) === 'dev') { await dev.promise; return delivered }
+    return passed
+  })
+  await create()
+  for (const prepareRoles of [['dev'], ['qa', 'qa'], ['unknown'], 'qa'])
+    await team(w, 'prepare', { prepareRoles }, /岗位/)
+  await team(w, 'prepare', both)
+  await team(w, 'cancel', { preview: board(w).preview.id })
+  await team(w, 'prepare', { ...both, text: '最多二百行' })
+  const { id, preparation } = board(w).preview
+  assert.equal(seen.length, 0)
+  assert.equal(preparation.requests.length, 2)
+  try {
+    await approve(w)
+    await until(() => seen.length === 3 && preparations(w)?.[0].items.every((x) => x.status === 'ready'))
+    for (const p of preparation.requests) {
+      const req = JSON.parse(p.body)
+      assert.ok(seen.some((b) => JSON.stringify(b) === p.body))
+      assert.deepEqual(Object.keys(req).sort(), ['messages', 'model'])
+      assert.equal(req.messages.length, 2)
+      assert.match(req.messages[1].content, /最多二百行/)
+      assert.doesNotMatch(p.body, /职责为|工作树|\.csv|本轮差异/)
+      assert.equal(p.bytes, Buffer.byteLength(p.body))
+    }
+    assert.equal(board(w).turns.length, 1)
+    assert.equal(board(w).status, '执行中')
+    assert.equal(preparations(w)[0].items[0].usage.input, 100)
+    await team(w, 'approve', { preview: id }, /变化|失效/)
+  } finally { dev.resolve() }
+  await done(w)
+  assert.equal(board(w).stage, 'check')
+  await team(w, 'accept', {}, /尚未/)
+  await team(w, 'prepare', both, /仅派发开发/)
+  await run(w)
+  assert.equal(seen.length, 5)
+  for (const req of seen.slice(3)) {
+    assert.match(JSON.stringify(req), /订单导出已完成/)
+    assert.doesNotMatch(JSON.stringify(req), /待查空备注/)
+  }
+  await team(w, 'accept')
+  assert.equal(board(w).status, '已完成')
+})
+
+test('准备岗位被停用时整批审批失效，未勾选时保持原派发方式', async (t) => {
+  const { w, seen, create, people } = await setup(t)
+  await create()
+  await team(w, 'prepare', both)
+  await w.command('agent-profile', { action: 'toggle', agentId: people.arch.id, agentRev: people.arch.rev, enabled: false })
+  await approve(w, /停用/)
+  assert.equal(seen.length, 0)
+  await run(w)
+  assert.equal(seen.length, 1)
+  assert.equal(preparations(w), undefined)
+})
+
+test('拒绝将流程标记用作建议，单岗服务拒绝不影响开发或验收', async (t) => {
+  const { w, create, seen } = await setup(t, (b) => {
+    if (!b.tools) return b.messages[0].content.includes('测试准备') ? passed : { status: 429, text: '不应回显原文' }
+    return role(b) === 'dev' ? delivered : passed
+  })
+  await create()
+  await run(w, both)
+  await until(() => preparations(w)?.[0].items.every((x) => x.ended))
+  assert.deepEqual(preparations(w)[0].items.map((x) => x.status), ['unknown', 'failed'])
+  assert.doesNotMatch(JSON.stringify(preparations(w)), /不应回显原文|通过/)
+  await run(w)
+  assert.equal(board(w).stage, 'accept')
+  assert.equal(seen.length, 5)
+})
+
+test('准备迟到仅写归属记录，不使正式预览失效，重新派发即废弃旧清单', async (t) => {
+  const late = Promise.withResolvers()
+  const { w, create, seen } = await setup(t, async (b) => {
+    if (!b.tools) { await late.promise; return { content: '需要检查旧上限' } }
+    return role(b) === 'dev' ? delivered : passed
+  })
+  await create()
+  await run(w, { prepareRoles: ['qa'] })
+  await team(w, 'prepare')
+  const prev = board(w).preview
+  late.resolve()
+  await until(() => preparations(w)[0].items[0].status === 'ready')
+  assert.equal(board(w).preview.id, prev.id)
+  await approve(w)
+  await done(w)
+  await team(w, 'return', { text: '改为三百行' })
+  await approve(w)
+  await done(w)
+  assert.equal(preparations(w)[0].expired, true)
+  assert.equal(board(w).round, 2)
+  assert.equal(seen.filter((b) => !b.tools).length, 1)
+})
+
+test('同轮答复更新需求，过期回包不会覆盖新材料，仍须独立复验', async (t) => {
+  const first = Promise.withResolvers()
+  let dev = 0
+  const { w, create, seen } = await setup(t, async (b) => {
+    if (b.tools) return ++dev === 1 ? { content: '上限是多少？\n[提问]' } : delivered
+    if (b.messages[1].content.includes('改为三百行')) return { content: '验证三百行' }
+    await first.promise
+    return { content: '核对旧要求' }
+  })
+  await create()
+  const qa = { prepareRoles: ['qa'] }
+  try {
+    await run(w, qa)
+    assert.equal(board(w).stage, 'reply')
+    await run(w, { ...qa, text: '改为三百行' })
+    await until(() => preparations(w)?.[1]?.items[0].status === 'ready')
+    assert.equal(preparations(w)[0].expired, true)
+  } finally { first.resolve() }
+  await until(() => preparations(w)[0].items[0].ended)
+  assert.deepEqual(preparations(w).map((x) => [x.round, x.expired, x.items[0].summary]),
+    [[1, true, '核对旧要求'], [1, false, '验证三百行']])
+  assert.equal(board(w).stage, 'check')
+  assert.equal(seen.length, 4)
+})
+
+test('开发已交付时重启，仍在途的准备保留为未知，不补发', async (t) => {
+  const { w, h, create, seen } = await setup(t, (b) => b.tools ? delivered : new Promise(() => {}))
+  await create()
+  await run(w, both)
+  await until(() => seen.length === 3)
+  await w.close()
+  const next = h.launch()
+  await next.ready()
+  assert.equal(board(next).stage, 'check')
+  assert.deepEqual(preparations(next)[0].items.map((x) => x.status), ['unknown', 'unknown'])
+  assert.equal(seen.length, 3)
+})
 const role = (b) => b.messages[0].content.split('职责为').at(-1).trim()
 async function setup(t, answer = (b) => role(b) === 'dev' ? delivered : passed, projectSkill = false) {
   const source = makeRepo(t)

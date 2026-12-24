@@ -16,7 +16,7 @@ function badge(t) {
 const badResult = (error) => ({ status: 'unknown', error })
 
 // 不跟随重定向，不重试，不留原始回复、工具参数或推理记录。
-async function receive({ url, key }, body, model, unsafe, lifetime) {
+async function receive({ url, key }, body, model, unsafe, lifetime, parse = packet.answers) {
   let res
   try {
     res = await fetch(url, {
@@ -43,7 +43,7 @@ async function receive({ url, key }, body, model, unsafe, lifetime) {
     if (!msg || msg.role !== 'assistant' || msg.tool_calls || msg.function_call || msg.refusal ||
       (choice.finish_reason && choice.finish_reason !== 'stop') || typeof msg.content !== 'string')
       return badResult('未收到完整的纯文本答复')
-    const rows = packet.answers(msg.content, unsafe)
+    const rows = parse(msg.content, unsafe)
     guard(rows.length <= 100, '回复过长')
     return { status: 'ready', summary: rows.map((r) => r.text).join('\n'), usage: data.usage ? usage.total() : null }
   } catch {
@@ -210,4 +210,4 @@ function create({ store, roster, refresh, destination, unsafe, finish }) {
   }
   return { action, view, close: () => lifetime.abort() }
 }
-module.exports = { create, recover, badge }
+module.exports = { create, recover, badge, receive }

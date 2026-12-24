@@ -33,6 +33,7 @@ function project(result, all, leases, pending, outage) {
       if (busyParents.has(t.id)) reasons.push('关联岗位仍占用工作树')
       if (t.preview || t.op?.pending || pending.has(t.id)) reasons.push('仍有待确认的操作')
       if (t.reviews?.some((r) => ['sending', 'unknown'].includes(r.status))) reasons.push('复核尚未结束或结果未知')
+      if (t.preparations?.some((r) => r.items.some((x) => ['sending', 'unknown'].includes(x.status)))) reasons.push('提前准备尚未结束或结果未知')
       if (['sending', 'unknown', 'ready'].includes(t.handoffs?.at(-1)?.status)) reasons.push('交接尚未核实或交回')
       if (t.issue || t.scanError) reasons.push('任务现场待核实')
       if (!closed(t)) reasons.push('当前版本尚未结束')
