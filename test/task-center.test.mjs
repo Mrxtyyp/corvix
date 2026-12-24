@@ -147,6 +147,44 @@ test('同轮答复更新需求，过期回包不会覆盖新材料，仍须独�
   assert.equal(seen.length, 4)
 })
 
+test('按岗位人工核实历史未知请求，不能归档在途或成功项，结案后仍可确认且不改变判定', async (t) => {
+  const { h, w, create, seen } = await setup(t, (b) => {
+    if (b.tools) return role(b) === 'dev' ? delivered : passed
+    return b.messages[0].content.includes('测试准备') ? { content: '核对空列' } : new Promise(() => {})
+  })
+  await create()
+  await run(w, both)
+  await until(() => preparations(w)?.[0].items[0].status === 'ready' && seen.length === 3)
+  const record = preparations(w)[0].id
+  const archive = (app, extra = {}, error) => team(app, 'archive-preparation', { record, role: 'arch', confirm: true, ...extra }, error)
+  await archive(w, {}, /只能归档/)
+  await w.close()
+  const next = h.launch()
+  await next.ready()
+  await run(next)
+  await team(next, 'return', { text: '重新核实空列' })
+  await approve(next)
+  await done(next)
+  assert.equal(preparations(next)[0].expired, true)
+  await run(next)
+  await team(next, 'accept')
+  const calls = seen.length
+  await archive(next, { confirm: false }, /请先核实/)
+  await archive(next, { role: 'qa' }, /只能归档/)
+  await archive(next, { record: '其他记录' }, /只能归档/)
+  await archive(next)
+  await archive(next, {}, /只能归档/)
+  await next.close()
+  const last = h.launch()
+  await last.ready()
+  assert.equal(board(last).status, '已完成')
+  const [qa, arch] = preparations(last)[0].items
+  assert.equal(qa.archived, undefined)
+  assert.equal(arch.status, 'unknown')
+  assert.ok(arch.archived >= arch.ended)
+  assert.equal(seen.length, calls)
+})
+
 test('开发已交付时重启，仍在途的准备保留为未知，不补发', async (t) => {
   const { w, h, create, seen } = await setup(t, (b) => b.tools ? delivered : new Promise(() => {}))
   await create()

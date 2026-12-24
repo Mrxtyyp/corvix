@@ -178,6 +178,16 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
     if (!t.op) refresh(t)
     const view = board(t, store.all())
     guard(view.rev === req.teamRev && !view.turns.some((o) => o.active), '任务状态或版本已变化，请重新确认')
+    // 已结束的任务也可能留有历史账单待核实。归档只记录人工确认，不改写原结果或验收状态。
+    if (req.action === 'archive-preparation') {
+      const record = t.preparations?.find((r) => r.id === req.record)
+      const item = record?.items.find((x) => x.role === req.role)
+      guard(req.confirm === true && !previews.has(t.id), '请先核实该岗位的请求结果与账单并关闭派发预览')
+      guard(item?.status === 'unknown' && item.ended && !item.archived, '只能归档未核实的未知请求')
+      item.archived = Date.now()
+      store.save(t, cmd)
+      return
+    }
     guard(!t.team.closed, '任务已结束')
     if (req.action === 'accept' || req.action === 'close') {
       const accepted = req.action === 'accept'

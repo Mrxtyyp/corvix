@@ -267,7 +267,7 @@ export type CanvasReply = {
 }
 export type ChatTarget = { ok: true; kind: 'api' | 'codex'; cliPath?: string; name: string; host: string; model: string; bind: string; granted: boolean; previous?: { role: Role; bind: string; name: string } } | { ok: false; reason: string }
 export type Job = 'dev' | 'qa' | 'arch'
-export type Member = { id: string; role: Job; title: string; detail: string; project: boolean; access: 'read' | 'write' }
+export type Member = { id: string; version: string; role: Job; title: string; detail: string; project: boolean; access: 'read' | 'write' }
 export type Team = { people: Member[]; note: string; limit: number; at: number; closed?: { accepted: boolean; at: number; version: number; hash: string } }
 export type Turn = {
   id: string; role: Job; task: string; round: number; version: number; hash: string; kind: 'dev' | 'check' | 'ask'
@@ -276,7 +276,7 @@ export type Turn = {
 export type Preparation = {
   id: string; round: number; expired: boolean
   items: {
-    role: 'qa' | 'arch'; title: string; detail: string; consumed: number; ended?: number
+    role: 'qa' | 'arch'; title: string; detail: string; consumed: number; ended?: number; archived?: number
     status: 'sending' | 'ready' | 'failed' | 'unknown'; summary?: string; error?: string; usage?: Usage | null
   }[]
 }

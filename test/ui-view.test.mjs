@@ -403,6 +403,32 @@ test('Skills 页面：内容只当文字显示；坏的说明原因且不能启�
   assert.match(plainText(page({}, { list: [], ready: true })), /把常用的做法写成技能/)
 })
 
+test('准备只能勾选启用的原 API 岗位，过期未知项可单独归档，建议不会产生验收入口', () => {
+  const qa = { id: 'test', version: 'v1', role: 'qa', title: '订单测试', access: 'read' }
+  const people = [{ id: 'dev', role: 'dev', title: '客户端开发', access: 'write' }, qa]
+  const team = { at: 1, limit: 1, people }
+  const teams = [{ id: 't1', status: '待开始', turns: [], round: 1, stage: 'dev' }]
+  const item = { role: 'qa', title: qa.title, consumed: 1, ended: 2, status: 'unknown' }
+  const page = (change, archived) => {
+    const agents = [{ ...qa, rev: 2, enabled: true, executor: { kind: 'api' }, ...change }]
+    const preparations = [{ id: 'old', round: 1, expired: true, items: [{ ...item, archived }] },
+      { id: 'new', round: 1, items: [{ ...item, status: 'ready', summary: '核对空备注' }] }]
+    const tasks = [model({ team, preparations }).t]
+    return render(ui.TaskCenter, { data: { tasks, teams, agents }, chosen: 't1', send: assert.fail })
+  }
+  const checkbox = (html) => html.match(/<input[^>]+type="checkbox"[^>]*>/)[0]
+  const active = page()
+  assert.doesNotMatch(checkbox(active), /disabled|checked/)
+  for (const change of [{ enabled: false }, { executor: { kind: 'cli' } }, { version: 'v2' }])
+    assert.match(checkbox(page(change)), /disabled/)
+  assert.match(plainText(active), /仅供参考 · 未执行.*核对空备注.*已过期.*账单待核实/)
+  assert.ok(button(active, '核实并归档 · 待核实用例'))
+  assert.doesNotMatch(active, /确认验收/)
+  const archived = page({}, 3)
+  assert.match(archived, /已人工核实并归档/)
+  assert.doesNotMatch(archived, /核实并归档 · 待核实用例|账单待核实/)
+})
+
 // 在同一次服务端渲染中依次触发控件回调，保留 TaskCenter 的本地状态。
 function center(...steps) {
   const backend = { id: 'backend', role: 'dev', title: 'Java 后端', access: 'write' }

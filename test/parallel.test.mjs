@@ -153,6 +153,11 @@ test('回收预览要求明确结束、无占用、无审批和有效快照；�
   const reasons = (changes = {}, leases = [lease], pending = [], others = []) =>
     project(snap, [{...main,...changes}, ...others], leases, new Set(pending), '').trees[0].reasons
   assert.deepEqual(reasons(), [])
+  const prep = (...items) => ({ preparations: [{ items }] })
+  assert.ok(reasons(prep({ status: 'sending', archived: 1 })).length)
+  assert.ok(reasons(prep({ status: 'unknown' }, { status: 'unknown', archived: 2 })).length)
+  assert.deepEqual(reasons(prep({ status: 'ready' }, { status: 'unknown', archived: 2 })), [])
+  assert.ok(reasons({ ...prep({ status: 'unknown', archived: 2 }), op: { phase: '执行中' } }).length)
   for (const update of [{decisions:[]}, {issue:'异常'}, {rev:4}, {op:{phase:'重启待核实'}}, {preview:{}},
     {handoffs:[{status:'sending'}]}, {handoffs:[{status:'unknown'}]}, {reviews:[{status:'unknown'}]}]) assert.ok(reasons(update).length)
   for (const active of [[], [{...lease, generation: 2}], [{...lease, owner:'held'}]]) assert.ok(reasons({}, active).length)

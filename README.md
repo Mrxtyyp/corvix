@@ -132,7 +132,7 @@ For an order export, the developer writes a CSV exporter, the tester checks Chin
 2. Open 任务中心 → 新建协作. Enter the goal, constraints and one acceptance criterion per line. Confirm the suggested roles or select your own. Creating a plan stays local.
 3. Check the recipients, permissions and material before approving each round. One turn can make multiple model requests and the cost may be unknown.
 
-**Prepare checks while development runs.** Select 测试用例 (test cases), 架构风险 (architecture risks), or both before previewing a development dispatch. Both options start off. Each selected API role gets one separately billable text request after you approve the recipients and exact content. These requests contain the task requirements and current note, with no tools, project files or conversation history. The suggestions appear under 提前准备 and have not been tested. Dispatching development again marks the old list as expired. An interrupted request stays unknown and is never retried automatically. [See the example and offline tests](docs/product/parallel-preparation.md).
+**Prepare checks while development runs.** Select 测试用例 (test cases), 架构风险 (architecture risks), or both before previewing a development dispatch. Both options start off. Once you approve the recipients and the exact content, each selected API role gets one text request that may incur charges. These requests contain the task requirements and current note, with no tools, project files or conversation history. The suggestions appear under 提前准备 and have not been tested. Dispatching development again marks the old list as expired. An interrupted request stays unknown and is never retried automatically. After checking the outcome and charges with the provider, use 核实并归档 to clear that request’s hold on the worktree cleanup preview. [See the example and offline tests](docs/product/parallel-preparation.md).
 
 ![Task center shows an example order export in progress. The two panels list proposed test cases and architecture risks awaiting verification.](docs/assets/corvix-alpha-preparation.png)
 
@@ -222,7 +222,7 @@ npm run build
 npm test
 ```
 
-On 2026-12-24, type checking, the build and all 785 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
+On 2026-12-24, type checking, the build and all 787 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
 
 After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately. All four simulated canvas receipt scenarios passed and are counted separately.
 
