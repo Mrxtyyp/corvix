@@ -40,7 +40,8 @@ test('自动推荐不借用停用、其他项目或重复的岗位；有多个�
   const roles = ['dev', 'qa', 'arch']
   assert.deepEqual(recommend(roles, list), { dev: 'code', qa: 'test', arch: 'arch' })
   list.push(agent('code2', '另一个开发', '/two', 'write'))
-  assert.equal(recommend(roles, list).dev, undefined)
+  assert.deepEqual(recommend(roles, list), { arch: 'arch' })
+  assert.deepEqual(recommend(roles, list, { dev: 'code' }), { dev: 'code', qa: 'test', arch: 'arch' })
   assert.deepEqual(recommend(roles, list, { dev: 'code2' }), { dev: 'code2', arch: 'other' })
   assert.equal(recommend(roles, list, { dev: '' }).dev, '')
   assert.deepEqual(recommend(['dev', 'qa'], [list[0]]), { qa: 'test' })

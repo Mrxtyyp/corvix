@@ -39,13 +39,16 @@ export function recommend(roles: Job[], list: AgentProfile[], picked: Partial<Re
   const available = list.filter(usable)
   const chosen: Partial<Record<Job, string>> = {}
   for (const r of roles) if (picked[r] !== undefined) chosen[r] = picked[r]
+  // 项目不明确时，不能让先被推荐的测试岗反过来决定开发仓库。
+  const waitForProject = roles.includes('dev') && !available.some((a) => a.id === chosen.dev && a.directory) &&
+    new Set(available.filter((a) => a.access === 'write').map((a) => a.directory)).size > 1
   let dir = available.find((a) => a.directory && Object.values(chosen).includes(a.id))?.directory
   for (const r of roles) {
     if (chosen[r] !== undefined) continue
-    const free = available.filter((a) => !Object.values(chosen).includes(a.id) && (!dir || !a.directory || a.directory === dir))
+    if (waitForProject && r === 'dev') continue
+    const free = available.filter((a) => !Object.values(chosen).includes(a.id) &&
+      (!a.directory || (!waitForProject && (!dir || a.directory === dir))))
     const matches = free.filter((a) => names[r].test(a.name))
-    // 有多个可写项目时必须由使用者选定项目，不按最近编辑时间猜测。
-    if (r === 'dev' && new Set(free.filter((a) => a.access === 'write').map((a) => a.directory)).size > 1) continue
     const agent = r === 'dev'
       ? matches.find((a) => a.access === 'write' && !names.qa.test(a.name)) ??
         free.find((a) => a.access === 'write' && !names.qa.test(a.name) && !names.arch.test(a.name)) ??

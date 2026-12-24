@@ -37,7 +37,8 @@ export function inboxItem(view: TeamView, task: Task): { label: string; priority
     if (lastWasQuestion(view, node, role)) reply = true
     else retryWithoutQuestion = true
   }
-  if (view.status === '失败' && retryWithoutQuestion) return { label: '待核实', priority: 1 }
+  // 开发有写入但未交付时，看板允许同轮续答并标作待审批。没有明确提问时要先核实现场。
+  if (retryWithoutQuestion && (view.status === '失败' || view.write)) return { label: '待核实', priority: 1 }
   if (reply) return { label: '待答复', priority: 2 }
 
   // back 也会出现在可派发、待验收的节点，单凭它不能判定需要返工。

@@ -29,7 +29,8 @@ export function WorkflowSetup({ draft: template, list, off, create, cancel, noti
   const lead = roles.includes('dev') ? assigned('dev') : roles.map(assigned).find((a) => a?.directory)
   const checks = criteria.split('\n').map((c) => c.trim()).filter(Boolean)
   const missing = roles.filter((r) => !assigned(r))
-  const mismatch = roles.some((r) => assigned(r)?.directory && lead?.directory !== assigned(r)?.directory)
+  const waitingForDev = roles.includes('dev') && !lead
+  const mismatch = !waitingForDev && roles.some((r) => assigned(r)?.directory && lead?.directory !== assigned(r)?.directory)
   const noWriter = !template && roles.includes('dev') && assigned('dev')?.access !== 'write'
   const ready = title.trim() && goal.trim() && !missing.length && !mismatch && !noWriter && checks.length <= 10 && checks.every((c) => c.length <= 300)
   function submit() {
@@ -43,14 +44,15 @@ export function WorkflowSetup({ draft: template, list, off, create, cancel, noti
       <select value={assigned(r)?.id ?? ''} onChange={(e) => { pick({ ...manual, [r]: e.target.value }); useHead(false) }}>
         <option value="">选择智能体</option>
         {list.map((a) => <option key={a.id} value={a.id} disabled={!usable(a) || roles.some((k) => k !== r && picked[k] === a.id)}>
-          {a.name}{!usable(a) ? '（不可用）' : ''}</option>)}
+          {a.name}{!usable(a) ? '（不可用）' : a.directory ? ' · ' + a.directory.split('/').pop() : ''}</option>)}
       </select>
       <small>{assigned(r)?.executor.model || (assigned(r)?.executor.kind === 'cli' ? 'Codex CLI' : assigned(r) ? '沿用岗位模型' : '尚未选择')}</small>
     </label>)}</div>
   const quick = !template
   const active = !!goal.trim() || !!template
   const editable = missing.length > 0 || mismatch || noWriter
-  const project = <small><GitBranch /> {lead?.directory || '独立对话空间'} · {lead?.access === 'write' && draft.nodes.some((n) => n.kind === 'step' && n.roles[0] === 'dev') ? '仅单独开发步骤可写，其他只读' : '仅只读'}</small>
+  const project = waitingForDev ? <small><GitBranch /> 请先选择开发岗位以确定项目</small> :
+    <small><GitBranch /> {lead?.directory || '独立对话空间'} · {lead?.access === 'write' && draft.nodes.some((n) => n.kind === 'step' && n.roles[0] === 'dev') ? '仅单独开发步骤可写，其他只读' : '仅只读'}</small>
   return <>
     {template && <small>{draft.name} · {draft.nodes.length} 个节点 · 建任务后固定本次流程，原模板不受影响。</small>}
     {template && nameInput}
@@ -71,7 +73,7 @@ export function WorkflowSetup({ draft: template, list, off, create, cancel, noti
     {missing.length > 0 && <div className="row"><small>还需选择{missing.map((r) => roleNames[r]).join('、')}。每个岗位使用不同智能体。</small>
       <button className="quiet end" disabled={off} onClick={agents}>智能体中心<ArrowUpRight /></button></div>}
     {mismatch && <p role="alert">请选择同一仓库的岗位，其他只读岗位也可使用独立空间。</p>}
-    {noWriter && <small>开发岗位需要已绑定 Git 仓库的写入权限，也可以改为只读复核。</small>}
+    {noWriter && !waitingForDev && <small>开发岗位需要已绑定 Git 仓库的写入权限，也可以改为只读复核。</small>}
     {project}
     <details><summary>验收条件与返工 · 默认按需求核对，可返工 {limit} 轮</summary>
       <textarea aria-label="验收条件" value={criteria} placeholder="可选，每行一条，最多 10 条，每条 300 字" onChange={(e) => setCriteria(e.target.value)} />
@@ -153,7 +155,7 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit, acti
         {member(x.role).title} · {x.pending ? '处理审批' : /未知|核实|失联/.test(x.phase) ? '核实执行结果' : x.phase + ' · 查看或停止'}<ArrowUpRight /></button>)}
       {next.length > 0 && <>
         <small>{next.map((x) => name(x.node) + ' · ' + member(x.role).title).join('，')}</small>
-        {replying ? <small>请核对节点里的提问。确认后答复会发给本批全部岗位，可能再次计费。</small> :
+        {replying ? <small>{view.write && view.status === '待审批' ? '已写入但尚未交付，请先核对工作区的改动和提问。' : '请核对节点里的提问。'}确认后答复会发给本批全部岗位，可能再次计费。</small> :
           next.some((x) => x.retry) && <small>先核实上次输出和账单。重试只包含未完成的岗位，可能再次计费。</small>}
         {!view.write && files.length > 0 && <ReviewFiles files={files} tracked={tip.diff.length} selected={chosen}
           change={(files) => pick({ version, files })} />}

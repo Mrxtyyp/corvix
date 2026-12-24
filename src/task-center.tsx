@@ -174,7 +174,7 @@ export function TaskCenter({ data, queue, chosen, choose, open, agents, menu, se
                 const label = filter === '待我处理' ? items.get(x.id)!.label : x.status
                 return <button className="tc-item" key={x.id} aria-current={x === view || undefined} onClick={() => choose(x.id)}>
                   <span><small className={'mark ' + color(x.status)}>{label}</small><small>{when(t.team!.closed?.at ?? x.turns.at(-1)?.at ?? t.team!.at)}</small></span>
-                  <b>{t.title}</b><small>第 {x.round} 轮 · {items.get(x.id)?.label === '待答复' ? '等待你答复' : x.label}</small>
+                  <b>{t.title}</b><small>第 {x.round} 轮 · {items.get(x.id)?.label === '待答复' && x.status === '失败' ? '等待你答复' : x.label}</small>
                 </button>
               })}</div>
               {tasks.get(view.id)?.team?.flow

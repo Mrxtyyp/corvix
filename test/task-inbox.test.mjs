@@ -56,6 +56,15 @@ test('看板失败时，重试项均正常退出并提问则待答复，非重�
   assert.deepEqual(classify({ ...failed, next, turns }), expected)
 })
 
+test('写入后允许同轮续答时，只有明确提问才待答复，停止或核实退出均待核实', () => {
+  const partial = { write: true, next: [retry], status: '待审批', back: false }
+  assert.deepEqual(classify({ ...partial, turns: [question] }), { label: '待答复', priority: 2 })
+  for (const phase of ['已停止', '已核实退出 · 原结果未知', '正常退出']) {
+    const turns = [{ ...question, phase, verdict: undefined }]
+    assert.deepEqual(classify({ ...partial, turns }), { label: '待核实', priority: 1 })
+  }
+})
+
 test('失败重试同时包含提问和待核实的岗位时，无论顺序都优先待核实', () => {
   const other = { ...retry, role: 'qa' }
   const turns = [question, { ...question, role: 'qa', verdict: undefined }]

@@ -621,6 +621,27 @@ test('快速新建双击只创建一次，使用新任务回执预览，预览�
   } finally { globalThis.window = previous }
 })
 
+test('多个可写仓库下先提示选择开发岗位，不预选另一个项目或误报仓库冲突', () => {
+  const list = ['客户端开发', '服务端开发', '测试岗', '架构岗'].map((name, i) => ({
+    id: 'role-' + i, name, directory: i === 1 ? '/two' : '/one', access: i < 2 ? 'write' : 'read',
+    executor: { kind: 'api', model: 'demo' }, enabled: true,
+  }))
+  let initial = true
+  function Scenario() {
+    const tree = ui.WorkflowSetup({ list, create: assert.fail })
+    if (initial) {
+      initial = false
+      const label = tree.props.children.find((c) => c?.type === 'label')
+      label.props.children[1].props.onChange({ target: { value: '新增订单备注' } })
+    }
+    return tree
+  }
+  const html = render(Scenario)
+  assert.match(html, /请选择开发岗位|请先选择开发岗位/)
+  assert.doesNotMatch(html, /请选择同一仓库|独立对话空间/)
+  assert.match(button(html, '创建并预览')[1], /disabled/)
+})
+
 test('复验时全选只改变新增文件，保留已主动排除的差异', () => {
   const files = ['old', 'new-a', 'new-b'].map((file) => ({ file, layer: file === 'old' ? '已提交' : '新文件' }))
   for (const [selected, expected] of [[[], [1, 2]], [[0, 1], [0, 1, 2]], [[1, 2], []]]) {
