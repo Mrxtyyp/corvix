@@ -15,6 +15,7 @@ export { Overview } from './overview'
 export { AgentPending, ChangesPane, RepoAcceptance, RepoApproval, ReviewsPane, RunActions } from './repo'
 export { ChatTab, mentionFile } from './chat'
 export { TaskCenter } from './task-center'
+export { ParallelPage } from './parallel'
 export { HandoffButton, HandoffCenter } from './handoff'
 export { SkillsPage, pickSkill, applyPendingPick, draftSkills } from './skills'
 export { createElement } from 'react'
@@ -51,6 +52,28 @@ const calls = (...list) => list.flatMap(([args, result], i) => [
   { id: 'a' + i, kind: 'assistant', at: 1, text: '', calls: [{ id: 'call_0', name: 'run_command', args }] },
   ...(result === undefined ? [] : [{ id: 'r' + i, kind: 'tool', at: 1, call: 'call_0', text: result }]),
 ])
+
+test('同仓并行在没有协作任务时仍有入口，目录异常和只读空状态不提供回收动作', () => {
+  const page = (report) => render(ui.TaskCenter, { data: { tasks: [], teams: [], parallel: report }, chosen: '', send() {} })
+  assert.ok(button(page(), '同仓并行'))
+  assert.match(page({ loading: true }), /正在核对/)
+  assert.match(page({ error: '核对失败' }), /核对失败/)
+  assert.match(page({ at: 1, trees: [], pairs: [] }), /还没有可核对的工作树/)
+  const missing = page({ at: 1, trees: [{ id: 'x', invalid: true, changes: [], reasons: ['目录身份待核实'] }], pairs: [], incomplete: true })
+  assert.match(missing, /核对不完整/)
+  assert.doesNotMatch(missing, /本次未发现路径重叠|可进入人工复查|确认删除/)
+})
+
+test('单工作树索引冲突独立预警，重叠文件能定位双方任务', () => {
+  const trees = ['a', 'b'].map((id) => ({ id, group: 'demo', name: '订单仓库', branch: 'corvix/' + id, baseline: '12345678',
+    changes: [{ file: 'src/export.ts', stages: ['未暂存'] }], reasons: [] }))
+  trees[0].changes.push({ file: 'docs/order.md', stages: ['未解决'] })
+  const report = { at: 1, trees, pairs: [{ a: 'a', b: 'b', file: 'src/export.ts', other: 'src/export.ts', kind: 'clean', reason: '试算没有冲突' }] }
+  const html = render(ui.ParallelPage, { report, data: { tasks: [{ id: 'a', title: '修正列名' }, { id: 'b', title: '补充导出' }] }, send() {} })
+  assert.match(plainText(html), /1 项冲突预警/)
+  assert.match(plainText(html), /docs\/order.md.*Git 未解决/)
+  assert.match(plainText(html), /src\/export.ts.*仅路径重叠.*修正列名.*补充导出/)
+})
 
 test('只读交接界面区分不可用、外发核对、结果未知与本地交回', () => {
   const target = { id: 'r', name: '测试岗', service: '甲服务', host: 'a.example', model: 'demo', rev: 2, bind: 'bind-a' }
@@ -486,7 +509,7 @@ test('任务搜索：无命中时隐藏操作，能恢复全部，新建成功�
   const running = statusTab('执行中')
   assert.match(center(running, searchTasks('旧任务')), /没有匹配的“执行中”协作任务/)
   assert.match(center(running, miss, (get) => get((p) => p.children === '查看全部').onClick()), /<h2>旧任务<\/h2>/)
-  const created = center(running, miss, (get) => get((p) => p.className === 'end primary').onClick(),
+  const created = center(running, miss, (get) => get((p) => p['aria-label'] === '新建协作').onClick(),
     (get) => get((p) => p.created).created({ selected: 't2' }))
   assert.match(created, /<h2>订单api 修复<\/h2>/)
 })

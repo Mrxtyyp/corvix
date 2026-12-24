@@ -559,6 +559,7 @@ function closeIPC(stage, error) {
   if (closing) return
   closing = true
   clearInterval(poll)
+  parallel.close()
   handoffs.close()
   boards.close()
   // 内置智能体和 Codex 对话要等人批准、会继续调用外部服务：调度器断开时主动取消，不让它们自己跑下去。
@@ -608,7 +609,8 @@ function send(id, error) {
   const agents = redaction.deepScrub(roster.all(), redactAll())
   const teams = shown(center.list(all))
   const exchange = redaction.deepScrub(handoffs.view(all, epoch), redaction.cleaner(knownSecrets()))
-  const data = { tasks, agents, teams, handoff: exchange, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
+  const parallelView = redaction.deepScrub(parallel.view(all, teams, exchange, outage), redaction.cleaner(knownSecrets()))
+  const data = { tasks, agents, teams, handoff: exchange, parallel: parallelView, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
   try {
     process.send({ id, data, error }, (e) => {
       if (e) closeIPC('callback', e)
@@ -2383,6 +2385,10 @@ function action(req) {
     return
   }
   guard(req.epoch === epoch, '视图已切换')
+  if (type === 'parallel') {
+    guard(!outage || req.action === 'close', '数据库不可用')
+    return parallel.action(req)
+  }
   if (type === 'handoff') {
     guard(!outage || req.action === 'close', '数据库不可用')
     guard(req.action === 'close' || !history || req.task !== selected || store.get(selected).team, '历史版本只能查阅')
@@ -2677,6 +2683,7 @@ const handoffs = handoff.create({
     return { ...target, url: cfg.url, key }
   },
 })
+const parallel = require('./parallel.cjs').create({ store, root, publish: wrap })
 recover()
 // 当前版本里每个文件是新增、修改还是删除。后面的层说了算：暂存后又删掉的算删除。
 function fileMarks(v) {

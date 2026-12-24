@@ -373,6 +373,7 @@ export type AgentProfile = {
   commands: boolean
 }
 export type Data = {
+  parallel?: import('./parallel').ParallelReport
   handoff?: import('./handoff').Exchange
   agents?: AgentProfile[]
   teams?: TeamView[]

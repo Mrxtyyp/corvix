@@ -1,0 +1,51 @@
+/* 与任务中心共用两栏导航和主题。长路径需要可换行、可复制。 */
+.pc .pc-read, .pc .pc-branch, .pc .pc-line, .pc .pc-file, .pc h2, .pc nav { display: flex; align-items: center; gap: 8px }
+.pc svg { flex: none; width: 16px; height: 16px }
+.pc-body { border-top: var(--line) }
+.pc-list h3 { color: var(--muted); font-size: 12px; font-weight: 500; margin: 0 8px 9px }
+.pc-list button + h3 { margin-top: 24px }
+.pc .pc-list button {
+  width: 100%; background: transparent; border: 0; justify-content: flex-start; text-align: left;
+  padding: 10px 12px; border-radius: var(--cx-radius-md); margin-bottom: 4px;
+}
+.pc .pc-list button:hover, .pc .pc-sides button:hover { background: var(--cx-bg-hover) }
+.pc .pc-list button[aria-pressed=true] { background: var(--cx-accent-subtle) }
+.pc-list span, .pc-sides span { min-width: 0 }
+.pc :is(.pc-list, .pc-sides) :is(b,small) { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.pc-detail { padding: 0 clamp(16px, 3vw, 48px) 36px }
+.pc-detail > * { max-width: 880px; margin-inline: auto }
+.pc nav { gap: 20px; border-bottom: var(--line); margin-bottom: 23px }
+.pc nav button { background: transparent; color: var(--muted); border: 0; border-radius: 0; padding: 15px 0 12px; border-bottom: 2px solid transparent }
+.pc nav button[aria-pressed=true] { color: var(--cx-text-primary); border-color: currentColor; font-weight: 600 }
+.pc h2 { font-size: 18px; margin-block: 0 6px }
+.pc p { color: var(--muted); margin-block: 6px 14px; line-height: 1.7 }
+.pc .pc-empty { border-top: var(--line); padding: 40px 0; text-align: center; color: var(--muted) }
+.pc article { border: var(--line); background: var(--card); padding: 16px 19px; margin-top: 12px; overflow-wrap: anywhere }
+.pc-line { justify-content: space-between; flex-wrap: wrap }
+.pc-line > code { min-width: 0; font-size: 14px; font-weight: 600; user-select: text }
+.pc-flag, .pc-hold, .pc-check { white-space: nowrap; font-size: 12px; font-weight: 550; color: var(--muted) }
+.pc .unmerged .pc-flag, .pc .conflict .pc-flag { color: var(--cx-danger-text, #ea7776) }
+.pc .unknown .pc-flag, .pc-hold { color: var(--cx-warning-text, #ddaa6c) }
+.pc-check { color: var(--cx-info-text) }
+.pc article.conflict, .pc article.unmerged { color: inherit; border-left: 3px solid var(--cx-danger-text, #ea7776); padding-left: 17px }
+.pc .pc-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+.pc .pc-sides button { border: var(--line); padding: 10px 12px; text-align: left; justify-content: space-between; width: 100%; min-width: 0 }
+.pc .pc-sides svg { color: var(--muted) }
+.pc-branch { margin: 6px 0; flex-wrap: wrap; user-select: text }
+.pc-tree ul { margin: 10px 0 0; padding: 10px 0 0 16px; border-top: var(--line) }
+.pc-tree details { border-top: var(--line); margin-top: 13px; padding-top: 10px }
+.pc-tree summary { cursor: pointer; color: var(--muted) }
+.pc-file { padding: 8px 0; flex-wrap: wrap }
+.pc-file code { min-width: 0; user-select: text }
+.pc-file small { margin-left: auto }
+@media (max-width: 960px) {
+  .pc .pc-sides { grid-template-columns: 1fr }
+  .pc nav { gap: 12px }
+  .pc .pc-read { display: none }
+}
+@media (max-width: 740px) {
+  .pc .pc-body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr) }
+  .pc .pc-list { display: flex; gap: 5px; padding: 8px; overflow-x: auto }
+  .pc .pc-list button { min-width: 145px; margin: 0; max-width: 200px }
+  .pc-list h3 { display: none }
+}

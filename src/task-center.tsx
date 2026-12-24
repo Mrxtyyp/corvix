@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Code2, Files, GitBranch, Layers, ListChecks, Plus, Search, Send, ShieldCheck, X } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Code2, Files, GitBranch, GitCompare, Layers, ListChecks, Plus, Search, Send, ShieldCheck, X } from 'lucide-react'
 import type { AgentProfile, Command, Data, Job, Task, TeamView } from './model'
 import { money, tokens, totalMoney } from './usage'
 import { Modal } from './views'
 import { HandoffButton } from './handoff'
+import { ParallelPage } from './parallel'
 import { when } from './sidebar'
 
 const jobs = ['dev', 'qa', 'arch'] as const
@@ -98,12 +99,14 @@ export function TaskCenter({ data, chosen, choose, open, agents, menu, send, blo
     choose('')
     edit(true)
   }
+  if (data.parallel) return <ParallelPage report={data.parallel} data={data} send={send} menu={menu} off={off} open={open} />
   return <main className="ac tc">
     <header>
       {menu}
       {editing && <button className="quiet" aria-label="返回任务中心" disabled={busy} onClick={() => edit(false)}><ArrowLeft /></button>}
       <h1>{editing ? '新建协作任务' : '任务中心'}</h1>
-      {!editing && teams.length > 0 && <button className="end primary" disabled={off} onClick={start}><Plus />新建协作</button>}
+      {!editing && <button className="end" disabled={off} onClick={() => send('parallel', { action: 'scan' })}><GitCompare />同仓并行</button>}
+      {!editing && teams.length > 0 && <button className="primary" aria-label="新建协作" disabled={off} onClick={start}><Plus />新建协作</button>}
     </header>
     {notice && <div role="alert">{notice}</div>}
     {editing ? <Plan list={list} off={off} submit={submit} created={(d) => { edit(false); showAll(); choose(d.selected!) }} cancel={() => edit(false)} /> :

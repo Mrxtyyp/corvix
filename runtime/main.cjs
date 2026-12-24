@@ -163,6 +163,7 @@ async function start() {
     'pick-repo',
     'agent-profile',
     'handoff',
+    'parallel',
     'team',
     'agent-start',
     'files',

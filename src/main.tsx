@@ -25,6 +25,7 @@ import './workbench.css'
 import './canvas.css'
 import './agent-center.css'
 import './task-center.css'
+import './parallel.css'
 import './handoff.css'
 
 // 窄窗口里右栏默认收起，需要时盖在对话上面。
@@ -117,6 +118,10 @@ function App() {
     }
     window.workbench.command(req)
   }
+  // 退出任务中心后不再随其他页面传递工作树的临时清单。
+  useEffect(() => {
+    if (page !== 'teams' && data?.parallel && !lost) send('parallel', { action: 'close' })
+  }, [page, !!data?.parallel, lost])
   if (!data)
     return (
       <div className="empty">

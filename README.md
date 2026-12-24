@@ -145,6 +145,18 @@ Retrying a developer run that did not deliver requires fresh approval and stays 
 
 ![The task center shows two matches for the export and architecture search terms, with acceptance criteria and read-only review progress for the selected CSV export.](docs/assets/corvix-alpha-task-center.png)
 
+### Parallel work in one repository
+
+Open **任务中心 → 同仓并行** to compare Git tasks managed by the current Corvix profile. Filter by repository or task. Plain folders and read-only review subtasks are excluded. This view does not scan other contributors’ clones, remote branches or unmanaged worktrees.
+
+- **File overlaps** shows both tasks, their baselines and relative paths. It distinguishes existing unmerged index entries from simulated text conflicts and simple overlap. Select a task to inspect its changes. Different baselines, binary files and inconclusive checks need manual review.
+- **Task changes** lists committed, staged, unstaged and untracked paths. Refresh after external edits.
+- **Cleanup preview** lists blockers such as local changes, commits missing from the source HEAD, open tasks, pending approvals and locks. Even a worktree ready for manual review stays intact. The preview never removes directories or branches or changes the index.
+
+![Two tasks share three paths. Two text comparisons report conflicts and one pair has identical contents.](docs/assets/corvix-alpha-parallel.png)
+
+See the [comparison rules and local reproduction steps](docs/product/parallel-worktrees.md). A text comparison cannot guarantee that the entire branch will merge cleanly.
+
 ### Two-way handoff center
 
 Open **交接中心** in a project conversation or on the parent task in Task center. Select goals, completed steps, open questions or file paths. Pick an enabled agent with a verified API model. File entries include only relative paths and change status. You can also send a note on its own.
@@ -206,7 +218,7 @@ npm run build
 npm test
 ```
 
-On 2026-12-24, type checking, the build and all 749 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
+On 2026-12-24, type checking, the build and all 770 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
 
 After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately. All four simulated canvas receipt scenarios passed and are counted separately.
 
