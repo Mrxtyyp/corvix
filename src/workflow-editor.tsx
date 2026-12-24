@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, ArrowDown, Check, ChevronRight, Copy, Eye, GitFork, ListChecks, LockKeyhole, Plus, Trash2, UserCheck } from 'lucide-react'
 import { Modal } from './views'
 import type { Role, Workflow, WorkflowNode } from './workflow-plan'
@@ -10,7 +10,7 @@ const roles = Object.keys(roleNames) as Role[]
 const kinds = Object.keys(kindNames) as WorkflowNode['kind'][]
 const assigned = (n: WorkflowNode) => n.kind === 'approval' ? '负责人确认' : n.roles.map((r) => roleNames[r]).join(' + ') || '未选岗位'
 const number = (i: number) => String(i + 1).padStart(2, '0')
-function labelOf(nodes: WorkflowNode[], n: WorkflowNode) {
+export function labelOf(nodes: WorkflowNode[], n: WorkflowNode) {
   const title = n.title.trim()
   // 同名步骤仍按唯一 id 连线，在依赖、预览和错误提示中也要能区分。
   const duplicate = !title || nodes.some((v) => v.id !== n.id && v.title.trim() === title)
@@ -22,16 +22,27 @@ type NodesProps = { nodes: WorkflowNode[]; current: WorkflowNode; select: (id: s
 type Analysis = ReturnType<typeof analyzeDraft>
 
 // 定位和连线共用同一份依赖层级。跨层连线从外侧绕过中间步骤。
-function Diagram({ nodes, current, select, plan }: NodesProps & { plan: Analysis }) {
+export function Diagram({ nodes, current, select, plan, states }: NodesProps & { plan: Analysis; states?: Map<string, string> }) {
   const focus = useRef<HTMLButtonElement>(null)
-  useEffect(() => { focus.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [current.id, plan.levels.length])
+  useEffect(() => {
+    // 只滚动图内区域，让任务标题和操作按钮停留在原处。
+    const button = focus.current
+    const board = button?.parentElement?.parentElement
+    if (!button || !board) return
+    const box = button.getBoundingClientRect()
+    const bounds = board.getBoundingClientRect()
+    if (box.top < bounds.top || box.bottom > bounds.bottom) board.scrollTop += box.top - bounds.top - 14
+    if (box.left < bounds.left || box.right > bounds.right) board.scrollLeft += box.left - bounds.left - 14
+  }, [current.id, plan.levels.length])
+  const card = states ? 62 : 80
+  const gap = states ? 24 : 32
   const valid = !plan.issues.length
   const levels = valid ? plan.levels : nodes.map((n) => [n.id])
   const positions = new Map<string, { x: number; y: number; span: number }>()
   levels.forEach((ids, row) => ids.forEach((id, i) => positions.set(id, {
-    x: 1000 * (i + .5) / ids.length, y: 20 + row * 112, span: 100 / ids.length,
+    x: 1000 * (i + .5) / ids.length, y: 16 + row * (card + gap), span: 100 / ids.length,
   })))
-  const height = levels.length * 112 + 8
+  const height = levels.length * (card + gap) + 32 - gap
   const width = Math.max(...levels.map((ids) => ids.length)) * 208
   return <div className="wf-board">
     <div className="wf-plot" style={{ height, minWidth: width }}>
@@ -39,9 +50,9 @@ function Diagram({ nodes, current, select, plan }: NodesProps & { plan: Analysis
         {nodes.flatMap((n) => n.needs.map((id) => {
           const from = positions.get(id)!
           const to = positions.get(n.id)!
-          const top = from.y + 80
-          const line = to.y - top === 32
-            ? ' C ' + from.x + ' ' + (top + 23) + ' ' + to.x + ' ' + (to.y - 23) + ' ' + to.x + ' ' + to.y
+          const top = from.y + card
+          const line = to.y - top === gap
+            ? ' C ' + from.x + ' ' + (top + gap * .7) + ' ' + to.x + ' ' + (to.y - gap * .7) + ' ' + to.x + ' ' + to.y
             : ' v 12 H 16 V ' + (to.y - 12) + ' H ' + to.x + ' V ' + to.y
           return <path key={id + ':' + n.id} d={'M ' + from.x + ' ' + top + line}
             className={n === current || id === current.id ? 'active' : ''} vectorEffect="non-scaling-stroke" />
@@ -54,10 +65,11 @@ function Diagram({ nodes, current, select, plan }: NodesProps & { plan: Analysis
         const bad = plan.issues.some((issue) => issue.node === id)
         return <button key={id} ref={n === current ? focus : undefined} aria-pressed={n === current}
           className={'wf-node ' + n.kind + (bad ? ' bad' : '') + (valid && n.needs.length ? ' linked' : '')}
-          style={{ top: pos.y, left: pos.x / 10 + '%', width: 'min(242px, calc(' + pos.span + '% - 26px))' }}
+          data-state={states?.get(id)}
+          style={{ top: pos.y, height: card, left: pos.x / 10 + '%', width: 'min(242px, calc(' + pos.span + '% - 26px))' }}
           onClick={() => select(id)} title={labelOf(nodes, n) + ' · ' + assigned(n)}>
           <span className="wf-icon"><Icon /></span>
-          <span className="wf-caption"><strong>{labelOf(nodes, n)}</strong><small>{kindNames[n.kind]} · {assigned(n)}</small></span>
+          <span className="wf-caption"><strong>{labelOf(nodes, n)}</strong><small>{states?.get(id) ?? kindNames[n.kind]} · {assigned(n)}</small></span>
           {bad && <AlertTriangle className="wf-warning" />}
         </button>
       })}
@@ -121,7 +133,10 @@ function Preview({ draft, levels }: { draft: Workflow; levels: string[][] }) {
 
 type Confirmation = { title: string; text: string; button: string; run: () => void }
 
-export function WorkflowEditor({ close }: { close: () => void }) {
+export function WorkflowEditor({ close, setup, busy }: {
+  close: () => void; busy?: boolean; setup?: (draft: Workflow, back: () => void) => ReactNode
+}) {
+  const [configuring, configure] = useState(false)
   const [library, setLibrary] = useState(() => readLibrary())
   const [source, setSource] = useState<Workflow | null>(examples[0])
   const [draft, setDraft] = useState(examples[0])
@@ -184,6 +199,10 @@ export function WorkflowEditor({ close }: { close: () => void }) {
     }}><ListChecks /><span>{template.name}<small>{template.nodes.length} 个节点</small></span></button>
   }
   const cancelCopy = () => { warn(''); setCopy(undefined) }
+  if (configuring && setup) {
+    const back = () => { if (!busy) configure(false) }
+    return <Modal title="用模板创建任务" close={back}><div className="wf-setup">{setup(draft, back)}</div></Modal>
+  }
   if (confirm) return <Modal title={confirm.title} close={() => ask(undefined)}>
     <p>{confirm.text}</p><div className="actions"><button onClick={() => ask(undefined)}>取消</button>
       <button className="primary" onClick={() => { ask(undefined); confirm.run() }}>{confirm.button}</button></div>
@@ -198,11 +217,14 @@ export function WorkflowEditor({ close }: { close: () => void }) {
   return <Modal title="流程模板" close={() => preview ? show(false) : leave(close)}>
     <div className="wf">
       <div className="wf-top">
-        <small><LockKeyhole />离线原型 · 仅模拟岗位，不会派发任务或调用模型</small>
-        {preview ? <button onClick={() => show(false)}>返回编辑</button> : <div className="row">
+        <small><LockKeyhole />编辑和预览仅在本机，不调用模型</small>
+        <div className="row">
+        {preview ? <button onClick={() => show(false)}>返回编辑</button> : <>
           <button disabled={!editable} onClick={() => { warn(''); setCopy(unused(draft.name, library.items, true)) }}><Copy />保存副本</button>
           {!builtIn && <button disabled={!editable || !dirty} onClick={() => write(source?.name ?? null, { ...draft, name: draft.name.trim() })}><Check />保存模板</button>}
-          <button className="primary" disabled={!valid} onClick={() => show(true)}><Eye />预览计划</button></div>}
+          <button disabled={!valid} onClick={() => show(true)}><Eye />预览计划</button></>}
+          {setup && <button className="primary" disabled={!valid || busy} onClick={() => configure(true)}>使用此流程<ChevronRight /></button>}
+        </div>
       </div>
       {(error || library.error) && <div role="alert">{error || library.error}</div>}
       {preview ? <Preview draft={draft} levels={analysis.levels} /> : <div className="wf-layout">

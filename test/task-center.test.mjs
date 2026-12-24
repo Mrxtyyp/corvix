@@ -229,6 +229,146 @@ async function setup(t, answer = (b) => role(b) === 'dev' ? delivered : passed, 
   return { ...ctx, create, people }
 }
 
+const template = (...nodes) => ({ version: 1, name: '订单流程', nodes })
+const step = (id, role, ...needs) => ({ id, title: id, needs, roles: [role], kind: 'step' })
+const gate = (id, ...needs) => ({ id, title: id, needs, roles: [], kind: 'approval' })
+const parallel = (id, ...needs) => ({ id, title: id, needs, roles: ['qa', 'arch'], kind: 'parallel' })
+const delivery = () => template(step('build', 'dev'), parallel('review', 'build'), gate('accept', 'review'))
+const confirmNode = (w, error) => team(w, 'confirm-node', { confirm: true, node: board(w).gate }, error)
+
+test('工作流 · 固定模板和岗位，审批写入后两条只读分支并行，汇合由人确认', async (t) => {
+  const hold = Promise.withResolvers()
+  let patch = false
+  const { w, create, seen } = await setup(t, async (b) => {
+    if (role(b) === 'dev') {
+      if (patch) return delivered
+      patch = true
+      return call('propose_patch', { summary: '导出说明', files: [{ path: 'export.md', action: 'create', content: '订单' }] })
+    }
+    if (role(b) === 'qa') await hold.promise
+    return passed
+  })
+  const workflow = template(step('build', 'dev'), step('test', 'qa', 'build'), step('check', 'arch', 'build'), gate('end', 'test', 'check'))
+  await create({ workflow })
+  workflow.nodes[0].title = '修改原模板'
+  assert.equal(w.task().team.flow.nodes[0].title, 'build')
+  assert.deepEqual(board(w).next.map((n) => n.role), ['dev'])
+  await team(w, 'accept', {}, /工作流/)
+  await team(w, 'confirm-node', { node: 'n4', confirm: true }, /未到/)
+  await team(w, 'prepare', { role: 'qa' })
+  const preview = board(w).preview
+  assert.equal(preview.packets[0].role, 'dev')
+  assert.equal(seen.length, 0)
+  await approve(w)
+  await waitPending(w, 'patch')
+  assert.equal(board(w).status, '待审批')
+  await decideOn(w, 'approve')
+  await done(w)
+  assert.equal(fs.readFileSync(path.join(w.task().repo.workspace, 'export.md'), 'utf8'), '订单')
+  assert.deepEqual(board(w).next.map((n) => n.role), ['qa', 'arch'])
+  await team(w, 'approve', { preview: preview.id }, /失效/)
+  await team(w, 'prepare', { files: [0] })
+  assert.ok(board(w).preview.packets.every((p) => p.access === 'read' && p.text.includes('订单导出已完成')))
+  try {
+    await approve(w)
+    await until(() => seen.length === 4 && board(w).turns.find((x) => x.role === 'arch')?.verdict === '通过')
+    assert.equal(board(w).gate, undefined)
+    await team(w, 'confirm-node', { confirm: true, node: 'n4' }, /任务状态/)
+    for (const b of seen.slice(2)) assert.deepEqual(b.tools.map((o) => o.function.name).sort(), ['list_dir', 'read_file', 'search'])
+  } finally { hold.resolve() }
+  await done(w)
+  assert.equal(board(w).gate, 'n4')
+  await team(w, 'confirm-node', { node: 'n4', confirm: 'yes' }, /明确/)
+  await confirmNode(w)
+  assert.equal(board(w).status, '已完成')
+  assert.equal(w.task().team.flow.approvals[0].version, w.task().versions.length)
+  assert.equal(seen.length, 4)
+})
+
+test('工作流 · 非法图、冒充、缺岗、重复、旧预览及停用岗位在外发前拦截', async (t) => {
+  const { w, create, seen, people, save } = await setup(t)
+  const key = 'sk-test-' + crypto.randomUUID().slice(0, 20)
+  await save('未使用的服务', 'chat-m', key)
+  await create({ workflow: template(step('build', 'dev', 'build')) }, /无效/)
+  await create({ workflow: { ...delivery(), name: key } }, /密钥/)
+  await create({ workflow: delivery(), people: { dev: people.dev } }, /每个/)
+  await create({ workflow: delivery(), people: { ...people, arch: people.qa } }, /不同/)
+  await create({ workflow: delivery() })
+  await team(w, 'ask', { role: 'dev', text: '跳步' }, /工作流/)
+  await team(w, 'prepare')
+  const prev = board(w).preview
+  await team(w, 'cancel', { preview: prev.id })
+  await team(w, 'approve', { preview: prev.id }, /失效/)
+  await team(w, 'prepare')
+  await w.command('agent-profile', { action: 'toggle', agentId: people.dev.id, agentRev: people.dev.rev, enabled: false })
+  await approve(w, /停用/)
+  assert.equal(seen.length, 0)
+})
+
+test('工作流 · 并行分工只重试提问岗，重启不重发，人工退回后整轮重新确认', async (t) => {
+  let first = true
+  const { h, w, create, seen } = await setup(t, (b) => {
+    if (first && role(b) === 'qa') { first = false; return { content: '上限是多少？\n[提问]' } }
+    return passed
+  })
+  const workflow = template(parallel('check'), gate('scope', 'check'), step('write', 'dev', 'scope'), gate('final', 'write'))
+  await create({ workflow })
+  await run(w)
+  assert.deepEqual(board(w).next.map((n) => n.role), ['qa'])
+  await team(w, 'prepare', { text: '上限为 200' })
+  const prior = board(w).preview.id
+  await w.close()
+  const next = h.launch()
+  await next.ready()
+  assert.equal(seen.length, 2)
+  await team(next, 'approve', { preview: prior }, /失效/)
+  await run(next, { text: '上限为 200' })
+  assert.equal(seen.length, 3)
+  assert.equal(board(next).gate, 'n2')
+  await confirmNode(next)
+  assert.deepEqual(board(next).next.map((n) => n.role), ['dev'])
+  await team(next, 'restart-flow', { confirm: true, text: '调整上限' })
+  assert.equal(board(next).round, 2)
+  assert.deepEqual(board(next).rows.map((n) => n.status), ['ready', 'blocked', 'blocked', 'blocked'])
+  await run(next)
+  assert.equal(board(next).gate, 'n2')
+  assert.equal(seen.length, 5)
+  assert.ok(seen[4].messages.at(-1).content.includes('调整上限'))
+  await team(next, 'restart-flow', { confirm: true, text: '再次返工' }, /上限/)
+  await team(next, 'close')
+  assert.equal(board(next).status, '失败')
+})
+
+test('工作流 · 纯只读模板支持分析岗；外部漂移撤销旧结论和确认入口', async (t) => {
+  const { w, create, people, seen } = await setup(t, () => passed)
+  await create({ workflow: template(step('spec', 'analyst'), gate('end', 'spec')), people: { analyst: people.qa } })
+  await run(w)
+  assert.equal(board(w).gate, 'n2')
+  fs.appendFileSync(path.join(w.task().repo.workspace, 'orders.csv'), 'X,4\n')
+  await confirmNode(w, /变化|未到/)
+  assert.equal(board(w).gate, undefined)
+  assert.equal(board(w).back, true)
+  assert.equal(seen.length, 1)
+  await team(w, 'accept', {}, /工作流/)
+})
+
+test('工作流 · 在途重开保留未知占用，不能重复派发或提前确认', async (t) => {
+  const { h, w, create, seen } = await setup(t, () => new Promise(() => {}))
+  await create({ workflow: delivery() })
+  await team(w, 'prepare')
+  await approve(w)
+  await until(() => seen.length === 1)
+  const id = w.task().op.id
+  await w.close()
+  const next = h.launch()
+  await next.ready()
+  assert.equal(next.task().op.id, id)
+  assert.equal(board(next).turns[0].active, true)
+  await team(next, 'prepare', {}, /任务状态/)
+  await team(next, 'confirm-node', { confirm: true, node: 'n3' }, /任务状态/)
+  assert.equal(seen.length, 1)
+})
+
 test('计划先确认，测试和架构并行只读，返工仅带问题，重新复验后才可人工结束', async (t) => {
   let release
   const gate = new Promise((resolve) => { release = resolve })
@@ -556,7 +696,7 @@ test('有操作在途时重启保留占用，人工核实也不能据此通过�
   assert.equal(h.calls().filter((x) => x.rpc === 'turn/start').length, 1)
 })
 
-async function cliTeam(t, mode = 'team-drain') {
+async function cliTeam(t, mode = 'team-drain', workflow) {
   const h = harness(t, { vars: { FAKE_CODEX_APP: mode } })
   const w = h.launch()
   await w.ready()
@@ -569,13 +709,55 @@ async function cliTeam(t, mode = 'team-drain') {
     const { id, rev } = w.data.agents.at(-1)
     people[role] = { id, rev }
   }
-  await team(w, 'create', { title: '协作收尾', goal: '交付文件', conditions: ['有交付内容'], limit: 1, people })
+  await team(w, 'create', { title: '协作收尾', goal: '交付文件', conditions: ['有交付内容'], limit: 1, people, workflow })
   const release = (stage) => fs.writeFileSync(path.join(h.dir, 'release-' + stage), '')
   const calls = () => h.calls().filter((x) => x.rpc === 'turn/start').length
   await team(w, 'prepare')
   await approve(w)
   return { h, w, release, calls }
 }
+
+test('工作流 · Codex CLI 替身等待开发进程组清空后再启动只读复验', async (t) => {
+  const { w, release, calls } = await cliTeam(t, 'team-drain', delivery())
+  try {
+    await until(() => w.task().op?.observation?.group === true)
+    assert.equal(board(w).rows[0].status, 'running')
+    await team(w, 'prepare', {}, /任务状态/)
+    release('dev')
+    await done(w)
+    assert.equal(board(w).next.length, 2)
+    await team(w, 'prepare')
+    assert.ok(board(w).preview.packets.every((p) => p.access === 'read'))
+    await approve(w)
+    await until(() => w.data.tasks.filter((x) => x.op?.observation?.group).length === 2)
+    assert.equal(board(w).gate, undefined)
+    release('check')
+    await done(w)
+    await confirmNode(w)
+    assert.equal(board(w).status, '已完成')
+    assert.equal(calls(), 3)
+  } finally { release('dev'); release('check') }
+})
+
+test('工作流 · 多出口须逐个确认，并行中的开发角色也只读，审批不能重放', async (t) => {
+  const { w, seen, create, people } = await setup(t, () => passed)
+  const node = { ...parallel('check'), roles: ['dev', 'qa'] }
+  await create({ workflow: template(node, gate('gateA', 'check'), gate('gateB', 'check')), people: { dev: people.dev, qa: people.qa } })
+  await team(w, 'prepare')
+  const prev = board(w).preview
+  await approve(w)
+  await done(w)
+  await team(w, 'approve', { preview: prev.id }, /失效/)
+  assert.equal(seen.length, 2)
+  for (const b of seen) assert.ok(!b.tools.find((x) => x.function.name === 'propose_patch'))
+  const first = board(w).gate
+  await confirmNode(w)
+  assert.notEqual(board(w).gate, first)
+  assert.equal(w.task().team.closed, undefined)
+  await team(w, 'confirm-node', { node: first, confirm: true }, /未到/)
+  await confirmNode(w)
+  assert.equal(board(w).status, '已完成')
+})
 
 async function slowTeam(t, mode) {
   const ctx = await cliTeam(t, mode)

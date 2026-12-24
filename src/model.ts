@@ -266,10 +266,17 @@ export type CanvasReply = {
   saved?: string
 }
 export type ChatTarget = { ok: true; kind: 'api' | 'codex'; cliPath?: string; name: string; host: string; model: string; bind: string; granted: boolean; previous?: { role: Role; bind: string; name: string } } | { ok: false; reason: string }
-export type Job = 'dev' | 'qa' | 'arch'
+export type Job = import('./workflow-plan').Role
 export type Member = { id: string; version: string; role: Job; title: string; detail: string; project: boolean; access: 'read' | 'write' }
-export type Team = { people: Member[]; note: string; limit: number; at: number; closed?: { accepted: boolean; at: number; version: number; hash: string } }
+export type FlowRecord = { round: number; at: number; version: number; hash: string }
+export type Flow = {
+  version: 1; title: string; nodes: import('./workflow-plan').WorkflowNode[]
+  approvals: (FlowRecord & { node: string })[]
+  resets: (FlowRecord & { reason: string })[]
+}
+export type Team = { people: Member[]; note: string; limit: number; at: number; flow?: Flow; closed?: { accepted: boolean; at: number; version: number; hash: string } }
 export type Turn = {
+  node?: string; skipped?: boolean
   id: string; role: Job; task: string; round: number; version: number; hash: string; kind: 'dev' | 'check' | 'ask'
   active: boolean; phase: string; pending: boolean; at: number; text: string; summary?: string; verdict?: string
 }
@@ -281,11 +288,14 @@ export type Preparation = {
   }[]
 }
 export type TeamView = {
+  rows?: { id: string; status: 'blocked' | 'ready' | 'running' | 'approval' | 'retry' | 'rework' | 'done'; pending: Job[] }[]
+  next?: { node: string; role: Job; retry: boolean }[]
+  gate?: string; back?: boolean; write?: boolean
   id: string; rev: string; label: string; status: string; round: number; turns: Turn[]
   stage: '' | 'dev' | 'repair' | 'retry' | 'check' | 'accept' | 'reply'
   preview?: {
     id: string; round: number; kind: 'ask' | 'dev' | 'check'
-    packets: { role: Job; text: string; access: string; bytes: number }[]
+    packets: { role: Job; node?: string; text: string; access: string; bytes: number }[]
     preparation?: { requests: { role: 'qa' | 'arch'; title: string; detail: string; body: string; bytes: number }[] }
   }
 }

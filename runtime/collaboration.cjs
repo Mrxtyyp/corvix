@@ -3,7 +3,8 @@ const { randomUUID } = require('node:crypto')
 const { requireThat: guard, sha, identity } = require('./repository.cjs')
 const { excludedDir, excludedFile } = require('./agent-tools.cjs')
 const preparation = require('./preparation.cjs')
-const labels = { dev: '开发', qa: '测试', arch: '架构复核' }
+const workflow = require('./workflow.cjs')
+const labels = { dev: '开发', qa: '测试', arch: '架构复核', analyst: '需求分析' }
 const tip = (t) => t.versions.at(-1)
 const pin = (t) => ({ hash: tip(t).hash, version: t.versions.length })
 const same = (t, p) => p?.hash === tip(t)?.hash && p.version === t.versions.length
@@ -36,6 +37,7 @@ function board(parent, tasks) {
       skipped: t.op !== o && !o.consumed, phase: o.phase })))
     .sort((a, b) => a.seq - b.seq)
   const rev = sha(JSON.stringify(related.map((t) => [t.id, t.rev - (t.preparationUpdates ?? 0)])))
+  if (team.flow) return workflow.board(parent, rev, turns)
   const live = turns.filter((o) => o.active)
   // 未消费的批准纳入审计，但不计作已派发的开发或返工。
   const dev = turns.findLast((o) => o.kind === 'dev' && !o.skipped)
@@ -111,27 +113,31 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
     const criteria = conditions(req.conditions)
     guard(!exposed(JSON.stringify({ title, goal, note, criteria })), '请移除任务里的密钥')
     guard(Number.isInteger(req.limit) && req.limit >= 0 && req.limit <= 3, '返工上限为 0 到 3 轮')
-    guard(req.people?.dev, '请先选择开发岗位')
+    const flow = req.workflow === undefined ? null : workflow.snapshot(req.workflow, exposed)
+    const required = flow && new Set(flow.nodes.flatMap((n) => n.roles))
+    if (flow) {
+      guard(req.people && Object.keys(req.people).length === required.size &&
+        [...required].every((role) => req.people[role]), '请为模板中的每个岗位选择智能体')
+    } else guard(req.people?.dev, '请先选择开发岗位')
     const people = []
-    let dev
-    for (const role of Object.keys(labels)) {
+    let owner
+    for (const role of flow ? Object.keys(labels).filter((key) => required.has(key)) : ['dev', 'qa', 'arch']) {
       const ref = req.people[role]
       if (!ref) continue
       const a = roster.available(roster.checked(ref.id, ref.rev))
-      if (role === 'dev') {
-        guard(!a.directory || !a.plain, '普通文件夹无法固定交付版本。请绑定 Git 仓库或使用独立文字空间')
-        dev = a
-      }
-      guard(!people.some((p) => p.id === a.id), '开发、测试与架构需要不同的智能体')
-      guard(role === 'dev' || !a.directory || (dev.directory === a.directory && dev.sourceId === a.sourceId), '复验岗位需绑定相同项目或使用独立空间')
+      if (role === 'dev' || flow) guard(!a.directory || !a.plain, '普通文件夹无法固定交付版本。请绑定 Git 仓库或使用独立文字空间')
+      if (!owner || (flow && !required.has('dev') && !owner.directory && a.directory)) owner = a
+      guard(!people.some((p) => p.id === a.id), '不同岗位需要不同的智能体')
+      guard(!a.directory || (owner.directory === a.directory && owner.sourceId === a.sourceId), '复验岗位需绑定相同项目或使用独立空间')
       people.push(participant(role, a))
     }
-    createTask({ item: 'chat', withoutChanges: req.withoutChanges === true }, cmd, dev, {
+    createTask({ item: 'chat', withoutChanges: req.withoutChanges === true }, cmd, owner, {
       init(t) {
         t.title = title
         t.goal = goal
         t.conditions = criteria
         t.team = { people, note, limit: req.limit, at: Date.now() }
+        if (flow) t.team.flow = flow
       },
     })
   }
@@ -189,6 +195,22 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
       return
     }
     guard(!t.team.closed, '任务已结束')
+    if (t.team.flow && req.action !== 'close') {
+      guard(!t.issue && !t.scanError, '请先核实工作树')
+      if (req.action === 'confirm-node' || req.action === 'restart-flow') {
+        guard(!previews.has(t.id), '请先关闭派发预览')
+        workflow.decide(t, view, req, text, exposed)
+        store.save(t, cmd)
+        return
+      }
+      if (req.action === 'prepare') {
+        const packets = workflow.packets(t, view, req, { check, text, exposed, materials })
+        previews.set(t.id, { id: randomUUID(), rev: view.rev, kind: view.write ? 'dev' : 'check',
+          round: view.round, packets, ...pin(t) })
+        return
+      }
+      guard(['approve', 'cancel'].includes(req.action), '请按工作流处理当前节点')
+    }
     if (req.action === 'accept' || req.action === 'close') {
       const accepted = req.action === 'accept'
       guard(!accepted || view.stage === 'accept', '当前版本尚未通过复验')
@@ -218,7 +240,7 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
         draft: true,
         init(child) { child.parentTeam = t.id; child.title = labels[p.role] + ' · ' + t.title },
       })
-      return { work, packet, info: { ...pin(t), role: p.role, kind: preview.kind, round: preview.round,
+      return { work, packet, info: { ...pin(t), ...(packet.node ? { node: packet.node } : {}), role: p.role, kind: preview.kind, round: preview.round,
         seq: view.turns.length + i + 1, text: packet.text } }
     })
     start(batch, cmd, prep.approve(t, preview.preparation))

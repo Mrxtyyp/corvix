@@ -1,0 +1,216 @@
+import { useState } from 'react'
+import { ArrowUpRight, Check, ChevronRight, GitBranch, RotateCcw, Send } from 'lucide-react'
+import type { AgentProfile, Data, Job, Task, TeamView, Turn } from './model'
+import { analyze, type Workflow } from './workflow-plan'
+import { roleNames } from './workflow-library'
+import { Diagram, labelOf } from './workflow-editor'
+import { money, tokens, totalMoney } from './usage'
+import { Modal } from './views'
+import { when } from './sidebar'
+
+const matches = { analyst: /分析|产品|需求|analyst/i, qa: /测试|qa\b/i, dev: /开发|工程师|developer/i, arch: /架构|复核|architect/i }
+const roleOrder: Job[] = ['dev', 'analyst', 'qa', 'arch']
+const usable = (a: AgentProfile) => (!a.directory || !a.plain) && (a.executor.kind === 'api' || a.executor.tool === 'codex')
+
+function recommend(roles: Job[], list: AgentProfile[]) {
+  const available = list.filter(usable)
+  const chosen: Partial<Record<Job, string>> = {}
+  // 先选专责岗位，避免把“测试开发工程师”误当开发。
+  for (const role of ['qa', 'arch', 'analyst', 'dev'] as const) {
+    if (!roles.includes(role)) continue
+    const free = available.filter((a) => !Object.values(chosen).includes(a.id))
+    const agent = role === 'dev' ? free.find((a) => a.access === 'write') ?? free.find((a) => matches.dev.test(a.name))
+      : free.find((a) => matches[role].test(a.name))
+    if (agent) chosen[role] = agent.id
+  }
+  return chosen
+}
+
+export function WorkflowSetup({ draft, list, off, create, cancel, notice, agents }: {
+  draft: Workflow; list: AgentProfile[]; off: boolean; create: (fields: Record<string, unknown>) => void
+  cancel: () => void; notice?: string; agents: () => void
+}) {
+  const roles = roleOrder.filter((r) => draft.nodes.some((n) => n.roles.includes(r)))
+  const [picked, pick] = useState(() => recommend(roles, list))
+  const [title, rename] = useState(draft.name)
+  const [goal, describe] = useState('')
+  const [criteria, setCriteria] = useState('')
+  const [clean, useHead] = useState(false)
+  const [limit, setLimit] = useState(1)
+  const assigned = (r: Job) => list.find((a) => a.id === picked[r] && usable(a))
+  const lead = roles.includes('dev') ? assigned('dev') : roles.map(assigned).find((a) => a?.directory)
+  const checks = criteria.split('\n').map((c) => c.trim()).filter(Boolean)
+  const missing = roles.filter((r) => !assigned(r))
+  const mismatch = roles.some((r) => assigned(r)?.directory && lead?.directory !== assigned(r)?.directory)
+  const ready = title.trim() && goal.trim() && !missing.length && !mismatch && checks.length <= 10 && checks.every((c) => c.length <= 300)
+  function submit() {
+    if (!ready || off) return
+    const people = Object.fromEntries(roles.map((r) => [r, { id: assigned(r)!.id, rev: assigned(r)!.rev }]))
+    create({ title, goal, people, limit, workflow: draft, withoutChanges: clean,
+      conditions: checks.length ? checks : ['逐项核对任务需求，说明实际结果和未验证项'] })
+  }
+  return <>
+    <small>{draft.name} · {draft.nodes.length} 个节点 · 建任务后固定本次流程，原模板不受影响。</small>
+    <label>任务名称<input type="text" value={title} maxLength={80} onChange={(e) => rename(e.target.value)} /></label>
+    <label>任务需求<textarea value={goal} maxLength={2000} rows={3} placeholder="例如，给订单导出增加备注列，保留原列顺序" onChange={(e) => describe(e.target.value)} /></label>
+    <div className="wf-bind">{roles.map((r) => <label key={r}>{roleNames[r]}
+      <select value={assigned(r)?.id ?? ''} onChange={(e) => { pick({ ...picked, [r]: e.target.value }); useHead(false) }}>
+        <option value="">选择智能体</option>
+        {list.map((a) => <option key={a.id} value={a.id} disabled={!usable(a) || roles.some((k) => k !== r && picked[k] === a.id)}>
+          {a.name}{!usable(a) ? '（不可用）' : ''}</option>)}
+      </select>
+      <small>{assigned(r)?.executor.model || (assigned(r)?.executor.kind === 'cli' ? 'Codex CLI' : assigned(r) ? '沿用岗位模型' : '尚未选择')}</small>
+    </label>)}</div>
+    {missing.length > 0 && <div className="row"><small>还需选择{missing.map((r) => roleNames[r]).join('、')}。每个岗位使用不同智能体。</small>
+      <button className="quiet end" disabled={off} onClick={agents}>智能体中心<ArrowUpRight /></button></div>}
+    {mismatch && <p role="alert">请选择同一仓库的岗位，其他只读岗位也可使用独立空间。</p>}
+    <small><GitBranch /> {lead?.directory || '独立对话空间'} · {lead?.access === 'write' && draft.nodes.some((n) => n.kind === 'step' && n.roles[0] === 'dev') ? '仅单独开发步骤可写，其他只读' : '仅只读'}</small>
+    <details><summary>验收条件与返工 · 默认按需求核对，可返工 {limit} 轮</summary>
+      <textarea aria-label="验收条件" value={criteria} placeholder="可选，每行一条，最多 10 条，每条 300 字" onChange={(e) => setCriteria(e.target.value)} />
+      {(checks.length > 10 || checks.some((x) => x.length > 300)) && <small>请将条件限制在 10 条以内，每条最多 300 字。</small>}
+      <select aria-label="返工上限" value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
+        {[0, 1, 2, 3].map((n) => <option key={n} value={n}>允许返工 {n} 轮</option>)}
+      </select>
+    </details>
+    {lead?.directory && <label className="row"><input type="checkbox" checked={clean} onChange={(e) => useHead(e.target.checked)} />若有未提交修改，仅基于 HEAD 建工作树</label>}
+    {notice && <p role="alert">{notice}</p>}
+    <div className="actions"><small>确认派发前不调用模型</small><button disabled={off} onClick={cancel}>返回编辑</button>
+      <button disabled={off || !ready} className="primary" onClick={submit}>创建工作流任务<ChevronRight /></button></div>
+  </>
+}
+
+const labels = { ready: '待派发', blocked: '等前置', approval: '待确认', running: '执行中', retry: '待核实', rework: '需返工', done: '已完成' }
+type Props = {
+  view: TeamView; tasks: Map<string, Task>; data: Data; off: boolean; notice?: string
+  open: (id: string) => void
+  submit: (action: string, fields?: Record<string, unknown>, after?: (d: Data) => void) => void
+}
+
+export function WorkflowRun({ view, tasks, data, off, notice, open, submit }: Props) {
+  const parent = tasks.get(view.id)!
+  const team = parent.team!
+  const flow = team.flow!
+  const { nodes } = flow
+  const { preview, round, turns, gate, next = [], rows = [] } = view
+  const [selected, select] = useState('')
+  const [message, type] = useState('')
+  const [reason, changeReason] = useState('')
+  const [dialog, decide] = useState<'confirm-node' | 'restart-flow' | 'close'>()
+  const [choice, pick] = useState<{ version: number; files: number[] }>()
+  const version = parent.versions.length
+  const tip = parent.versions.at(-1)!
+  const files = [...tip.diff, ...(tip.untracked ?? []).map((x) => ({ ...x, layer: '新文件' }))]
+  const chosen = choice?.version === version ? choice.files : tip.diff.map((_, i) => i)
+  const active = turns.filter((x) => x.active)
+  const currentId = selected || gate || active[0]?.node || next[0]?.node || rows.find((r) => r.status === 'rework')?.id
+  const current = nodes.find((n) => n.id === currentId) ?? nodes.at(-1)!
+  const name = (id: string) => labelOf(nodes, nodes.find((n) => n.id === id)!)
+  const member = (r: Job) => team.people.find((p) => p.role === r)!
+  const op = (x: Turn) => x.active ? tasks.get(x.task)?.op : tasks.get(x.task)?.operations.find((o) => o.id === x.id)
+  const total = totalMoney(turns.map(op))
+  const states = new Map(rows.map((r) => {
+    const operations = active.filter((x) => x.node === r.id)
+    const unknown = operations.some((x) => /未知|核实|失联/.test(x.phase))
+    const status = unknown ? '待核实' : operations.some((x) => x.pending) ? '待审批' :
+      team.closed?.accepted === false && r.status !== 'done' ? '已终止' : labels[r.status]
+    return [r.id, status]
+  }))
+  const reset = () => { type(''); changeReason(''); decide(undefined); select(''); pick(undefined) }
+  const cancel = () => !off && submit('cancel', { preview: preview!.id })
+  const restart = dialog === 'restart-flow'
+  const finished = team.closed
+  const attempts = turns.filter((x) => x.node === current.id).reverse()
+  const history = flow.approvals.filter((a) => a.node === current.id)
+  return <div className="ac-scroll"><div className="ac-details tc-detail wf-execution">
+    <div className="row"><small>{flow.title} · 第 {round} 轮 · v1.{version}</small>
+      <small className="end" title={total?.title}>{total?.text || '暂无费用记录'}</small></div>
+    <h2>{parent.title}</h2>
+    <details><summary>任务需求与岗位</summary>
+      <p className="tc-copy">{parent.goal}</p>
+      <ol>{parent.conditions?.map((c) => <li key={c.id}>{c.text}</li>)}</ol>
+      {team.people.map((p) => <p key={p.id}>{roleNames[p.role]} · {p.title} · {p.detail}</p>)}
+      {flow.resets.map((x) => <p key={x.round}>第 {x.round} 轮退回 · {x.reason}</p>)}
+    </details>
+    <div className="tc-next">
+      <div className="row" role="status"><b>{view.label}</b>
+        <small>{rows.filter((r) => r.status === 'done').length} / {nodes.length} 个节点</small>
+        <button className="quiet end" disabled={off} onClick={() => open(parent.id)}>工作区<ArrowUpRight /></button></div>
+      {parent.issue && <p role="alert">{parent.issue}</p>}
+      {active.map((x) => <button key={x.id} disabled={off} onClick={() => open(x.task)}>
+        {member(x.role).title} · {x.pending ? '处理审批' : /未知|核实|失联/.test(x.phase) ? '核实执行结果' : x.phase + ' · 查看或停止'}<ArrowUpRight /></button>)}
+      {next.length > 0 && <>
+        <small>{next.map((x) => name(x.node) + ' · ' + member(x.role).title).join('，')}</small>
+        {next.some((x) => x.retry) && <small>先核实上次输出和账单。重试只包含未完成的岗位，可能再次计费。</small>}
+        {!view.write && files.length > 0 && <details className="tc-files"><summary>随消息附上 {chosen.length} / {files.length} 份差异 · 新文件需勾选</summary>
+          {files.map((f, i) => <label key={i}><input type="checkbox" checked={chosen.includes(i)} onChange={(e) =>
+            pick({ version, files: e.target.checked ? [...chosen, i] : chosen.filter((x) => x !== i) })} />{f.file} · {f.layer}</label>)}</details>}
+        <details key={next.some((x) => x.retry) ? 'retry' : 'new'} open={next.some((x) => x.retry)}>
+          <summary>{message ? '已填写补充说明' : '补充说明或答复（可选）'}</summary>
+          <textarea rows={2} aria-label="本批补充" placeholder="仅发送给本批岗位" maxLength={1200} value={message} onChange={(e) => type(e.target.value)} />
+        </details>
+      </>}
+      {!finished && !active.length && <div className="row">
+        <button className="quiet" disabled={off} onClick={() => decide('close')}>终止任务</button>
+        {view.back && <button className="end" disabled={off} onClick={() => decide('restart-flow')}><RotateCcw />退回返工</button>}
+        {gate && <button className="primary wf-gate" disabled={off} onClick={() => decide('confirm-node')}><Check /><span>核对 · {name(gate)}</span></button>}
+        {next.length > 0 && <button className={'primary' + (view.back ? '' : ' end')} disabled={off}
+          onClick={() => submit('prepare', { text: message, files: chosen })}><Send />预览派发 · {next.length} 岗</button>}
+      </div>}
+      {finished && <small>{when(finished.at)} · {finished.accepted ? '人工验收，代码尚未合并' : '已终止，保留历史记录'}</small>}
+    </div>
+    <div className="wf-run-map">
+      <Diagram nodes={nodes} current={current} select={select} states={states}
+        plan={analyze({ version: flow.version, name: flow.title, nodes })} />
+      <div className="wf-node-info">
+        <h3>{name(current.id)} <small>{states.get(current.id)}</small></h3>
+        <small>{current.needs.length ? '前置 · ' + current.needs.map(name).join('、') : '起点'}</small>
+        {current.roles.map((r) => <p key={r}>{roleNames[r]} · {member(r).title}</p>)}
+        {current.kind === 'approval' && <p>必须由负责人确认</p>}
+        {history.map((a) => <p key={a.round}>第 {a.round} 轮 · v1.{a.version} · 人工确认于 {when(a.at)}</p>)}
+        {attempts.map((x) => {
+          const run = op(x)
+          const price = money(run?.usage)
+          return <div className="wf-attempt" key={x.id}>
+            <b>第 {x.round} 轮 · {member(x.role).title} · {x.verdict || x.phase}</b>
+            <small>{when(x.at)} · {x.skipped ? '未派发' : run?.ended ? ((run.ended - (run.consumed ?? x.at)) / 1000).toFixed(1) + ' 秒' : x.phase}</small>
+            {!x.skipped && <small title={price?.title}>输入 {tokens(run?.usage?.input, run?.usage?.estimated)} / 输出 {tokens(run?.usage?.output)} tokens · {price?.text ?? '金额未知'}</small>}
+            {x.summary && <p className="tc-copy">{x.summary}</p>}
+            <button disabled={off} onClick={() => open(x.task)}>查看对话<ArrowUpRight /></button>
+          </div>
+        })}
+      </div>
+    </div>
+    {preview && <Modal title="核对工作流派发" close={cancel}>
+      <div className="tc-consent">
+        <p>本次仅批准以下 {preview.packets.length} 个岗位各运行一轮，可能多次请求模型，费用未知。</p>
+        {preview.packets.map((p) => {
+          const person = member(p.role)
+          const agent = data.agents?.find((a) => a.id === person.id)
+          return <div key={p.role}>
+            <b>{name(p.node!)} · {person.title} · {p.access === 'write' ? '允许改代码' : '只读'}</b>
+            <small>{person.detail} · {person.project ? parent.repo.workspace : '独立空间'} · 正文 {p.bytes} 字节</small>
+            <small>包含岗位提示词{agent?.skills.length ? '和技能 ' + agent.skills.map((s) => s.title).join('、') : ''}。{person.project && '可按权限读取工作树。'}{preview.kind === 'dev' && '开发续接会携带原对话。'}</small>
+            <details open><summary>本次正文</summary><pre>{p.text}</pre></details>
+          </div>
+        })}
+      </div>
+      <div className="actions"><button disabled={off} onClick={cancel}>取消</button>
+        <button className="primary" disabled={off} onClick={() => submit('approve', { preview: preview.id }, reset)}>
+          {preview.packets.length > 1 ? '确认并行派发' : '确认派发'}</button></div>
+    </Modal>}
+    {dialog && <Modal title={restart ? '退回返工' : dialog === 'close' ? '终止任务？' : '人工确认 · ' + (gate ? name(gate) : '节点已变化')} close={() => decide(undefined)}>
+      {restart ? <><p>保留当前工作树和历史，所有节点从新一轮重新核实。旧批准不沿用，也不会自动派发。</p>
+        <textarea aria-label="返工要求" value={reason} onChange={(e) => changeReason(e.target.value)} placeholder="填写返工要求，下一轮各岗位都将收到" maxLength={1000} /></> :
+        dialog === 'close' ? <p>停止后续步骤，保留工作树和历史记录。</p> :
+          <div className="tc-consent"><p>第 {round} 轮 · v1.{version} · {tip.hash.slice(0, 12)}。通过最后一个确认点将结束并验收本任务。</p>
+            {turns.filter((x) => x.round === round && !x.skipped).map((x) =>
+              <div key={x.id}><b>{name(x.node!)} · {member(x.role).title} · {x.verdict || x.phase}</b><p className="tc-copy">{x.summary}</p></div>)}
+          </div>}
+      {notice && <div role="alert">{notice}</div>}
+      <div className="actions"><button disabled={off} onClick={() => decide(undefined)}>取消</button>
+        <button className="primary" disabled={off || (restart && !reason.trim()) || (dialog === 'confirm-node' && !gate)}
+          onClick={() => submit(dialog, { confirm: true, node: gate, text: restart ? reason : '' }, reset)}>
+          {restart ? '确认返工' : dialog === 'close' ? '确认终止' : '确认通过'}</button></div>
+    </Modal>}
+  </div></div>
+}

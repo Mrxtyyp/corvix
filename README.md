@@ -122,6 +122,12 @@ Each chat starts read-only and requires recipient consent. Use a private space, 
 
 ### Task center
 
+**Run a template.** Open 任务中心 → 流程模板 (Task center → Workflow templates), choose a template and click 使用此流程. Describe the goal and check the suggested agents. They reuse their configured models or CLI. Creating the task freezes the plan locally. Preview each batch before approving any model requests.
+
+Ready read-only roles can run together. A standalone development step has exclusive access to the delivery worktree and can write only with the agent’s existing permissions. Select a node to see its results, elapsed time, tokens and reported cost. A human must confirm each approval point. Rework starts a fresh round. Restarting the app never resends work automatically. [Execution and recovery](docs/product/workflow-templates.md#从模板运行任务).
+
+![The order export workflow pauses for human confirmation after parallel reviews. Select a node to inspect each role's output and token usage.](docs/assets/corvix-alpha-workflow-run.png)
+
 **Plan a workflow offline.** Open 任务中心 → 流程模板 (Workflow templates) and choose a development or bug-fix example. Edit steps, assign simulated roles and connect prerequisites. The preview identifies parallel work and mandatory human decisions. Cycles, missing roles and unchecked exits must be fixed before saving. Use 保存副本 to keep a local copy. The editor never runs a task, sends a model request or records a real approval. [Examples and design notes](docs/product/workflow-templates.md).
 
 ![The offline workflow editor shows testing and architecture review alongside a documentation branch. Both feed a human decision.](docs/assets/corvix-alpha-workflows.png)
@@ -226,7 +232,7 @@ npm run build
 npm test
 ```
 
-On 2026-12-24, type checking, the build and all 805 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
+On 2026-12-24, type checking, the build and all 820 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
 
 After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately. All four simulated canvas receipt scenarios passed and are counted separately.
 

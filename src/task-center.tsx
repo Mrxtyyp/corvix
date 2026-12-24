@@ -6,11 +6,12 @@ import { Modal } from './views'
 import { HandoffButton } from './handoff'
 import { ParallelPage } from './parallel'
 import { WorkflowEditor } from './workflow-editor'
+import { WorkflowRun, WorkflowSetup } from './workflow-run'
 import { when } from './sidebar'
 
 const jobs = ['dev', 'qa', 'arch'] as const
-const names = { dev: '开发', qa: '测试', arch: '架构复核' }
-const icons = { dev: Code2, qa: ShieldCheck, arch: Layers }
+const names = { dev: '开发', qa: '测试', arch: '架构复核', analyst: '需求分析' }
+const icons = { dev: Code2, qa: ShieldCheck, arch: Layers, analyst: ListChecks }
 const stages = { dev: '预览开发任务', repair: '预览返工要求', retry: '预览同轮重试', check: '预览复验材料', reply: '预览答复', accept: '确认验收', '': '' }
 const filters = ['全部', '待开始', '执行中', '待审批', '已完成', '失败']
 const color = (v: string) => v === '已完成' ? 'green' : v === '失败' ? 'red' : v === '待审批' ? 'yellow' : ''
@@ -67,7 +68,16 @@ export function TaskCenter({ data, chosen, choose, open, agents, menu, send, blo
   useEffect(() => () => unsub.current(), [])
   const list = data.agents?.filter((a) => a.enabled) ?? []
   const tasks = new Map(data.tasks.map((t) => [t.id, t]))
-  const teams = [...(data.teams ?? [])].sort((a, b) => tasks.get(b.id)!.team!.at - tasks.get(a.id)!.team!.at)
+  // 只展示能和主任务、操作记录配对的条目，避免残缺投影让整个列表崩溃或误展示审批。
+  const summaries = data.teams ?? []
+  const teams = summaries.filter((item) => {
+    const task = item?.id && tasks.get(item.id)
+    if (!task || !task.team || !task.versions?.length || !Array.isArray(task.team.people)) return false
+    return Array.isArray(item.turns) && item.turns.every((turn) => {
+      const source = tasks.get(turn.task)
+      return source && (turn.active ? source.op?.id === turn.id : source.operations?.some((op) => op.id === turn.id))
+    })
+  }).sort((a, b) => tasks.get(b.id)!.team!.at - tasks.get(a.id)!.team!.at)
   const keywords = query.toLowerCase().split(/\s+/).filter(Boolean)
   const matches = keywords.length ? teams.filter(({ id }) => {
     const task = tasks.get(id)!
@@ -87,7 +97,7 @@ export function TaskCenter({ data, chosen, choose, open, agents, menu, send, blo
       unsub.current()
       wait(false)
       if (!m.error && !m.lost && m.data) {
-        if (['approve', 'accept', 'close'].includes(action)) {
+        if (['approve', 'accept', 'close', 'confirm-node', 'restart-flow'].includes(action)) {
           setFilter('全部')
           choose(view.id)
         }
@@ -111,8 +121,12 @@ export function TaskCenter({ data, chosen, choose, open, agents, menu, send, blo
       {!editing && <button disabled={off} onClick={() => send('parallel', { action: 'scan' })}><GitCompare />同仓并行</button>}
       {!editing && teams.length > 0 && <button className="primary" aria-label="新建协作" disabled={off} onClick={start}><Plus />新建协作</button>}
     </header>
-    {templates && <WorkflowEditor close={() => openTemplates(false)} />}
+    {templates && <WorkflowEditor close={() => openTemplates(false)} busy={off} setup={(draft, back) =>
+      <WorkflowSetup draft={draft} list={list} cancel={back} off={off} notice={notice} agents={agents}
+        create={(fields) => submit('create', fields, (d) => { openTemplates(false); showAll(); choose(d.selected!) })} />
+    } />}
     {notice && <div role="alert">{notice}</div>}
+    {teams.length < summaries.length && <div role="alert">部分协作任务信息不完整，已暂时隐藏。请重新打开任务中心核对。</div>}
     {editing ? <Plan list={list} off={off} submit={submit} created={(d) => { edit(false); showAll(); choose(d.selected!) }} cancel={() => edit(false)} /> :
       !teams.length ? <div className="ac-scroll"><div className="ac-blank">
         <span className="ac-face"><ListChecks /></span>
@@ -143,7 +157,9 @@ export function TaskCenter({ data, chosen, choose, open, agents, menu, send, blo
                   <b>{t.title}</b><small>第 {x.round} 轮 · {x.label}</small>
                 </button>
               })}</div>
-              <Detail key={view.id} view={view} tasks={tasks} data={data} submit={submit} open={open} off={off} send={send} />
+              {tasks.get(view.id)?.team?.flow
+                ? <WorkflowRun key={view.id} view={view} tasks={tasks} submit={submit} open={open} off={off} data={data} notice={notice} />
+                : <Detail key={view.id} view={view} tasks={tasks} data={data} submit={submit} open={open} off={off} send={send} />}
             </div>}
         </>}
   </main>

@@ -16,6 +16,7 @@ export { AgentPending, ChangesPane, RepoAcceptance, RepoApproval, ReviewsPane, R
 export { ChatTab, mentionFile } from './chat'
 export { TaskCenter } from './task-center'
 export { WorkflowEditor } from './workflow-editor'
+export { WorkflowSetup } from './workflow-run'
 export { ParallelPage } from './parallel'
 export { HandoffButton, HandoffCenter } from './handoff'
 export { SkillsPage, pickSkill, applyPendingPick, draftSkills } from './skills'
@@ -428,6 +429,57 @@ test('准备只能勾选启用的原 API 岗位，过期未知项可单独归档
   const archived = page({}, 3)
   assert.match(archived, /已人工核实并归档/)
   assert.doesNotMatch(archived, /核实并归档 · 待核实用例|账单待核实/)
+})
+
+test('任务中心收到缺失 ID、未关联主任务或缺失子记录的摘要时，不显示错误审批且其余任务可用', () => {
+  const team = { at: 1, limit: 1, people: [{ role: 'dev', id: 'd', title: '开发', access: 'read' }] }
+  const good = { id: 't1', round: 1, status: '待开始', stage: 'dev', turns: [] }
+  const incomplete = [
+    { ...good, id: undefined }, { ...good, id: 'removed' }, { ...good, id: 'ordinary' },
+    { ...good, id: 'bad', turns: [{ id: 'old', task: 'missing' }] },
+  ].map((row) => ({ ...row, preview: { id: 'wrong', packets: [] } }))
+  const tasks = [model({ team, title: '可用订单任务' }).t, model({ id: 'ordinary' }).t, model({ id: 'bad', team }).t]
+  for (const teams of [incomplete, [...incomplete, good]]) {
+    const html = render(ui.TaskCenter, { data: { tasks, teams }, chosen: 'bad', send: assert.fail })
+    assert.match(html, /部分协作任务信息不完整/)
+    assert.equal(button(html, '确认派发'), undefined)
+    assert.doesNotMatch(html, /<dialog|核对派发/)
+    if (teams.includes(good)) assert.match(html, /可用订单任务/)
+  }
+})
+
+test('在途重启与工具审批在工作流图和操作栏保持一致，不提示重复派发', () => {
+  const flow = { title: '测试计划', version: 1, approvals: [], resets: [], nodes: [
+    { id: 'n1', title: '核对结果', kind: 'step', roles: ['qa'], needs: [] },
+    { id: 'n2', title: '人工确认', kind: 'approval', roles: [], needs: ['n1'] },
+  ] }
+  const team = { people: [{ id: 'q', role: 'qa', title: '测试员' }], limit: 1, at: 1, flow }
+  const tasks = [model({ team }).t, model({ id: 'part', parentTeam: 't1', op: { id: 'op' } }).t]
+  for (const pending of [false, true]) {
+    const turn = { role: 'qa', id: 'op', node: 'n1', task: 'part', round: 1, at: 1, active: true, pending, phase: pending ? '执行中' : '重启待核实' }
+    const rows = [{ id: 'n1', status: 'running' }, { id: 'n2', status: 'blocked' }]
+    const teams = [{ id: 't1', status: '待审批', turns: [turn], rows, round: 1 }]
+    const html = render(ui.TaskCenter, { data: { tasks, teams }, chosen: 't1', send: assert.fail })
+    assert.ok(button(html, pending ? '测试员 · 处理审批' : '测试员 · 核实执行结果'))
+    assert.match(html, pending ? /data-state="待审批"/ : /data-state="待核实"/)
+    assert.doesNotMatch(html, /预览派发|确认通过|退回返工/)
+  }
+})
+
+test('工作流只绑定用到的岗位，保留独立空间和已配 CLI，不要求输入模型凭据', () => {
+  const agent = { id: 'qa1', name: '测试岗', enabled: true, directory: '', plain: true, executor: { kind: 'cli', tool: 'codex' } }
+  const draft = { name: '预检', version: 1, nodes: [
+    { id: 'qa', kind: 'step', roles: ['qa'], needs: [], title: '检查' },
+    { id: 'ok', kind: 'approval', roles: [], needs: ['qa'], title: '确认' },
+  ] }
+  const html = render(ui.WorkflowSetup, { list: [agent], draft, create: assert.fail })
+  assert.equal(html.match(/<select/g).length, 2)
+  assert.match(html, /selected=""[^>]*>测试岗/)
+  assert.match(plainText(html), /Codex CLI/)
+  assert.doesNotMatch(plainText(html), /API Key|Base URL|还需选择/)
+  const empty = render(ui.WorkflowSetup, { list: [], draft, create: assert.fail })
+  assert.match(plainText(empty), /还需选择测试/)
+  assert.match(button(empty, '创建工作流任务')[1], /disabled/)
 })
 
 test('离线模板不依赖真实岗位或调度连接，存储不可用时仍可预览，禁止覆盖', () => {

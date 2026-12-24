@@ -1,11 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
-
-const source = readFileSync(new URL('../src/workflow-plan.ts', import.meta.url), 'utf8')
-const js = stripTypeScriptTypes(source)
-const { analyze } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
+import { analyze } from '../runtime/workflow-plan.mjs'
 
 const step = (id, needs = [], roles = ['dev']) => ({ id, title: '开发', kind: 'step', roles, needs })
 const approval = (needs, id = 'ok') => ({ id, title: '负责人确认', kind: 'approval', roles: [], needs })
