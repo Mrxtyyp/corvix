@@ -195,7 +195,7 @@ npm run build
 npm test
 ```
 
-On 2026-12-24, type checking, the build and all 716 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
+On 2026-12-24, type checking, the build and all 721 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
 
 After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately. All four simulated canvas receipt scenarios passed and are counted separately.
 
@@ -204,6 +204,14 @@ In [the real multi-agent trial #30](https://github.com/iquhe/corvix/issues/30), 
 - **Automated tests** use local stand-ins for Codex, the model services and GitHub. They never call a real model or touch the keychain.
 - **Building Corvix with Corvix.** In [repository trial #33](https://github.com/iquhe/corvix/issues/33), Corvix created an isolated worktree from its clean client repository. Codex CLI implemented task search, reviewed it in read-only sessions and made two rounds of revisions. Earlier reviews became read-only after changes. The maintainer checked each criterion on the final version. Codex and DeepSeek on OpenRouter have also been tested in the same conversation.
 - **Not covered yet:** large repositories, long runs, other platforms, the full path from plan to automatic commit with the real Codex CLI, and skills in real use.
+
+### Try a two-way handoff offline
+
+Download the repository and open [dev/handoff/index.html](dev/handoff/index.html) directly. In the order export example, select progress notes, open questions and file paths. Check exactly what the reviewer will receive, then confirm. On the review side, select what to send back and confirm again.
+
+This [prototype evaluation](docs/product/handoff-evaluation.md) uses fictional data in memory and resets on reload. No model, account or local server is required. The feature is separate from the desktop app.
+
+![The offline prototype shows a material checklist and a live preview of the text the reviewer will receive.](docs/assets/corvix-handoff-prototype.png)
 
 ## Product and architecture
 

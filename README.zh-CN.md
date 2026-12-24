@@ -194,7 +194,7 @@ npm run build
 npm test
 ```
 
-2026-12-24 在 macOS 27.3（arm64）、Node.js 22.14.0、npm 11.8.0、Git 2.54.0、Electron 45.8.1 上完成类型检查和构建，716 项自动化测试全部通过，无跳过。
+2026-12-24 在 macOS 27.3（arm64）、Node.js 22.14.0、npm 11.8.0、Git 2.54.0、Electron 45.8.1 上完成类型检查和构建，721 项自动化测试全部通过，无跳过。
 
 构建后另行运行 `node_modules/.bin/electron test/canvas-receipt.electron.cjs`，4 个模拟回执场景均通过。这 4 项单独计数。
 
@@ -203,6 +203,14 @@ npm test
 - **自动化测试**用本机替身代替 Codex、模型服务和 GitHub，不调用真实模型，也不碰钥匙串。
 - **使用 Corvix 开发自身。** 在[真实仓库试用 #33](https://github.com/iquhe/corvix/issues/33) 中，Corvix 从干净的客户端仓库创建独立工作树，通过 Codex CLI 实施任务搜索、只读复核和两次返工。代码变化后旧复核只供查看，最终由维护者逐条核实验收。真实 Codex 与 OpenRouter 上的 DeepSeek 也做过同一对话内的模型切换测试。
 - **还没覆盖：** 大型仓库、长时间运行、其他平台，真实 Codex 从计划到自动提交的完整过程，以及 Skills 的真实使用。
+
+### 试用双向交接（离线原型）
+
+下载仓库，直接打开 [dev/handoff/index.html](dev/handoff/index.html)。在订单导出示例里，选择要交给复核方的进度、问题和文件路径。核对正文后确认，再从复核方收到的内容中选择要交回的部分。两个方向分别确认。
+
+该[评估原型](docs/product/handoff-evaluation.md)只使用内存中的虚构材料，刷新即重置。无需模型、账号或本地服务器。当前桌面版没有启用这项功能。
+
+![离线原型中，开发者勾选材料，右侧显示复核方将收到的完整正文。](docs/assets/corvix-handoff-prototype.png)
 
 ## 产品与架构
 

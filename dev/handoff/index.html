@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>任务交接 · Corvix 离线原型</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="core.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <strong>
+        <svg viewBox="0 0 48 48" aria-hidden="true">
+          <path d="M7 10H16L25 21L20.5 25.5L7 10Z" fill="#c9d4e6"/>
+          <path d="M7 38H16L25.5 26.5L21 22L7 38Z M24 24L29 19.5L41 38H32L24 27.5V24Z" fill="#e8eef7"/>
+          <path d="M24 20L31.5 10H35L43 13.5L34 18L28.5 23.5L24 20Z" fill="currentColor"/>
+          <circle cx="33" cy="13.5" r="1.4" fill="#07090d"/>
+        </svg>
+        Corvix
+      </strong>
+      <span class="tag">离线原型</span>
+      <nav aria-label="会话操作">
+        <button id="history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-5v6l4 2"/></svg>交接记录 <span id="count">0</span></button>
+        <button id="reset">重置</button>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <div class="heading">
+      <h1>订单导出新增 <code>quantity</code> 列</h1>
+      <div class="route"><b id="from"></b><span>→</span><b id="to"></b></div>
+    </div>
+    <div class="desk">
+      <section id="source">
+        <div class="line"><h2 id="sourceTitle">选择交接内容</h2><span id="total"></span><button id="clear">清空选择</button></div>
+        <div id="options"></div>
+        <p id="receipt"></p>
+      </section>
+      <section class="paper" aria-labelledby="title">
+        <div class="line"><h2 id="title">交接预览</h2><span class="lock"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>只读</span></div>
+        <div class="meta">接收方 <b id="recipient"></b><span id="version"></span><span id="bytes"></span></div>
+        <pre id="body"></pre>
+      </section>
+      <footer>
+        <button id="change">模拟版本变化</button>
+        <span id="hint" role="status"></span>
+        <button class="primary" id="action"></button>
+      </footer>
+    </div>
+    <small>仅在本页内存中模拟交接 · 文件仅含路径和状态 · 刷新即清空</small>
+  </main>
+  <dialog id="modal" aria-labelledby="modalTitle">
+    <div class="line"><h2 id="modalTitle"></h2><button id="close" autofocus>取消</button></div>
+    <div id="details"></div>
+    <div class="actions">
+      <button id="invalidate">模拟版本变化</button>
+      <button id="approve" class="primary">确认发送</button>
+    </div>
+  </dialog>
+</body>
+</html>
