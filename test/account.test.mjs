@@ -171,8 +171,26 @@ test('快捷方式状态缓慢不阻塞密码登录，429 显示限制且保留�
 function revoking() {
   const { cfg, saved } = fixture()
   const seen = [], installs = []
-  const state = { broken: true, revoke: () => new Response('{"ok":true}'), dead: '' }
-  const make = () => createAccount({ ...cfg, install: async (p, k) => {
+  const state = { broken: true, revoke: () => new Response('{"ok":true}'), dead: '', removeMode: '', readMode: '' }
+  const vault = {
+    get(key) {
+      if (state.readMode === 'throw') throw Error('模拟钥匙串暂时不可读')
+      if (state.readMode === 'null' || state.readMode === 'unknown') return null
+      return saved.get(key)
+    },
+    set: (k, v) => saved.set(k, v),
+    remove(key) {
+      if (state.removeMode === 'keep-and-throw') throw Error('没能从钥匙串删除这个密钥')
+      const deleted = saved.delete(key)
+      if (state.removeMode === 'delete-and-throw') throw Error('无法核实密钥是否已从钥匙串删除')
+      return deleted
+    },
+    lookup(key) {
+      if (state.readMode === 'unknown') return 'unknown'
+      return saved.has(key) ? 'present' : 'absent'
+    },
+  }
+  const make = (customVault = cfg.vault) => createAccount({ ...cfg, vault: customVault, install: async (p, k) => {
     installs.push([p, k])
     if (state.broken) throw Error('模拟安装失败')
   }, request: async (url, opts) => {
@@ -182,7 +200,7 @@ function revoking() {
     if (route === 'device/revoke-model') return state.revoke()
     return cfg.request(url, opts)
   } })
-  return { make, state, saved, seen, installs }
+  return { make, vault, state, saved, seen, installs }
 }
 const signIn = (account) => account('login', { login: 'test-user', password: 'test-passphrase' })
 const add = (account) => account('install', { ...offer, uid: 8 })
@@ -210,6 +228,60 @@ test('安装失败时设备刚被官网撤销：明确报告登录失效，刷�
   assert.equal(installs.length, 2)
 })
 
+for (const [label, removeMode, kept] of [
+  ['保留原记录并抛错', 'keep-and-throw', 1],
+  ['删除记录后再抛错', 'delete-and-throw', 0],
+])
+  test('安装失败且撤销返回 401 时本机删除凭据' + label + '：当前会话立即失效并阻断旧凭据复用，单独提示清理异常', async () => {
+    const { make, vault, state, saved, seen } = revoking()
+    const account = make(vault)
+    await signIn(account)
+    state.revoke = () => {
+      state.dead = '*'
+      state.removeMode = removeMode
+      return new Response('{}', { status: 401 })
+    }
+    const result = await add(account)
+    assert.equal(result.expired, true, '删除凭据异常时不能丢失登录失效信号')
+    assert.match(result.error, /登录已失效/)
+    assert.match(result.error, /清理失败或结果未知/)
+    assert.ok(!result.user && !result.installed && !JSON.stringify(result).includes(token) && !JSON.stringify(result).includes(modelKey))
+    assert.equal(saved.size, kept)
+
+    // 当前会话内刷新账号、再次安装均不再携带旧凭据发请求。
+    const afterInstall = seen.length
+    const refreshed = await account('status')
+    assert.equal(refreshed.user, undefined)
+    const retried = await add(account)
+    assert.equal(retried.expired, true)
+    assert.equal(seen.length, afterInstall, '当前会话已拉黑失效凭据，不应再次联网')
+
+    // 重建账号模块模拟应用重启后的行为。
+    const restarted = make(vault)
+    const boot = await restarted('status')
+    assert.equal(boot.user, undefined)
+    if (!kept) {
+      assert.equal(seen.length, afterInstall, '记录已删时重启不发请求')
+    } else {
+      assert.equal(seen.length, afterInstall + 1, '记录未删时重启仅核对一次即停用')
+      assert.equal(boot.expired, true)
+      assert.match(boot.error, /清理失败或结果未知/)
+      assert.equal((await restarted('status')).user, undefined)
+      assert.equal((await add(restarted)).expired, true)
+      assert.equal(seen.length, afterInstall + 1, '重启后的新会话同样不再重复发送失效凭据')
+      // 钥匙串恢复可写后再次重启，首次 401 即完成残留清理。
+      state.removeMode = ''
+      const recovered = await make(vault)('status')
+      assert.equal(recovered.expired, true)
+      assert.equal(saved.size, 0)
+    }
+
+    // 清理异常解除后，重新登录可正常使用。
+    Object.assign(state, { dead: '', broken: false, removeMode: '' })
+    assert.equal((await signIn(account)).user.id, 8)
+    assert.equal((await add(account)).installed, true)
+  })
+
 for (const [name, dead] of [['核对账号时', 'me'], ['签发模型授权时', 'device/model-key']])
   test('设备在' + name + '已被撤销：不安装，直接报告过期', async () => {
     const { make, state, saved, installs, seen } = revoking()
@@ -227,7 +299,7 @@ for (const [name, revoke, want] of [
   ['已撤销模型授权', () => new Response('{"ok":true}'), /已撤销本次模型授权/],
   ['服务出错', () => new Response('{}', { status: 500 }), /无法核实模型授权/],
   ['网络断开', () => { throw Error('offline') }, /无法核实模型授权/],
-  ['授权记录已不存在', () => new Response('{}', { status: 410 }), /无法核实模型授权/],
+  ['授权记录已不存在', () => new Response('{}', { status: 410 }), /模型授权记录已不存在/],
 ])
   test('安装失败、撤销时' + name + '：设备仍有效，保持登录', async () => {
     const { make, state, saved } = revoking()
@@ -240,4 +312,48 @@ for (const [name, revoke, want] of [
     assert.equal(saved.size, 1)
     assert.equal((await account('status')).user.id, 8)
     assert.equal((await make()('status')).user.id, 8, '重启后仍登录')
+  })
+
+for (const [label, readMode, useKeychainLookup] of [
+  ['读取返回空值', 'null', false],
+  ['读取抛出异常', 'throw', false],
+  ['钥匙串状态未知无法核实', 'unknown', true],
+])
+  test('安装失败且撤销返回 410 后凭据暂时不可读（' + label + '）：保留 410 原因且不误判登录过期，恢复后仍已登录', async () => {
+    const { make, vault, state, saved } = revoking()
+    const plainVault = { get: vault.get, set: vault.set, remove: vault.remove }
+    const activeVault = useKeychainLookup ? vault : plainVault
+    const baseline = make(activeVault)
+    await signIn(baseline)
+    state.revoke = () => new Response('{}', { status: 410 })
+    const control = await add(baseline)
+    assert.equal(control.expired, undefined)
+    assert.match(control.error, /无法核实模型授权/)
+    assert.match(control.error, /模型授权记录已不存在/)
+
+    const account = make(activeVault)
+    await signIn(account)
+    state.revoke = () => {
+      state.readMode = readMode
+      return new Response('{}', { status: 410 })
+    }
+    const result = await add(account)
+    assert.equal(result.expired, undefined, '410 + 凭据暂时不可读不能误报登录过期')
+    assert.equal(result.error, control.error, '直接保留撤销请求 410 的失败原因，不靠二次读取推断')
+    assert.equal(saved.size, 1)
+
+    // 凭据抛错或钥匙串未知期间主动刷新/安装，报告本机读取失败而不误报登录过期。
+    if (readMode === 'throw' || useKeychainLookup) {
+      const duringOutage = await account('status')
+      assert.equal(duringOutage.expired, undefined)
+      assert.ok(duringOutage.error)
+      const installDuringOutage = await add(account)
+      assert.equal(installDuringOutage.expired, undefined)
+      assert.ok(installDuringOutage.error)
+    }
+
+    // 恢复可读后刷新与重启均保持已登录。
+    state.readMode = ''
+    assert.equal((await account('status')).user.id, 8)
+    assert.equal((await make(activeVault)('status')).user.id, 8)
   })
