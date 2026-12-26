@@ -11,24 +11,33 @@ import type { Skill, SkillFile, SkillItem, SkillReply } from './model'
 
 const waiting = new Map<string, (r: SkillReply) => void>()
 let bound = false
+let disconnected = false
+const lostMessage = '调度失联，请退出并重开核实'
 // 发一个请求，等它自己的回复。失败时回复里带 error，不抛出。
 export function askSkills(kind: string, task: string | null, extra: object = {}): Promise<SkillReply> {
+  // 此窗口不会自动重连。失联后的聚焦、切页和迟到回调都不能再登记新请求。
+  if (disconnected) return Promise.resolve({ id: '', kind, error: lostMessage })
   if (!bound) {
     bound = true
     window.workbench.subscribe(({ skills, lost }) => {
       if (lost) {
-        for (const [id, done] of waiting) done({ id, kind: '', error: '调度失联，请退出并重开核实' })
+        disconnected = true
+        for (const [id, done] of waiting) done({ id, kind: '', error: lostMessage })
         waiting.clear()
+        return
       }
       if (!skills) return
       waiting.get(skills.id)?.(skills)
       waiting.delete(skills.id)
     })
   }
+  const id = crypto.randomUUID()
+  const request = { type: 'skills', protocol: 1, id, task, kind, ...extra }
+  // 与主进程的消息上限一致。转义后的长度也要算上，否则超长请求会被丢弃，永远等不到回执。
+  if (JSON.stringify(request).length > 600000) return Promise.resolve({ id, kind, error: '内容太长，请缩短后重试。' })
   return new Promise((done) => {
-    const id = crypto.randomUUID()
     waiting.set(id, done)
-    window.workbench.command({ type: 'skills', protocol: 1, id, task, kind, ...extra })
+    window.workbench.command(request)
   })
 }
 
@@ -42,7 +51,7 @@ export function useLibrary(task: string | null, ready: boolean): Library {
     const mine = ++last.current
     const r = await askSkills('list', task)
     // 只认最近一次：切换任务时，上一个任务的结果不能盖回来。读失败时不沿用旧列表，只能重新读。
-    if (mine === last.current) set({ task, list: r.error ? [] : (r.list ?? []), project: r.project ?? '', error: r.error ?? '' })
+    if (!disconnected && mine === last.current) set({ task, list: r.error ? [] : (r.list ?? []), project: r.project ?? '', error: r.error ?? '' })
   }, [task])
   useEffect(() => {
     if (!ready) return
@@ -71,7 +80,8 @@ export function SkillsPage({ library, task, blocked, chosen, choose, use, menu, 
   const s = list.find((x) => x.id === chosen)
   // 做完一件事：关掉弹窗，刷新列表，需要时选中结果并说明。
   const done = async (text = '', pick?: string) => {
-    open(null)
+    // 用户可能已关掉之前的窗口并新建了另一份草稿。只收起发起操作的那个弹窗。
+    open(current => current === dialog ? null : current)
     warn('')
     say(text)
     await library.reload()
@@ -91,6 +101,8 @@ export function SkillsPage({ library, task, blocked, chosen, choose, use, menu, 
   // 项目带来的技能是别人写的，启用前先给你看内容。
   const flip = (x: Skill) => (!x.enabled && (x.origin === 'project' || x.changed) ? open({ kind: 'enable', skill: x }) : void toggle(x, !x.enabled))
   const close = () => open(null)
+  const unavailable = blocked ? notice || '当前仅能查看技能，请重开核实。' : ''
+  const part = { task, close, done, unavailable }
   const scopes: [Scope, string][] = [
     ['all', '全部'],
     ['mine', '我的'],
@@ -127,7 +139,7 @@ export function SkillsPage({ library, task, blocked, chosen, choose, use, menu, 
           <div role="alert">
             <AlertTriangle />
             {error || library.error}
-            <button className="end" onClick={() => (error ? warn('') : void library.reload())}>
+            <button className="end" disabled={blocked && !error} onClick={() => (error ? warn('') : void library.reload())}>
               {error ? '关闭' : '重新读取'}
             </button>
           </div>
@@ -187,15 +199,15 @@ export function SkillsPage({ library, task, blocked, chosen, choose, use, menu, 
         </div>
       </main>
       {s && <Detail key={s.id} s={s} task={task} blocked={blocked} open={open} use={use} flip={() => flip(s)} close={() => choose('')} />}
-      {dialog?.kind === 'new' && <Write task={task} close={close} done={done} />}
-      {dialog?.kind === 'edit' && <Edit s={dialog.skill} task={task} close={close} done={done} />}
-      {dialog?.kind === 'import' && <Install task={task} from="local" close={close} done={done} />}
-      {dialog?.kind === 'github' && <Install task={task} from="github" close={close} done={done} />}
-      {dialog?.kind === 'update' && <Update s={dialog.skill} task={task} close={close} done={done} />}
-      {dialog?.kind === 'export' && <Export s={dialog.skill} task={task} close={close} done={done} />}
-      {dialog?.kind === 'remove' && <Remove s={dialog.skill} task={task} close={close} done={done} />}
+      {dialog?.kind === 'new' && <Write {...part} />}
+      {dialog?.kind === 'edit' && <Edit s={dialog.skill} {...part} />}
+      {dialog?.kind === 'import' && <Install from="local" {...part} />}
+      {dialog?.kind === 'github' && <Install from="github" {...part} />}
+      {dialog?.kind === 'update' && <Update s={dialog.skill} {...part} />}
+      {dialog?.kind === 'export' && <Export s={dialog.skill} {...part} />}
+      {dialog?.kind === 'remove' && <Remove s={dialog.skill} {...part} />}
       {dialog?.kind === 'file' && <Preview s={dialog.skill} file={dialog.file} task={task} close={close} />}
-      {dialog?.kind === 'enable' && <Enable s={dialog.skill} task={task} close={close} enable={(hash) => toggle(dialog.skill, true, hash)} />}
+      {dialog?.kind === 'enable' && <Enable s={dialog.skill} task={task} close={close} unavailable={unavailable} enable={(hash) => toggle(dialog.skill, true, hash)} />}
     </>
   )
 }
@@ -373,21 +385,21 @@ function Preview({ s, file, task, close }: { s: Skill; file: string; task: strin
 }
 
 type Done = (text?: string, pick?: string) => Promise<void>
-type Part = { task: string | null; close: () => void; done: Done }
+type Part = { task: string | null; close: () => void; done: Done; unavailable: string }
 
-function Enable({ s, task, close, enable }: { s: Skill; task: string | null; close: () => void; enable: (hash: string) => void }) {
+function Enable({ s, task, close, enable, unavailable }: Omit<Part, 'done'> & { s: Skill; enable: (hash: string) => void }) {
   const got = useText(s, 'SKILL.md', task)
   const run = scripts(s.files)
   return (
     <Modal title={'启用 ' + s.name} close={close}>
       <p>{s.origin === 'project' ? '它是这个项目的仓库带来的，不是你写的。' : '这个技能的文件内容发生过变化。'} 选用时，模型会照着下面的内容做，请先看一遍。</p>
-      {got?.error ? <p className="conflict">{got.error}</p> : <Reader files={s.files} look={(path) => askSkills('read', task, { skill: s.id, path })} />}
+      {unavailable || got?.error ? <p className="conflict">{unavailable || got?.error}</p> : <Reader files={s.files} look={(path) => askSkills('read', task, { skill: s.id, path })} />}
       <p className="small">
         共 {s.files.length} 个文件，{run ? run + ' 个脚本' : '没有脚本'}。内容之后有任何变化，会自动停用。
       </p>
       <div className="actions">
         <button onClick={close}>取消</button>
-        <button className="primary" disabled={!got?.hash} onClick={() => enable(got!.hash!)}>
+        <button className="primary" disabled={!!unavailable || !got?.hash} onClick={() => enable(got!.hash!)}>
           <Check />
           看过了，启用
         </button>
@@ -396,12 +408,22 @@ function Enable({ s, task, close, enable }: { s: Skill; task: string | null; clo
   )
 }
 
-function Write({ task, close, done }: Part) {
+function SaveStatus({ unavailable, error, busy }: { unavailable: string; error: string; busy: boolean }) {
+  if (unavailable) return <p role="alert" className="conflict">{unavailable} 请先复制草稿。若已点过保存，请核实结果。</p>
+  if (busy) return <p role="status">正在保存。关闭窗口不会取消保存。</p>
+  return error ? <p className="conflict">{error}</p> : null
+}
+
+function Write({ task, close, done, unavailable }: Part) {
   const [name, setName] = useState('')
   const [description, setUse] = useState('')
   const [body, setBody] = useState('')
   const [error, warn] = useState('')
   const [busy, work] = useState(false)
+  const [leaving, leave] = useState(false)
+  const locked = busy || !!unavailable
+  const dirty = !!(name || description || body)
+  const dismiss = () => dirty && !leaving ? leave(true) : close()
   const bad = !!name && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)
   const save = async () => {
     work(true)
@@ -411,28 +433,29 @@ function Write({ task, close, done }: Part) {
     work(false)
   }
   return (
-    <Modal title="新建技能" close={close}>
-      <section className="form">
+    <Modal title="新建技能" close={dismiss}>
+      <section className="form" onChange={() => leave(false)}>
         <label className="field">
           名称
-          <input type="text" className="mono" autoFocus value={name} maxLength={64} placeholder="review-checklist" onChange={(e) => setName(e.target.value)} />
+          <input type="text" className="mono" autoFocus readOnly={locked} value={name} maxLength={64} placeholder="review-checklist" onChange={(e) => setName(e.target.value)} />
           <span className={bad ? 'conflict' : 'small'}>小写字母、数字和短横线。别的工具也按这个规则，所以不能用中文</span>
         </label>
         <label className="field">
           什么时候用
-          <input type="text" value={description} maxLength={1024} placeholder="提交前按清单逐项检查。用户说“提交前看看”时使用。" onChange={(e) => setUse(e.target.value)} />
+          <input type="text" readOnly={locked} value={description} maxLength={1024} placeholder="提交前按清单逐项检查。用户说“提交前看看”时使用。" onChange={(e) => setUse(e.target.value)} />
           <span className="small">写一行。Codex 会靠它判断要不要用这个技能</span>
         </label>
         <label className="field">
           做法
-          <textarea className="mono tall" value={body} maxLength={40000} placeholder={'# 提交前检查\n\n1. 改动是否只涉及这次的需求\n2. 新增的分支有没有测试\n3. 有没有留下调试代码'} onChange={(e) => setBody(e.target.value)} />
+          <textarea className="mono tall" readOnly={locked} value={body} maxLength={40000} placeholder={'# 提交前检查\n\n1. 改动是否只涉及这次的需求\n2. 新增的分支有没有测试\n3. 有没有留下调试代码'} onChange={(e) => setBody(e.target.value)} />
           <span className="small">选用时整段发给模型。不要写密钥</span>
         </label>
       </section>
-      {error && <p className="conflict">{error}</p>}
+      <SaveStatus unavailable={unavailable} error={error} busy={busy} />
+      {leaving && dirty && <p className="warn">再关一次会放弃当前草稿。</p>}
       <div className="actions">
-        <button onClick={close}>取消</button>
-        <button className="primary" disabled={busy || !name || bad || !description.trim() || !body.trim()} onClick={save}>
+        <button onClick={dismiss}>{busy ? '关闭' : '取消'}</button>
+        <button className="primary" disabled={locked || !name || bad || !description.trim() || !body.trim()} onClick={save}>
           <Check />
           保存
         </button>
@@ -441,7 +464,7 @@ function Write({ task, close, done }: Part) {
   )
 }
 
-function Edit({ s, task, close, done }: Part & { s: Skill }) {
+function Edit({ s, task, close, done, unavailable }: Part & { s: Skill }) {
   // 打开时的内容和指纹各记一份：别处改过就不能直接盖掉。
   const [got, set] = useState<SkillReply | null>(null)
   const [text, setText] = useState('')
@@ -455,6 +478,8 @@ function Edit({ s, task, close, done }: Part & { s: Skill }) {
     })
   }, [])
   const dirty = !!got && text !== (got.text ?? '')
+  const locked = busy || !!unavailable
+  const dismiss = () => dirty && !leaving ? leave(true) : close()
   const save = async () => {
     work(true)
     const r = await askSkills('save', task, { skill: s.id, text, hash: got!.hash })
@@ -463,7 +488,7 @@ function Edit({ s, task, close, done }: Part & { s: Skill }) {
     work(false)
   }
   return (
-    <Modal title={'编辑 ' + s.name} close={() => (dirty && !leaving ? leave(true) : close())}>
+    <Modal title={'编辑 ' + s.name} close={dismiss}>
       {!got ? (
         <p className="muted">正在读取…</p>
       ) : got.error ? (
@@ -471,14 +496,14 @@ function Edit({ s, task, close, done }: Part & { s: Skill }) {
       ) : got.masked ? (
         <p className="conflict">里面有已保存的密钥，这里显示的是遮住后的内容，不能直接编辑。请用别的编辑器打开 {s.place}/SKILL.md，把密钥删掉。</p>
       ) : (
-        <textarea className="mono tall" aria-label="SKILL.md" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
+        <textarea className="mono tall" aria-label="SKILL.md" spellCheck={false} readOnly={locked} value={text} onChange={(e) => { setText(e.target.value); leave(false) }} />
       )}
       <p className="small">开头 --- 之间是名称和用途，名称要和文件夹名一致；下面是发给模型的做法。{s.from ? '这个技能来自 GitHub，更新时会先给你看差异。' : ''}</p>
-      {error && <p className="conflict">{error}</p>}
-      {leaving && dirty && <p className="warn">改动还没有保存。再关一次就放弃。</p>}
+      <SaveStatus unavailable={unavailable} error={error} busy={busy} />
+      {leaving && dirty && <p className="warn">再关一次会放弃当前草稿。</p>}
       <div className="actions">
-        <button onClick={() => (dirty && !leaving ? leave(true) : close())}>取消</button>
-        <button className="primary" disabled={busy || !dirty || !!got?.masked} onClick={save}>
+        <button onClick={dismiss}>{busy ? '关闭' : '取消'}</button>
+        <button className="primary" disabled={locked || !dirty || !!got?.masked} onClick={save}>
           <Check />
           保存
         </button>
@@ -488,7 +513,7 @@ function Edit({ s, task, close, done }: Part & { s: Skill }) {
 }
 
 // 导入和安装是同一个流程：先拿到内容给你看，选好再写进 ~/.agents/skills。看到的就是装上的。
-function Install({ task, from, close, done }: Part & { from: 'local' | 'github' }) {
+function Install({ task, from, close, done, unavailable }: Part & { from: 'local' | 'github' }) {
   const [source, setSource] = useState('')
   const [got, set] = useState<SkillReply | null>(null)
   const [picks, pick] = useState<Set<number>>(new Set())
@@ -534,12 +559,12 @@ function Install({ task, from, close, done }: Part & { from: 'local' | 'github' 
           className="form"
           onSubmit={(e) => {
             e.preventDefault()
-            if (source.trim() && !busy) void look()
+            if (source.trim() && !busy && !unavailable) void look()
           }}
         >
           <label className="field">
             仓库
-            <input type="text" className="mono" autoFocus value={source} maxLength={500} placeholder="owner/repo，或 GitHub 上某个文件夹的网址" onChange={(e) => setSource(e.target.value)} />
+            <input type="text" className="mono" autoFocus readOnly={!!unavailable || !!busy} value={source} maxLength={500} placeholder="owner/repo，或 GitHub 上某个文件夹的网址" onChange={(e) => setSource(e.target.value)} />
             <span className="small">只支持公开仓库。会访问 api.github.com 和 codeload.github.com 下载内容，不带你的账号信息。先给你看，不会直接装。</span>
           </label>
         </form>
@@ -579,17 +604,17 @@ function Install({ task, from, close, done }: Part & { from: 'local' | 'github' 
           {busy}
         </p>
       )}
-      {error && <p className="conflict">{error}</p>}
+      {(unavailable || error) && <p className="conflict">{unavailable || error}</p>}
       <div className="actions">
         {got && <span className="small grow">{chosen.length ? `会写入 ~/.agents/skills${run ? `，包含 ${run} 个脚本，不会自动运行` : ''}` : '勾选要安装的技能'}</span>}
         <button onClick={close}>取消</button>
         {got ? (
-          <button className="primary" disabled={!picks.size || !!busy} onClick={install}>
+          <button className="primary" disabled={!!unavailable || !picks.size || !!busy} onClick={install}>
             <Download />
             安装{picks.size > 1 ? ' ' + picks.size + ' 个' : ''}
           </button>
         ) : (
-          <button className="primary" disabled={!!busy || (from === 'github' && !source.trim())} onClick={look}>
+          <button className="primary" disabled={!!unavailable || !!busy || (from === 'github' && !source.trim())} onClick={look}>
             {from === 'github' ? <Search /> : <FolderInput />}
             {from === 'github' ? '看看有什么' : '重新选择'}
           </button>
@@ -648,7 +673,7 @@ function Candidate({ x, on, flip, look }: { x: SkillItem; on: boolean; flip: () 
 }
 
 const ACTIONS = { create: '新增', modify: '修改', delete: '删除' }
-function Update({ s, task, close, done }: Part & { s: Skill }) {
+function Update({ s, task, close, done, unavailable }: Part & { s: Skill }) {
   const [got, set] = useState<SkillReply | null>(null)
   const [error, warn] = useState('')
   const [busy, work] = useState(false)
@@ -707,10 +732,10 @@ function Update({ s, task, close, done }: Part & { s: Skill }) {
           </div>
         </>
       )}
-      {error && <p className="conflict">{error}</p>}
+      {(unavailable || error) && <p className="conflict">{unavailable || error}</p>}
       <div className="actions">
         <button onClick={close}>取消</button>
-        <button className="primary" disabled={busy || !got?.token} onClick={apply}>
+        <button className="primary" disabled={!!unavailable || busy || !got?.token} onClick={apply}>
           <RefreshCw />
           换成新版本
         </button>
@@ -719,7 +744,7 @@ function Update({ s, task, close, done }: Part & { s: Skill }) {
   )
 }
 
-function Export({ s, task, close, done }: Part & { s: Skill }) {
+function Export({ s, task, close, done, unavailable }: Part & { s: Skill }) {
   const [got, set] = useState<SkillReply | null>(null)
   const [error, warn] = useState('')
   const [busy, work] = useState(false)
@@ -762,10 +787,10 @@ function Export({ s, task, close, done }: Part & { s: Skill }) {
       ) : (
         <p className="muted">没有发现已保存的密钥、凭据文件或个人路径。没有在 Corvix 里保存过的密钥认不出来，发出去前请自己再看一眼。</p>
       )}
-      {error && <p className="conflict">{error}</p>}
+      {(unavailable || error) && <p className="conflict">{unavailable || error}</p>}
       <div className="actions">
         <button onClick={close}>取消</button>
-        <button className="primary" disabled={busy || !got || !!got.error || stop} onClick={save}>
+        <button className="primary" disabled={!!unavailable || busy || !got || !!got.error || stop} onClick={save}>
           <FolderOutput />
           导出 ZIP
         </button>
@@ -774,7 +799,7 @@ function Export({ s, task, close, done }: Part & { s: Skill }) {
   )
 }
 
-function Remove({ s, task, close, done }: Part & { s: Skill }) {
+function Remove({ s, task, close, done, unavailable }: Part & { s: Skill }) {
   const [error, warn] = useState('')
   const go = async () => {
     const r = await askSkills('remove', task, { skill: s.id })
@@ -786,10 +811,10 @@ function Remove({ s, task, close, done }: Part & { s: Skill }) {
       <p>
         会从 <code>{s.place}</code> 移到 Corvix 的数据目录，不会删除。Codex 等读取这个文件夹的工具也会看不到它。
       </p>
-      {error && <p className="conflict">{error}</p>}
+      {(unavailable || error) && <p className="conflict">{unavailable || error}</p>}
       <div className="actions">
         <button onClick={close}>取消</button>
-        <button className="red" onClick={go}>
+        <button className="red" disabled={!!unavailable} onClick={go}>
           <Trash2 />
           移走
         </button>

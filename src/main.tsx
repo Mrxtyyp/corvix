@@ -56,7 +56,7 @@ function App() {
   const showSkills = (on: boolean) => turn(on ? 'skills' : '')
   const [skill, chooseSkill] = useState('')
   const [carry, setCarry] = useState<PendingPick>()
-  const library = useLibrary(data?.selected ?? null, !!data)
+  const library = useLibrary(data?.selected ?? null, !!data && !lost)
   const boards = useBoards(!!data)
   const latest = useRef({ serial: 0, epoch: 0, request: '' })
   // 只消费本次创建命令的成功回执，其他任务的切换和刷新不能接走技能。
