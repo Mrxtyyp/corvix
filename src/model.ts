@@ -230,6 +230,8 @@ export type CanvasRun = {
   params: CanvasParams
   prompt: string
   images: { media: string; role: LinkRole }[]
+  // 视频任务在服务那边的编号
+  job?: string
   estimate: Estimate
   files?: CanvasFile[]
   cost?: number | null
