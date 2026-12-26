@@ -9,6 +9,7 @@ import { AgentPending, PickRepo, RunActions } from './repo'
 import { ModelPicker } from './model-picker'
 import { time, type ChatItem, type Command, type Data, type Live, type Model, type Op, type PlanStep, type Task } from './model'
 import * as pick from './open-request'
+import { drafts, sending } from './chat-drafts'
 import { draftSkills, menuId, saveDraftSkills, SkillChips, SkillMenu, type Library } from './skills'
 import { cutSlash, matchSkills, slashAt } from './skill-view'
 
@@ -52,10 +53,6 @@ export function NewChat({ data, from, send, close }: { data: Data; from?: string
 
 // ---------- 对话 ----------
 
-// 没发出去的草稿按对话保存，切换任务或页签不丢。
-// 每次编辑都得到独立的草稿。即使重新输入的文字相同，也不属于上一次发送。
-type Draft = { text: string }
-const drafts = new Map<string, Draft>()
 // 从文件树里提到一个文件：接在草稿后面。
 export function mentionFile(task: string, path: string) {
   const now = drafts.get(task)?.text ?? ''
@@ -367,7 +364,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
   const op = t.op
   const [currentDraft, setText] = useState(() => drafts.get(t.id))
   const draft = currentDraft?.text ?? ''
-  const [sent, setSent] = useState<{ id: string; draft?: Draft; picks: ReturnType<typeof draftSkills> }>()
+  const [sent, setSent] = useState(() => sending.has(t.id))
   const setDraft = (text: string) => {
     const next = { text }
     drafts.set(t.id, next)
@@ -422,17 +419,13 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
   useEffect(() => {
     if (picks.length) box.current?.focus()
   }, [granted])
-  // 收到回执时用户可能已经开始写下一条。只移除这次发送的草稿和技能，保留后来选的同名技能。
-  const landed = !!sent && (data.chat?.items.some((x) => x.id === sent.id) || op?.queued?.some((q) => q.id === sent.id))
-  useEffect(() => {
-    if (!landed || !sent) return
-    if (drafts.get(t.id) === sent.draft) setDraft('')
-    keep(draftSkills(t.id, bind).filter(s => !sent.picks.includes(s)))
-    setSent(undefined)
-  }, [landed])
-  useEffect(() => {
-    if (error) setSent(undefined)
-  }, [error])
+  // 只有本次发送的回执能解除等待。其他操作的错误不应提前解锁发送按钮。
+  useLayoutEffect(() => {
+    if (!sent || sending.has(t.id)) return
+    setText(drafts.get(t.id))
+    setPicks(draftSkills(t.id, bind))
+    setSent(false)
+  }, [sent, data, error])
   // 上一轮结束时没来得及用上的插话，放回输入框。
   const unsent = t.chat?.unsent
   useEffect(() => {
@@ -506,9 +499,10 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
   const access = t.chat?.access ?? 'read'
   const can = !blocked && !sent && !!draft.trim() && draft.length <= 20000 && !op?.stopping && !(op && picks.length)
   const submit = () => {
-    if (!can) return
+    if (!can || sending.has(t.id)) return
     const id = crypto.randomUUID()
-    setSent({ id, draft: currentDraft, picks })
+    sending.set(t.id, { id, bind, draft: currentDraft, picks })
+    setSent(true)
     send('chat-send', { id, bind: target.bind, text: draft.trim(), ...(picks.length ? { skills: picks.map((s) => s.id) } : {}) })
   }
   return (

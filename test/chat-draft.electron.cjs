@@ -37,6 +37,7 @@ async function check(theme) {
       if (e.sender !== wc) return
       if (req.type === 'read') wc.send('projection', { data: w.data })
       if (req.type === 'skills' && req.kind === 'list') w.child.send(req)
+      if (req.type === 'select') w.child.send(req)
       if (req.type === 'chat-send') sends.push(req)
     }
     ipcMain.on('command', listen)
@@ -75,6 +76,23 @@ async function check(theme) {
       await wait(() => !document.querySelector('#skill-options'))
     }
     await wait(() => !!document.querySelector('.composer textarea'))
+    const sidebar = async () => {
+      if (theme !== 'ink') return
+      await js(() => document.querySelector('.mobile').click())
+      await wait(() => !!document.querySelector('aside.sidebar.opened'))
+    }
+    const leave = async () => {
+      await sidebar()
+      await js(() => [...document.querySelectorAll('.skills-entry')].find(b => b.textContent.includes('Skills')).click())
+      await wait(() => !document.querySelector('.composer textarea'))
+    }
+    const back = async () => {
+      await sidebar()
+      const serial = w.data.serial
+      await js(() => document.querySelector('.sidebar .tasks .item').click())
+      await until(() => w.data.serial > serial)
+      await wait(() => !!document.querySelector('.composer textarea'))
+    }
     const first = await submit('第一条')
     await edit('正在另写的草稿 📝')
     w.child.send(first)
@@ -87,10 +105,15 @@ async function check(theme) {
     w.child.send(queued)
     await wait(() => !!document.querySelector('.waiting'))
     assert.equal(await draft(), '还有下一条')
+    const another = await submit('切页后退回')
+    await leave()
+    w.child.send(another)
+    await until(() => w.task().op?.queued?.length === 2)
     await w.command('stop')
     await idle(w)
+    await back()
     await wait(() => !document.querySelector('.waiting'))
-    assert.equal(await draft(), '先补充一句\n\n还有下一条')
+    assert.equal(await draft(), '先补充一句\n\n切页后退回', '刚才的插话只退回一次')
 
     // 让调度器拒绝已变更的接收方。未获确认时保留草稿，可手动再发送。
     const failed = await submit('尚未发出')
@@ -131,9 +154,40 @@ async function check(theme) {
     assert.equal(last.skills.length, 1)
     assert.deepEqual(last.skills, repeat.skills)
     assert.deepEqual(items(w, 'user').map(x => x.text), ['第一条', '只带第一个技能', '保留同名技能', '确认后清空'])
-    assert.equal(sends.length, 6)
-    assert.equal(seen.length, 4)
-    console.log(theme, '普通发送、排队与退回、拒绝、换技能和原样清空通过')
+    // 切到技能页后输入框会被卸载。回执到达时，原草稿和新草稿仍要分清。
+    await choose('first')
+    const away = await submit('切页时已送达')
+    await leave()
+    w.child.send(away)
+    await until(() => seen.length === 5)
+    await idle(w)
+    await back()
+    assert.equal(await draft(), '', '回到对话时不能留下已送达的原文')
+    assert.ok(await js(() => !document.querySelector('.composer .chip')))
+    const altered = await submit('切页前的发送')
+    await choose('second')
+    await edit('切页后要保留')
+    await leave()
+    w.child.send(altered)
+    await until(() => seen.length === 6)
+    await idle(w)
+    await back()
+    assert.equal(await draft(), '切页后要保留')
+    assert.equal(await js(() => document.querySelector('.composer .chip code')?.textContent), 'second')
+
+    // 发送未确认就返回时不能重复提交。拒绝回执即使晚于选中任务的回执，也能恢复输入。
+    const pending = await submit('先等原请求')
+    await leave()
+    await back()
+    assert.ok(await js(() => document.querySelector('.composer .send').disabled))
+    await js(() => document.querySelector('.composer .send').click())
+    w.child.send({ ...pending, bind: '已变更' })
+    await wait(() => !document.querySelector('.composer .send').disabled)
+    assert.equal(await draft(), '先等原请求')
+    assert.equal(await js(() => document.querySelector('.composer .chip code')?.textContent), 'second')
+    assert.equal(sends.length, 10)
+    assert.equal(seen.length, 6)
+    console.log(theme, '普通发送、排队与退回、拒绝、换技能、原样清空和切页恢复通过')
   } finally {
     if (listen) ipcMain.off('command', listen)
     if (win && !win.isDestroyed()) win.destroy()

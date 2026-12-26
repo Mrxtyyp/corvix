@@ -14,6 +14,7 @@ import { taskQueue } from './task-queue'
 import { HandoffButton, HandoffCenter } from './handoff'
 import { AgentCenter } from './agent-center'
 import { mark, Sidebar } from './sidebar'
+import { settleDraft } from './chat-drafts'
 import { applyPendingPick, pickSkill, SkillsPage, useLibrary, type PendingPick, type Pick } from './skills'
 import { CanvasPage, useBoards } from './canvas'
 import { type Data, type Live, type Model, type Command } from './model'
@@ -89,6 +90,7 @@ function App() {
       const pending = creatingWith.current
       if (pending && pending.id === msg.id) creatingWith.current = null
       if (!d || d.serial <= latest.current.serial) return
+      if (msg.id) settleDraft(d, msg.id, msg.error)
       if (latest.current.epoch !== d.epoch || !msg.id) warn('')
       latest.current.serial = d.serial
       latest.current.epoch = d.epoch
