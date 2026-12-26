@@ -1,0 +1,133 @@
+// 构建后用 Electron 运行。只改临时测试库，重启调度器后从实际投影读取。
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { DatabaseSync } = require('node:sqlite')
+const { app, BrowserWindow, ipcMain, session } = require('electron')
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cx-isolated-'))
+for (const key of ['userData', 'sessionData', 'crashDumps']) app.setPath(key, dir)
+app.setAppLogsPath(dir)
+app.commandLine.appendSwitch('disable-background-networking')
+app.commandLine.appendSwitch('use-mock-keychain')
+app.enableSandbox()
+app.on('window-all-closed', () => {})
+
+function offline() {
+  session.defaultSession.enableNetworkEmulation({ offline: true })
+  session.defaultSession.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !['file:', 'data:'].includes(new URL(d.url).protocol) }))
+}
+
+const webPreferences = {
+  preload: path.resolve(__dirname, '../runtime/preload.cjs'), sandbox: true,
+  contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
+}
+
+function seed(root, task, size) {
+  const db = new DatabaseSync(path.join(root, 'state.db'))
+  try {
+    const start = db.prepare('SELECT COALESCE(MAX(seq),0) AS n FROM chat WHERE task=?').get(task).n
+    const add = db.prepare('INSERT INTO chat(task,seq,id,at,kind,body) VALUES(?,?,?,?,?,?)')
+    db.exec('BEGIN')
+    for (let i = 1; i <= size; i++) {
+      const role = i % 2 ? 'user' : 'assistant'
+      const content = '样例消息 ' + i + ' ' + '核对验收条件与边界。'.repeat(24)
+      add.run(task, start + i, 'demo-' + i, 1700000000000 + i, role, JSON.stringify({ role, content }))
+    }
+    db.exec('COMMIT')
+    return start + size
+  } finally {
+    db.close()
+  }
+}
+
+async function measure(size) {
+  const { harness, makeRepo } = await import('./helpers/harness.mjs')
+  const cleanup = []
+  const t = { after: fn => cleanup.unshift(fn) }
+  const h = harness(t, { env: { ELECTRON_RUN_AS_NODE: '1' } })
+  let win, reads = 0, sends = 0
+  const command = (e, req) => {
+    if (e.sender !== win.webContents) return
+    if (req.type === 'read') {
+      reads++
+      e.sender.send('projection', { data: worker.data })
+    }
+    if (req.type === 'chat-send') sends++
+  }
+  let worker = h.launch()
+  try {
+    const repo = makeRepo(t)
+    await worker.ready()
+    await worker.command('open-repo', { path: repo })
+    await worker.command('new', { item: 'chat', path: repo })
+    await worker.command('chat-grant', { bind: worker.data.chatTarget.bind })
+    const task = worker.task().id
+    await worker.close()
+    const count = seed(h.root, task, size)
+    const start = performance.now()
+    worker = h.launch()
+    await worker.ready()
+    const ready = performance.now()
+    const chat = worker.data.chat
+    assert.equal(chat.task, task)
+    assert.equal(chat.items.at(-1).id, 'demo-' + size)
+    assert.equal(chat.items.length, Math.min(count, 300))
+    assert.equal(chat.earlier, count - chat.items.length)
+    win = new BrowserWindow({ width: 1280, height: 810, useContentSize: true, show: false, webPreferences })
+    ipcMain.on('command', command)
+    const wc = win.webContents
+    await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
+    const js = expr => wc.executeJavaScript(expr, true)
+    const frame = check => js(`new Promise((resolve, reject) => {
+      let tries = 180
+      function next() {
+        if (${check}) requestAnimationFrame(() => resolve(true))
+        else if (--tries) requestAnimationFrame(next)
+        else reject(Error('未观察到界面变化'))
+      }
+      requestAnimationFrame(next)
+    })`)
+    const talk = 'document.querySelector(".talk")'
+    const draft = 'document.querySelector(".composer textarea")'
+    await frame(`${draft} && ${talk}?.lastElementChild?.textContent.includes("样例消息 ${size} ")`)
+    const shown = performance.now()
+    assert.ok(await js(`${talk}.scrollHeight - ${talk}.clientHeight - ${talk}.scrollTop < 2`))
+    if (chat.earlier) assert.ok(await js(`${talk}.firstElementChild.textContent.includes("更早的 ${chat.earlier} 条")`))
+    const memory = app.getAppMetrics().find(m => m.pid === wc.getOSProcessId()).memory.workingSetSize
+    const scroll = [], input = []
+    await js(draft + '.focus()')
+    for (let i = 0; i < 12; i++) {
+      const up = i % 2 === 0
+      const from = performance.now()
+      await js(talk + '.scrollTop = ' + (up ? '0' : talk + '.scrollHeight'))
+      await frame(talk + '.scrollTop ' + (up ? '=== 0' : '> 0'))
+      const moved = performance.now()
+      await wc.insertText('测')
+      await frame(draft + '.value === ' + JSON.stringify('测'.repeat(i + 1)))
+      if (i >= 2) {
+        scroll.push(moved - from)
+        input.push(performance.now() - moved)
+      }
+    }
+    assert.ok(reads > 0)
+    assert.equal(sends, 0)
+    const median = list => list.sort((a, b) => a - b)[4].toFixed(1)
+    console.log({ size, earlier: chat.earlier, schedulerMs: (ready - start).toFixed(1),
+      windowMs: (shown - ready).toFixed(1), rendererKiB: memory, scrollP50: median(scroll), inputP50: median(input) })
+  } finally {
+    ipcMain.off('command', command)
+    win?.destroy()
+    for (const fn of cleanup) await fn()
+  }
+}
+
+app.whenReady().then(async () => {
+  offline()
+  ipcMain.handle('account', () => ({}))
+  for (const size of [100, 1000, 10000]) await measure(size)
+}).finally(() => fs.rmSync(dir, { recursive: true, force: true })).then(() => app.exit(0), (err) => {
+  console.error(err)
+  app.exit(1)
+})
