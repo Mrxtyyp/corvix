@@ -167,6 +167,116 @@ test('快捷方式状态缓慢不阻塞密码登录，429 显示限制且保留�
   assert.equal((await provider).providers.github, true)
 })
 
+// ---------- 浏览器授权的返回替身（#59）：官网何时批准、何时响应都由测试决定 ----------
+function browser() {
+  const { cfg, saved } = fixture()
+  const revoked = [], polls = [], replies = []
+  let starts = 0
+  const json = (v, status = 200) => new Response(JSON.stringify(v), { status })
+  const account = createAccount({ ...cfg, request: async (url, opts) => {
+    if (url.endsWith('/start')) return json({ device_code: String(++starts).repeat(43), user_code: 'ABCD-222' + (starts + 1), expires_in: 600 })
+    if (url.endsWith('/poll')) {
+      polls.push(JSON.parse(opts.body).secret)
+      return replies.length ? replies.shift()() : json({ pending: true }, 202)
+    }
+    if (url.endsWith('/logout')) { revoked.push(opts.headers.Authorization); return json({ ok: true }) }
+    return cfg.request(url, opts)
+  } })
+  // 下一次查询先不回复，返回放行函数。
+  const hold = () => {
+    let go
+    const wait = new Promise((done) => { go = done })
+    replies.push(() => wait)
+    return (v, status) => go(json(v, status))
+  }
+  return { account, saved, revoked, polls, hold, next: (v, status) => replies.push(() => json(v, status)) }
+}
+
+test('查询在途时取消立即生效；迟到的批准被撤销，不影响新的授权码和新的登录', async () => {
+  const b = browser()
+  const late = 'L'.repeat(43)
+  for (const again of ['重新授权', '密码登录']) {
+    const release = b.hold()
+    await b.account('start')
+    const old = b.account('poll')
+    assert.equal((await b.account('cancel')).canceled, true)
+    const next = again === '重新授权' ? await b.account('start') : await b.account('login', { login: 'test-user', password: 'test-passphrase' })
+    release({ token: late })
+    assert.deepEqual(await old, { site, canceled: true })
+    assert.equal(b.revoked.at(-1), 'Bearer ' + late)
+    if (again === '重新授权') {
+      assert.equal((await b.account('status')).code, next.code)
+      assert.equal(b.saved.size, 0)
+      await b.account('cancel')
+    } else {
+      assert.deepEqual([...b.saved.values()], [token])
+      assert.equal((await b.account('status')).user.id, 8)
+    }
+  }
+  assert.equal(b.revoked.length, 2)
+})
+
+test('取消后旧查询迟到的拒绝或断网，不会结束新的授权', async () => {
+  for (const [value, status] of [[{}, 410], [{}, 500], [{ pending: true }, 202]]) {
+    const b = browser()
+    const release = b.hold()
+    await b.account('start')
+    const old = b.account('poll')
+    await b.account('cancel')
+    const next = await b.account('start')
+    release(value, status)
+    assert.equal((await old).canceled, true)
+    assert.equal((await b.account('poll')).code, next.code)
+    assert.deepEqual(b.polls, ['1'.repeat(43), '2'.repeat(43)])
+    assert.deepEqual(b.revoked, [])
+  }
+})
+
+test('本机过期、官网判定失效、重复确认和正常登录各有明确结果', async (t) => {
+  const b = browser()
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  await b.account('start')
+  t.mock.timers.tick(600001)
+  const expired = await b.account('poll')
+  assert.deepEqual([expired.expired, expired.error], [true, '授权已过期，请重新获取。'])
+  assert.equal(b.polls.length, 0)
+
+  await b.account('start')
+  b.next({}, 410)
+  assert.match((await b.account('poll')).error, /已被取消、过期或使用过，请重新获取/)
+
+  // 查询发出后才到期，官网仍然批准：以官网的结果为准。
+  await b.account('start')
+  const release = b.hold()
+  const slow = b.account('poll')
+  t.mock.timers.tick(600001)
+  release({ token })
+  assert.equal((await slow).user.id, 8)
+  // 成功后再点一次“我已授权”，仍是当前账号，不再查询。
+  const count = b.polls.length
+  assert.equal((await b.account('poll')).user.id, 8)
+  assert.equal(b.polls.length, count)
+  assert.deepEqual(b.revoked, [])
+})
+
+test('已批准但读不到账号信息：说明已经登录；这时取消不会丢掉登录', async () => {
+  const { cfg, saved } = fixture()
+  let release
+  const account = createAccount({ ...cfg, request: (url, opts) => {
+    if (url.endsWith('/poll')) return new Response(JSON.stringify({ token }))
+    if (url.endsWith('/me') && !release) return new Promise((done) => { release = () => done(new Response('{}', { status: 500 })) })
+    return cfg.request(url, opts)
+  } })
+  await account('start')
+  const poll = account('poll')
+  while (!release) await new Promise((r) => setImmediate(r))
+  assert.equal((await account('cancel')).busy, true)
+  release()
+  assert.match((await poll).error, /已登录，但暂时读不到账号信息/)
+  assert.equal(saved.size, 1)
+  assert.equal((await account('status')).user.id, 8)
+})
+
 // 安装失败后要撤销刚签发的模型授权。这时设备本身也可能刚在官网被撤销，几种先后顺序都要和实际登录状态一致。
 function revoking() {
   const { cfg, saved } = fixture()
@@ -408,3 +518,16 @@ for (const [label, readMode, useKeychainLookup] of [
     assert.equal((await account('status')).user.id, 8)
     assert.equal((await make(activeVault)('status')).user.id, 8)
   })
+
+test('退出时本机凭据没删掉：再点“我已授权”不会用旧凭据登录，也不联网', async () => {
+  const { make, vault, saved, seen } = revoking()
+  const account = make(vault)
+  await signIn(account)
+  vault.remove = () => { throw Error('模拟钥匙串删除失败') }
+  assert.equal((await account('logout')).signedOut, true)
+  assert.equal(saved.size, 1)
+  const count = seen.length
+  const result = await account('poll')
+  assert.deepEqual([result.expired, result.user], [true, undefined])
+  assert.equal(seen.length, count)
+})
