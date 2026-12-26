@@ -259,14 +259,22 @@ async function start() {
     forward(req)
   })
   // 调度器自身仍以数据档为 HOME。Codex 需要用户真实的 HOME 和 PATH 才能找到登录信息，单独传入。
+  // 测试档允许显式隔离用户目录，正式档始终使用宿主 HOME，避免测试凭据或技能目录串入正式运行。
   // 复核密钥只转给调度器，调度器不会把它交给 Codex。
   const host = process.env || {}
+  const requestedHome = process.argv.find((arg) => arg.startsWith('--cx-user-home='))?.slice('--cx-user-home='.length)
+  const isolatedHome = isolated && requestedHome
+    ? (() => {
+      if (!path.isAbsolute(requestedHome) || requestedHome.includes('\u0000')) throw Error('测试用户目录位置不对')
+      return fs.realpathSync.native(requestedHome)
+    })()
+    : require('node:os').homedir()
   const env = {
     PATH: '/usr/bin:/bin',
     HOME: root,
     TMPDIR: root,
     ELECTRON_RUN_AS_NODE: '1',
-    CORVIX_USER_HOME: require('node:os').homedir(),
+    CORVIX_USER_HOME: isolatedHome,
     CORVIX_USER_PATH: host.PATH || '/usr/bin:/bin:/usr/sbin:/sbin',
   }
   // 测试档可显式指定跨重启替身，未提供时调度器只在内存中保存。

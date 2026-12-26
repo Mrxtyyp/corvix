@@ -27,6 +27,9 @@ function parse(args, desktop = false) {
       const value = arg.slice('--cx-fault='.length)
       guard(!fault && faults.includes(value), '测试故障无效或重复')
       fault = value
+    } else if (arg.startsWith('--cx-user-home=')) {
+      const value = arg.slice('--cx-user-home='.length)
+      guard(desktop && path.isAbsolute(value) && !value.includes('\u0000'), '测试用户目录位置不对')
     } else guard(desktop && !arg.startsWith('--cx-'), '未知启动参数')
   }
   guard(!fault || profile, '故障仅限指定测试档')

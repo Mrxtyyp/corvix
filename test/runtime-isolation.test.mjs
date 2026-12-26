@@ -152,6 +152,15 @@ test('主进程只向调度器透传四个复核代理环境变量', async (t) =
   assert.notEqual(launch.env.PATH, env.PATH)
 })
 
+test('测试档可隔离 Codex 用户目录，正式档忽略覆盖值', async (t) => {
+  const userHome = path.join(os.tmpdir(), 'corvix-isolated-home-' + randomUUID())
+  fs.mkdirSync(userHome, { recursive: true })
+  const isolated = await desktop(setup(t), [...options(''), '--cx-user-home=' + userHome])
+  assert.equal(isolated.env.CORVIX_USER_HOME, fs.realpathSync.native(userHome))
+  const normal = await desktop(setup(t), [])
+  assert.notEqual(normal.env.CORVIX_USER_HOME, userHome)
+})
+
 for (const mode of ['closed', 'dialog', 'throw', 'callback', 'disconnect', 'backpressure']) {
   test('桌面主进程 IPC 失联不抛窗、不重发 · ' + mode, async (t) => {
     const worker = Object.assign(new EventEmitter(), { connected: mode !== 'closed', stderr: new EventEmitter() })

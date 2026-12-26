@@ -203,6 +203,7 @@ npm start
 - **安装：** 在 Skills 页面点“导入”选文件夹或 ZIP，或点“从 GitHub 安装”填 `用户名/仓库名`。安装前可以逐个查看文件，装上的就是你看过的那一份。
 - **更新：** 从 GitHub 装的可以检查更新，先看差异再换，旧的一份另外留着。
 - **分享：** 导出 ZIP。里面有已保存的密钥或凭据类文件就不能导出，有个人路径会先提醒。
+- **内容变化：** 从 GitHub 安装的个人技能内容变化后会自动停用。重新看过当前文件并启用，才会批准新内容。项目技能也遵循相同的内容绑定规则。
 
 ![水墨主题的 Skills 页面。中间是个人和项目技能，右侧展示所选技能的内容与来源。](docs/assets/corvix-alpha-skills.png)
 
@@ -213,7 +214,7 @@ npm start
 | 你的仓库 | 只登记一个工作树和一个 `corvix/` 开头的本地分支。你工作区里的文件和其他分支不动 |
 | 提交 | 分步对话里，每步验收后自动提交到那个 `corvix/` 分支。其他情况不提交。从不合并，从不推送 |
 | 外发 | 复核前显示完整请求正文，取消就不发。对话前说明接收方，换服务、地址、Key 或执行者要重新同意。换模型时会把前面的对话整理后交过去，不含命令输出，并去掉认得出的本机路径 |
-| 技能 | 只在你新建、编辑、安装、更新或移走时改动 `~/.agents/skills`，这个文件夹和其他工具共用。移走的放进任务数据目录，不删除 |
+| 技能 | 只在你新建、编辑、安装、更新或移走时改动 `~/.agents/skills`，这个文件夹和其他工具共用。移走的放进任务数据目录，不删除。测试档可以传入 `--cx-user-home=/绝对路径`，隔离 Codex 用户技能目录，不改变正常应用 HOME |
 | GitHub | 只有你点安装或检查更新时才访问 `api.github.com` 和 `codeload.github.com`，不带账号信息 |
 | API Key | 只存 macOS 钥匙串。写进任务库、日志和界面之前会遮蔽已保存的 Key |
 | 可选账号 | 登录会话保存在钥匙串。官方模型按请求计费，登录本身不上传本地项目或画布 |
@@ -233,7 +234,7 @@ npm start
 - 对话与复核使用 Chat Completions 兼容接口，画布使用上文所述的媒体接口。复核请求会读取显式传入的 `https_proxy`/`HTTPS_PROXY` 和 `no_proxy`/`NO_PROXY`，画布、媒体和本机 CLI 保持原有网络行为。
 - 设置里可以选 Claude Code，但还没有用真实的 Claude Code 验证过。
 - Codex 的多轮对话用的是它标为实验性的接口，在 codex-cli 0.179.0 上验证过，升级后可能要调整。
-- Skills 只用本机替身测过，还没有用真实的 Codex 和 GitHub 验证。只支持公开仓库。
+- T08 / #35 已使用真实 Codex CLI `0.180.0-alpha.5.1` 和公开 GitHub Skill `obra/superpowers/systematic-debugging` 做过验证，来源锁定提交 `522986d`。Computer Use 真机检查了 GitHub 预览、`SKILL.md` 展开、安装、更新检查、移走、内容变化自动停用和失败恢复。Codex 回合通过隔离的技能副本读取了附件，但当前 Codex 版本没有暴露可调用的 `read_skill_file` 工具。只支持公开仓库。
 - [标准价与覆盖清单](docs/usage-pricing.md)于 2026-12-26 核对。美元估算可能落后于公开价格，OpenRouter 扣费请查服务账单，Corvix 积分请另查账号流水。
 
 ## 验证
@@ -247,6 +248,8 @@ npm test
 2026-12-26 对合入后的 `alpha/integration` 基线构建完成类型检查和生产构建。基线完整测试共 911 项，全部通过。#140 另外补充了定向回归，其中 review-proxy 6/6、proxy-lab 4/4、proxy 35/35、review-chain 19/19、runtime-isolation 76/76、chat-steps-guard 7/7 均通过。新增定向测试后没有再次运行全量测试。本批次 10 个已批准的合作 PR（#128、#129、#130、#131、#132、#135、#136、#137、#138、#139）以及隐私清理 PR #134 已经过独立复核并合入基线。
 
 PR #134 在固定提交 `0d39f7a` 上完成了 CHANGELOG 冲突处理。`test/late-key-masking.test.mjs`、`test/canvas-ipc.test.mjs` 和 `test/chat-purge.test.mjs` 共 44/44 通过。临时合入 `alpha/integration` 后，相关联回归 54/54 通过。未覆盖合入后的全仓 `npm test`、Electron 真机窗口、真实系统钥匙串和真实模型服务。
+
+Issue #35 还在本地未推送分支上完成了真机验收。`npm run typecheck`、`npm run build` 通过，Skills 定向测试、主进程隔离测试共 142 项全部通过。真实 Codex 使用只读权限，工作树保持干净。剩余边界包括全仓测试、真实远端更新差异、当前 CLI 没有专用附件读取工具，以及未纳入本轮的其他失败恢复组合。
 
 [#45](https://github.com/iquhe/corvix/issues/45) 的复核代理发送层已补充离线测试，覆盖代理路由、鉴权、超时、IPv6 字面量和桌面调度器的代理环境透传。
 

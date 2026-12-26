@@ -204,6 +204,7 @@ A skill is a folder whose `SKILL.md` says when to use it and what to do. The for
 - **Install.** On the Skills page, select 导入 (Import) for a folder or ZIP file, or 从 GitHub 安装 (Install from GitHub) and enter `owner/repository`. You can read every file first, and what you read is what gets installed.
 - **Update.** Skills installed from GitHub can be checked for updates. You see the diff before replacing anything, and the old copy is kept.
 - **Share.** Export a ZIP file. Export is blocked if the skill contains a saved key or a credential file, and you are warned about personal paths.
+- **Content changes.** A personal Skill installed from GitHub is disabled when its files change. Read the current files and enable it again to approve the new content. Project Skills use the same content-bound enablement rule.
 
 ![Skills in the Ink theme. Personal and project skills appear alongside the selected skill’s instructions and source.](docs/assets/corvix-alpha-skills.png)
 
@@ -214,7 +215,7 @@ A skill is a folder whose `SKILL.md` says when to use it and what to do. The for
 | Your repository | Registers one worktree and one local branch starting with `corvix/`. Files in your working directory and your other branches are left alone |
 | Commits | In a step-by-step conversation, each accepted step is committed to that `corvix/` branch. Nothing else is committed. Corvix never merges or pushes |
 | Outbound data | A review shows the full request first, and cancelling sends nothing. A conversation names the recipient first. Changing the service, address, key or executor asks again. Switching models hands over a tidied version of the earlier conversation, without command output and with recognized local paths removed |
-| Skills | `~/.agents/skills` changes only when you create, edit, install, update or remove a skill. Other tools share this folder. Removed skills move to the task data folder and are not deleted |
+| Skills | `~/.agents/skills` changes only when you create, edit, install, update or remove a skill. Other tools share this folder. Removed skills move to the task data folder and are not deleted. Test profiles can pass `--cx-user-home=/absolute/path` to isolate the Codex user Skill directory without changing the normal app HOME |
 | GitHub | `api.github.com` and `codeload.github.com` are contacted only when you install a skill or check for updates. No account information is sent |
 | API keys | Stored only in the macOS keychain. Saved keys are masked before anything reaches the task database, logs or interface |
 | Optional account | The session is stored in Keychain. Official models use credits per request. Signing in does not upload projects or boards |
@@ -234,7 +235,7 @@ Limits to be aware of:
 - API chat and review use Chat Completions-compatible services. The canvas uses the media endpoints described above. Review requests can use the explicitly passed `https_proxy`/`HTTPS_PROXY` and `no_proxy`/`NO_PROXY` environment variables. Canvas, media and local CLI requests keep their existing network behavior.
 - Claude Code can be selected in the settings but has not been verified with the real tool.
 - Codex conversations rely on an interface that Codex marks as experimental. It was verified with codex-cli 0.179.0 and may need changes after an upgrade.
-- Skills have been tested with local stand-ins only, not with the real Codex CLI or GitHub. Only public repositories are supported.
+- The T08 / #35 validation used the real Codex CLI `0.180.0-alpha.5.1` and the public GitHub Skill `obra/superpowers/systematic-debugging` locked to commit `522986d`. The GitHub preview, `SKILL.md` display, install, update check, removal, content-change auto-disable and failure recovery were checked in a Computer Use macOS window. The Codex round read a Skill attachment through the isolated Skill copy, but this Codex build did not expose a callable `read_skill_file` tool. Only public repositories are supported.
 - [List prices and coverage](docs/usage-pricing.md) were checked on 2026-12-26. USD estimates may lag provider prices. Check OpenRouter charges against its statement and Corvix credits separately in the account ledger.
 
 ## Verification
@@ -248,6 +249,8 @@ npm test
 On 2026-12-26, the merged `alpha/integration` baseline passed type checking and the production build on macOS. Its full suite ran 911 tests and all 911 passed. PR #140 adds focused regression coverage, with review-proxy 6/6, proxy-lab 4/4, proxy 35/35, review-chain 19/19, runtime-isolation 76/76 and chat-steps-guard 7/7 passing. The full suite was not rerun after these focused additions. The 10 approved collaborator PRs in this batch (#128, #129, #130, #131, #132, #135, #136, #137, #138 and #139) and privacy cleanup PR #134 were independently reviewed, merged and included in the baseline.
 
 PR #134 resolved its CHANGELOG conflict at fixed commit `0d39f7a`. The focused privacy suites `test/late-key-masking.test.mjs`, `test/canvas-ipc.test.mjs` and `test/chat-purge.test.mjs` passed 44/44. A temporary merge with `alpha/integration` passed the related 54/54 regression set. The post-merge full `npm test`, real Electron window, system Keychain and real model service remain outside this verification.
+
+Issue #35 was also tested on a local, unpushed branch. `npm run typecheck`, `npm run build` and the Skills-focused suites passed. The main-process isolation and Skills suites ran with `node --test --test-concurrency=2 test/runtime-isolation.test.mjs test/skills.test.mjs test/skills-codex.test.mjs test/skills-chat.test.mjs`, with 142 tests passing. The real Codex round used read-only permissions and left its worktree clean. The remaining gaps are the full repository suite, update-diff behavior on a real remote change, a dedicated Codex attachment tool in this CLI build, and the additional off/recovery cases outside the tested flow.
 
 The review proxy path in [#45](https://github.com/iquhe/corvix/issues/45) is covered by dedicated offline tests for proxy routing, authentication, timeout handling, IPv6 literals and the desktop scheduler environment boundary.
 
