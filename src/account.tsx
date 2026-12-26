@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CircleUserRound, ExternalLink, RefreshCw } from 'lucide-react'
 import { Modal } from './views'
 import './account.css'
 
 type Offer = { id: string; points: number }
 type User = { id: number; name: string; credits: number; models: Offer[] }
-export type AccountReply = { site?: string; error?: string; code?: string; until?: number; user?: User; installed?: boolean; signedOut?: boolean; revoked?: boolean; expired?: boolean; busy?: boolean; providers?: { google: boolean; github: boolean } }
+export type AccountReply = { site?: string; error?: string; code?: string; until?: number; user?: User; installed?: boolean; signedOut?: boolean; revoked?: boolean; expired?: boolean; canceled?: boolean; busy?: boolean; providers?: { google: boolean; github: boolean } }
 
 export function AccountEntry() {
   const [opened, show] = useState(false)
@@ -15,22 +15,35 @@ export function AccountEntry() {
   const [error, warn] = useState('')
   const [providers, setProviders] = useState<AccountReply['providers']>()
   const { user, site, code } = result
+  // 只认最后一次操作的结果。取消后才返回的查询，不能改掉新的登录或授权。
+  const turn = useRef(0)
   const call = async (op: string, input?: unknown) => {
     if (loading || !window.workbench.account) return
+    const mine = ++turn.current
     load(true)
     warn('')
     try {
       const next = await window.workbench.account(op, input)
+      if (mine !== turn.current) return
       if (next.busy || op === 'open') return warn(next.error ?? '')
       // 网络异常保留当前账号，只有明确撤销或过期才退回登录页。
       if (next.error && !next.expired && user) return warn(next.error)
       set(next)
       select(undefined)
     } catch {
-      warn('账号服务暂时不可用。仍可使用本地功能。')
+      if (mine === turn.current) warn('账号服务暂时不可用。仍可使用本地功能。')
     } finally {
-      load(false)
+      if (mine === turn.current) load(false)
     }
+  }
+  // 查询还在等官网时也能取消。已经登录成功的不受影响，由那次查询的结果更新界面。
+  const cancel = async () => {
+    const next = await window.workbench.account?.('cancel').catch(() => undefined)
+    if (!next?.canceled) return
+    turn.current++
+    load(false)
+    warn('')
+    set(next)
   }
   useEffect(() => {
     if (!opened || code || user || !window.workbench.account) return
@@ -78,10 +91,11 @@ export function AccountEntry() {
           <p>请在官网登录或注册，再输入这台 Mac 的一次性授权码。</p>
           <strong className="pair-code">{code}</strong>
           <small>10 分钟内有效。不要向他人提供授权码。</small>
-          <div className="actions"><button disabled={loading} onClick={() => void call('cancel')}>取消</button>
+          <div className="actions"><button onClick={() => void cancel()}>取消</button>
             <button disabled={loading} onClick={() => void call('poll')}>我已授权</button>
             <button disabled={loading} className="primary end" onClick={() => void call('open', 'device')}>打开官网授权 <ExternalLink /></button></div>
         </> : <>
+          {result.canceled && <p role="status">已取消浏览器授权，没有登录。可以重新获取授权码，或使用账号密码登录。</p>}
           {result.signedOut && <p role="status">{result.revoked ? '已退出，当前设备的官方模型授权已失效。已添加的服务仍保留在本机设置中。' : '本机已退出，未能确认服务器撤销。请在官网撤销桌面会话。'}</p>}
           <form className="account-login" onSubmit={(e) => {
             e.preventDefault()

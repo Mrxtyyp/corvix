@@ -11,7 +11,8 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
   const ref = 'desktop-' + createHash('sha256').update(JSON.stringify([site, root])).digest('hex').slice(0, 32)
   // 测试档不读写系统钥匙串，生产环境没有明文降级。
   const store = vault ?? backend({ CORVIX_USER_HOME: require('node:os').homedir() }, !!isolated)
-  let pending, busy = false
+  // busy 是正在处理的那次操作。取消授权时不等在途的查询，查询的结果稍后作废。
+  let pending, busy = null
   async function api(route, body, bearer) {
     const response = await request(site + '/api/' + route, {
       method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(15000),
@@ -22,10 +23,7 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
       if (bearer) store.remove(ref)
       return { expired: true }
     }
-    if (response.status === 410) {
-      pending = undefined
-      return { expired: true }
-    }
+    if (response.status === 410) return { expired: true }
     if (response.status === 429) throw Object.assign(Error('请求过于频繁'), { code: 'RATE_LIMIT' })
     if (!response.ok) throw Error('账号服务暂时不可用')
     return response.json()
@@ -39,6 +37,11 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
       .map(({ id, points }) => ({ id, points }))
     return { user: { id: x.id, name: x.name, credits: x.credits, models } }
   }
+  // 用户已经取消，官网却刚好批准：撤销这次授权，不保存。不走 api()，它的 401 处理会清掉本机已有的登录。
+  const discard = (key) => tokenPattern.test(key) && request(site + '/api/logout', {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key }, body: '{}',
+  }).catch(() => {})
   const pairing = () => ({ code: pending.code, until: pending.until })
   async function remember(key) {
     if (!tokenPattern.test(key)) return { expired: true, error: '授权已失效，请重新登录。' }
@@ -49,7 +52,8 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
       await api('logout', {}, key).catch(() => {})
       return { error: '钥匙串无法保存登录，请在官网核对设备授权。' }
     }
-    return current(key)
+    // 登录已经保存，只是账号信息没读到：说清楚，免得用户以为没登录成功而再授权一次。
+    return current(key).catch(() => ({ error: '已登录，但暂时读不到账号信息。请关闭窗口后重新打开。' }))
   }
   async function handle(op, input) {
     if (op === 'open') {
@@ -58,7 +62,6 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
       await openExternal(site + '/' + input + via)
       return { opened: true }
     }
-    if (op === 'cancel') { pending = undefined; return {} }
     if (op === 'login') {
       if (typeof input?.login !== 'string' || !input.login.trim() || input.login.length > 254 ||
           typeof input.password !== 'string' || !input.password || input.password.length > 256) return { error: '请输入官网账号与密码。' }
@@ -78,10 +81,19 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
       return pairing()
     }
     if (op === 'poll') {
+      // 重复确认：上一次已经登录成功，直接返回当前账号。
+      const signed = !pending && store.get(ref)
+      if (signed) return current(signed)
       if (!pending || pending.until <= Date.now()) { pending = undefined; return { expired: true, error: '授权已过期，请重新获取。' } }
-      const x = await api('device/poll', { secret: pending.secret })
+      const mine = pending
+      const x = await api('device/poll', { secret: mine.secret }).catch((e) => { if (pending === mine) throw e; return {} })
+      if (pending !== mine) {
+        await discard(x.token)
+        return { canceled: true }
+      }
       if (x.pending) return pairing()
       pending = undefined
+      if (x.expired) return { expired: true, error: '这次授权已被取消、过期或使用过，请重新获取授权码。' }
       return remember(x.token)
     }
     if (!['status','logout','install'].includes(op)) return { error: '不支持的账号操作' }
@@ -123,8 +135,15 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
         return { providers: { google: opts.google === '', github: opts.github === '' } }
       } catch { return { error: '快捷登录状态暂不可用。' } }
     }
+    // 已经批准、正在保存登录时不再接受取消，照常完成。
+    if (op === 'cancel' && (!busy || (busy.op === 'poll' && pending))) {
+      const had = !!pending
+      pending = undefined
+      busy = null
+      return { site, ...(had && { canceled: true }) }
+    }
     if (busy) return { error: '正在处理上一条账号请求，请稍后重试。', busy: true }
-    busy = true
+    const mine = busy = { op }
     try { return { site, ...await handle(op,input) } }
     catch (e) {
       const rate = e?.code === 'RATE_LIMIT'
@@ -134,7 +153,7 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
       if (rate) return { site, error: '请求过于频繁，请稍后重试。' }
       return { site, error: '无法完成账号操作。请检查网络和钥匙串权限，或稍后重试。' }
     }
-    finally { busy = false }
+    finally { if (busy === mine) busy = null }
   }
 }
 
