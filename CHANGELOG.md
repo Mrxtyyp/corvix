@@ -47,7 +47,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - A Codex notification with missing fields no longer ends the whole turn. It is skipped and its type is shown. Errors from an unsupported Codex interface now name the method.
 - Switching CLI paths requires confirmation for a new recipient. Keys containing whitespace are rejected before saving or fetching chat models.
 - Existing tasks could fail to open after a restart of the computer.
-- The canvas now warns before an edit would exceed 500 cards or 2,000 connections. It keeps the current selection and avoids leaving the canvas in a state that cannot be saved.
+- The canvas warns before an edit would exceed 500 cards or 2,000 connections and keeps the current selection. Duplicating cards also checks the 4 MiB canvas size limit.
 - When a submitted video job has not reported its cost yet, the canvas total now says one cost is unknown instead of showing nothing spent while the job is being checked.
 - The remote check rejected models that think before answering.
 - The interface froze for several seconds when hundreds of files were added at once.

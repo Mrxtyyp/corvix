@@ -451,6 +451,12 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     if (cmd && e.key === 'd' && sel.size)
       return run(() => {
         const r = duplicate(doc, sel, () => crypto.randomUUID())
+        // 复制可能一次翻倍。只在这里按 UTF-8 预估大小，避免每次输入都序列化整张画布。
+        const bytes = new TextEncoder().encode(JSON.stringify({ ...r.doc, view: live.current })).byteLength
+        if (bytes > 4 * 1024 * 1024) {
+          warn('复制后画布内容将超过 4 MiB。请减少选中的卡片后重试。')
+          return
+        }
         if (edit(() => r.doc)) select(r.ids)
       })
     if (cmd && (e.key === '=' || e.key === '+')) return run(() => zoom(1.25))

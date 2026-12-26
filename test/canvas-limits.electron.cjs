@@ -15,7 +15,7 @@ app.commandLine.appendSwitch('use-mock-keychain')
 app.enableSandbox()
 app.on('window-all-closed', () => {})
 
-async function check(count, links, rejected) {
+async function check(count, links, rejected, text = '') {
   const { harness } = await import('./helpers/harness.mjs')
   const cleanup = []
   const h = harness({ after: fn => cleanup.unshift(fn) }, { env: { ELECTRON_RUN_AS_NODE: '1' } })
@@ -23,6 +23,7 @@ async function check(count, links, rejected) {
   const canvas = data.make('容量测试')
   const cards = Array.from({ length: count }, (_, i) => ({
     id: 'c' + i, kind: 'gen-image', x: 80 + i % 25 * 270, y: 70 + Math.floor(i / 25) * 320, w: 210,
+    ...(text && { text }),
   }))
   const edges = Array.from({ length: links }, (_, i) => ({
     from: 'c' + (i % 125), to: 'c' + (125 + Math.floor(i / 125)),
@@ -77,18 +78,24 @@ async function check(count, links, rejected) {
       assert.equal(saves, 0)
       assert.deepEqual(data.doc(canvas), initial)
     } else {
-      await visible('document.querySelectorAll("[data-card]").length === 500')
+      await visible('document.querySelectorAll("[data-card]").length === ' + count * 2)
       await visible('document.querySelector("main [role=status]").textContent.includes("已保存")')
       const saved = data.doc(canvas)
-      assert.equal(saved.cards.length, store.MAX.cards)
-      assert.equal(saved.edges.length, store.MAX.edges)
+      assert.equal(saved.cards.length, count * 2)
+      assert.equal(saved.edges.length, links * 2)
       assert.equal(saves, 1)
-      // 满额时再新增一张，不能抢走选区或吃掉上一步的撤销。
-      await js('document.querySelector(".cv-dock button").click()')
-      await visible('document.querySelector("main [role=alert]")?.textContent.includes("500 张卡片")')
-      assert.equal(await js('document.querySelectorAll(".cv-card.on").length'), count)
-      assert.equal(await js('document.querySelectorAll("[data-card]").length'), store.MAX.cards)
-      await js('document.querySelector("main [role=alert] button").click()')
+      if (text) {
+        assert.ok(saved.cards.every(card => card.text === text))
+      } else {
+        // 满额时再新增一张，不能抢走选区或吃掉上一步的撤销。
+        assert.equal(saved.cards.length, store.MAX.cards)
+        assert.equal(saved.edges.length, store.MAX.edges)
+        await js('document.querySelector(".cv-dock button").click()')
+        await visible('document.querySelector("main [role=alert]")?.textContent.includes("500 张卡片")')
+        assert.equal(await js('document.querySelectorAll(".cv-card.on").length'), count)
+        assert.equal(await js('document.querySelectorAll("[data-card]").length'), store.MAX.cards)
+        await js('document.querySelector("main [role=alert] button").click()')
+      }
       key('Z')
       await visible('document.querySelectorAll("[data-card]").length === ' + count)
       await visible('document.querySelector("main [role=status]").textContent.includes("已保存")')
@@ -96,7 +103,7 @@ async function check(count, links, rejected) {
       assert.deepEqual(data.doc(canvas).edges, initial.edges)
       assert.equal(saves, 2)
     }
-    console.log(count, '卡', links, '线', rejected ? '超过上限，保留原选区和修订号' : '恰好到上限，保存与撤销通过')
+    console.log(count, '卡', links, '线', rejected ? '超过上限，保留原选区和修订号' : '保存与撤销通过')
   } finally {
     ipcMain.off('command', command)
     win.destroy()
@@ -110,6 +117,10 @@ app.whenReady().then(async () => {
   await check(251, 1000, /500 张卡片/)
   await check(250, 1001, /2000 条连线/)
   await check(250, 1000)
+  // 每张卡片两万个汉字。复制后，一个样例仍可落盘，另一个仅正文就超过 4 MiB。
+  const text = '字'.repeat(store.MAX.text)
+  await check(34, 0, null, text)
+  await check(35, 0, /4 MiB/, text)
 }).finally(() => fs.rmSync(dir, { recursive: true, force: true })).then(() => app.exit(0), err => {
   console.error(err)
   app.exit(1)
