@@ -126,8 +126,10 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   const [runs, setRuns] = useState<CanvasRun[]>([])
   const [error, warn] = useState('')
   const [view, setView] = useState<CanvasView>({ x: 0, y: 0, z: 1 })
-  const [sel, select] = useState<Set<string>>(NONE)
-  const [edge, pickEdge] = useState('')
+  // 键盘操作只针对当前选区：一组卡片或一条连线。
+  const [selection, select] = useState<Set<string> | string>(NONE)
+  const sel = typeof selection === 'string' ? NONE : selection
+  const edge = typeof selection === 'string' ? selection : ''
   const [sizes, setSizes] = useState(new Map<string, number>())
   const [shift, setShift] = useState<{ ids: Set<string>; dx: number; dy: number } | null>(null)
   const [sizing, setSizing] = useState<{ id: string; w: number } | null>(null)
@@ -201,7 +203,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     if (!r) return
     setPast(r.past)
     setDoc(r.doc)
-    select((s) => new Set([...s].filter((x) => r.doc.cards.some((c) => c.id === x))))
+    select(new Set([...sel].filter((x) => r.doc.cards.some((c) => c.id === x))))
   }
   const write = useCallback((card: string, text: string) => edit((d) => change(d, card, { text }), 'text ' + card), [edit])
   const remove = (ids: Set<string>) => {
@@ -293,10 +295,10 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
       ;(document.activeElement as HTMLElement | null)?.blur?.()
       board.current!.focus({ preventScroll: true })
     }
-    pickEdge('')
+    if (edge) select(NONE)
     if (!card) {
       const hit = t.closest<SVGElement>('[data-edge]')?.dataset.edge
-      if (hit) return pickEdge(hit)
+      if (hit) return select(hit)
       if (e.shiftKey) return start({ type: 'pick', ...at(e), had: sel })
       return start({ type: 'pan', px: e.clientX, py: e.clientY, view: live.current, moved: false })
     }
@@ -450,12 +452,12 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     if (cmd && e.key === '-') return run(() => zoom(0.8))
     if (cmd && e.key === '0') return run(all)
     if (cmd) return
-    if (e.key === 'Escape') return run(() => (act.current ? up(e as never, false) : (select(NONE), pickEdge(''))))
+    if (e.key === 'Escape') return run(() => (act.current ? up(e as never, false) : select(NONE)))
     if (e.key === 'Delete' || e.key === 'Backspace')
       return run(() => {
         if (!edge) return remove(sel)
         edit((d) => ({ ...d, edges: d.edges.filter((x) => x.from + ' ' + x.to !== edge) }))
-        pickEdge('')
+        select(NONE)
       })
     const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]
     if (way && sel.size)

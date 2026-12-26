@@ -28,6 +28,39 @@ const { tidy } = require('../runtime/canvas-store.cjs')
 protocol.registerSchemesAsPrivileged([{ scheme: 'corvix-media', privileges: { standard: true, secure: true } }])
 const images = new Map()
 
+// --selection-keys：先选卡再点连线，键盘只能操作当前选区。
+async function selectionKeys({ wc, js, frame, click, point, doc }) {
+  const key = async (keyCode, modifiers = []) => {
+    for (const type of ['keyDown', 'keyUp']) wc.sendInputEvent({ type, keyCode, modifiers })
+    await frame(() => true)
+  }
+  const counts = () => js(() => ['[data-card]', '[data-edge]', '.cv-card.on', '[data-edge].on']
+    .map(s => document.querySelectorAll(s).length))
+  const cards = doc.cards.length, edges = doc.edges.length
+  const edge = '[data-edge="c0-0 c1-0"]'
+  const pick = async () => {
+    click(await point(edge))
+    await frame(() => !!document.querySelector('[data-edge="c0-0 c1-0"].on'))
+  }
+  await pick()
+  const picked = await counts()
+  await key('A', ['control'])
+  const selected = await counts()
+  await key('Backspace')
+  assert.deepEqual({ picked, selected, deleted: await counts() }, {
+    picked: [cards, edges, 0, 1], selected: [cards, edges, cards, 0], deleted: [0, 0, 0, 0],
+  })
+  await key('Z', ['control'])
+  assert.deepEqual(await counts(), [cards, edges, 0, 0])
+  await pick()
+  await key('Delete')
+  assert.equal(await js(s => !!document.querySelector(s), edge), false)
+  assert.deepEqual(await counts(), [cards, edges - 1, 0, 0])
+  await key('Z', ['control'])
+  assert.deepEqual(await counts(), [cards, edges, 0, 0])
+  console.log('selection-keys', cards, 'cards,', edges, 'edges')
+}
+
 function fixture(layers, rows) {
   const cards = [], edges = [], runs = []
   const id = (x, y) => 'c' + x + '-' + y
@@ -99,6 +132,13 @@ async function measure(layers, rows) {
     await frame(() => document.querySelector('[data-card=c0-0] img')?.naturalWidth === 32)
     assert.deepEqual(await js(() => ['[data-card]', '[data-edge]'].map(s => document.querySelectorAll(s).length)), [doc.cards.length, doc.edges.length])
     const a = '[data-card=c0-0]', b = '[data-card=c1-0]'
+    if (process.argv.includes('--selection-keys')) {
+      click(await point(a + ' header'))
+      await frame(() => !!document.querySelector('[data-card=c0-0].on'))
+      await selectionKeys({ wc, js, frame, click, point, doc })
+      assert.deepEqual(unexpected, [])
+      return
+    }
     click(await point(a + ' header'))
     await frame(() => !!document.querySelector('.cv-card.on'))
     const values = { drag: [], zoom: [], select: [], version: [] }
