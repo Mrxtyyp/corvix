@@ -43,8 +43,10 @@ async function check(theme) {
   }
   const win = new BrowserWindow({ show: false, width: 720, height: 520, useContentSize: true, titleBarStyle: 'hiddenInset', webPreferences })
   const wc = win.webContents
+  const decisions = []
   const command = (e, req) => {
     if (e.sender !== wc) return
+    if (req.type === 'select' || req.type === 'chat-send') decisions.push(req.type)
     if (req.type === 'read') wc.send('projection', { data })
     if (req.type === 'reject') wc.send('projection', { data: { ...data, serial: 2, tasks: [{ ...task, preview: null }] } })
     if (req.type === 'agent-profile') wc.send('projection', { id: req.id, error })
@@ -126,6 +128,61 @@ async function check(theme) {
     await click('.ac-footer button')
     await see(() => !!document.querySelector('.ac-actions'))
     console.log(theme, '720×520 审批、侧栏、模型、岗位保存错误与取消通过')
+
+    // 带着草稿去查技能，失联后应能仅在窗口内回到上一个对话，复制未发送的文字。
+    const chat = { ...task, preview: null, mode: 'chat', chat: { access: 'read' }, title: '对话甲' }
+    wc.send('projection', { data: { ...data, serial: 3, tasks: [chat, { ...chat, id: 'other', title: '对话乙' }],
+      chat: { task: chat.id, items: [] }, chatTarget: { ok: true, kind: 'codex', name: '替身', model, bind: 'demo', granted: true } } })
+    await click('.mobile')
+    await see(() => document.querySelectorAll('.tasks .item').length === 2)
+    await click('.tasks .item[title^=对话甲]')
+    await see(() => !!document.querySelector('.composer textarea'))
+    await js(() => document.querySelector('.composer textarea').focus())
+    await wc.insertText('待复制的草稿')
+    await see(() => !document.querySelector('.composer .send').disabled)
+    await click('.mobile')
+    await click('.sidebar .skills-entry[title*=技能]')
+    await see(() => !!document.querySelector('.center.skills') && !document.querySelector('.composer'))
+    wc.send('projection', { lost: true })
+    await see(() => document.querySelector('main')?.textContent.includes('调度失联'))
+    await click('.mobile')
+    await see(() => !!document.querySelector('.sidebar.opened'))
+    assert.equal(await js(() => document.querySelectorAll('.tasks .item:enabled').length), 0)
+    const back = await js(() => {
+      const b = [...document.querySelectorAll('.sidebar button:enabled')].find(x => x.textContent.includes('返回对话'))
+      if (!b) return false
+      const r = b.getBoundingClientRect()
+      if (!b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) return false
+      b.click()
+      return true
+    })
+    assert.ok(back, '侧栏没有可用的返回对话入口')
+    await see(() => !!document.querySelector('.composer textarea') && !document.querySelector('.sidebar.opened'))
+    assert.deepEqual(await js(() => {
+      const draft = document.querySelector('.composer textarea')
+      draft.select()
+      const send = document.querySelector('.composer .send')
+      draft.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      send.click()
+      return [draft.value.slice(draft.selectionStart, draft.selectionEnd), send.disabled, document.querySelector('.tasks [aria-current] .name').textContent]
+    }), ['待复制的草稿', true, '对话甲'])
+    assert.deepEqual(decisions, ['select'])
+    console.log(theme, '失联时从技能页返回，能选中原草稿，没有重新选任务或发送')
+
+    // 一个新窗口周期中打开普通任务，再从智能体页返回。宽窗口不需要先打开抽屉。
+    data.tasks = [{ ...task, preview: null }]
+    win.setContentSize(1320, 820)
+    await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
+    await see(() => !!document.querySelector('.sidebar .tasks .item[aria-current]') && innerWidth === 1320)
+    await click('.sidebar .skills-entry:nth-of-type(2)')
+    await see(() => !!document.querySelector('.ac-actions'))
+    wc.send('projection', { lost: true })
+    await see(() => document.querySelector('.sidebar .entry button')?.textContent.includes('返回任务'))
+    await click('.sidebar .entry button')
+    await see(title => document.querySelector('main header h1')?.textContent === title, task.title)
+    assert.ok(await js(() => document.querySelector('[aria-label=切换版本]').disabled))
+    assert.deepEqual(decisions, ['select'])
+    console.log(theme, '宽窗口失联时能返回原任务，不能切换版本')
   } finally {
     ipcMain.off('command', command)
     win.destroy()

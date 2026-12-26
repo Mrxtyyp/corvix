@@ -34,6 +34,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - Buttons, fields and switches now have rounded corners and clearer emphasis. Consecutive setting changes collapse into one line, while notices such as the worktree scope and automatic rejections stay separate.
 - Switching models mid-conversation no longer hands over command output or old summaries, and recognized local paths become relative. In very long conversations, the earlier part keeps only what you said.
 - The full version number has moved from the footer to the bottom of the settings window.
+- If the scheduler disconnects while you are on another page, the sidebar lets you return to the current conversation to copy a draft or view the current task.
 - Earlier versions show the acceptance criteria as they were at the time. Older versions whose criteria changed before this update did not keep the original text and say so.
 - The order sample is no longer shown in the interface and remains only for automated tests.
 

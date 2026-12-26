@@ -140,9 +140,12 @@ function App() {
   }
   const chat = t?.mode === 'chat'
   const select = (task: string, h = 0) => {
+    // 失联后只能返回窗口里已打开的任务，不能再请求切换或重读。
+    if (lost && task !== t?.id) return
     toggle(false)
     showSkills(false)
     setCarry(undefined)
+    if (lost) return go(0)
     send('select', { task, history: h })
   }
   const n = (history ? data.history : 0) || t?.versions.length || 0

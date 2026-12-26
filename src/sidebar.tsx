@@ -46,6 +46,7 @@ function grouped(tasks: Task[]): Group[] {
 export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, teams, agents, skills, boards, select, open, configure, send }: { tasks: Task[]; chosen?: Task; state: string; lost: boolean; failure: string; theme: Theme; opened: boolean; teams?: { on: boolean; count: number; show: () => void }; agents?: { on: boolean; count: number; show: (id?: string) => void }; skills: { count: number; on: boolean; show: () => void }; boards: { count: number; active: number; on: boolean; show: () => void }; select: (id: string) => void; open: (kind: 'task' | 'chat', path?: string) => void; configure: () => void; send: Command }) {
   const [folded, fold] = useState<Set<string>>(new Set())
   const groups = grouped(tasks)
+  const back = lost && (skills.on || boards.on || agents?.on || teams?.on) ? chosen : undefined
   const flip = (key: string) => {
     const next = new Set(folded)
     if (!next.delete(key)) next.add(key)
@@ -58,10 +59,17 @@ export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, te
         <strong>{theme === 'ink' ? '鸦序' : 'CORVIX'}</strong>
       </div>
       <div className="entry">
-        <button disabled={!!failure} title="打开项目，用多轮对话完成较大的任务" onClick={() => open('chat')}>
-          <MessageSquare />
-          项目对话
-        </button>
+        {back ? (
+          <button title="返回失联前打开的内容，仅在当前窗口查看" onClick={() => select(back.id)}>
+            <MessageSquare />
+            {back.mode === 'chat' ? '返回对话' : '返回任务'}
+          </button>
+        ) : (
+          <button disabled={!!failure} title="打开项目，用多轮对话完成较大的任务" onClick={() => open('chat')}>
+            <MessageSquare />
+            项目对话
+          </button>
+        )}
         <button disabled={!!failure} title="目标和验收条件已经清楚的小任务" onClick={() => open('task')}>
           <Plus />
           新建任务
