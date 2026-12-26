@@ -42,6 +42,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - A Codex notification with missing fields no longer ends the whole turn. It is skipped and its type is shown. Errors from an unsupported Codex interface now name the method.
 - Switching CLI paths requires confirmation for a new recipient. Keys containing whitespace are rejected before saving or fetching chat models.
 - Existing tasks could fail to open after a restart of the computer.
+- When a submitted video job has not reported its cost yet, the canvas total now says one cost is unknown instead of showing nothing spent while the job is being checked.
 - The remote check rejected models that think before answering.
 - The interface froze for several seconds when hundreds of files were added at once.
 - A malformed command from a model could leave the interface blank.
