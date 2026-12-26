@@ -16,6 +16,16 @@ type Shared = { profiles: Profile[]; blocked: boolean; notice?: string; menu: Re
 let opened = ''
 const lastUsed = new Map<CardKind, Pick<CanvasCard, 'profile' | 'model' | 'params'>>()
 
+// 只传图片内容。读取中止、失败或空文件都跳过，不暴露系统错误中的路径。
+function readPicture(file: File) {
+  return new Promise<string>((done) => {
+    const reader = new FileReader()
+    reader.onload = () => done(String(reader.result).split(',')[1] ?? '')
+    reader.onerror = reader.onabort = () => done('')
+    reader.readAsDataURL(file)
+  }).catch(() => '')
+}
+
 // 左栏要显示的：有几张画布，有没有正在生成的。
 export function useBoards(ready: boolean) {
   const [count, set] = useState(0)
@@ -125,6 +135,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   const [doc, setDoc] = useState<CanvasDoc | null>(null)
   const [runs, setRuns] = useState<CanvasRun[]>([])
   const [error, warn] = useState('')
+  const [importError, reportImport] = useState('')
   const [view, setView] = useState<CanvasView>({ x: 0, y: 0, z: 1 })
   const [sel, select] = useState<Set<string>>(NONE)
   const [edge, pickEdge] = useState('')
@@ -400,32 +411,41 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     },
     [edit, profiles, sel, sizes],
   )
-  const addPictures = useCallback(
-    (r: Awaited<ReturnType<typeof askCanvas>>, spot?: { x: number; y: number }) => {
-      if (r.canceled) return
-      warn(r.error ?? r.bad?.join('；') ?? '')
-      r.pictures?.forEach((p, i) => place('image', { media: p.media, ...(p.name ? { name: p.name } : {}) }, spot && { x: spot.x + i * 30, y: spot.y + i * 30 }))
-    },
-    [place],
-  )
-  // 粘贴和拖进来的图片：直接交内容，页面拿不到也不需要文件路径。
+  const pickPictures = async () => {
+    const r = await askCanvas('pick', { canvas: id })
+    if (!board.current || r.canceled) return
+    reportImport(r.error ?? r.bad?.join('；') ?? '')
+    for (const p of r.pictures ?? []) {
+      if (!place('image', { media: p.media, name: p.name })) break
+    }
+  }
+  // 逐张读取，后面的成功不会抹掉同批失败的原因。离开画布后不再处理迟到的结果。
   const takeFiles = useCallback(
     async (files: File[], spot?: { x: number; y: number }) => {
+      if (!board.current) return
+      reportImport('')
+      const failed: string[] = []
       for (const f of files) {
-        if (f.size > 25 * 1024 * 1024) {
-          warn('图片超过 25 MB')
-          continue
+        if (!f.type.startsWith('image/')) failed.push('只能放 PNG、JPEG 和 WebP 图片')
+        else if (f.size > 25 * 1024 * 1024) failed.push('图片超过 25 MB')
+        else {
+          const data = await readPicture(f)
+          if (!board.current) return
+          if (!data) {
+            failed.push('无法读取图片')
+            continue
+          }
+          const r = await askCanvas('paste', { canvas: id, data })
+          if (!board.current) return
+          if (r.lost) return reportImport(r.error ?? '调度失联，已停止导入')
+          const picture = r.pictures?.[0]
+          if (!picture) failed.push(r.error ?? '没有导入图片')
+          else if (!place('image', { media: picture.media, name: f.name }, spot)) break
         }
-        const data = await new Promise<string>((ok) => {
-          const r = new FileReader()
-          r.onload = () => ok(String(r.result).split(',')[1] ?? '')
-          r.readAsDataURL(f)
-        })
-        const r = await askCanvas('paste', { canvas: id, data })
-        addPictures({ ...r, pictures: r.pictures?.map((p) => ({ ...p, name: f.name })) }, spot)
       }
+      if (failed.length) reportImport(failed.length + ' 个文件未导入。' + [...new Set(failed)].join('；'))
     },
-    [id, addPictures],
+    [id, place],
   )
 
   // ---------- 键盘 ----------
@@ -469,10 +489,14 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     const paste = (e: ClipboardEvent) => {
       // 弹窗中粘贴的密钥或地址不能变成文字卡片。
       if (document.querySelector('dialog[open]')) return
-      const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'))
-      if (files.length) return e.preventDefault(), void takeFiles(files)
+      const files = [...(e.clipboardData?.files ?? [])]
+      if (files.some((f) => f.type.startsWith('image/'))) return e.preventDefault(), void takeFiles(files)
       const text = e.clipboardData?.getData('text/plain').trim()
-      if (text && !typing(e.target)) return e.preventDefault(), void place('text', { text: text.slice(0, 20000) })
+      if (!text || typing(e.target)) return
+      e.preventDefault()
+      if (text.length > 20000) return reportImport('一张卡片最多写 20000 字。请分段粘贴。')
+      reportImport('')
+      place('text', { text })
     }
     window.addEventListener('keydown', key)
     window.addEventListener('paste', paste)
@@ -557,12 +581,12 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
             <PanelRight />
           </button>
         </header>
-        {(notice || error) && (
+        {(notice || error || importError) && (
           <div role="alert">
             <AlertTriangle />
-            {notice || error}
+            {notice || error || importError}
             {!notice && (
-              <button className="end" onClick={() => (warn(''), saved === 'bad' && void flush())}>
+              <button className="end" onClick={() => (error ? warn('') : reportImport(''), saved === 'bad' && void flush())}>
                 {saved === 'bad' ? '再存一次' : '关闭'}
               </button>
             )}
@@ -581,9 +605,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault()
-            const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/'))
-            if (files.length) void takeFiles(files, at(e))
-            else if (e.dataTransfer.files.length) warn('只能放 PNG、JPEG 和 WebP 图片')
+            if (e.dataTransfer.files.length) void takeFiles([...e.dataTransfer.files], at(e))
           }}
         >
           <div className="board-in" ref={inner}>
@@ -657,7 +679,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
               <Type />
               文字
             </button>
-            <button disabled={blocked} onClick={() => void askCanvas('pick', { canvas: id }).then(addPictures)}>
+            <button disabled={blocked} onClick={() => void pickPictures()}>
               <ImageUp />
               导入图片
             </button>
