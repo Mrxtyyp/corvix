@@ -1,0 +1,183 @@
+// Codex 接口变化的离线回放（#64）：缺字段、不支持的方法、乱序和认不出的通知。全部由替身回放，不启动真实 Codex。
+// 兼容矩阵见 docs/product/codex-compatibility.md。
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import test from 'node:test'
+import { idle, items, say } from './helpers/chat.mjs'
+import { harness, makeRepo, until } from './helpers/harness.mjs'
+
+async function open(t) {
+  const h = harness(t)
+  const w = h.launch()
+  await w.ready()
+  const repo = makeRepo(t)
+  await w.command('open-repo', { path: repo })
+  await w.command('new', { item: 'chat', path: repo })
+  await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  const rpc = (name) => h.calls().filter((c) => c.rpc === name).map((c) => c.params)
+  const replay = (x) => fs.writeFileSync(path.join(h.dir, 'app-mode'), x ? 'replay:' + JSON.stringify(x) : '')
+  return { h, w, rpc, replay }
+}
+const last = (w) => items(w, 'assistant').at(-1)?.text
+const notes = (w) => items(w, 'note').map((x) => x.text).join('|')
+
+for (const [field, write, why] of [
+  ['approvalsReviewer', false, /没有接受“由用户审批”/],
+  ['sandbox', false, /沙箱与要求不符/],
+  ['sandbox.type', false, /沙箱与要求不符/],
+  ['sandbox.networkAccess', false, /沙箱与要求不符（readOnly，可联网或未说明）/],
+  ['sandbox.writableRoots', true, /沙箱与要求不符（workspaceWrite）/],
+  ['thread.id', false, /没有返回会话编号/],
+])
+  test('回放 · 新会话的返回里没有 ' + field + '：无法确认就不发送，恢复后可以重试', async (t) => {
+    const { w, rpc, replay } = await open(t)
+    if (write) await w.command('chat-access', { access: 'write' })
+    replay({ omit: { 'thread/start': [field] } })
+    await say(w, '记住青柠')
+    assert.equal(rpc('turn/start').length, 0)
+    assert.match(notes(w), why)
+    assert.match(notes(w), /没有发送消息/)
+    replay()
+    await say(w, '再来')
+    assert.equal(rpc('turn/start').length, 1)
+    assert.equal(last(w), '好了')
+  })
+
+test('回放 · 接着旧会话时权限字段不全：不向旧会话发送，也不改用新会话绕过', async (t) => {
+  const { w, rpc, replay } = await open(t)
+  await say(w, '记住青柠')
+  for (const field of ['approvalsReviewer', 'sandbox', 'sandbox.networkAccess']) {
+    replay({ omit: { 'thread/resume': [field] } })
+    await say(w, '是什么')
+  }
+  assert.deepEqual([rpc('thread/start').length, rpc('thread/resume').length, rpc('turn/start').length], [1, 3, 1])
+  replay()
+  await say(w, '暗号是什么')
+  assert.equal(last(w), '你让我记住的是 青柠')
+})
+
+for (const [method, sent] of [['initialize', 0], ['thread/start', 0], ['turn/start', 1]])
+  test('回放 · 这个版本不支持 ' + method + '：这一轮失败，提示里写明是哪个接口', async (t) => {
+    const { w, rpc, replay } = await open(t)
+    replay({ deny: [method] })
+    await say(w, '你好')
+    assert.equal(rpc('turn/start').length, sent)
+    assert.match(notes(w), new RegExp('Codex 本轮失败 · .*' + method + '.*method not found'))
+    assert.equal(last(w), undefined)
+    replay()
+    await say(w, '你好')
+    assert.equal(last(w), '好了')
+  })
+
+test('回放 · 不支持接续旧会话：说明原因，新开会话并带上之前的对话', async (t) => {
+  const { w, rpc, replay } = await open(t)
+  await say(w, '记住青柠')
+  replay({ deny: ['thread/resume'] })
+  await say(w, '继续')
+  assert.match(notes(w), /会话接不上了 · .*thread\/resume.*已新开会话/)
+  assert.equal(rpc('thread/start').length, 2)
+  assert.match(rpc('turn/start').at(-1).input[0].text, /记住青柠[^]*继续/)
+})
+
+test('回放 · 回执最后才到：先到的回复和结束通知仍归到这一轮，只记一次', async (t) => {
+  const { w, replay } = await open(t)
+  replay({ lateReceipt: true })
+  await say(w, '记住青柠')
+  assert.deepEqual(items(w, 'assistant').map((x) => x.text), ['好了'])
+  assert.equal(w.task().operations.at(-1).phase, '正常退出')
+})
+
+test('回放 · 别的会话和旧轮次迟到的结果不混进当前对话，也不提前结束本轮', async (t) => {
+  const { w, replay } = await open(t)
+  const done = (threadId, turnId, text) => [
+    { method: 'item/completed', params: { threadId, turnId, item: { id: 'x', type: 'agentMessage', text } } },
+    { method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'failed', error: { message: text } } } },
+  ].map((x) => JSON.stringify(x))
+  replay({ inject: [...done('thread-other', '$R', '别的会话'), ...done('$T', 'turn-old', '旧轮次'), ...done('thread-other', 'turn-old', '都不对')] })
+  await say(w, '记住青柠')
+  assert.deepEqual(items(w, 'assistant').map((x) => x.text), ['好了'])
+  assert.doesNotMatch(notes(w), /别的会话|旧轮次|都不对/)
+  assert.equal(w.task().operations.at(-1).phase, '正常退出')
+})
+
+for (const [name, line] of [
+  ['步骤开始缺 item', { method: 'item/started', params: { threadId: '$T', turnId: '$R' } }],
+  ['步骤结束缺 item', { method: 'item/completed', params: { threadId: '$T', turnId: '$R' } }],
+  ['用量缺 tokenUsage', { method: 'thread/tokenUsage/updated', params: { threadId: '$T', turnId: '$R' } }],
+  ['用量缺 total', { method: 'thread/tokenUsage/updated', params: { threadId: '$T', turnId: '$R', tokenUsage: {} } }],
+  ['通知缺 params', { method: 'item/started' }],
+  ['新增的通知', { method: 'item/somethingNew', params: { threadId: '$T', turnId: '$R', extra: 1 } }],
+  ['不是对象', null],
+])
+  test('回放 · ' + name + '：不影响这一轮的回复', async (t) => {
+    const { w, h, replay } = await open(t)
+    replay({ inject: [JSON.stringify(line)] })
+    await say(w, '记住青柠')
+    assert.equal(last(w), '好了', notes(w))
+    assert.equal(w.task().operations.at(-1).phase, '正常退出')
+    // 能认出方法名的残缺通知要写明是哪一个。
+    if (/缺 (item|t)/.test(name)) assert.match(notes(w), new RegExp('缺少字段.*' + line.method))
+    replay()
+    await say(w, '暗号是什么')
+    assert.equal(last(w), '你让我记住的是 青柠')
+    assert.ok(h.calls().length)
+  })
+
+test('回放 · 审批请求缺字段：自动拒绝，不拿给用户', async (t) => {
+  const { w, replay } = await open(t)
+  await w.command('chat-access', { access: 'write' })
+  replay({ inject: ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].flatMap((method, i) => [JSON.stringify({ id: 'a' + i, method }), JSON.stringify({ id: 'b' + i, method, params: { threadId: '$T', turnId: '$R' } })]) })
+  await say(w, '你好')
+  assert.equal(items(w, 'note').filter((x) => /不属于当前这一轮的审批请求，已自动拒绝/.test(x.text)).length > 0, true, notes(w))
+  assert.equal(last(w), '好了')
+})
+
+test('回放 · method 不是非空字符串：拒绝该消息但继续完成本轮', async (t) => {
+  const { w, replay } = await open(t)
+  replay({ inject: [JSON.stringify({ id: 'bad-method', method: { name: 'invalid' } })] })
+  await say(w, '你好')
+  assert.match(notes(w), /method 必须是非空字符串/)
+  assert.equal(last(w), '好了')
+  assert.equal(w.task().operations.at(-1).phase, '正常退出')
+})
+
+test('回放 · 受理后没有返回轮次编号：如实报错并退出，不留下进程', async (t) => {
+  const { w, replay } = await open(t)
+  replay({ omit: { 'turn/start': ['turn'] } })
+  await w.command('chat-send', { text: '你好' })
+  await until(() => w.task().op?.pid)
+  const pid = w.task().op.pid
+  await idle(w)
+  assert.match(notes(w), /turn\/start.*缺少字段/)
+  await until(() => {
+    try {
+      process.kill(pid, 0)
+      return false
+    } catch {
+      return true
+    }
+  })
+  assert.equal(last(w), undefined)
+})
+
+for (const field of ['turn', 'turn.id'])
+  test('回放 · 开始一轮缺少 ' + field + '：如实报错并退出，不标记已交付', async (t) => {
+    const { w, replay } = await open(t)
+    replay({ omit: { 'turn/start': [field] } })
+    await w.command('chat-send', { text: '你好' })
+    await until(() => w.task().op?.pid)
+    const pid = w.task().op.pid
+    await idle(w)
+    assert.match(notes(w), /turn\/start.*缺少字段/)
+    assert.doesNotMatch(notes(w), /delivered: true/)
+    await until(() => {
+      try {
+        process.kill(pid, 0)
+        return false
+      } catch {
+        return true
+      }
+    })
+    assert.equal(last(w), undefined)
+  })
