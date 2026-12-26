@@ -106,6 +106,28 @@ async function desktop({ runtime, install, packaged }, args, hooks = {}) {
   return launch
 }
 
+test('技能 peek 经过桌面主进程仍保留相对路径，导入导出路径不信任页面', async (t) => {
+  const worker = Object.assign(new EventEmitter(), { connected: true, stderr: new EventEmitter() })
+  const sent = []
+  worker.send = (req, done) => { sent.push(req); done?.(null); return true }
+  const hooks = { worker, env: {}, dialog: {
+    async showOpenDialog() { return { canceled: true, filePaths: [] } },
+    async showSaveDialog() { return { canceled: true, filePath: '' } },
+  } }
+  await desktop(setup(t), options(''), hooks)
+
+  await hooks.receive(hooks.event, { type: 'skills', id: 'peek', kind: 'peek', path: 'SKILL.md', token: 'token', item: 0 })
+  await hooks.receive(hooks.event, { type: 'skills', id: 'read', kind: 'read', path: 'SKILL.md', token: 'token' })
+  await hooks.receive(hooks.event, { type: 'skills', id: 'open', kind: 'open', path: '/outside/skill' })
+  await hooks.receive(hooks.event, { type: 'skills', id: 'pick', kind: 'pick', path: '/outside/skill' })
+  await hooks.receive(hooks.event, { type: 'skills', id: 'export', kind: 'export', name: 'skill', to: '/outside/skill.zip' })
+
+  assert.deepEqual(sent.map(({ id, kind, path, to }) => ({ id, kind, path, to })), [
+    { id: 'peek', kind: 'peek', path: 'SKILL.md', to: undefined },
+    { id: 'read', kind: 'read', path: 'SKILL.md', to: undefined },
+  ])
+})
+
 test('主进程仅允许测试档转交显式的凭据替身，正式档忽略替身路径', async (t) => {
   const env = { CORVIX_SECRET_FILE: path.join(os.tmpdir(), 'fixture-only-' + randomUUID()) }
   const testLaunch = await desktop(setup(t), options(''), { env })

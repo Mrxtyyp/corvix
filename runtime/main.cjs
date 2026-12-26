@@ -221,7 +221,8 @@ async function start() {
     // 技能的导入和导出：路径只能来自系统对话框，页面给的一律不用。
     if (req.type === 'skills') {
       const { path: asked, to, ...rest } = req
-      req = req.kind === 'read' ? { ...rest, path: asked } : rest
+      // read 和 peek 都只允许使用页面传来的技能相对路径；导入、导出路径仍必须来自系统对话框。
+      req = req.kind === 'read' || req.kind === 'peek' ? { ...rest, path: asked } : rest
       if (req.kind === 'open') return
       const canceled = () => post({ skills: { id: req.id, kind: req.kind, canceled: true } })
       if (req.kind === 'pick') {
