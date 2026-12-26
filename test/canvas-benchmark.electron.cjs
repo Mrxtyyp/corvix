@@ -47,8 +47,10 @@ function fixture(layers, rows) {
   return { doc: { ...doc, rev: 1 }, runs }
 }
 
-async function measure(layers, rows) {
+async function measure(layers, rows, edges) {
   const { doc, runs } = fixture(layers, rows)
+  // 保持公共边和全部卡片、版本不变，单独改变 SVG 连线数。
+  if (edges) doc.edges = doc.edges.slice(0, edges)
   const win = new BrowserWindow({ width: 1440, height: 900, useContentSize: true, show: false, webPreferences })
   const wc = win.webContents
   const unexpected = []
@@ -164,7 +166,11 @@ app.whenReady().then(async () => {
   }
   protocol.handle('corvix-media', req => new Response(images.get(new URL(req.url).pathname.slice(1)), { headers: { 'content-type': 'image/png' } }))
   console.log(process.platform, process.arch, os.cpus()[0].model, 'Electron', process.versions.electron, 'Chromium', process.versions.chrome)
-  for (const [layers, rows] of [[4, 4], [10, 12], [20, 24]]) await measure(layers, rows)
+  if (process.argv.includes('--compare-edges')) {
+    for (const edges of [1, 240, 912]) await measure(20, 24, edges)
+  } else {
+    for (const [layers, rows] of [[4, 4], [10, 12], [20, 24]]) await measure(layers, rows)
+  }
 }).finally(() => fs.rmSync(dir, { recursive: true, force: true })).then(() => app.exit(0), (err) => {
   console.error(err)
   app.exit(1)

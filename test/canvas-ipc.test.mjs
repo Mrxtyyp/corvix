@@ -81,6 +81,78 @@ test('没绑定 Key、服务删掉、内容里有密钥，都说清；提示词�
   assert.match((await ask(w, 'open', { canvas: '../x' })).error, /没有这张画布/)
 })
 
+test('多层批量重开：上游未完成先阻止下游，选定旧版后按原编号恢复视频', { timeout: 45000 }, async (t) => {
+  let release
+  const { h, w, profile, canvas, save, posts, jobs, seen } = await open(t, {
+    polls: ['pending'],
+    hook({ at, body }, end) {
+      if (at !== '/images' || !body.prompt.endsWith('甲')) return false
+      release = () => end(200, { data: [1, 2].map(i => ({ b64_json: png(8, 6, [i, 20, 90]).toString('base64'), media_type: 'image/png' })), usage: { cost: 0.06 } })
+      return true
+    },
+  })
+  const cards = [
+    { ...at, id: 't', kind: 'text', text: '演示' },
+    { ...at, x: 270, id: 'a', kind: 'gen-image', profile, model: 'acme/paint', text: '甲', params: { n: 2 } },
+    { ...at, x: 270, y: 320, id: 'b', kind: 'gen-image', profile, model: 'acme/paint', text: '乙' },
+    { ...at, x: 550, id: 'v', kind: 'gen-video', profile, model: 'acme/film', text: '镜头', params: { duration: 4, resolution: '720p' } },
+  ]
+  const edges = [{ from: 't', to: 'a' }, { from: 't', to: 'b' },
+    { from: 'a', to: 'v', role: 'first' }, { from: 'b', to: 'v', role: 'last' }]
+  assert.ok((await save(w, cards, edges)).rev)
+  const runs = () => JSON.parse(fs.readFileSync(path.join(h.root, 'canvases', canvas, 'runs.json'), 'utf8')).runs
+  const run = id => runs().find(r => r.card === id)
+  const quote = async card => (await ask(w, 'quote', { canvas, card })).quote
+  const submit = async q => {
+    const reply = await ask(w, 'run', { canvas, card: q.card, hash: q.hash })
+    assert.equal(reply.error, undefined)
+    return reply.run
+  }
+  const a = await quote('a')
+  assert.equal((await ask(w, 'grant', { canvas, card: 'a', bind: a.bind })).error, undefined)
+  await submit(a)
+  await submit(await quote('b'))
+  await until(() => !!release)
+  try {
+    const early = await quote('v')
+    assert.match(early.problem, /先生成/)
+    assert.equal(early.hash, undefined)
+    assert.equal(posts().filter(x => x.at === '/videos').length, 0)
+  } finally {
+    release()
+  }
+  await until(() => ['a', 'b'].every(id => run(id)?.status === 'done'))
+  const old = await quote('v')
+  const [first, second] = run('a').files
+  assert.notEqual(first.media, second.media)
+  assert.equal(old.images[0].media, second.media)
+  cards[1].pick = first.media
+  assert.ok((await save(w, cards, edges)).rev)
+  assert.ok((await ask(w, 'run', { canvas, card: 'v', hash: old.hash })).error)
+  const chosen = await quote('v')
+  assert.deepEqual(chosen.images, [{ role: 'first', media: first.media }, { role: 'last', media: run('b').files[0].media }])
+  const video = await submit(chosen)
+  await until(() => run('v')?.job === 'job-1')
+  await w.close()
+  const polls = () => seen.filter(x => x.at === '/videos/job-1').length
+  const previous = polls()
+  const next = h.launch()
+  await next.ready()
+  await until(() => polls() > previous)
+  assert.equal((await ask(next, 'stop', { canvas, run: video.id })).error, undefined)
+  await until(() => run('v').status === 'stopped')
+  assert.equal(run('v').cost ?? null, null)
+  const { doc } = await ask(next, 'open', { canvas })
+  assert.deepEqual(doc.edges, edges)
+  assert.equal(doc.cards.find(c => c.id === 'a').pick, first.media)
+  jobs.set('job-1', ['completed'])
+  assert.equal((await ask(next, 'resume', { canvas, run: video.id })).error, undefined)
+  await until(() => run('v').status === 'done')
+  assert.deepEqual([run('v').id, run('v').job, run('v').cost], [video.id, 'job-1', 0.6])
+  assert.deepEqual(posts().map(x => x.at), ['/images', '/images', '/videos'])
+  assert.equal(runs().length, 3)
+})
+
 test('视频生成中退出 Corvix 再打开：调度器能马上退出，重开后自己接着取，只提交一次', async (t) => {
   const { h, w, profile, canvas, save, posts } = await open(t, { polls: [...Array(40).fill('in_progress'), 'completed'] })
   await save(w, [{ id: 'v', kind: 'gen-video', ...at, profile, model: 'acme/film', text: '平移', params: { duration: 4, resolution: '720p' } }])
