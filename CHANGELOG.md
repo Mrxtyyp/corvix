@@ -45,6 +45,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - The interface froze for several seconds when hundreds of files were added at once.
 - A malformed command from a model could leave the interface blank.
 - Refreshing the worktree just after a file changed could fail with a version error. It now reads the current state as expected.
+- When text already used on a canvas is saved as a key, it is now removed from canvases and generation records too, including canvases that were moved away. File names containing a key are masked in the list of changes.
 
 ### Limits
 
