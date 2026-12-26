@@ -42,14 +42,14 @@ function seed(root, task, size) {
   }
 }
 
-async function measure(size, repeat = false, fixed = false) {
+async function measure(size, { repeat = false, fixed = false, reopen = false } = {}) {
   const { harness, makeRepo } = await import('./helpers/harness.mjs')
   const cleanup = []
   const t = { after: fn => cleanup.unshift(fn) }
   const h = harness(t, { env: { ELECTRON_RUN_AS_NODE: '1' } })
   let win, reads = 0, sends = 0
   const command = (e, req) => {
-    if (e.sender !== win.webContents) return
+    if (!win || win.isDestroyed() || e.sender !== win.webContents) return
     if (req.type === 'read') {
       reads++
       e.sender.send('projection', { data: worker.data })
@@ -75,10 +75,13 @@ async function measure(size, repeat = false, fixed = false) {
     assert.equal(chat.items.at(-1).id, 'demo-' + size)
     assert.equal(chat.items.length, Math.min(count, 300))
     assert.equal(chat.earlier, count - chat.items.length)
-    win = new BrowserWindow({ width: 1280, height: 810, useContentSize: true, show: false, webPreferences })
     ipcMain.on('command', command)
-    const wc = win.webContents
-    await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
+    const openWindow = async () => {
+      win = new BrowserWindow({ width: 1280, height: 810, useContentSize: true, show: false, webPreferences })
+      await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
+      return win.webContents
+    }
+    let wc = await openWindow()
     const js = expr => wc.executeJavaScript(expr, true)
     const frame = check => js(`new Promise((resolve, reject) => {
       let tries = 180
@@ -130,6 +133,39 @@ async function measure(size, repeat = false, fixed = false) {
     }
     assert.ok(reads > 0)
     assert.equal(sends, 0)
+    if (reopen) {
+      const send = 'document.querySelector(".composer .send")'
+      await frame(`!${send}.disabled`)
+      // 模拟主进程在测试调度器退出后通知窗口。此时旧投影仍可读，草稿不能发出。
+      await worker.close()
+      wc.send('projection', { lost: true })
+      await frame(`document.body.innerText.includes("调度失联") && ${send}.disabled`)
+      await js(`${draft}.focus(); ${draft}.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); ${send}.click()`)
+      await frame(`${draft}.value === "测".repeat(12) && ${send}.disabled`)
+      assert.equal(sends, 0)
+      assert.equal(await js(`${talk}.querySelectorAll(".bubble").length`), chat.items.length)
+      win.destroy()
+      const priorReads = reads
+      worker = h.launch()
+      await worker.ready()
+      assert.equal(worker.data.chat.task, task)
+      assert.equal(worker.data.chat.earlier, chat.earlier)
+      assert.deepEqual(worker.data.chat.items.map(item => item.id), chat.items.map(item => item.id))
+      assert.ok(!worker.task().op)
+      wc = await openWindow()
+      await frame(`${draft} && ${talk}?.lastElementChild?.textContent.includes("样例消息 ${size} ")`)
+      assert.ok(reads > priorReads)
+      assert.equal(await js(`${talk}.querySelectorAll(".bubble").length`), chat.items.length)
+      assert.ok(await js(`${talk}.firstElementChild.textContent.includes("更早的 ${chat.earlier} 条")`))
+      assert.equal(await js('document.body.innerText.includes("调度失联")'), false)
+      await js(draft + '.focus()')
+      const before = await js(draft + '.value')
+      await wc.insertText('新')
+      await frame(`!${send}.disabled && ${draft}.value.length === ${before.length + 1}`)
+      assert.equal(sends, 0)
+      console.log('万条消息失联重开通过，原窗口禁止发送，新窗口恢复输入，零发送')
+      return
+    }
     const median = list => list.sort((a, b) => a - b)[Math.ceil(list.length / 2) - 1].toFixed(1)
     console.log({ size, earlier: chat.earlier, schedulerMs: (ready - start).toFixed(1),
       windowMs: (shown - ready).toFixed(1), rendererKiB: memory, scrollP50: median(scroll), inputP50: median(input) })
@@ -171,8 +207,9 @@ async function measure(size, repeat = false, fixed = false) {
 app.whenReady().then(async () => {
   offline()
   ipcMain.handle('account', () => ({}))
-  if (process.argv.includes('--fixed-draft')) await measure(10000, true, true)
-  else if (process.argv.includes('--repeat')) await measure(10000, true)
+  if (process.argv.includes('--reopen')) await measure(10000, { reopen: true })
+  else if (process.argv.includes('--fixed-draft')) await measure(10000, { repeat: true, fixed: true })
+  else if (process.argv.includes('--repeat')) await measure(10000, { repeat: true })
   else for (const size of [100, 1000, 10000]) await measure(size)
 }).finally(() => fs.rmSync(dir, { recursive: true, force: true })).then(() => app.exit(0), (err) => {
   console.error(err)
