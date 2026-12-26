@@ -576,11 +576,11 @@ test('待我处理与状态筛选、关键词和任务跳转共用同一份有�
   assert.equal(queue.items.get('t1').label, '待答复')
 })
 
-test('快速新建双击只创建一次，使用新任务回执预览，预览失败不重建或派发', () => {
+function quickCreation(stage) {
   const previous = globalThis.window
   let reply, phase = 0, chosen = 'old'
   const requests = []
-  const data = { tasks: [], teams: [], agents: [{ id: 'a', enabled: true }] }
+  const data = { serial: 1, tasks: [], teams: [], agents: [{ id: 'a', enabled: true }] }
   globalThis.window = { workbench: { subscribe(cb) { reply = cb; return () => { reply = undefined } } } }
   function find(node, test) {
     if (Array.isArray(node)) {
@@ -601,10 +601,14 @@ test('快速新建双击只创建一次，使用新任务回执预览，预览�
       create({ goal: '新增备注' })
       create({ goal: '新增备注' })
       assert.equal(requests.length, 1)
-      reply({ id: 'other', data: {} })
+      reply({ id: 'other', data: { ...data, serial: 2 } })
       assert.equal(requests.length, 1)
-      reply({ id: requests[0].id, data: { epoch: 7, selected: 'new', tasks: [{ id: 'new', team: { flow: {} } }],
-        teams: [{ id: 'new', rev: 'pinned', next: [{ node: 'n1' }] }] } })
+      if (stage === 'outage') reply({ data: { ...data, serial: 3, outage: '数据库只读' } })
+      if (stage === 'lost') reply({ lost: true })
+      const created = { serial: stage === 'stale' ? 2 : 4, epoch: 7, selected: 'new', tasks: [{ id: 'new', team: { flow: {} } }],
+        teams: [{ id: 'new', rev: 'pinned', next: [{ node: 'n1' }] }] }
+      reply?.({ id: requests[0].id, data: stage === 'unrelated' ? { ...data, serial: 4 } : created })
+      if (stage !== 'success') return tree
       assert.equal(chosen, 'new')
       assert.deepEqual(requests.map((r) => r.action), ['create', 'prepare'])
       assert.equal(requests[1].teamId, 'new')
@@ -615,10 +619,27 @@ test('快速新建双击只创建一次，使用新任务回执预览，预览�
     return tree
   }
   try {
-    render(Scenario)
-    assert.deepEqual(requests.map((r) => r.action), ['create', 'prepare'])
+    const html = render(Scenario)
     assert.equal(reply, undefined)
+    return { html, chosen, actions: requests.map((r) => r.action) }
   } finally { globalThis.window = previous }
+}
+
+test('快速新建双击只创建一次，使用新任务回执预览，预览失败不重建或派发', () => {
+  const { actions } = quickCreation('success')
+  assert.deepEqual(actions, ['create', 'prepare'])
+})
+
+test('新建时失联、只读、过期或没有新任务的回执不收走输入，不请求派发预览', () => {
+  for (const stage of ['outage', 'lost', 'stale', 'unrelated']) {
+    const { html, chosen, actions } = quickCreation(stage)
+    assert.deepEqual(actions, ['create'], stage)
+    assert.equal(chosen, 'old')
+    assert.match(plainText(html), /核实创建结果/)
+    assert.match(html, /<textarea[^>]*readonly/i)
+    assert.match(button(html, '创建并预览')[1], /disabled/)
+    assert.doesNotMatch(button(html, '取消')[1], /disabled/)
+  }
 })
 
 test('多个可写仓库下先提示选择开发岗位，不预选另一个项目或误报仓库冲突', () => {
