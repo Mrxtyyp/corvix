@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { setTimeout as sleep } from 'node:timers/promises'
+import { until } from './helpers/until.mjs'
 
 const require = createRequire(import.meta.url)
 const codex = require('../runtime/codex.cjs')
@@ -54,14 +54,6 @@ function fakeCodex(dir, vars = {}) {
     mode: 0o755,
   })
   return file
-}
-
-async function until(check, ms = 15000) {
-  const end = Date.now() + ms
-  while (!check()) {
-    assert.ok(Date.now() < end, '超时 ' + check)
-    await sleep(20)
-  }
 }
 
 function alive(pid) {

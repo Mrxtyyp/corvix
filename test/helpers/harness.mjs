@@ -8,7 +8,9 @@ import http from 'node:http'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
+import { until } from './until.mjs'
+
+export { until }
 
 const require = createRequire(import.meta.url)
 const { identity } = require('../../runtime/repository.cjs')
@@ -25,14 +27,6 @@ export function git(dir, ...args) {
   })
   assert.equal(r.status, 0, r.stderr)
   return r.stdout.trim()
-}
-
-export async function until(check, ms = 15000) {
-  const end = Date.now() + ms
-  while (!check()) {
-    assert.ok(Date.now() < end, '超时 ' + check)
-    await sleep(20)
-  }
 }
 
 export function alive(pid) {
