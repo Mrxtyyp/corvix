@@ -232,7 +232,8 @@ Limits to be aware of:
 ## Known limitations
 
 - Verified on macOS 27.3 (Apple silicon) only. First launch of the private build on other machines remains unverified.
-- API chat and review use Chat Completions-compatible services. The canvas uses the media endpoints described above. Review requests can use the explicitly passed `https_proxy`/`HTTPS_PROXY` and `no_proxy`/`NO_PROXY` environment variables. Canvas, media and local CLI requests keep their existing network behavior.
+- API chat and review use Chat Completions-compatible services. The canvas uses the media endpoints described above.
+- API reviews and remote model checks in Settings read `https_proxy`/`HTTPS_PROXY` and `no_proxy`/`NO_PROXY` from the app launch environment. Lowercase takes precedence. An empty `https_proxy` disables the proxy. Loopback and matching exceptions connect directly. Corvix does not read macOS network settings for this feature. Project chat, canvas, media and local CLIs keep their existing network behavior.
 - Claude Code can be selected in the settings but has not been verified with the real tool.
 - Codex conversations rely on an interface that Codex marks as experimental. It was verified with codex-cli 0.179.0 and may need changes after an upgrade.
 - The T08 / #35 validation used the real Codex CLI `0.180.0-alpha.5.1` and the public GitHub Skill `obra/superpowers/systematic-debugging` locked to commit `522986d`. The GitHub preview, `SKILL.md` display, install, update check, removal, content-change auto-disable and failure recovery were checked in a Computer Use macOS window. The Codex round read a Skill attachment through the isolated Skill copy. `read_skill_file` is an internal tool for the built-in API agent, while Codex CLI reads the read-only Skill copy directly. Only public repositories are supported.

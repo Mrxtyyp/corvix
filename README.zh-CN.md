@@ -231,7 +231,8 @@ npm start
 ## 已知限制
 
 - 目前仅在 macOS 27.3（Apple 芯片）上验证过。内测包在其他设备上的首次启动仍需验证。
-- 对话与复核使用 Chat Completions 兼容接口，画布使用上文所述的媒体接口。复核请求会读取显式传入的 `https_proxy`/`HTTPS_PROXY` 和 `no_proxy`/`NO_PROXY`，画布、媒体和本机 CLI 保持原有网络行为。
+- 对话与复核使用 Chat Completions 兼容接口，画布使用上文所述的媒体接口。
+- API 复核和设置页的远程检测会读取启动应用时传入的 `https_proxy`/`HTTPS_PROXY` 和 `no_proxy`/`NO_PROXY`。小写优先，`https_proxy` 设为空字符串可关闭代理。回环地址和匹配例外规则的目标直连。Corvix 不会为此读取 macOS 网络设置。项目对话、画布、媒体和本机 CLI 保持原有的连接方式。
 - 设置里可以选 Claude Code，但还没有用真实的 Claude Code 验证过。
 - Codex 的多轮对话用的是它标为实验性的接口，在 codex-cli 0.179.0 上验证过，升级后可能要调整。
 - T08 / #35 已使用真实 Codex CLI `0.180.0-alpha.5.1` 和公开 GitHub Skill `obra/superpowers/systematic-debugging` 做过验证，来源锁定提交 `522986d`。Computer Use 真机检查了 GitHub 预览、`SKILL.md` 展开、安装、更新检查、移走、内容变化自动停用和失败恢复。Codex 回合通过隔离的技能副本读取了附件。`read_skill_file` 是内置 API 智能体的内部工具，Codex CLI 按设计直接读取只读的 Skill 副本。只支持公开仓库。
