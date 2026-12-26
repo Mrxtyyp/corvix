@@ -80,6 +80,27 @@ test('回放 · 不支持接续旧会话：说明原因，新开会话并带上�
   assert.match(rpc('turn/start').at(-1).input[0].text, /记住青柠[^]*继续/)
 })
 
+test('回放 · 重启后接口降级：接续失败只重建一次，接口恢复后接着新会话', async t => {
+  const { h, w, rpc, replay } = await open(t)
+  await say(w, '记住青柠')
+  await w.close()
+  replay({ deny: ['thread/resume'] })
+  const next = h.launch()
+  await next.ready()
+  await say(next, '继续')
+  assert.match(notes(next), /会话接不上了.*thread\/resume.*已新开会话/)
+  assert.deepEqual([rpc('thread/start').length, rpc('turn/start').length], [2, 2])
+  const turns = rpc('turn/start')
+  assert.notEqual(turns[0].threadId, turns[1].threadId)
+  assert.match(turns[1].input[0].text, /记住青柠[^]*继续/)
+  replay()
+  await say(next, '第三轮')
+  assert.equal(rpc('thread/start').length, 2)
+  assert.equal(rpc('turn/start').length, 3)
+  assert.equal(rpc('turn/start')[2].threadId, turns[1].threadId)
+  assert.equal(rpc('turn/start')[2].input[0].text, '第三轮')
+})
+
 test('回放 · 回执最后才到：先到的回复和结束通知仍归到这一轮，只记一次', async (t) => {
   const { w, replay } = await open(t)
   replay({ lateReceipt: true })
