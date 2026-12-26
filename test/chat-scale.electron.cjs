@@ -42,7 +42,7 @@ function seed(root, task, size) {
   }
 }
 
-async function measure(size, repeat = false) {
+async function measure(size, repeat = false, fixed = false) {
   const { harness, makeRepo } = await import('./helpers/harness.mjs')
   const cleanup = []
   const t = { after: fn => cleanup.unshift(fn) }
@@ -98,6 +98,17 @@ async function measure(size, repeat = false) {
     const workingSet = () => app.getAppMetrics().find(m => m.pid === wc.getOSProcessId()).memory.workingSetSize
     const memory = workingSet()
     const samples = [memory]
+    const phases = []
+    const record = async phase => {
+      const state = await js(`({
+        elements: document.getElementsByTagName('*').length,
+        messages: ${talk}.querySelectorAll('.bubble').length,
+        draftLength: ${draft}.value.length
+      })`)
+      assert.equal(state.messages, chat.items.length)
+      phases.push({ phase, rendererKiB: workingSet(), ...state })
+    }
+    if (repeat) await record('initial')
     const scroll = [], input = []
     await js(draft + '.focus()')
     for (let i = 0; i < (repeat ? 1802 : 12); i++) {
@@ -105,11 +116,14 @@ async function measure(size, repeat = false) {
       const from = performance.now()
       await js(talk + '.scrollTop = ' + (up ? '0' : talk + '.scrollHeight'))
       await frame(talk + '.scrollTop ' + (up ? '=== 0' : '> 0'))
+      const scrolled = performance.now()
+      if (fixed) await js(draft + '.select()')
       const moved = performance.now()
-      await wc.insertText('测')
-      await frame(draft + '.value === ' + JSON.stringify('测'.repeat(i + 1)))
+      const character = fixed && !up ? '试' : '测'
+      await wc.insertText(character)
+      await frame(fixed ? `${draft}.value === "${character}"` : `${draft}.value === "测".repeat(${i + 1})`)
       if (i >= 2) {
-        scroll.push(moved - from)
+        scroll.push(scrolled - from)
         input.push(performance.now() - moved)
         if (repeat && input.length % 100 === 0) samples.push(workingSet())
       }
@@ -120,6 +134,10 @@ async function measure(size, repeat = false) {
     console.log({ size, earlier: chat.earlier, schedulerMs: (ready - start).toFixed(1),
       windowMs: (shown - ready).toFixed(1), rendererKiB: memory, scrollP50: median(scroll), inputP50: median(input) })
     if (repeat) {
+      const idle = () => new Promise(resolve => setTimeout(resolve, 5000))
+      await record('end')
+      await idle()
+      await record('idle')
       // 同一临时库反复重启，核对消息没有重复、丢失或意外发出。
       const ids = chat.items.map(item => item.id)
       const restarts = []
@@ -135,10 +153,13 @@ async function measure(size, repeat = false) {
         assert.deepEqual(next.items.map(item => item.id), ids)
         assert.ok(!worker.task().op)
       }
+      await record('restarted')
+      await idle()
+      await record('restarted-idle')
+      assert.equal(await js(draft + '.value'), fixed ? '试' : '测'.repeat(input.length + 2))
       assert.equal(sends, 0)
-      await new Promise(resolve => setTimeout(resolve, 5000))
-      assert.equal(sends, 0)
-      console.log({ rounds: input.length, rendererSamplesKiB: samples, afterIdleKiB: workingSet(), restartsMs: restarts, sends })
+      console.table(phases)
+      console.log({ fixed, rounds: input.length, rendererSamplesKiB: samples, restartsMs: restarts, sends })
     }
   } finally {
     ipcMain.off('command', command)
@@ -150,7 +171,8 @@ async function measure(size, repeat = false) {
 app.whenReady().then(async () => {
   offline()
   ipcMain.handle('account', () => ({}))
-  if (process.argv.includes('--repeat')) await measure(10000, true)
+  if (process.argv.includes('--fixed-draft')) await measure(10000, true, true)
+  else if (process.argv.includes('--repeat')) await measure(10000, true)
   else for (const size of [100, 1000, 10000]) await measure(size)
 }).finally(() => fs.rmSync(dir, { recursive: true, force: true })).then(() => app.exit(0), (err) => {
   console.error(err)
