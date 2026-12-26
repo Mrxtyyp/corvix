@@ -82,6 +82,8 @@ export function TaskCenter({ data, queue, chosen, choose, open, agents, menu, se
   const inbox = matches.filter((x) => items.has(x.id)).sort((a, b) => items.get(a.id)!.priority - items.get(b.id)!.priority)
   const filtered = filter === '待我处理' ? inbox : filter === '全部' ? matches : matches.filter((x) => x.status === filter)
   const view = filtered.find((x) => x.id === chosen) ?? filtered[0]
+  // 预览只能向调度器请求取消。只读时收起弹窗，保留详情中的输入，不推断派发结果。
+  const detail = blocked && view?.preview ? { ...view, preview: undefined } : view
   const showAll = () => { setQuery(''); setFilter('全部') }
   const off = blocked || busy
   const submit: Submit = (action, fields, after) => {
@@ -141,7 +143,7 @@ export function TaskCenter({ data, queue, chosen, choose, open, agents, menu, se
       <WorkflowSetup draft={draft} list={list} cancel={back} off={off} notice={notice} agents={agents}
         create={(fields) => submit('create', fields, (d) => { openTemplates(false); showAll(); choose(d.selected!) })} />
     } />}
-    {notice && <div role="alert">{notice}</div>}
+    {notice && <div role="alert">{notice}{blocked && view?.preview && ' 派发预览已收起。如已确认，请先核实派发结果。'}</div>}
     {incomplete && <div role="alert">部分协作任务信息不完整，已暂时隐藏。请重新打开任务中心核对。</div>}
     {editing ? <Plan list={list} off={off} submit={submit} created={(d) => { edit(false); showAll(); choose(d.selected!) }} cancel={() => edit(false)} /> :
       !teams.length ? <div className="ac-scroll"><div className="ac-blank">
@@ -178,8 +180,8 @@ export function TaskCenter({ data, queue, chosen, choose, open, agents, menu, se
                 </button>
               })}</div>
               {tasks.get(view.id)?.team?.flow
-                ? <WorkflowRun key={view.id} view={view} tasks={tasks} submit={submit} open={open} off={off} data={data} notice={notice} action={items.get(view.id)?.label} />
-                : <Detail key={view.id} view={view} tasks={tasks} data={data} submit={submit} open={open} off={off} send={send} />}
+                ? <WorkflowRun key={view.id} view={detail} tasks={tasks} submit={submit} open={open} off={off} data={data} notice={notice} action={items.get(view.id)?.label} />
+                : <Detail key={view.id} view={detail} tasks={tasks} data={data} submit={submit} open={open} off={off} send={send} />}
             </div>}
         </>}
   </main>

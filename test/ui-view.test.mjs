@@ -407,6 +407,28 @@ test('Skills 页面：内容只当文字显示；坏的说明原因且不能启�
   assert.match(plainText(page({}, { list: [], ready: true })), /把常用的做法写成技能/)
 })
 
+test('调度失联后释放常规协作和工作流的派发预览，恢复后仍以当前投影为准', () => {
+  const flow = { title: '验收流程', version: 1, approvals: [], resets: [], nodes: [
+    { id: 'qa', title: '验证', kind: 'step', roles: ['qa'], needs: [] },
+    { id: 'ok', title: '核对', kind: 'approval', roles: [], needs: ['qa'] },
+  ] }
+  for (const workflow of [undefined, flow]) {
+    const team = { at: 1, limit: 1, people: [{ id: 'q', role: 'qa', title: '测试员' }], flow: workflow }
+    const tasks = [model({ team }).t]
+    const preview = { id: 'p', kind: 'check', round: 1, packets: [{ node: 'qa', role: 'qa', text: '本轮核对材料', bytes: 18 }] }
+    const teams = [{ id: 't1', status: '待开始', stage: 'check', round: 1, turns: [], rows: [], preview }]
+    const page = blocked => render(ui.TaskCenter, { data: { tasks, teams }, chosen: 't1', blocked, notice: blocked ? '调度失联' : '', send: assert.fail })
+    const online = page(false)
+    assert.match(online, /<dialog[^>]*核对.*派发/)
+    assert.match(online, /本轮核对材料/)
+    const offline = page(true)
+    assert.match(offline, /调度失联.*核实派发结果/)
+    assert.match(offline, /tc-detail/)
+    assert.doesNotMatch(offline, /<dialog|本轮核对材料/)
+    assert.equal(page(false), online)
+  }
+})
+
 test('准备只能勾选启用的原 API 岗位，过期未知项可单独归档，建议不会产生验收入口', () => {
   const qa = { id: 'test', version: 'v1', role: 'qa', title: '订单测试', access: 'read' }
   const people = [{ id: 'dev', role: 'dev', title: '客户端开发', access: 'write' }, qa]
