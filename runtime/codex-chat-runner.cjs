@@ -108,6 +108,10 @@ async function main() {
       m = null
     }
     if (!m || typeof m !== 'object') return say('error', '收到无法识别的输出 · ' + line.slice(0, 200))
+    if ('method' in m && (typeof m.method !== 'string' || !m.method)) {
+      if (m.id != null) send({ id: m.id, error: { code: -32600, message: 'Corvix 要求 method 为非空字符串' } })
+      return say('error', '收到无法识别的输出 · method 必须是非空字符串')
+    }
     if (m.method) {
       // 开始一轮的回执还没到，就收到了某一轮的消息：先存着，知道本轮编号后再核对。
       if (starting && !turnId && turnOf(m)) return void held.push(m)
@@ -448,6 +452,7 @@ async function main() {
         ...(model ? { model } : {}),
       },
       (r) => {
+        if (typeof r?.turn?.id !== 'string' || !r.turn.id) throw Error('turn/start 的返回缺少轮次编号')
         turnId = r.turn.id
         print({ delivered: true, turnId })
         for (const m of held.splice(0)) receive(m)

@@ -133,6 +133,15 @@ test('回放 · 审批请求缺字段：自动拒绝，不拿给用户', async (
   assert.equal(last(w), '好了')
 })
 
+test('回放 · method 不是非空字符串：拒绝该消息但继续完成本轮', async (t) => {
+  const { w, replay } = await open(t)
+  replay({ inject: [JSON.stringify({ id: 'bad-method', method: { name: 'invalid' } })] })
+  await say(w, '你好')
+  assert.match(notes(w), /method 必须是非空字符串/)
+  assert.equal(last(w), '好了')
+  assert.equal(w.task().operations.at(-1).phase, '正常退出')
+})
+
 test('回放 · 受理后没有返回轮次编号：如实报错并退出，不留下进程', async (t) => {
   const { w, replay } = await open(t)
   replay({ omit: { 'turn/start': ['turn'] } })
@@ -151,3 +160,24 @@ test('回放 · 受理后没有返回轮次编号：如实报错并退出，不�
   })
   assert.equal(last(w), undefined)
 })
+
+for (const field of ['turn', 'turn.id'])
+  test('回放 · 开始一轮缺少 ' + field + '：如实报错并退出，不标记已交付', async (t) => {
+    const { w, replay } = await open(t)
+    replay({ omit: { 'turn/start': [field] } })
+    await w.command('chat-send', { text: '你好' })
+    await until(() => w.task().op?.pid)
+    const pid = w.task().op.pid
+    await idle(w)
+    assert.match(notes(w), /turn\/start.*缺少字段/)
+    assert.doesNotMatch(notes(w), /delivered: true/)
+    await until(() => {
+      try {
+        process.kill(pid, 0)
+        return false
+      } catch {
+        return true
+      }
+    })
+    assert.equal(last(w), undefined)
+  })
