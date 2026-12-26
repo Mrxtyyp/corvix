@@ -155,10 +155,16 @@ test('主进程只向调度器透传四个复核代理环境变量', async (t) =
 test('测试档可隔离 Codex 用户目录，正式档忽略覆盖值', async (t) => {
   const userHome = path.join(os.tmpdir(), 'corvix-isolated-home-' + randomUUID())
   fs.mkdirSync(userHome, { recursive: true })
+  t.after(() => fs.rmSync(userHome, { recursive: true, force: true }))
   const isolated = await desktop(setup(t), [...options(''), '--cx-user-home=' + userHome])
   assert.equal(isolated.env.CORVIX_USER_HOME, fs.realpathSync.native(userHome))
-  const normal = await desktop(setup(t), [])
+  const normal = await desktop(setup(t), ['--cx-user-home=' + userHome])
   assert.notEqual(normal.env.CORVIX_USER_HOME, userHome)
+  const file = path.join(os.tmpdir(), 'corvix-user-home-file-' + randomUUID())
+  fs.writeFileSync(file, 'not a directory')
+  t.after(() => fs.rmSync(file, { force: true }))
+  await assert.rejects(desktop(setup(t), [...options(''), '--cx-user-home=' + file]), /测试用户目录不是文件夹/)
+  await assert.rejects(desktop(setup(t), [...options(''), '--cx-user-home=' + userHome, '--cx-user-home=' + userHome]), /重复/)
 })
 
 for (const mode of ['closed', 'dialog', 'throw', 'callback', 'disconnect', 'backpressure']) {

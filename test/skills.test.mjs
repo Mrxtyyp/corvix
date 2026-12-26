@@ -144,6 +144,8 @@ test('自己写：保存成标准格式，重启后仍在；停用只记在 Corv
   assert.match((await ask(w, 'save', { skill: s.id, text: text + '\n新增', hash: 'x' })).error, /别处改过/)
   assert.match((await ask(w, 'save', { skill: s.id, text: text.replace('my-skill', 'renamed'), hash: s.hash })).error, /名称要和文件夹名一致/)
   assert.equal((await ask(w, 'save', { skill: s.id, text: text + '\n新增', hash: s.hash })).error, undefined)
+  const edited = await find(w, 'my-skill')
+  assert.deepEqual([edited.enabled, edited.changed], [true, false], '界面保存个人技能后仍保持已确认状态')
   await ask(w, 'toggle', { skill: s.id, on: false })
   await w.close()
   const w2 = h.launch()

@@ -204,7 +204,7 @@ A skill is a folder whose `SKILL.md` says when to use it and what to do. The for
 - **Install.** On the Skills page, select 导入 (Import) for a folder or ZIP file, or 从 GitHub 安装 (Install from GitHub) and enter `owner/repository`. You can read every file first, and what you read is what gets installed.
 - **Update.** Skills installed from GitHub can be checked for updates. You see the diff before replacing anything, and the old copy is kept.
 - **Share.** Export a ZIP file. Export is blocked if the skill contains a saved key or a credential file, and you are warned about personal paths.
-- **Content changes.** A personal Skill installed from GitHub is disabled when its files change. Read the current files and enable it again to approve the new content. Project Skills use the same content-bound enablement rule.
+- **Content changes.** A personal Skill is disabled when its files change. Read the current files and enable it again to approve the new content. Project Skills use the same content-bound enablement rule.
 
 ![Skills in the Ink theme. Personal and project skills appear alongside the selected skill’s instructions and source.](docs/assets/corvix-alpha-skills.png)
 
@@ -235,7 +235,7 @@ Limits to be aware of:
 - API chat and review use Chat Completions-compatible services. The canvas uses the media endpoints described above. Review requests can use the explicitly passed `https_proxy`/`HTTPS_PROXY` and `no_proxy`/`NO_PROXY` environment variables. Canvas, media and local CLI requests keep their existing network behavior.
 - Claude Code can be selected in the settings but has not been verified with the real tool.
 - Codex conversations rely on an interface that Codex marks as experimental. It was verified with codex-cli 0.179.0 and may need changes after an upgrade.
-- The T08 / #35 validation used the real Codex CLI `0.180.0-alpha.5.1` and the public GitHub Skill `obra/superpowers/systematic-debugging` locked to commit `522986d`. The GitHub preview, `SKILL.md` display, install, update check, removal, content-change auto-disable and failure recovery were checked in a Computer Use macOS window. The Codex round read a Skill attachment through the isolated Skill copy, but this Codex build did not expose a callable `read_skill_file` tool. Only public repositories are supported.
+- The T08 / #35 validation used the real Codex CLI `0.180.0-alpha.5.1` and the public GitHub Skill `obra/superpowers/systematic-debugging` locked to commit `522986d`. The GitHub preview, `SKILL.md` display, install, update check, removal, content-change auto-disable and failure recovery were checked in a Computer Use macOS window. The Codex round read a Skill attachment through the isolated Skill copy. `read_skill_file` is an internal tool for the built-in API agent, while Codex CLI reads the read-only Skill copy directly. Only public repositories are supported.
 - [List prices and coverage](docs/usage-pricing.md) were checked on 2026-12-26. USD estimates may lag provider prices. Check OpenRouter charges against its statement and Corvix credits separately in the account ledger.
 
 ## Verification

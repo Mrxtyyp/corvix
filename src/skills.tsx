@@ -89,7 +89,7 @@ export function SkillsPage({ library, task, blocked, chosen, choose, use, menu, 
     } else await done(r.note ?? (on ? '' : x.name + ' 已停用，不会再发给新的模型。用过它的对话里，原来的模型仍记得。'))
   }
   // 项目带来的技能是别人写的，启用前先给你看内容。
-  const flip = (x: Skill) => (!x.enabled && x.origin === 'project' ? open({ kind: 'enable', skill: x }) : void toggle(x, !x.enabled))
+  const flip = (x: Skill) => (!x.enabled && (x.origin === 'project' || x.changed) ? open({ kind: 'enable', skill: x }) : void toggle(x, !x.enabled))
   const close = () => open(null)
   const scopes: [Scope, string][] = [
     ['all', '全部'],
@@ -380,7 +380,7 @@ function Enable({ s, task, close, enable }: { s: Skill; task: string | null; clo
   const run = scripts(s.files)
   return (
     <Modal title={'启用 ' + s.name} close={close}>
-      <p>它是这个项目的仓库带来的，不是你写的。选用时，模型会照着下面的内容做，请先看一遍。</p>
+      <p>{s.origin === 'project' ? '它是这个项目的仓库带来的，不是你写的。' : '这个技能的文件内容发生过变化。'} 选用时，模型会照着下面的内容做，请先看一遍。</p>
       {got?.error ? <p className="conflict">{got.error}</p> : <Reader files={s.files} look={(path) => askSkills('read', task, { skill: s.id, path })} />}
       <p className="small">
         共 {s.files.length} 个文件，{run ? run + ' 个脚本' : '没有脚本'}。内容之后有任何变化，会自动停用。

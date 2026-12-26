@@ -266,7 +266,9 @@ async function start() {
   const isolatedHome = isolated && requestedHome
     ? (() => {
       if (!path.isAbsolute(requestedHome) || requestedHome.includes('\u0000')) throw Error('测试用户目录位置不对')
-      return fs.realpathSync.native(requestedHome)
+      const real = fs.realpathSync.native(requestedHome)
+      if (!fs.statSync(real).isDirectory()) throw Error('测试用户目录不是文件夹')
+      return real
     })()
     : require('node:os').homedir()
   const env = {

@@ -16,7 +16,7 @@ const faults = [
 
 // 子进程只接收这两项，不能把桌面上的其他启动参数透传给执行器。
 function parse(args, desktop = false) {
-  let profile, fault
+  let profile, fault, userHome
   for (const arg of args) {
     guard(typeof arg === 'string', '启动参数无效')
     if (arg.startsWith('--cx-test=')) {
@@ -29,7 +29,8 @@ function parse(args, desktop = false) {
       fault = value
     } else if (arg.startsWith('--cx-user-home=')) {
       const value = arg.slice('--cx-user-home='.length)
-      guard(desktop && path.isAbsolute(value) && !value.includes('\u0000'), '测试用户目录位置不对')
+      guard(!userHome && desktop && path.isAbsolute(value) && !value.includes('\u0000'), '测试用户目录位置不对或重复')
+      userHome = value
     } else guard(desktop && !arg.startsWith('--cx-'), '未知启动参数')
   }
   guard(!fault || profile, '故障仅限指定测试档')

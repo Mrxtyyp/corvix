@@ -338,7 +338,8 @@ function create({ root, home, exposes, clean, env = process.env }) {
     const temp = path.join(s.dir, '.corvix-' + randomUUID())
     fs.writeFileSync(temp, text, { flag: 'wx', mode: 0o644 })
     fs.renameSync(temp, at)
-    return {}
+    const approved = { ...state.approved, [s.at]: kit.digest(kit.snapshot(s.dir)) }
+    return remember({ ...state, approved }, '技能已经保存，但启用状态没有记下来')
   }
 
   // ---------- 导出 ----------
@@ -381,7 +382,10 @@ function create({ root, home, exposes, clean, env = process.env }) {
         return peek(req)
       case 'toggle': {
         const x = s()
-        if (req.on === true) guard(!x.error, x.error)
+        if (req.on === true) {
+          guard(!x.error, x.error)
+          guard(!x.changed || req.hash === x.hash, x.name + ' 的内容刚刚变了，请重新看过再启用')
+        }
         if (x.origin === 'project') {
           const on = { ...state.on }
           if (req.on === true) {

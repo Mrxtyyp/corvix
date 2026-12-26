@@ -203,7 +203,7 @@ npm start
 - **安装：** 在 Skills 页面点“导入”选文件夹或 ZIP，或点“从 GitHub 安装”填 `用户名/仓库名`。安装前可以逐个查看文件，装上的就是你看过的那一份。
 - **更新：** 从 GitHub 装的可以检查更新，先看差异再换，旧的一份另外留着。
 - **分享：** 导出 ZIP。里面有已保存的密钥或凭据类文件就不能导出，有个人路径会先提醒。
-- **内容变化：** 从 GitHub 安装的个人技能内容变化后会自动停用。重新看过当前文件并启用，才会批准新内容。项目技能也遵循相同的内容绑定规则。
+- **内容变化：** 个人技能内容变化后会自动停用。重新看过当前文件并启用，才会批准新内容。项目技能也遵循相同的内容绑定规则。
 
 ![水墨主题的 Skills 页面。中间是个人和项目技能，右侧展示所选技能的内容与来源。](docs/assets/corvix-alpha-skills.png)
 
@@ -234,7 +234,7 @@ npm start
 - 对话与复核使用 Chat Completions 兼容接口，画布使用上文所述的媒体接口。复核请求会读取显式传入的 `https_proxy`/`HTTPS_PROXY` 和 `no_proxy`/`NO_PROXY`，画布、媒体和本机 CLI 保持原有网络行为。
 - 设置里可以选 Claude Code，但还没有用真实的 Claude Code 验证过。
 - Codex 的多轮对话用的是它标为实验性的接口，在 codex-cli 0.179.0 上验证过，升级后可能要调整。
-- T08 / #35 已使用真实 Codex CLI `0.180.0-alpha.5.1` 和公开 GitHub Skill `obra/superpowers/systematic-debugging` 做过验证，来源锁定提交 `522986d`。Computer Use 真机检查了 GitHub 预览、`SKILL.md` 展开、安装、更新检查、移走、内容变化自动停用和失败恢复。Codex 回合通过隔离的技能副本读取了附件，但当前 Codex 版本没有暴露可调用的 `read_skill_file` 工具。只支持公开仓库。
+- T08 / #35 已使用真实 Codex CLI `0.180.0-alpha.5.1` 和公开 GitHub Skill `obra/superpowers/systematic-debugging` 做过验证，来源锁定提交 `522986d`。Computer Use 真机检查了 GitHub 预览、`SKILL.md` 展开、安装、更新检查、移走、内容变化自动停用和失败恢复。Codex 回合通过隔离的技能副本读取了附件。`read_skill_file` 是内置 API 智能体的内部工具，Codex CLI 按设计直接读取只读的 Skill 副本。只支持公开仓库。
 - [标准价与覆盖清单](docs/usage-pricing.md)于 2026-12-26 核对。美元估算可能落后于公开价格，OpenRouter 扣费请查服务账单，Corvix 积分请另查账号流水。
 
 ## 验证
@@ -259,7 +259,7 @@ Issue #35 还在本地未推送分支上完成了真机验收。`npm run typeche
 
 - **自动化测试**用本机替身代替 Codex、模型服务和 GitHub，不调用真实模型，也不碰钥匙串。
 - **使用 Corvix 开发自身。** 在[真实仓库试用 #33](https://github.com/iquhe/corvix/issues/33) 中，Corvix 从干净的客户端仓库创建独立工作树，通过 Codex CLI 实施任务搜索、只读复核和两次返工。代码变化后旧复核只供查看，最终由维护者逐条核实验收。真实 Codex 与 OpenRouter 上的 DeepSeek 也做过同一对话内的模型切换测试。
-- **还没覆盖：** 大型仓库、长时间运行、其他平台，真实 Codex 从计划到自动提交的完整过程，以及 Skills 的真实使用。
+- **还没覆盖：** 大型仓库、长时间运行、其他平台，真实 Codex 从计划到自动提交的完整过程，以及 Skills 的真实更新差异。
 
 ### 试用双向交接（离线原型）
 
