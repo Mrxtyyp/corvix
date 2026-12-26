@@ -136,28 +136,6 @@ test('技能页选用的草稿重挂后只属于当时的接收方，换服务�
   assert.doesNotMatch(show('a'), /乙专用清单/)
 })
 
-test('最后一个模型服务已删除但旧密钥待清理时，重开设置仍有重试入口', () => {
-  const page = (pendingDelete, error = '') => {
-    const d = data()
-    d.settings.pendingDelete = pendingDelete
-    return render(ui.SettingsPage, { data: d, initialTab: 'profiles', send: assert.fail, close: assert.fail, error })
-  }
-  for (const count of [1, 2]) {
-    const html = page(count, '上次删除未成功')
-    assert.ok(plainText(html).includes('有 ' + count + ' 个已解除绑定的旧密钥'))
-    assert.match(plainText(html), /上次刷新时.*后台.*重试.*确认当前状态/)
-    assert.match(html, /role="alert">上次删除未成功/)
-    assert.ok(button(html, '重试删除旧密钥'))
-    assert.ok(button(html, '新增'))
-    assert.equal(button(html, '保存服务'), undefined)
-  }
-  for (const count of [0, undefined]) {
-    const html = page(count)
-    assert.ok(button(html, '保存服务'))
-    assert.equal(button(html, '重试删除旧密钥'), undefined)
-  }
-})
-
 test('切换 API 显示接收方和发送范围，只有原服务有效时才显示取消入口', () => {
   const target = { ...data().chatTarget, granted: false, name: '乙服务', host: 'api.example', model: '乙模型' }
   const show = (previous) => render(ui.ChatTab, {
@@ -384,6 +362,28 @@ test('内容相同的两个版本：后来那次复核不算到前一个头上�
   const [again, now] = see(4, false, [...versions, version(4, { hash: 'same' })])
   assert.equal(again, 1)
   assert.ok(now[2].includes('已有 1 次复核') && now[3].includes('问题标题') && !now[0].includes('其他版本'))
+})
+
+test('最后一个模型服务已删除但旧密钥待清理时，重开设置仍有重试入口', () => {
+  const page = (pendingDelete, error = '') => {
+    const d = data()
+    d.settings.pendingDelete = pendingDelete
+    return render(ui.SettingsPage, { data: d, initialTab: 'profiles', send: assert.fail, close: assert.fail, error })
+  }
+  for (const count of [1, 2]) {
+    const html = page(count, '上次删除未成功')
+    assert.ok(plainText(html).includes('有 ' + count + ' 个已解除绑定的旧密钥'))
+    assert.match(plainText(html), /上次刷新时.*后台.*重试.*确认当前状态/)
+    assert.match(html, /role="alert">上次删除未成功/)
+    assert.ok(button(html, '重试删除旧密钥'))
+    assert.ok(button(html, '新增'))
+    assert.equal(button(html, '保存服务'), undefined)
+  }
+  for (const count of [0, undefined]) {
+    const html = page(count)
+    assert.ok(button(html, '保存服务'))
+    assert.equal(button(html, '重试删除旧密钥'), undefined)
+  }
 })
 
 test('只有连着三条以上的设置变更才合成一行；提醒、报错和旧记录单独显示，内容一条不少', () => {
