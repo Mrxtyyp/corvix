@@ -8,18 +8,39 @@ function probe(b) {
   if (!b.tools) return chat({ content: 'OK' })
   return chat(b.messages.some((m) => m.role === 'tool') ? { content: '收到 7' } : call('echo_number', { n: 7 }))
 }
+// node:test 按注册顺序执行 after，一项报错会跳过后面的清理。
+// 先关闭服务以中断在途请求，再关调度器、删临时源仓库。等全部尝试后再报告错误。
+function chatScope(t) {
+  const hooks = []
+  t.after(async () => {
+    const errors = []
+    for (const close of hooks) {
+      try {
+        await close()
+      } catch (e) {
+        errors.push(e)
+      }
+    }
+    if (errors.length === 1) throw errors[0]
+    if (errors.length) throw new AggregateError(errors, '对话测试清理失败')
+  })
+  return { after: fn => hooks.push(fn) }
+}
+
 // answer(b, n)：b 是请求正文，n 是第几次对话请求（从 1 开始）。返回消息，或 { status, text }。
-export async function openChat(t, answer, { env, repo = makeRepo(t), grant = true, extra = {} } = {}) {
+export async function openChat(t, answer, { env, repo, grant = true, extra = {} } = {}) {
+  const scope = chatScope(t)
   const key = 'sk-chat-' + randomUUID()
   const seen = []
-  const mock = await mockReview(t, async (raw) => {
+  const mock = await mockReview(scope, async (raw) => {
     const b = JSON.parse(raw)
     if (isProbe(b)) return { text: probe(b) }
     seen.push(b)
     const r = await answer(b, seen.length)
     return r?.status || r?.text || r?.sse ? r : { text: chat(r) }
   })
-  const h = harness(t, { env })
+  const h = harness(scope, { env })
+  if (repo === undefined) repo = makeRepo(scope)
   const w = h.launch()
   await w.ready()
   const save = (name, model, k = 'sk-more-' + randomUUID()) => w.command('settings', { action: 'save-profile', profile: { name, baseUrl: mock.base, model }, key: k })
