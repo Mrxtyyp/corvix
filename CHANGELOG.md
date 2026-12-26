@@ -39,6 +39,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 
 ### Fixed
 
+- Dragging a connection on a large canvas now reuses the valid targets for the same source, keeping highlights responsive as the pointer moves.
 - Long unbroken errors in the agent editor now wrap and scroll so the form and actions remain accessible.
 
 - Adding an official model now names the executor, reviewer or agents still using the previous one and where to change them. The existing service and conversation history stay as they were.

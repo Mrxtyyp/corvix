@@ -98,6 +98,48 @@ async function measure(layers, rows) {
     await js(() => document.querySelector('.boards li button').click())
     await frame(() => document.querySelector('[data-card=c0-0] img')?.naturalWidth === 32)
     assert.deepEqual(await js(() => ['[data-card]', '[data-edge]'].map(s => document.querySelectorAll(s).length)), [doc.cards.length, doc.edges.length])
+    if (process.argv.includes('--drag-link')) {
+      // 从第二层拉线，在可连的同层卡和会形成环的上游卡之间移动。
+      const source = await point('[data-card=c1-0] [data-out]')
+      const valid = await point('[data-card=c1-1] header')
+      const upstream = await point('[data-card=c0-0] header')
+      mouse('mouseDown', source)
+      await frame(() => !!document.querySelector('.cv-wires .draft'))
+      const connected = doc.edges.some(e => e.from === 'c1-0' && e.to === 'c2-0')
+      assert.equal(await js(() => !!document.querySelector('[data-card=c2-0].aim-no')), connected)
+      const times = []
+      for (let i = -4; i < 20; i++) {
+        const start = performance.now()
+        mouse('mouseMove', i % 2 ? upstream : valid)
+        await frame(i % 2
+          ? () => !!document.querySelector('[data-card=c0-0].aim-no') && !document.querySelector('.aim-ok')
+          : () => !!document.querySelector('[data-card=c1-1].aim-ok'))
+        if (i >= 0) times.push(performance.now() - start)
+      }
+      mouse('mouseUp', upstream)
+      await frame(() => !document.querySelector('.draft, .aim-no, .aim-ok'))
+      assert.match(await js(() => document.querySelector('main [role=alert]')?.textContent), /绕成一圈/)
+      assert.equal(await js(() => document.querySelectorAll('[data-edge]').length), doc.edges.length)
+      // 错误提示会移动画布，重新定位端口和目标。
+      const target = await point('[data-card=c1-1] header')
+      mouse('mouseDown', await point('[data-card=c1-0] [data-out]'))
+      await frame(() => !!document.querySelector('.cv-wires .draft'))
+      mouse('mouseMove', target)
+      await frame(() => !!document.querySelector('[data-card=c1-1].aim-ok'))
+      mouse('mouseUp', target)
+      await frame(() => !!document.querySelector('[data-edge="c1-0 c1-1"]'))
+      // 增加连线后重新拖动，原先的可用目标应变成不可重复连接。
+      mouse('mouseDown', await point('[data-card=c1-0] [data-out]'))
+      await frame(() => !!document.querySelector('[data-card=c1-1].aim-no'))
+      mouse('mouseUp', await point('[data-card=c1-1] header'))
+      await frame(() => !document.querySelector('.cv-wires .draft'))
+      assert.equal(await js(() => document.querySelectorAll('[data-edge]').length), doc.edges.length + 1)
+      assert.deepEqual(unexpected, [])
+      times.sort((a, b) => a - b)
+      console.log('drag-link', doc.cards.length, 'cards', doc.edges.length, 'edges, n', times.length,
+        'p50/p95 ms', times[9].toFixed(1), times[18].toFixed(1))
+      return
+    }
     const a = '[data-card=c0-0]', b = '[data-card=c1-0]'
     click(await point(a + ' header'))
     await frame(() => !!document.querySelector('.cv-card.on'))

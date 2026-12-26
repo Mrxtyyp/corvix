@@ -69,6 +69,29 @@ export function freeSpot(cards: CanvasCard[], sizes: Map<string, number>, want: 
 }
 
 // ---------- 连线 ----------
+// 拖线时起点固定。沿反向连线一次找齐所有上游，连回其中任意一张都会绕圈。
+// 已有直连也要排除，间接下游仍可连接。这里只生成预览，松手时另用 whyNot 校验。
+export function linkTargets(doc: Pick<CanvasDoc, 'cards' | 'edges'>, from: string): Set<string> {
+  const targets = new Set<string>()
+  const source = doc.cards.find((c) => c.id === from)
+  if (!source || source.kind === 'gen-video') return targets
+  const parents = new Map<string, string[]>()
+  const linked = new Set<string>()
+  for (const { from: start, to } of doc.edges) {
+    if (start === from) linked.add(to)
+    if (!parents.has(to)) parents.set(to, [])
+    parents.get(to)!.push(start)
+  }
+  const upstream = new Set([from])
+  for (const id of upstream) {
+    for (const parent of parents.get(id) ?? []) upstream.add(parent)
+  }
+  for (const c of doc.cards) {
+    if (isGen(c) && !upstream.has(c.id) && !linked.has(c.id)) targets.add(c.id)
+  }
+  return targets
+}
+
 // 不能连时返回原因，能连返回空。规则和 runtime/canvas-store.cjs 一致。
 export function whyNot(doc: Pick<CanvasDoc, 'cards' | 'edges'>, from: string, to: string): string {
   const [a, b] = [doc.cards.find((c) => c.id === from), doc.cards.find((c) => c.id === to)]

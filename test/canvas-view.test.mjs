@@ -55,6 +55,34 @@ test('新卡片不压住别的；还没出图的生成卡片按画幅先留好�
   for (const a of cards) for (const b of cards) if (a !== b) assert.ok(!v.overlap({ ...a, h: 110 }, { ...b, h: 110 }))
 })
 
+test('拖线预览与松手时逐张校验一致，区分上游、重复连线和可复用的下游', () => {
+  const cards = [card('t', 'text'), card('i', 'image'), card('v', 'gen-video'),
+    ...['a', 'b', 'c', 'd', 'e'].map(id => card(id, 'gen-image'))]
+  const edges = [['t', 'a'], ['i', 'b'], ['a', 'b'], ['a', 'c'], ['b', 'd'], ['c', 'd'], ['d', 'e'], ['d', 'v']]
+    .map(([from, to]) => ({ from, to }))
+  for (const d of [doc(cards, edges), doc(cards, edges.slice(3)), doc(cards)]) {
+    for (const from of [...cards.map(c => c.id), 'removed']) {
+      const allowed = v.linkTargets(d, from)
+      for (const c of cards) assert.equal(allowed.has(c.id), !v.whyNot(d, from, c.id), from + ' → ' + c.id)
+    }
+  }
+})
+
+test('拖线预览只扫描一遍连线，不为每个候选重建索引', () => {
+  const cards = Array.from({ length: 100 }, (_, i) => card('c' + i, 'gen-image'))
+  let reads = 0
+  const edges = cards.slice(1).map((c, i) => ({
+    get from() {
+      reads++
+      return cards[i].id
+    },
+    to: c.id,
+  }))
+  const allowed = v.linkTargets(doc(cards, edges), 'c50')
+  assert.deepEqual([...allowed], cards.slice(52).map(c => c.id))
+  assert.equal(reads, edges.length)
+})
+
 test('能不能连：界面和后台的判断一致，包括重复、绕圈、连到自己', () => {
   const kinds = ['text', 'image', 'gen-image', 'gen-video']
   const cards = kinds.flatMap((k) => [card(k + '1', k), card(k + '2', k)])
