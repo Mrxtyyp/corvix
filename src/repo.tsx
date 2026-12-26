@@ -112,21 +112,6 @@ export function PickRepo({ data, send, sel, setSel, title, plain, known, childre
 
 // ---------- 新建任务 ----------
 
-// 打开仓库只检测自动路径。手选路径的结果按工具编号取，旧对话按原路径匹配。
-function codexCheck(data: Data, role = data.settings?.executor) {
-  const automatic = { manual: false, tools: data.tools }
-  if (role?.kind !== 'cli' || role.tool !== 'codex') return automatic
-  if (!role.cliId && !role.path) return automatic
-  const entries = data.settings ? catalog(data.settings) : []
-  const entry = entries.find((x) => x.tool === 'codex' && (role.cliId ? x.id === role.cliId : x.path === role.path))
-  if (!entry) return { manual: !!role.path, tools: undefined }
-  if (!entry.path) return automatic
-  const found = data.settings?.clis?.[entry.id]
-  // 文件不存在时检测结果只有工具编号。版本与登录状态必须来自同一路径。
-  const matches = found?.tool === 'codex' && (found.path === entry.path || (!found.path && found.status === 'missing'))
-  return { manual: true, tools: matches ? found : undefined }
-}
-
 export function NewTask({ data, send, close }: { data: Data; send: Command; close: () => void }) {
   // 路径输入和打开请求的规则见 open-request.ts：手动编辑会作废正在等待或已返回的打开结果。
   const [sel, setSel] = useState(() => pick.initial(data.opened?.path ?? ''))
@@ -1089,6 +1074,21 @@ export function staleBanner(t: Task | undefined, history: boolean): string {
   if (!old) return ''
   const pending = reviews.some((r) => !r.stale && r.status === 'sending') ? '当前版本的复核正在进行，结果回来之前，' : ''
   return `代码已变化：${pending}已有的复核属于旧版本 v1.${old.version}，只能查看。请对当前版本完成复核后再返工或验收。`
+}
+
+// 打开仓库只检测自动路径。手选路径的结果按工具编号取，旧对话按原路径匹配。
+function codexCheck(data: Data, role = data.settings?.executor) {
+  const automatic = { manual: false, tools: data.tools }
+  if (role?.kind !== 'cli' || role.tool !== 'codex') return automatic
+  if (!role.cliId && !role.path) return automatic
+  const entries = data.settings ? catalog(data.settings) : []
+  const entry = entries.find((x) => x.tool === 'codex' && (role.cliId ? x.id === role.cliId : x.path === role.path))
+  if (!entry) return { manual: !!role.path, tools: undefined }
+  if (!entry.path) return automatic
+  const found = data.settings?.clis?.[entry.id]
+  // 文件不存在时检测结果只有工具编号。版本与登录状态必须来自同一路径。
+  const matches = found?.tool === 'codex' && (found.path === entry.path || (!found.path && found.status === 'missing'))
+  return { manual: true, tools: matches ? found : undefined }
 }
 
 // 设置里当前的开发执行者（只用于说明文字；每次操作实际用的工具以操作快照为准）。
