@@ -35,9 +35,13 @@ const task = {
 }
 
 async function check(theme) {
+  const host = ('a'.repeat(55) + '.').repeat(3) + 'example.test:8080'
+  const profiles = ['old.example', host].map((address, i) => ({
+    id: 'service-' + i, name: '同名服务', host: address, baseUrl: 'https://' + address + '/private-route', model: 'demo', keySet: true,
+  }))
   const data = {
     serial: 1, epoch: 1, selected: task.id, tasks: [task], opened: [],
-    settings: { theme, executor, profiles: [], cliCatalog: [{ ...executor, id: 'codex', models: [model] }] },
+    settings: { theme, executor: { kind: 'api', profile: profiles[1].id, model: 'demo' }, profiles, cliCatalog: [{ ...executor, id: 'codex', models: [model] }] },
     agents: [{ id: 'role', name: '演示岗位'.repeat(10), executor, skills: [], directory: '',
       icon: 'bot', prompt: '核对示例', enabled: true, access: 'read' }],
   }
@@ -94,6 +98,27 @@ async function check(theme) {
     await see(() => !!document.querySelector('.sidebar.opened .tasks .item'))
     await tab('.sidebar .skills-entry', '.sidebar .skills-entry:nth-of-type(2)')
     await shot('sidebar')
+    await click('.sidebar .foot > button')
+    await click('.service-tabs button:last-child')
+    await see(() => !!document.querySelector('.model-choice'))
+    assert.ok(await js(() => {
+      const d = document.querySelector('dialog[open]')
+      return d.scrollWidth <= d.clientWidth + 1
+    }), theme + ' 同名服务的长主机名撑宽了设置')
+    await click('.model-choice')
+    await see(() => !!document.querySelector('dialog[open] .model-menu input'))
+    await js(() => document.querySelector('.model-menu input').focus())
+    await wc.insertText('example.test:8080')
+    await see(() => document.querySelectorAll('.model-options section').length === 1)
+    assert.ok(await js(host => {
+      const list = document.querySelector('.model-options')
+      return list.scrollWidth <= list.clientWidth + 1 && list.querySelector('h3')?.textContent.includes(host) &&
+        !list.textContent.includes('private-route') && !!list.querySelector('[aria-pressed=true]')
+    }, host), theme + ' 按主机搜索未保留原选择或暴露地址路径')
+    await click('dialog .model-options button')
+    await see(host => document.querySelector('.model-choice')?.title.includes(host), host)
+    await click('dialog [aria-label="关闭"]')
+    await see(() => !document.querySelector('dialog'))
     await click('.shade')
     await see(() => !document.querySelector('.sidebar.opened'))
     await click('.mobile')

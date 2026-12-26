@@ -23,6 +23,7 @@ import { reviewOf } from './panes'
 import { Badge, Modal } from './views'
 import { time, type Command, type Data, type Finding, type Model, type ReviewRecord, type Task } from './model'
 import * as pick from './open-request'
+import { profileLabel } from './model-picker'
 
 const SEVERITY: Record<Finding['severity'], string> = { blocker: '阻断', major: '主要', minor: '建议' }
 const REVIEW_STATUS: Record<ReviewRecord['status'], string> = {
@@ -1075,8 +1076,9 @@ export function executorLabel(data: Data, t?: Task): string {
   if (e?.kind === 'invalid') return '原选择已失效，请在设置里重新选择'
   if (!e || (e.kind === 'cli' && e.tool === 'codex')) return 'Codex' + (data.tools?.version ? ' · ' + data.tools.version : '') + (e?.model ? ' · ' + e.model : '')
   if (e.kind === 'cli') return 'Claude Code' + (e.model ? ' · ' + e.model : '')
-  const p = data.settings?.profiles.find((x) => x.id === e.profile)
-  return '内置智能体' + (p ? ' · ' + p.name + ' · ' + (e.model ?? p.model) : '')
+  const profiles = data.settings?.profiles ?? []
+  const p = profiles.find((x) => x.id === e.profile)
+  return '内置智能体' + (p ? ' · ' + profileLabel(p, profiles) + ' · ' + (e.model ?? p.model) : '')
 }
 
 // 内置智能体提出的补丁或命令：逐次批准，批准只对这一个请求有效。

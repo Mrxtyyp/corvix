@@ -354,6 +354,12 @@ dialog:has(.console) {
 .form .row {
   flex-wrap: wrap;
 }
+.form > h3 {
+  overflow-wrap: anywhere;
+}
+.form > h3 .badge {
+  white-space: normal;
+}
 .conditions {
   display: grid;
   gap: 8px;

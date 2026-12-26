@@ -2,7 +2,7 @@
 // API Key 只在输入框里停留到保存为止：保存后立刻清空，界面只显示“已设置 / 未设置”。
 import { useEffect, useState } from 'react'
 import { Bot, KeyRound, Plus, RefreshCw, Terminal, ShieldCheck, Trash2 } from 'lucide-react'
-import { catalog, cliLabel, ModelPicker } from './model-picker'
+import { catalog, cliLabel, ModelPicker, profileLabel } from './model-picker'
 import { ProfileForm } from './model-service'
 import { Badge, Modal } from './views'
 import { modelsOf, time, type CliEntry, type CliTool, type Command, type Data, type Profile, type Role, type Settings } from './model'
@@ -134,8 +134,9 @@ function describe(r: AnyRole, data: Data): string {
   if (r.kind === 'invalid') return '原选择已失效'
   if (r.kind === 'cli') return CLI_NAMES[r.tool] + (r.cliId?.endsWith('-alt') ? ' · 备用路径' : '') + ' · ' + (r.model || '工具默认模型')
   if (!('profile' in r)) return '模型服务 · 启动命令'
-  const p = data.settings?.profiles.find((x) => x.id === r.profile)
-  return '模型服务 · ' + (p ? p.name + (r.model ? ' · ' + r.model : '') : '已删除')
+  const profiles = data.settings?.profiles ?? []
+  const p = profiles.find((x) => x.id === r.profile)
+  return '模型服务 · ' + (p ? profileLabel(p, profiles) + (r.model ? ' · ' + r.model : '') : '已删除')
 }
 
 function Profiles({ data, send, error, close, saving, setSaving }: {
@@ -172,7 +173,7 @@ function Profiles({ data, send, error, close, saving, setSaving }: {
       {profiles.map((p) => (
         <article key={p.id}>
           <div className="row">
-            <strong>{p.name}</strong>
+            <strong>{profileLabel(p, profiles)}</strong>
             <span className="end" />
             <Badge text={p.keySet ? 'API Key 已设置' : '未设置 API Key'} />
           </div>
@@ -201,7 +202,7 @@ function Profiles({ data, send, error, close, saving, setSaving }: {
             <button disabled={!p.keySet} onClick={() => send('settings', { action: 'unbind-key', profile: p.id })}>
               解除密钥绑定
             </button>
-            <button className="quiet" aria-label={'删除 ' + p.name} onClick={() => send('settings', { action: 'remove-profile', profile: p.id })}>
+            <button className="quiet" aria-label={'删除 ' + profileLabel(p, profiles)} onClick={() => send('settings', { action: 'remove-profile', profile: p.id })}>
               <Trash2 />
             </button>
           </div>

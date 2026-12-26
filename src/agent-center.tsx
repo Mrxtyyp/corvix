@@ -1,7 +1,7 @@
 // 智能体中心。岗位配置与项目对话分开管理，只有调度器确认新任务后才切换页面。
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowUpRight, Bot, Check, ChevronRight, Code2, Compass, Copy, FolderOpen, Layers, MessageSquare, PenTool, Pencil, Plus, Power, Search, ShieldCheck, Sparkles } from 'lucide-react'
-import { choices, ModelPicker } from './model-picker'
+import { choices, ModelPicker, profileLabel } from './model-picker'
 import type { AgentProfile, Command, Data, Role, Skill, Task } from './model'
 import { PickRepo } from './repo'
 import * as pick from './open-request'
@@ -25,9 +25,12 @@ function option(data: Data, executor: Role) {
     v.kind === 'cli' && executor.kind === 'cli' ? v.cliId === executor.cliId && v.model === executor.model :
     v.kind === 'api' && executor.kind === 'api' && v.profile === executor.profile && v.model === executor.model)
 }
-const engine = (r: Role, data: Data) => r.kind === 'cli'
-  ? 'Codex CLI · ' + (r.cliId === 'codex-alt' ? '备用路径 · ' : '') + (r.model || '默认模型')
-  : (data.settings?.profiles.find((p) => p.id === r.profile)?.name ?? '服务已移除') + ' · ' + r.model
+function engine(r: Role, data: Data) {
+  if (r.kind === 'cli') return 'Codex CLI · ' + (r.cliId === 'codex-alt' ? '备用路径 · ' : '') + (r.model || '默认模型')
+  const profiles = data.settings?.profiles ?? []
+  const p = profiles.find((x) => x.id === r.profile)
+  return (p ? profileLabel(p, profiles) : '服务已移除') + ' · ' + r.model
+}
 function Face({ icon }: { icon: string }) {
   const Glyph = icons[icon as Icon] ?? Bot
   return <span className={'ac-face ac-' + icon}><Glyph /></span>

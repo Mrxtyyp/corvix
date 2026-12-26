@@ -18,6 +18,9 @@ export { TaskCenter } from './task-center'
 export { taskQueue } from './task-queue'
 export { ReviewFiles } from './task-center-files'
 export { WorkflowEditor } from './workflow-editor'
+export { choices, ModelPicker } from './model-picker'
+export { SettingsPage as ServiceSettings } from './settings'
+export { executorLabel as serviceExecutorLabel } from './repo'
 export { WorkflowSetup } from './workflow-run'
 export { ParallelPage } from './parallel'
 export { HandoffButton, HandoffCenter } from './handoff'
@@ -378,6 +381,40 @@ test('只有连着三条以上的设置变更才合成一行；提醒、报错�
   const text = plainText(render(ui.ChatTab, { m: model(), data: data([note('a'), note('b'), note('c'), user]), error: '', mentioned: 0, configure() {} }))
   assert.match(text, /提示c，另有 2 条变更/)
   for (const x of ['提示a', '提示b', '你好']) assert.ok(text.includes(x), x)
+})
+
+test('同名模型服务显示主机和端口，四个入口仍按服务编号选择，工具限制不变', () => {
+  const service = (id, host, name = '演示站') => ({
+    id, name, host, baseUrl: 'https://' + host + '/private-route', model: 'demo', keySet: true, check: { ok: true, tools: false },
+  })
+  const profiles = [service('one', 'old.example'), service('two', 'new.example:8080'), service('three', 'new.example:8090'), service('four', 'other.example', '单独服务')]
+  const value = { kind: 'api', profile: 'two', model: 'demo' }
+  const settings = { ...data().settings, profiles, executor: value }
+  for (const usage of ['chat', 'agent', 'executor', 'reviewer']) {
+    const groups = ui.choices(settings, usage)
+    assert.equal(groups[0].label, 'Codex')
+    assert.deepEqual(groups.slice(-4).map((g) => g.label), ['演示站 · old.example', '演示站 · new.example:8080', '演示站 · new.example:8090', '单独服务'])
+    const option = groups.find((g) => g.id === 'two').choices[0]
+    assert.deepEqual(option.value, value)
+    assert.equal(option.reason, usage === 'reviewer' ? '' : '不支持工具调用')
+    const html = render(ui.ModelPicker, { settings: { ...settings, profiles: [...profiles].reverse() }, usage, label: '模型', value })
+    assert.match(html, /title="演示站 · new.example:8080 · demo"/)
+    assert.doesNotMatch(html, /private-route|old\.example|8090/)
+  }
+  assert.equal(ui.serviceExecutorLabel({ settings }), '内置智能体 · 演示站 · new.example:8080 · demo')
+})
+
+test('同名同主机的服务按设置列表位置区分，选项、设置和删除按钮可以核对', () => {
+  const base = { name: '同名', host: 'same.example', model: 'demo', keySet: true }
+  const profiles = ['one', 'two', 'three'].map((id) => ({ ...base, id, baseUrl: 'https://same.example/' + id }))
+  profiles[0].model = ''
+  const settings = { ...data().settings, profiles, executor: { kind: 'api', profile: 'two', model: 'demo' } }
+  const groups = ui.choices(settings, 'chat')
+  assert.deepEqual(groups.slice(-2).map((g) => g.label), ['同名 · same.example · 第 2 项', '同名 · same.example · 第 3 项'])
+  const page = (initialTab) => render(ui.ServiceSettings, { data: { settings }, initialTab, error: '' })
+  assert.match(page('profiles'), /<strong>同名 · same.example · 第 2 项<\/strong>/)
+  assert.match(page('profiles'), /aria-label="删除 同名 · same.example · 第 3 项"/)
+  assert.match(page('roles'), /模型服务 · 同名 · same.example · 第 2 项 · demo/)
 })
 
 test('差异不重复显示文件头，但新增、删除、改名、改权限要看得到', () => {

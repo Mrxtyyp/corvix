@@ -6,6 +6,7 @@ import { askCanvas, batchSummary, sendAll, sendOne } from './canvas-api'
 import { Elapsed, Media } from './canvas-cards'
 import { busy, bytes, change, costText, filesOf, generationDefaults, isGen, isPicture, link, long, NAMES, nowText, paramText, quoteKey, runsOf, shownFile, sourcesOf, spentText, totalText, whyNot } from './canvas-view'
 import { dollars } from './usage'
+import { profileLabel } from './model-picker'
 import type { CanvasCard, CanvasDoc, CanvasEdge, CanvasModel, CanvasParams, CanvasQuote, CanvasRun, LinkRole, Profile } from './model'
 
 // ---------- 模型列表 ----------
@@ -284,7 +285,7 @@ function Make({ id, doc, runs, c, mine, profiles, blocked, edit, flush, remove, 
             {!profile && <option value="">请选择</option>}
             {profiles.map((p) => (
               <option key={p.id} value={p.id} disabled={!p.keySet}>
-                {p.name}
+                {profileLabel(p, profiles)}
                 {!p.keySet && '（没有 Key）'}
               </option>
             ))}

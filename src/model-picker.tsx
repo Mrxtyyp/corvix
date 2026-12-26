@@ -1,11 +1,20 @@
 import { useState } from 'react'
 import { Check, ChevronDown, Search } from 'lucide-react'
-import { modelsOf, type CliEntry, type Role, type Settings } from './model'
+import { modelsOf, type CliEntry, type Profile, type Role, type Settings } from './model'
 import { Modal } from './views'
 
 export const cliName = (tool: string) => tool === 'claude' ? 'Claude Code' : 'Codex'
 export const cliLabel = (c: CliEntry) => cliName(c.tool) + (c.id !== c.tool ? ' · 备用路径' : '')
 export const catalog = (s: Settings) => s.cliCatalog ?? [{ id: 'codex', tool: 'codex', models: [] }, { id: 'claude', tool: 'claude', models: [] }] as CliEntry[]
+
+// 同名时只补主机，不把地址路径带到选择器。主机也相同则和设置列表的顺序对照。
+export function profileLabel(p: Profile, profiles: Profile[]) {
+  const others = profiles.filter((x) => x.id !== p.id && x.name === p.name)
+  if (!others.length) return p.name
+  const label = p.host ? p.name + ' · ' + p.host : p.name
+  if (p.host && !others.some((x) => x.host === p.host)) return label
+  return label + ' · 第 ' + (profiles.findIndex((x) => x.id === p.id) + 1) + ' 项'
+}
 
 // 每个入口只交换服务、工具和模型的引用。旧对话按原路径匹配，不能因为列表排序切到另一个模型。
 type Usage = 'agent' | 'chat' | 'executor' | 'reviewer'
@@ -18,7 +27,7 @@ export function choices(s: Settings, usage: Usage) {
     })),
   }))
   const api = s.profiles.filter((p) => p.model).map((p) => ({
-    id: p.id, label: p.name,
+    id: p.id, label: profileLabel(p, s.profiles),
     choices: modelsOf(p).map(({ model, check }) => ({
       label: model, value: { kind: 'api', profile: p.id, model } as Role,
       reason: !p.keySet ? '未设置密钥' : !check ? '未检测' : check.stage === '检测中' ? '检测中' : !check.ok ? '检测未通过' : !check.tools && usage !== 'reviewer' ? '不支持工具调用' : '',
