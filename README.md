@@ -13,7 +13,7 @@
 Corvix is a local-first desktop workbench. Set up a service or CLI once and pick a compatible model for each agent, conversation, task, review or canvas card. Coding tasks use separate Git worktrees, with reviews and acceptance records tied to each version. The canvas works without a repository.
 
 > **Alpha · macOS on Apple silicon · Chinese interface**
-> The current development branch is `alpha/integration` at `f6c0c79`. The app version is `0.1.4-rc.5`. You can run it from source. The private test DMG is distributed separately. See the [release notes](CHANGELOG.md).
+> Development takes place on `alpha/integration`. The app version is `0.1.4-rc.5`. You can run it from source. The private test DMG is distributed separately. See the [release notes](CHANGELOG.md).
 
 [Quick start](#quick-start) · [Task center](#task-center) · [Install and upgrade](docs/product/install-checklist.en.md) · [Project board](https://github.com/users/iquhe/projects/1/views/1) · [Available tasks](https://github.com/users/iquhe/projects/1/views/5)
 
@@ -47,6 +47,8 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 
 The DMG targets Macs with Apple silicon and declares macOS 13 as its minimum version. Verify the source and check the SHA-256 digest supplied with the file. This build has an ad hoc signature and has not been notarized by Apple. macOS may block a downloaded copy. See [Apple's guidance on opening apps safely](https://support.apple.com/en-us/102445).
 
+Several builds can share an app version. In Terminal, type `shasum -a 256` followed by a space, drag in the DMG and press Return. Match the original filename, commit and digest to the [maintainer’s test build record](https://github.com/iquhe/corvix/issues/43). Stop if any of them differ.
+
 1. In Finder, press `Shift + Command + H` and create a writable local folder in your home directory.
 2. Open the DMG, drag `Corvix.app` into that folder, eject the disk image and launch the copy. The app needs write access to the folder beside it to create its data directory.
 3. To update, quit the app and replace only `Corvix.app`. Keep the adjacent `CorvixData` folder. The app includes Electron and runs without a separate installation of Node.js or npm.
@@ -60,6 +62,7 @@ Use a Mac with Apple silicon, Git, Node.js 22.14 or later and npm 11 or later. T
 ```sh
 git clone --branch alpha/integration https://github.com/iquhe/corvix.git
 cd corvix
+git rev-parse --short HEAD
 npm ci --ignore-scripts
 npm run runtime
 mkdir -p installs
@@ -240,27 +243,39 @@ Limits to be aware of:
 
 ## Verification
 
+For source builds, include the commit from `git rev-parse --short HEAD` in bug reports and mention any local changes. For a packaged build, include the original filename and digest.
+
 ```sh
 npm run typecheck
 npm run build
 npm test
 ```
 
-On 2026-12-26, the merged `alpha/integration` baseline passed type checking and the production build on macOS. Its full suite ran 911 tests and all 911 passed. PR #140 adds focused regression coverage, with review-proxy 6/6, proxy-lab 4/4, proxy 35/35, review-chain 19/19, runtime-isolation 76/76 and chat-steps-guard 7/7 passing. The full suite was not rerun after these focused additions. The 10 approved collaborator PRs in this batch (#128, #129, #130, #131, #132, #135, #136, #137, #138 and #139) and privacy cleanup PR #134 were independently reviewed, merged and included in the baseline.
+### Source verification
 
-PR #134 resolved its CHANGELOG conflict at fixed commit `0d39f7a`. The focused privacy suites `test/late-key-masking.test.mjs`, `test/canvas-ipc.test.mjs` and `test/chat-purge.test.mjs` passed 44/44. A temporary merge with `alpha/integration` passed the related 54/54 regression set. The post-merge full `npm test`, real Electron window, system Keychain and real model service remain outside this verification.
+On 2026-12-27, commit `a108041` passed type checking and the production build on an Apple silicon Mac with Node.js 22.24.0. Running `node --test --test-concurrency=3 test/*.test.mjs` covered the same files as `npm test`. All 937 tests passed.
 
-Issue #35 has completed local validation for the current Skills implementation. `npm run typecheck`, `npm run build` and the Skills-focused suites passed. The main-process isolation and Skills suites ran with `node --test --test-concurrency=2 test/runtime-isolation.test.mjs test/skills.test.mjs test/skills-codex.test.mjs test/skills-chat.test.mjs`, with 142 tests passing. The real Codex round used read-only permissions and left its worktree clean. The remaining gaps are the full repository suite and update-diff behavior on a real remote change.
+- To repeat the 89 upgrade, restart and isolation tests included in that total, run `node --test --test-concurrency=2 test/recovery-rc5.test.mjs test/reboot.test.mjs test/runtime-isolation.test.mjs`. See the [recovery checklist in Chinese](docs/product/recovery-rc5.md).
+- After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately. All four simulated canvas receipt scenarios passed and are counted separately.
+- [`node scripts/snapshot-benchmark.mjs`](scripts/snapshot-benchmark.mjs) added as many new files as tracked files in temporary repositories with 100, 1,000 and 10,000 tracked files. In the largest case, the saved diff contained 2,097,152 of 3,887,228 bytes. Changing only the last byte beyond the saved excerpt still changed the snapshot hash.
+
+These checks used synthetic data. Large real-world repositories and installation and upgrades on a second Mac still need verification.
+
+### Earlier checks
+
+On 2026-12-26, the merged `alpha/integration` baseline passed type checking and the production build on macOS. Its full suite ran 911 tests and all 911 passed. PR #140 adds focused regression coverage, with review-proxy 6/6, proxy-lab 4/4, proxy 35/35, review-chain 19/19, runtime-isolation 76/76 and chat-steps-guard 7/7 passing. That round did not repeat the full suite after adding the focused tests. The 10 approved collaborator PRs in this batch (#128, #129, #130, #131, #132, #135, #136, #137, #138 and #139) and privacy cleanup PR #134 were independently reviewed, merged and included in the baseline.
+
+PR #134 resolved its CHANGELOG conflict at fixed commit `0d39f7a`. The focused privacy suites `test/late-key-masking.test.mjs`, `test/canvas-ipc.test.mjs` and `test/chat-purge.test.mjs` passed 44/44. A temporary merge with `alpha/integration` passed the related 54/54 regression set. That round did not cover the post-merge full suite, Electron windows, the system Keychain or a live model service.
+
+Issue #35 has completed local validation for the current Skills implementation. `npm run typecheck`, `npm run build` and the Skills-focused suites passed. The main-process isolation and Skills suites ran with `node --test --test-concurrency=2 test/runtime-isolation.test.mjs test/skills.test.mjs test/skills-codex.test.mjs test/skills-chat.test.mjs`, with 142 tests passing. The real Codex round used read-only permissions and left its worktree clean. That round did not repeat the full repository suite. Showing the diff for a real upstream change still needs verification.
 
 The review proxy path in [#45](https://github.com/iquhe/corvix/issues/45) is covered by dedicated offline tests for proxy routing, authentication, timeout handling, IPv6 literals and the desktop scheduler environment boundary.
-
-After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately. All four simulated canvas receipt scenarios passed and are counted separately.
 
 In [the real multi-agent trial #30](https://github.com/iquhe/corvix/issues/30), candidate `3616af5` completed six role runs using a signed-in Codex CLI and synthetic orders. A tester and an architect reviewed the CSV exporter in parallel, then checked the updated version after the developer added the BOM option. Neither restart resent work. The integrated desktop build was checked with offline fixtures. [Installation on a second Mac](https://github.com/iquhe/corvix/issues/43) remains open.
 
 - **Automated tests** use local stand-ins for Codex, the model services and GitHub. They never call a real model or touch the keychain.
 - **Building Corvix with Corvix.** In [repository trial #33](https://github.com/iquhe/corvix/issues/33), Corvix created an isolated worktree from its clean client repository. Codex CLI implemented task search, reviewed it in read-only sessions and made two rounds of revisions. Earlier reviews became read-only after changes. The maintainer checked each criterion on the final version. Codex and DeepSeek on OpenRouter have also been tested in the same conversation.
-- **Not covered yet:** large repositories, long runs, other platforms, the full path from plan to automatic commit with the real Codex CLI, and real Skill update diffs.
+- **Remaining checks** include large real-world repositories, extended runs, other platforms, the full path from plan to automatic commit with the real Codex CLI, and real Skill update diffs.
 
 ### Try a two-way handoff offline
 

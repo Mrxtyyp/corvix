@@ -13,7 +13,7 @@
 Corvix 是本地优先的桌面工作台。模型服务和本机工具只需配置一次，智能体、项目对话、执行、复核和画布按用途选用。开发任务在独立的 Git 工作树中进行，复核和验收记录跟随代码版本。画布可以脱离代码仓库单独使用。
 
 > **Alpha · macOS（Apple 芯片）· 中文界面**
-> 当前开发分支为 `alpha/integration`，最近合入版本为 `f6c0c79`，应用版本为 `0.1.4-rc.5`。仓库提供源码启动方式。内测 DMG 单独提供，尚未公开发布。参见[更新记录](CHANGELOG.zh-CN.md)。
+> 开发分支为 `alpha/integration`，应用版本为 `0.1.4-rc.5`。可从源码启动。内测 DMG 单独提供，尚未公开发布。参见[更新记录](CHANGELOG.zh-CN.md)。
 
 [快速上手](#快速上手) · [任务中心](#任务中心) · [安装与升级](docs/product/install-checklist.md) · [开发看板](https://github.com/users/iquhe/projects/1/views/1) · [可认领任务](https://github.com/users/iquhe/projects/1/views/5)
 
@@ -47,6 +47,8 @@ Corvix 是本地优先的桌面工作台。模型服务和本机工具只需配�
 
 适用于 Apple 芯片 Mac，安装包声明的最低系统为 macOS 13。请先核对来源及随包提供的 SHA-256 校验值。内测包仅有本地临时签名，未经 Apple 公证，下载后系统可能阻止启动。遇到安全提示时请参阅 [Apple 的打开说明](https://support.apple.com/zh-cn/102445)。
 
+同一应用版本可能对应多个构建。在终端输入 `shasum -a 256` 和一个空格，拖入 DMG 文件，按回车。用原文件名、提交号和摘要核对[维护者的验收包记录](https://github.com/iquhe/corvix/issues/43)。不一致时请先停止安装。
+
 1. 在访达中按 `Shift + Command + H`，在个人主目录下新建一个可写的本地文件夹。
 2. 打开 DMG，把 `Corvix.app` 拖进新文件夹，推出磁盘映像，再启动复制出来的应用。直接从只读映像启动会导致数据目录无法创建。
 3. 更新前退出应用，只替换 `Corvix.app`，保留同级的 `CorvixData`。安装版已包含 Electron，无需另装 Node.js 或 npm。
@@ -60,6 +62,7 @@ Corvix 是本地优先的桌面工作台。模型服务和本机工具只需配�
 ```sh
 git clone --branch alpha/integration https://github.com/iquhe/corvix.git
 cd corvix
+git rev-parse --short HEAD
 npm ci --ignore-scripts
 npm run runtime
 mkdir -p installs
@@ -239,27 +242,39 @@ npm start
 
 ## 验证
 
+反馈源码问题时，请附上 `git rev-parse --short HEAD` 输出的提交号，并注明是否有本地改动。安装包问题请附原文件名和摘要。
+
 ```sh
 npm run typecheck
 npm run build
 npm test
 ```
 
-2026-12-26 对合入后的 `alpha/integration` 基线构建完成类型检查和生产构建。基线完整测试共 911 项，全部通过。#140 另外补充了定向回归，其中 review-proxy 6/6、proxy-lab 4/4、proxy 35/35、review-chain 19/19、runtime-isolation 76/76、chat-steps-guard 7/7 均通过。新增定向测试后没有再次运行全量测试。本批次 10 个已批准的合作 PR（#128、#129、#130、#131、#132、#135、#136、#137、#138、#139）以及隐私清理 PR #134 已经过独立复核并合入基线。
+### 源码复测
 
-PR #134 在固定提交 `0d39f7a` 上完成了 CHANGELOG 冲突处理。`test/late-key-masking.test.mjs`、`test/canvas-ipc.test.mjs` 和 `test/chat-purge.test.mjs` 共 44/44 通过。临时合入 `alpha/integration` 后，相关联回归 54/54 通过。未覆盖合入后的全仓 `npm test`、Electron 真机窗口、真实系统钥匙串和真实模型服务。
+2026-12-27 在 Apple 芯片 Mac 上使用 Node.js 22.24.0 复测提交 `a108041`。类型检查和生产构建通过。用 `node --test --test-concurrency=3 test/*.test.mjs` 运行和 `npm test` 相同的测试文件，937 项全部通过。
 
-Issue #35 已完成当前 Skills 实现的本地验收。`npm run typecheck`、`npm run build` 通过，Skills 定向测试、主进程隔离测试共 142 项全部通过。真实 Codex 使用只读权限，工作树保持干净。剩余边界包括全仓测试和真实远端更新差异。
+- 按[恢复检查表](docs/product/recovery-rc5.md)核对升级、重启和数据隔离。可用 `node --test --test-concurrency=2 test/recovery-rc5.test.mjs test/reboot.test.mjs test/runtime-isolation.test.mjs` 单独复跑这 89 项，已计入全量。
+- 构建后另行运行 `node_modules/.bin/electron test/canvas-receipt.electron.cjs`，4 个模拟回执场景均通过，单独计数。
+- 运行 [`node scripts/snapshot-benchmark.mjs`](scripts/snapshot-benchmark.mjs)，在临时仓库中为 100、1,000 和 10,000 个已跟踪文件各加入等量新文件。最大一档的差异正文共 3,887,228 字节，留档 2,097,152 字节。只改留档范围之外的最后一个字节，快照哈希仍随之变化。
+
+上述复测使用合成数据，真实大型仓库和第二台 Mac 的安装升级仍待验证。
+
+### 早期验证记录
+
+2026-12-26 对合入后的 `alpha/integration` 基线构建完成类型检查和生产构建。基线完整测试共 911 项，全部通过。#140 另外补充了定向回归，其中 review-proxy 6/6、proxy-lab 4/4、proxy 35/35、review-chain 19/19、runtime-isolation 76/76、chat-steps-guard 7/7 均通过。当时没有在新增定向测试后重跑全量。本批次 10 个已批准的合作 PR（#128、#129、#130、#131、#132、#135、#136、#137、#138、#139）以及隐私清理 PR #134 已经过独立复核并合入基线。
+
+PR #134 在固定提交 `0d39f7a` 上完成了 CHANGELOG 冲突处理。`test/late-key-masking.test.mjs`、`test/canvas-ipc.test.mjs` 和 `test/chat-purge.test.mjs` 共 44/44 通过。临时合入 `alpha/integration` 后，相关联回归 54/54 通过。这一轮未单独覆盖合入后的全仓测试、Electron 窗口、真实系统钥匙串和真实模型服务。
+
+Issue #35 已完成当前 Skills 实现的本地验收。`npm run typecheck`、`npm run build` 通过，Skills 定向测试、主进程隔离测试共 142 项全部通过。真实 Codex 使用只读权限，工作树保持干净。当时没有重跑全仓测试。真实上游内容变化后的更新差异仍需验证。
 
 [#45](https://github.com/iquhe/corvix/issues/45) 的复核代理发送层已补充离线测试，覆盖代理路由、鉴权、超时、IPv6 字面量和桌面调度器的代理环境透传。
-
-构建后另行运行 `node_modules/.bin/electron test/canvas-receipt.electron.cjs`，4 个模拟回执场景均通过。这 4 项单独计数。
 
 在[真实多岗位验收 #30](https://github.com/iquhe/corvix/issues/30) 中，候选提交 `3616af5` 使用已登录的 Codex CLI 和虚构订单完成了 6 次岗位运行。开发交付后，测试和架构并行复验，增加 BOM 选项后再复验一次。两次重启均未重发。集成版使用离线替身复查桌面交互。[第二台 Mac 安装验证](https://github.com/iquhe/corvix/issues/43)仍待完成。
 
 - **自动化测试**用本机替身代替 Codex、模型服务和 GitHub，不调用真实模型，也不碰钥匙串。
 - **使用 Corvix 开发自身。** 在[真实仓库试用 #33](https://github.com/iquhe/corvix/issues/33) 中，Corvix 从干净的客户端仓库创建独立工作树，通过 Codex CLI 实施任务搜索、只读复核和两次返工。代码变化后旧复核只供查看，最终由维护者逐条核实验收。真实 Codex 与 OpenRouter 上的 DeepSeek 也做过同一对话内的模型切换测试。
-- **还没覆盖：** 大型仓库、长时间运行、其他平台，真实 Codex 从计划到自动提交的完整过程，以及 Skills 的真实更新差异。
+- **待验证范围**包括真实大型仓库、长时间运行、其他平台、真实 Codex 从计划到自动提交的完整过程，以及 Skills 的真实更新差异。
 
 ### 试用双向交接（离线原型）
 
