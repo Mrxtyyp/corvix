@@ -1,8 +1,9 @@
 // 分步对话测试共用：步骤、模拟模型的回答、核实和验收。
+import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { decideOn, waitPending } from './agent.mjs'
 import { call, idle, openChat } from './chat.mjs'
-import { chatReply, until } from './harness.mjs'
+import { chatReply } from './harness.mjs'
 
 export const git = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } }).trim()
 export const STEPS = [
@@ -41,7 +42,7 @@ export async function verify(w) {
 }
 export const accept = (w, expected, author = w.task().chat.author) => w.command('accept', { author }, expected)
 
-// 开始第 1 步，等后台扫描到指定的改动后核实。
+// 开始第 1 步，在本轮所有改动完成后刷新并核实。
 export async function stepOne(t) {
   const ctx = await setup(t)
   const { w } = ctx
@@ -51,8 +52,9 @@ export async function stepOne(t) {
   const change = async (act) => {
     const n = w.task().versions.length
     act()
-    await until(() => w.task().versions.length > n)
-    await new Promise((r) => setTimeout(r, 1300))
+    // 轮询可能只扫到创建链接、尚未 git add 的中间版本。等调度器重新扫描完再提交证据。
+    await w.command('refresh')
+    assert.ok(w.task().versions.length > n, '改动后应产生新版本')
     await verify(w)
   }
   return { ...ctx, wt, change, tree: () => git(wt, '-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', 'HEAD').split('\n') }
