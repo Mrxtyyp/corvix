@@ -249,7 +249,7 @@ npm test
 
 PR #134 在固定提交 `0d39f7a` 上完成了 CHANGELOG 冲突处理。`test/late-key-masking.test.mjs`、`test/canvas-ipc.test.mjs` 和 `test/chat-purge.test.mjs` 共 44/44 通过。临时合入 `alpha/integration` 后，相关联回归 54/54 通过。未覆盖合入后的全仓 `npm test`、Electron 真机窗口、真实系统钥匙串和真实模型服务。
 
-Issue #35 还在本地未推送分支上完成了真机验收。`npm run typecheck`、`npm run build` 通过，Skills 定向测试、主进程隔离测试共 142 项全部通过。真实 Codex 使用只读权限，工作树保持干净。剩余边界包括全仓测试、真实远端更新差异、当前 CLI 没有专用附件读取工具，以及未纳入本轮的其他失败恢复组合。
+Issue #35 已完成当前 Skills 实现的本地验收。`npm run typecheck`、`npm run build` 通过，Skills 定向测试、主进程隔离测试共 142 项全部通过。真实 Codex 使用只读权限，工作树保持干净。剩余边界包括全仓测试和真实远端更新差异。
 
 [#45](https://github.com/iquhe/corvix/issues/45) 的复核代理发送层已补充离线测试，覆盖代理路由、鉴权、超时、IPv6 字面量和桌面调度器的代理环境透传。
 

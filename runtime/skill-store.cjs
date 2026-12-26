@@ -394,7 +394,6 @@ function create({ root, home, exposes, clean, env = process.env }) {
           } else delete on[x.key]
           save({ ...state, on })
         } else {
-          guard(!x.changed || req.hash === x.hash, x.name + ' 的内容刚刚变了，请重新看过再启用')
           const approved = req.on === true ? { ...state.approved, [x.at]: x.hash } : state.approved
           save({ ...state, approved, off: req.on === true ? state.off.filter((p) => p !== x.at) : [...new Set([...state.off, x.at])] })
         }

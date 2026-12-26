@@ -272,7 +272,7 @@ function Detail({ s, task, blocked, open, use, flip, close }: { s: Skill; task: 
                   !s.error && (
                     <button className="primary" disabled={blocked} onClick={flip}>
                       <Check />
-                      {s.origin === 'project' ? '看过再启用' : '启用'}
+                      {s.origin === 'project' || s.changed ? '看过再启用' : '启用'}
                     </button>
                   )
                 )}
