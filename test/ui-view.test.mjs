@@ -105,6 +105,30 @@ test('只读交接界面区分不可用、外发核对、结果未知与本地�
   assert.doesNotMatch(closed, /新建交接|仅批准本次发送|确认交回/)
 })
 
+test('对话中断时保留排队文字，不承诺继续转交或提示插话', () => {
+  const queued = [{ id: 'q1', text: '保留甲' }, { id: 'q2', text: '保留乙' }]
+  const show = (op, more) => render(ui.ChatTab, {
+    m: model({ op: { id: 'run', kind: 'chat', pid: 91, phase: '执行中', queued, ...op } }, more),
+    data: data(), error: '', mentioned: 0, configure() {},
+  })
+  assert.match(plainText(show({})), /保留甲 排队中.*保留乙 排队中/)
+  assert.match(show({}), /title="插话/)
+  for (const [op, more, reason] of [
+    [{ phase: '重启待核实' }, {}, /核实/],
+    [{ phase: '状态未知 · 停止未确认', stopping: true }, {}, /核实/],
+    [{ phase: '正在停止', stopping: true }, {}, /正在停止/],
+    [{}, { lost: true, failure: '调度失联' }, /未确认/],
+    [{}, { failure: '无法保存' }, /未确认/],
+  ]) {
+    const html = show(op, more)
+    const hints = [...html.matchAll(/class="bubble mine waiting">.*?<span class="small">(.*?)<\/span>/g)]
+    assert.equal(hints.length, 2)
+    for (const [, hint] of hints) assert.match(hint, reason)
+    assert.match(plainText(html), /保留甲.*保留乙/)
+    assert.doesNotMatch(html, /下一步之前|title="插话/)
+  }
+})
+
 test('从技能页新建对话期间切换接收方，必须重新选择技能', () => {
   const pending = { skill: { id: 's', name: '核对' }, bind: 'a' }
   assert.equal(ui.applyPendingPick('new-chat', pending, 'b'), false)

@@ -107,6 +107,10 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
   const lastPlan = items.filter((x) => x.plan).at(-1)?.id
   // 工具结果按位置配给前面那条回复：不同模型可能用同一个编号。
   const results = useMemo(() => pairResults(items), [items])
+  const queueHint = failure || m.lost ? '未确认是否送达，请重开后核对'
+    : unknown ? '未确认是否送达，请核实后查看草稿'
+    : op?.stopping ? '正在停止，请在结束后核对草稿'
+    : '排队中，会在下一步之前告诉它'
   return (
     <>
       <div
@@ -143,7 +147,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
         {op?.queued?.map((q) => (
           <div className="bubble mine waiting" key={q.id}>
             <p>{q.text}</p>
-            <span className="small">排队中，会在下一步之前告诉它</span>
+            <span className="small">{queueHint}</span>
           </div>
         ))}
         {typing?.text && (
@@ -499,7 +503,10 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
       </div>
     )
   const access = t.chat?.access ?? 'read'
-  const can = !blocked && !sent && !!draft.trim() && draft.length <= 20000 && !op?.stopping && !(op && picks.length)
+  // 多条退回的插话会拼到现有草稿前面，可能超过单次输入的上限。
+  const tooLong = draft.length > 20000
+  const can = !blocked && !sent && !!draft.trim() && !tooLong && !op?.stopping && !(op && picks.length)
+  const sendTitle = blocked || op?.stopping ? '暂时无法发送' : op ? '插话：在它做下一步之前告诉它（回车）' : '发送（回车）'
   const submit = () => {
     if (!can) return
     const id = crypto.randomUUID()
@@ -518,6 +525,8 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
         aria-controls="skill-options"
         aria-activedescendant={menu && options.length && !full ? menuId(at) : undefined}
         aria-label="消息"
+        aria-invalid={tooLong || undefined}
+        aria-describedby={tooLong ? 'draft-limit' : undefined}
         value={draft}
         maxLength={20000}
         placeholder={op ? '它正在工作，可以随时补充或纠正' : agent ? '发消息给' + agent.name : '说说想做什么，或者先问问代码。输入 / 选用技能'}
@@ -552,6 +561,11 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
           submit()
         }}
       />
+      {tooLong ? (
+        <p id="draft-limit" className="conflict" role="alert">草稿共 {draft.length} 字。每次最多发送 20000 字，请先复制保留全文，再分段发送。</p>
+      ) : unsent?.text && draft.startsWith(unsent.text) ? (
+        <p className="small" role="status">上一轮的补充消息已退回草稿，发送前请核对。</p>
+      ) : null}
       <div className="row">
         {!t.repo.plain && (!agent || agent.access === 'write') && <div className="segment" role="group" aria-label="权限">
           {(['read', 'write'] as const).map((k) => (
@@ -571,7 +585,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
             停止
           </button>
         )}
-        <button className="primary send" disabled={!can} aria-label="发送" title={op ? '插话：在它做下一步之前告诉它（回车）' : '发送（回车）'} onClick={submit}>
+        <button className="primary send" disabled={!can} aria-label="发送" title={sendTitle} onClick={submit}>
           <ArrowUp />
         </button>
       </div>
