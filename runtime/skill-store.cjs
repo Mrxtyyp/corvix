@@ -35,7 +35,13 @@ function create({ root, home, exposes, clean, env = process.env }) {
         if (e.code !== 'ENOENT') fs.copyFileSync(file, file + '.broken')
       } catch {}
     }
-    return { version: 1, off: Array.isArray(raw.off) ? raw.off.filter((x) => typeof x === 'string') : [], on: plainObject(raw.on), from: plainObject(raw.from) }
+    return {
+      version: 1,
+      off: Array.isArray(raw.off) ? raw.off.filter((x) => typeof x === 'string') : [],
+      on: plainObject(raw.on),
+      from: plainObject(raw.from),
+      approved: plainObject(raw.approved),
+    }
   }
   function save(next) {
     const temp = file + '.' + randomUUID()
@@ -57,7 +63,12 @@ function create({ root, home, exposes, clean, env = process.env }) {
 
   // project：{ source 源仓库路径, dir 当前对话的工作目录 }。没有打开项目就只有“我的”。
   function all(project) {
-    const mine = kit.scan(mineRoot).map((s) => ({ ...s, origin: 'mine', id: idOf('mine', s.at), enabled: !s.error && !state.off.includes(s.at), from: state.from[s.at] }))
+    const mine = kit.scan(mineRoot).map((s) => {
+      const from = state.from[s.at]
+      const baseline = state.approved[s.at] ?? from?.hash
+      const changed = !!baseline && baseline !== s.hash
+      return { ...s, origin: 'mine', id: idOf('mine', s.at), enabled: !s.error && !state.off.includes(s.at) && !changed, changed, from }
+    })
     if (!project?.dir) return mine
     let real
     try {
@@ -228,6 +239,7 @@ function create({ root, home, exposes, clean, env = process.env }) {
     guard(Array.isArray(picks) && picks.length && picks.every((i) => Number.isInteger(i) && p.items[i]) && new Set(picks).size === picks.length, '请先选要安装的技能')
     const done = []
     const from = { ...state.from }
+    const approved = { ...state.approved }
     for (const i of picks) {
       const { files, look, at } = p.items[i]
       if (look.problem) {
@@ -240,12 +252,13 @@ function create({ root, home, exposes, clean, env = process.env }) {
         const target = kit.place(mineRoot, look.name, data)
         if (p.source) from[target] = { ...p.source, path: at ?? '', hash: look.hash, at: Date.now() }
         else delete from[target]
+        approved[target] = look.hash
         done.push({ name: look.name, id: idOf('mine', target) })
       } catch (e) {
         done.push({ name: look.name, error: e.message })
       }
     }
-    const kept = remember({ ...state, from, off: state.off.filter((x) => !done.some((d) => d.id && x === path.join(mineRoot, d.name))) }, '技能已经装好，但来源没有记下来，之后不能检查更新')
+    const kept = remember({ ...state, from, approved, off: state.off.filter((x) => !done.some((d) => d.id && x === path.join(mineRoot, d.name))) }, '技能已经装好，但来源没有记下来，之后不能检查更新')
     if (done.every((d) => d.id)) pending = null
     return { done, ...kept }
   }
@@ -293,7 +306,7 @@ function create({ root, home, exposes, clean, env = process.env }) {
       throw e
     }
     pending = null
-    return { kept: tilde(kept), ...remember({ ...state, from: { ...state.from, [s.at]: { ...u.source, hash: u.look.hash, at: Date.now() } } }, '技能已经更新，但版本号没有记下来') }
+    return { kept: tilde(kept), ...remember({ ...state, from: { ...state.from, [s.at]: { ...u.source, hash: u.look.hash, at: Date.now() } }, approved: { ...state.approved, [s.at]: u.look.hash } }, '技能已经更新，但版本号没有记下来') }
   }
 
   // ---------- 自己写 ----------
@@ -308,8 +321,9 @@ function create({ root, home, exposes, clean, env = process.env }) {
     guard(!exposes(text), '里面出现了已保存的密钥，请删掉再保存')
     const target = kit.place(mineRoot, name, [{ path: 'SKILL.md', data: Buffer.from(text), exec: false }])
     const from = { ...state.from }
+    const approved = { ...state.approved, [target]: kit.digest([{ path: 'SKILL.md', data: Buffer.from(text), exec: false }]) }
     delete from[target]
-    return { made: idOf('mine', target), ...remember({ ...state, from, off: state.off.filter((x) => x !== target) }, '技能已经保存，但启用状态没有记下来') }
+    return { made: idOf('mine', target), ...remember({ ...state, from, approved, off: state.off.filter((x) => x !== target) }, '技能已经保存，但启用状态没有记下来') }
   }
   function edit(s, text, hash) {
     own(s)
@@ -375,7 +389,11 @@ function create({ root, home, exposes, clean, env = process.env }) {
             on[x.key] = x.hash
           } else delete on[x.key]
           save({ ...state, on })
-        } else save({ ...state, off: req.on === true ? state.off.filter((p) => p !== x.at) : [...new Set([...state.off, x.at])] })
+        } else {
+          guard(!x.changed || req.hash === x.hash, x.name + ' 的内容刚刚变了，请重新看过再启用')
+          const approved = req.on === true ? { ...state.approved, [x.at]: x.hash } : state.approved
+          save({ ...state, approved, off: req.on === true ? state.off.filter((p) => p !== x.at) : [...new Set([...state.off, x.at])] })
+        }
         return {}
       }
       case 'create':
@@ -386,8 +404,10 @@ function create({ root, home, exposes, clean, env = process.env }) {
         const x = own(s())
         const kept = kit.retire(x.at, bin)
         const from = { ...state.from }
+        const approved = { ...state.approved }
         delete from[x.at]
-        return { kept: tilde(kept), ...remember({ ...state, from, off: state.off.filter((p) => p !== x.at) }, '技能已经移走，但状态没有记下来') }
+        delete approved[x.at]
+        return { kept: tilde(kept), ...remember({ ...state, from, approved, off: state.off.filter((p) => p !== x.at) }, '技能已经移走，但状态没有记下来') }
       }
       case 'open':
         return openLocal(req.path)

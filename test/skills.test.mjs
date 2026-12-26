@@ -205,6 +205,11 @@ test('从 GitHub 安装：只在点了之后联网，不带账号信息；锁定
   const s = await find(w, 'one')
   assert.deepEqual([s.from.repo, s.from.path, s.from.sha, s.from.touched], ['acme/skills', 'skills/one', SHA('a'), false])
   assert.equal((await ask(w, 'check-update', { skill: s.id })).same, true)
+  fs.appendFileSync(path.join(mine, 'one/SKILL.md'), '\n本地改动')
+  const changed = await find(w, 'one')
+  assert.deepEqual([changed.enabled, changed.changed], [false, true], '已安装技能内容变化后自动停用')
+  assert.equal((await ask(w, 'toggle', { skill: changed.id, on: true, hash: changed.hash })).error, undefined, '重新看过当前内容后可以恢复启用')
+  assert.deepEqual([(await find(w, 'one')).enabled, (await find(w, 'one')).changed], [true, false])
   repos['acme/skills'] = { sha: SHA('b'), files: { 'skills/one/SKILL.md': md('one', { body: '新做法' }), 'skills/one/run.sh': 'echo 新' } }
   const up = await ask(w, 'check-update', { skill: s.id })
   assert.deepEqual(up.changes.map((c) => [c.path, c.action, !!c.script]), [['SKILL.md', 'modify', false], ['old.txt', 'delete', false], ['run.sh', 'create', true]])
