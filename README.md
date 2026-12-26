@@ -260,7 +260,7 @@ In [the real multi-agent trial #30](https://github.com/iquhe/corvix/issues/30), 
 
 - **Automated tests** use local stand-ins for Codex, the model services and GitHub. They never call a real model or touch the keychain.
 - **Building Corvix with Corvix.** In [repository trial #33](https://github.com/iquhe/corvix/issues/33), Corvix created an isolated worktree from its clean client repository. Codex CLI implemented task search, reviewed it in read-only sessions and made two rounds of revisions. Earlier reviews became read-only after changes. The maintainer checked each criterion on the final version. Codex and DeepSeek on OpenRouter have also been tested in the same conversation.
-- **Not covered yet:** large repositories, long runs, other platforms, the full path from plan to automatic commit with the real Codex CLI, and skills in real use.
+- **Not covered yet:** large repositories, long runs, other platforms, the full path from plan to automatic commit with the real Codex CLI, and real Skill update diffs.
 
 ### Try a two-way handoff offline
 

@@ -210,6 +210,8 @@ test('从 GitHub 安装：只在点了之后联网，不带账号信息；锁定
   fs.appendFileSync(path.join(mine, 'one/SKILL.md'), '\n本地改动')
   const changed = await find(w, 'one')
   assert.deepEqual([changed.enabled, changed.changed], [false, true], '已安装技能内容变化后自动停用')
+  assert.equal((await ask(w, 'toggle', { skill: changed.id, on: false, hash: '旧列表哈希' })).error, undefined, '内容变化后仍可明确停用')
+  assert.equal((await find(w, 'one')).enabled, false)
   assert.equal((await ask(w, 'toggle', { skill: changed.id, on: true, hash: changed.hash })).error, undefined, '重新看过当前内容后可以恢复启用')
   assert.deepEqual([(await find(w, 'one')).enabled, (await find(w, 'one')).changed], [true, false])
   repos['acme/skills'] = { sha: SHA('b'), files: { 'skills/one/SKILL.md': md('one', { body: '新做法' }), 'skills/one/run.sh': 'echo 新' } }
