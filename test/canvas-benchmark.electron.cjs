@@ -52,9 +52,11 @@ async function measure(layers, rows) {
   const win = new BrowserWindow({ width: 1440, height: 900, useContentSize: true, show: false, webPreferences })
   const wc = win.webContents
   const unexpected = []
+  // 只投影虚构服务，让右栏实际显示候选素材。卡片没有绑定服务，不加载模型。
+  const profiles = process.argv.includes('--with-service') ? [{ id: 'demo', name: '离线样例', keySet: true }] : []
   const command = (event, req) => {
     if (event.sender !== wc) return
-    if (req.type === 'read') return wc.send('projection', { data: { serial: 1, tasks: [], settings: { theme: 'blade', profiles: [] } } })
+    if (req.type === 'read') return wc.send('projection', { data: { serial: 1, tasks: [], settings: { theme: 'blade', profiles } } })
     if (req.type !== 'canvas') return
     const { kind, id } = req
     let payload
@@ -101,6 +103,7 @@ async function measure(layers, rows) {
     const a = '[data-card=c0-0]', b = '[data-card=c1-0]'
     click(await point(a + ' header'))
     await frame(() => !!document.querySelector('.cv-card.on'))
+    if (profiles.length) await frame(() => !!document.querySelector('.cv-add option:not([value=""])'))
     const values = { drag: [], zoom: [], select: [], version: [] }
     // 每对正反操作恢复初始位置和比例。先预热四轮。
     for (let i = -4; i < 20; i++) {
