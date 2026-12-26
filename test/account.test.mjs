@@ -192,7 +192,7 @@ function revoking() {
   }
   const make = (customVault = cfg.vault) => createAccount({ ...cfg, vault: customVault, install: async (p, k) => {
     installs.push([p, k])
-    if (state.broken) throw Error('模拟安装失败')
+    if (state.broken) throw Object.assign(Error('模拟安装失败'), { refusal: state.refusal })
   }, request: async (url, opts) => {
     const route = url.slice((site + '/api/').length)
     seen.push(route)
@@ -312,6 +312,25 @@ for (const [name, revoke, want] of [
     assert.equal(saved.size, 1)
     assert.equal((await account('status')).user.id, 8)
     assert.equal((await make()('status')).user.id, 8, '重启后仍登录')
+  })
+
+// 调度器明确拒绝（#38）时，只有模型授权确实撤销了才说明原因；设备失效和授权不存在仍按各自的结果报告。
+for (const [status, want, expired] of [
+  [200, /没有添加 .+：正在使用。.+本次模型授权已撤销/, undefined],
+  [401, /登录已失效/, true],
+  [410, /模型授权记录已不存在/, undefined],
+  [500, /请在官网撤销桌面会话/, undefined],
+])
+  test('配置被明确拒绝、撤销模型授权返回 ' + status + '：按撤销的实际结果报告', async () => {
+    const { make, state, saved } = revoking()
+    const account = make()
+    await signIn(account)
+    Object.assign(state, { refusal: '正在使用', revoke: () => new Response('{"ok":true}', { status }) })
+    const result = await add(account)
+    assert.match(result.error, want)
+    assert.equal(result.expired, expired)
+    assert.equal(saved.size, expired ? 0 : 1)
+    if (status !== 200) assert.doesNotMatch(result.error, /已撤销/)
   })
 
 test('退出时服务器已注销但本机凭据清理失败：仍返回已退出并提示清理结果未知', async () => {

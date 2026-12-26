@@ -164,6 +164,27 @@ test('官方模型配置在 IPC 发送失败后立即结束等待并移除临时
   assert.ok(!JSON.stringify(posts).includes('sample-key'))
 })
 
+test('官方模型被明确拒绝时带回原因；保存后才出错的不算拒绝', async (t) => {
+  const worker = Object.assign(new EventEmitter(), { connected: true, stderr: new EventEmitter() })
+  const hooks = { worker, mock: {
+    createAccount: ({ install }) => () => install({ name: '示例', baseUrl: 'https://example.invalid' }, 'sample-key'),
+  } }
+  let reply
+  worker.send = (req, done) => {
+    assert.equal(req.official, true)
+    done(null)
+    queueMicrotask(() => worker.emit('message', { id: req.id, data: {}, ...reply }))
+  }
+  await desktop(setup(t), options(''), hooks)
+  const run = () => hooks.account(hooks.event, 'install')
+  reply = { error: '正在使用', refused: true }
+  await assert.rejects(run(), { refusal: '正在使用' })
+  reply = { error: '旧密钥没有删除', refused: false }
+  await assert.rejects(run(), (e) => /回执/.test(e.message) && e.refusal === undefined)
+  reply = {}
+  await run()
+})
+
 async function until(predicate, ms = 9000) {
   const deadline = Date.now() + ms
   while (!predicate()) {

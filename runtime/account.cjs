@@ -140,7 +140,7 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
     if (!tokenPattern.test(x.key)) throw Error('无效的模型授权')
     try {
       await install({ name: 'Corvix 官方 · ' + user.id, baseUrl: site + '/v1', models: [model.id] }, x.key)
-    } catch {
+    } catch (e) {
       // 即使丢失回执，也要撤销刚签发的授权，不能给一个状态不明的配置留下扣分权限。
       // 直接依据撤销请求自身的失败原因区分设备授权失效（401）、模型授权不存在（410）与服务/网络异常，不通过二次读取凭据推断会话状态。
       const hash = createHash('sha256').update(x.key).digest('hex')
@@ -148,6 +148,8 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
       if (revoked.reason === 'device_unauthorized') {
         return { expired: true, error: expiredError('登录已失效，未能确认模型是否已保存。请重新登录后核对配置。', revoked.cleanup) }
       }
+      // 调度器明确拒绝时说明原因和恢复办法；原因里不应有授权，仍核对一次再交给界面。
+      if (revoked.ok && typeof e?.refusal === 'string' && !e.refusal.includes(x.key)) return { error: '没有添加 ' + model.id + '：' + e.refusal + '。原有模型服务和历史对话没有改动，本次模型授权已撤销。' }
       if (revoked.ok) return { error: '未确认保存，已撤销本次模型授权。请重新核对配置。' }
       if (revoked.reason === 'gone') return { error: '无法核实模型授权（模型授权记录已不存在），请在官网核对配置。' }
       return { error: '无法核实模型授权，请在官网撤销桌面会话。' }
