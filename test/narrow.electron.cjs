@@ -41,13 +41,14 @@ async function check(theme) {
     agents: [{ id: 'role', name: '演示岗位'.repeat(10), executor, skills: [], directory: '',
       icon: 'bot', prompt: '核对示例', enabled: true, access: 'read' }],
   }
+  const saves = []
   const win = new BrowserWindow({ show: false, width: 720, height: 520, useContentSize: true, titleBarStyle: 'hiddenInset', webPreferences })
   const wc = win.webContents
   const command = (e, req) => {
     if (e.sender !== wc) return
     if (req.type === 'read') wc.send('projection', { data })
     if (req.type === 'reject') wc.send('projection', { data: { ...data, serial: 2, tasks: [{ ...task, preview: null }] } })
-    if (req.type === 'agent-profile') wc.send('projection', { id: req.id, error })
+    if (req.type === 'agent-profile') saves.push(req)
   }
   ipcMain.on('command', command)
   const js = (fn, ...args) => wc.executeJavaScript('(' + fn + ')(...' + JSON.stringify(args) + ')', true)
@@ -109,7 +110,24 @@ async function check(theme) {
     await see(m => document.querySelector('.model-choice')?.title.endsWith(m), model)
     await tab('.ac-footer button', '.ac-footer .primary')
     await click('.ac-footer .primary')
+    await see(() => document.querySelector('.ac-footer .primary')?.disabled)
+    assert.equal(saves.length, 1)
+    // 延迟保存回执。期间的新输入不能在成功回执到达时被静默丢掉，原文仍可选中复制。
+    const draft = await js(() => {
+      const f = document.querySelector('.ac-editor textarea')
+      f.focus()
+      f.select()
+      return f.value.slice(f.selectionStart, f.selectionEnd)
+    })
+    await wc.insertText('等待中误输入')
+    assert.deepEqual(await js(() => {
+      const f = document.querySelector('.ac-editor textarea')
+      return [f.value, f.readOnly, document.querySelector('.model-choice').disabled]
+    }), [draft, true, true])
+    assert.equal(saves[0].profile.prompt, draft)
+    wc.send('projection', { id: saves[0].id, error })
     await see(() => !!document.querySelector('.ac [role=alert]'))
+    assert.ok(await js(() => !document.querySelector('.ac-editor textarea').readOnly && !document.querySelector('.model-choice').disabled))
     await shot('error')
     assert.ok(await js(() => {
       const a = document.querySelector('.ac [role=alert]')

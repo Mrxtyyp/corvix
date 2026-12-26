@@ -59,9 +59,10 @@ export function AgentCenter({ data, send, blocked, notice, menu, chosen, choose,
     wait(true)
     warn('')
     unsub.current = window.workbench.subscribe((m) => {
-      if (!m.lost && m.id !== id) return
+      if (!m.lost && !m.data?.outage && m.id !== id) return
       unsub.current()
       wait(false)
+      if (m.data?.outage) return warn(m.data.outage)
       if (m.error || m.lost || !m.data) {
         if (type === 'agent-start' && m.error?.includes('处未提交改动')) ask('dirty')
         return warn(m.error || '连接已断开，重开后请核对操作结果')
@@ -95,7 +96,7 @@ export function AgentCenter({ data, send, blocked, notice, menu, chosen, choose,
       </header>
       {(failure || notice) && !confirm && <div role="alert">{failure || notice}</div>}
       {editor ? (
-        <AgentEditor editor={editor} data={data} send={send} busy={off} save={save} settings={settings}
+        <AgentEditor editor={editor} data={data} send={send} pending={pending} blocked={blocked} save={save} settings={settings}
           cancel={() => { edit(undefined); warn('') }} />
       ) : !list.length ? (
         <div className="ac-scroll">
@@ -190,9 +191,10 @@ function Details({ a, data, chats, running, disabled, onEdit, copy, toggle, star
   )
 }
 
-function AgentEditor({ editor, data, send, busy, cancel, save, settings }: {
-  editor: Editing; data: Data; send: Command; busy: boolean; cancel: () => void; save: (profile: Draft) => void; settings: () => void
+function AgentEditor({ editor, data, send, pending, blocked, cancel, save, settings }: {
+  editor: Editing; data: Data; send: Command; pending: boolean; blocked: boolean; cancel: () => void; save: (profile: Draft) => void; settings: () => void
 }) {
+  const busy = pending || blocked
   const [form, set] = useState(editor.draft)
   const [sel, setSel] = useState(() => pick.initial(form.directory))
   const [custom, useFolder] = useState(!!form.directory)
@@ -215,6 +217,7 @@ function AgentEditor({ editor, data, send, busy, cancel, save, settings }: {
     : form.commands ? '补丁和命令必须经你逐次批准。' : '每次补丁都须经你批准，命令已禁用。'
   const ready = form.name.trim() && form.prompt.trim() && verified && selectedModel && !busy
   useEffect(() => {
+    if (blocked) return
     let active = true
     load(true)
     warn('')
@@ -227,7 +230,7 @@ function AgentEditor({ editor, data, send, busy, cancel, save, settings }: {
       load(false)
     })
     return () => { active = false }
-  }, [verified, verified ? dir : '', data.selected, revision])
+  }, [blocked, verified, verified ? dir : '', data.selected, revision])
   const missing = form.skills.filter((s) => !pool.some((p) => p.id === s.id && p.enabled && p.hash === s.hash && !p.error))
   const matches = pool.filter((s) => [s.name, s.description].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
   const unbind = (id: string) => change({ skills: form.skills.filter((x) => x.id !== id) })
@@ -239,61 +242,61 @@ function AgentEditor({ editor, data, send, busy, cancel, save, settings }: {
           <section>
             <h3>岗位信息</h3>
             <div className="ac-icons" role="group" aria-label="岗位图标">
-              {(Object.keys(icons) as Icon[]).map((icon) => <button key={icon} aria-label={labels[icon]} title={labels[icon]} aria-pressed={icon === form.icon} onClick={() => change({ icon })}><Face icon={icon} /></button>)}
+              {(Object.keys(icons) as Icon[]).map((icon) => <button key={icon} disabled={busy} aria-label={labels[icon]} title={labels[icon]} aria-pressed={icon === form.icon} onClick={() => change({ icon })}><Face icon={icon} /></button>)}
             </div>
             <div className="ac-pair">
-              <label>智能体名称<input maxLength={40} placeholder="例如，技术架构师" value={form.name} onChange={(e) => change({ name: e.target.value })} /></label>
-              <label>岗位说明<input maxLength={120} placeholder="用一句话描述它负责的工作（可选）" value={form.description} onChange={(e) => change({ description: e.target.value })} /></label>
+              <label>智能体名称<input readOnly={busy} maxLength={40} placeholder="例如，技术架构师" value={form.name} onChange={(e) => change({ name: e.target.value })} /></label>
+              <label>岗位说明<input readOnly={busy} maxLength={120} placeholder="用一句话描述它负责的工作（可选）" value={form.description} onChange={(e) => change({ description: e.target.value })} /></label>
             </div>
-            <label>岗位提示词<textarea value={form.prompt} maxLength={8000} rows={5} placeholder="写清职责、工作方法和输出格式。不要填写密钥。" onChange={(e) => change({ prompt: e.target.value })} /></label>
+            <label>岗位提示词<textarea readOnly={busy} value={form.prompt} maxLength={8000} rows={5} placeholder="写清职责、工作方法和输出格式。不要填写密钥。" onChange={(e) => change({ prompt: e.target.value })} /></label>
             <small>每轮都包含岗位指令，不能借此扩大权限。{form.prompt.length} / 8000</small>
           </section>
           <section>
-            <div className="row"><h3>执行方式与模型</h3><button className="link end" onClick={settings}>管理模型与工具</button></div>
-            {data.settings && <ModelPicker settings={data.settings} usage="agent" value={executor} label="智能体的模型或工具" change={(value) => change({ executor: value })} />}
+            <div className="row"><h3>执行方式与模型</h3><button className="link end" disabled={busy} onClick={settings}>管理模型与工具</button></div>
+            {data.settings && <ModelPicker settings={data.settings} usage="agent" disabled={busy} value={executor} label="智能体的模型或工具" change={(value) => change({ executor: value })} />}
             <small>{!selectedModel ? '原模型已不可用，请重新选择。' : api ? selectedModel.reason || '已通过工具调用检测，使用该服务已保存的密钥。' : '使用本机 Codex 登录。工具路径在“模型与工具”统一管理。'}</small>
           </section>
           <section>
             <h3><FolderOpen />工作目录与权限</h3>
             <div className="segment" role="group" aria-label="工作目录">
-              <button className={!custom ? 'active' : ''} aria-pressed={!custom} onClick={() => { useFolder(false); change({ access: 'read' }) }}>独立对话空间</button>
-              <button className={custom ? 'active' : ''} aria-pressed={custom} onClick={() => useFolder(true)}>绑定本地项目</button>
+              <button disabled={busy} className={!custom ? 'active' : ''} aria-pressed={!custom} onClick={() => { useFolder(false); change({ access: 'read' }) }}>独立对话空间</button>
+              <button disabled={busy} className={custom ? 'active' : ''} aria-pressed={custom} onClick={() => useFolder(true)}>绑定本地项目</button>
             </div>
-            {custom ? <>
+            {custom && busy ? <label>指定工作目录<input readOnly value={sel.path} /></label> : custom ? <>
               <PickRepo data={data} send={send} sel={sel} setSel={setSel} title="指定工作目录" plain known={verified} />
             </> : <small>使用本机独立的空目录进行对话，不自动关联当前项目。</small>}
             <div className="ac-permissions">
-              <label className="radio"><input type="radio" name="ac-access" checked={access === 'read'} onChange={() => change({ access: 'read' })} />只读</label>
-              <label className="radio"><input type="radio" name="ac-access" disabled={!git} checked={access === 'write'} onChange={() => change({ access: 'write' })} />允许在隔离工作树修改</label>
-              {api && access === 'write' && <label className="radio"><input type="checkbox" checked={form.commands} onChange={(e) => change({ commands: e.target.checked })} />允许申请执行命令</label>}
+              <label className="radio"><input type="radio" name="ac-access" disabled={busy} checked={access === 'read'} onChange={() => change({ access: 'read' })} />只读</label>
+              <label className="radio"><input type="radio" name="ac-access" disabled={busy || !git} checked={access === 'write'} onChange={() => change({ access: 'write' })} />允许在隔离工作树修改</label>
+              {api && access === 'write' && <label className="radio"><input type="checkbox" disabled={busy} checked={form.commands} onChange={(e) => change({ commands: e.target.checked })} />允许申请执行命令</label>}
             </div>
             <small>{!git ? '只有已有提交的 Git 仓库可开启写入。' : '新对话先只读，可在对话中切换到岗位允许的权限。'}{permissions}</small>
           </section>
           <section>
-            <h3><Sparkles />绑定 Skills <small>{form.skills.length} / 3</small><button className="quiet end" onClick={() => refresh((v) => v + 1)}>刷新技能</button></h3>
+            <h3><Sparkles />绑定 Skills <small>{form.skills.length} / 3</small><button className="quiet end" disabled={busy} onClick={() => refresh((v) => v + 1)}>刷新技能</button></h3>
             <small>首条消息自动附带所选技能，后续沿用该会话的记录。请只选可信的技能。</small>
-            {!!form.skills.length && <div className="row ac-tags">{form.skills.map((x) => <button key={x.id} onClick={() => unbind(x.id)} aria-label={'解绑 ' + x.title}>{x.title} ×</button>)}</div>}
-            {loading ? <p>正在读取技能…</p> : error ? <p className="conflict">{error}</p> : !pool.length ? <p className="muted">暂无技能，可先保存岗位，稍后到 Skills 页面添加。</p> : <>
+            {!!form.skills.length && <div className="row ac-tags">{form.skills.map((x) => <button key={x.id} disabled={busy} onClick={() => unbind(x.id)} aria-label={'解绑 ' + x.title}>{x.title} ×</button>)}</div>}
+            {blocked ? <p className="muted">当前无法核对技能。</p> : loading ? <p>正在读取技能…</p> : error ? <p className="conflict">{error}</p> : !pool.length ? <p className="muted">暂无技能，可先保存岗位，稍后到 Skills 页面添加。</p> : <>
               <label className="ac-search"><Search /><input aria-label="查找技能" placeholder="按名称或用途查找" value={query} onChange={(e) => filter(e.target.value)} /></label>
               <div className="ac-skills">
                 {!matches.length && <small>没有匹配的技能</small>}
                 {matches.map((s) => {
                   const bound = form.skills.some((x) => x.id === s.id)
-                  return <button key={s.id} aria-pressed={bound} disabled={!bound && (!s.enabled || !!s.error || form.skills.length >= 3)} onClick={() => bound ? unbind(s.id) : change({ skills: [...form.skills, { id: s.id, hash: s.hash, title: s.name }] })}>
+                  return <button key={s.id} aria-pressed={bound} disabled={busy || (!bound && (!s.enabled || !!s.error || form.skills.length >= 3))} onClick={() => bound ? unbind(s.id) : change({ skills: [...form.skills, { id: s.id, hash: s.hash, title: s.name }] })}>
                     <span className="grow"><b>{s.name}</b><small>{s.error || s.description}</small></span>
                     <small>{!s.enabled ? '已停用' : s.origin === 'project' ? '项目' : '个人'}</small>{bound ? <Check /> : <Plus />}
                   </button>
                 })}
               </div>
             </>}
-            {!loading && !!missing.length && <p className="conflict">以下技能不可用或内容变化，请先解绑并重新核对。{missing.map((s) => s.title).join('、')}</p>}
+            {!blocked && !loading && !!missing.length && <p className="conflict">以下技能不可用或内容变化，请先解绑并重新核对。{missing.map((s) => s.title).join('、')}</p>}
           </section>
         </div>
       </div>
       <div className="ac-footer">
-        <small className="grow">{editor.original ? '保存后请开启新对话，旧对话将只供查看。' : !ready && !busy ? '请填写名称、提示词并核对模型和目录。' : '配置保存在本机，首次对话前确认接收方。'}</small>
-        <button disabled={busy} onClick={cancel}>取消</button>
-        <button className="primary" disabled={!ready || (form.skills.length > 0 && (loading || !!missing.length))} onClick={submit}>{busy ? '保存中…' : '保存智能体'}</button>
+        <small className="grow">{blocked ? '请先复制输入，重开后核对岗位配置。' : editor.original ? '保存后请开启新对话，旧对话将只供查看。' : !ready && !pending ? '请填写名称、提示词并核对模型和目录。' : '配置保存在本机，首次对话前确认接收方。'}</small>
+        <button disabled={pending} onClick={cancel}>取消</button>
+        <button className="primary" disabled={!ready || (form.skills.length > 0 && (loading || !!missing.length))} onClick={submit}>{pending ? '保存中…' : '保存智能体'}</button>
       </div>
     </>
   )
