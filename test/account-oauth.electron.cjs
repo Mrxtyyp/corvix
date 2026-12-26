@@ -17,6 +17,8 @@ app.commandLine.appendSwitch('disable-background-networking')
 app.commandLine.appendSwitch('use-mock-keychain')
 app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND')
 app.enableSandbox()
+// 关掉最后一个窗口时还要等测试调度器退出。让下方的清理流程决定退出时机。
+app.on('window-all-closed', () => {})
 
 const [token, late] = ['T', 'L'].map((c) => c.repeat(43))
 const json = (v, status = 200) => new Response(JSON.stringify(v), { status })
@@ -109,4 +111,4 @@ app.whenReady().then(async () => {
   console.error(e)
   app.exit(1)
 })
-process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true }))
+process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))

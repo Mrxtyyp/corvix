@@ -123,4 +123,4 @@ app.whenReady().then(async () => {
   console.error(e)
   app.exit(1)
 })
-process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true }))
+process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))

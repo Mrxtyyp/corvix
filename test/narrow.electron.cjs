@@ -140,7 +140,9 @@ app.whenReady().then(async () => {
     try { await check(theme) } catch (err) { failures.push(err) }
   }
   if (failures.length) throw new AggregateError(failures, '窄窗口检查未通过')
-}).finally(() => fs.rmSync(dir, { recursive: true, force: true })).then(() => app.exit(0), (err) => {
+}).then(() => app.exit(0), (err) => {
   console.error(err)
   app.exit(1)
 })
+// 等退出时再清理，允许 Chromium 在关窗后写完最后的会话状态。
+process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
