@@ -244,7 +244,7 @@ npm run build
 npm test
 ```
 
-On 2026-12-26, the merged `alpha/integration` build passed type checking and the production build on macOS. The full suite ran 917 tests, with 914 passing. Three existing `chat-steps-guard` EEXIST symlink races remain outside this feature change. The 10 approved collaborator PRs in this batch (#128, #129, #130, #131, #132, #135, #136, #137, #138 and #139) were independently reviewed, merged and included in this verification. PR #134 remains open because the privacy cleanup issue #68 still has two reproducible edge cases under review.
+On 2026-12-26, the merged `alpha/integration` baseline passed type checking and the production build on macOS. Its full suite ran 911 tests and all 911 passed. PR #140 adds focused regression coverage, with review-proxy 6/6, proxy-lab 4/4, proxy 35/35, review-chain 19/19, runtime-isolation 76/76 and chat-steps-guard 7/7 passing. The full suite was not rerun after these focused additions. The 10 approved collaborator PRs in this batch (#128, #129, #130, #131, #132, #135, #136, #137, #138 and #139) were independently reviewed, merged and included in the baseline. PR #134 remains open because the privacy cleanup issue #68 still has two reproducible edge cases under review.
 
 The review proxy path in [#45](https://github.com/iquhe/corvix/issues/45) is covered by dedicated offline tests for proxy routing, authentication, timeout handling, IPv6 literals and the desktop scheduler environment boundary.
 
