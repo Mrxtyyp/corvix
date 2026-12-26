@@ -220,6 +220,52 @@ test('重新预览期间拦截取消和关闭，仅在本次命令失败后显�
   }
 })
 
+test('未启动的工具命令不计入概况，超时、失联和未确认进程退出不能显示成功', () => {
+  const list = calls(
+    ['{"cmd":"missing"}', '{"code":null,"error":"无法启动 · ENOENT","durationMs":1,"groupGone":true}'],
+    ['{"cmd":"late"}', '{"code":null,"notStarted":true,"error":"总时长已到，命令没有启动"}'],
+    ['{"cmd":"slow"}', '{"code":0,"timedOut":true}'],
+    ['{"cmd":"lost"}', '{"interrupted":true}'],
+    ['{"cmd":"child"}', '{"code":0,"groupGone":false}'],
+    ['{"cmd":"long"}', JSON.stringify({ code: 0, timedOut: false, stdout: '{"notStarted":true,"timedOut":true}' + 'x'.repeat(3000) }).slice(0, 2000)],
+  )
+  assert.deepEqual(ui.chatRuns(list), [
+    { text: 'slow', result: '超时', ok: false }, { text: 'lost', result: '结果未知', ok: false },
+    { text: 'child', result: '待核实', ok: false }, { text: 'long', result: '正常', ok: true },
+  ])
+  const chat = render(ui.ChatTab, { m: model(), data: data(list), error: '', mentioned: 0, configure() {} })
+  const labels = [...chat.matchAll(/<summary>(.*?)<\/summary>/g)].map((m) => plainText(m[1]).trim())
+  assert.deepEqual(labels, ['运行 missing 无法启动 · ENOENT', '运行 late 总时长已到，命令没有启动', '运行 slow 超时', '运行 lost 结果未知', '运行 child 待核实', '运行 long 退出码 0'])
+  assert.equal(chat.match(/class="mark green"/g)?.length, 1)
+  const overview = plainText(render(ui.Overview, { m: model(), data: data(list) }))
+  assert.match(overview, /运行过的命令 4 次/)
+  assert.doesNotMatch(overview, /missing|late/)
+})
+
+test('Codex 拒绝的命令保留在对话里，失败和中断不因退出码为零而显示正常', () => {
+  const step = (status, exit) => ({ id: status, kind: 'step', name: 'command', at: 1, title: status, status, exit, text: '' })
+  const list = [step('declined', null), step('failed', 0), step('interrupted', 0), step('completed', 0)]
+  assert.deepEqual(ui.chatRuns(list), [
+    { text: 'failed', result: '失败', ok: false }, { text: 'interrupted', result: '已中断', ok: false },
+    { text: 'completed', result: '正常', ok: true },
+  ])
+  const chat = plainText(render(ui.ChatTab, { m: model(), data: data(list), error: '', mentioned: 0, configure() {} }))
+  assert.match(chat, /declined 已拒绝.*failed 失败.*interrupted 已中断.*completed 退出码 0/)
+  assert.deepEqual(ui.chatRuns([step('failed', 2)]), [{ text: 'failed', result: '退出码 2', ok: false }])
+  assert.deepEqual(ui.chatRuns([step('inProgress', null), step('unrecognized', 0)]), [{ text: 'unrecognized', result: '结果未知', ok: false }])
+  const file = { ...step('__proto__', null), name: 'file', files: [{ action: 'modify', path: 'note.txt' }] }
+  const unknown = render(ui.ChatTab, { m: model(), data: data([file]), error: '', mentioned: 0, configure() {} })
+  assert.match(plainText(unknown), /修改.*note.txt.*结果未知/)
+})
+
+test('单任务缺退出码时保留未知记录，失败和超时不同时标为正常', () => {
+  const events = ['命令结束 · 退出码 无 · 0 秒 · missing', '命令结束 · 退出码 0（超时） · 120 秒 · slow', '命令失败 · 退出码 0 · fail']
+    .map((title) => ({ kind: 'command', title }))
+  const text = plainText(render(ui.Overview, { m: model({ mode: 'task', events }), data: data() }))
+  assert.match(text, /命令记录 3 条 fail 失败 slow 超时 missing 结果未知/)
+  assert.doesNotMatch(text, /运行过的命令|正常/)
+})
+
 test('写坏的命令参数：概况和对话照常显示，只列真正运行过的命令', () => {
   const bad = '{"error":"args 必须是字符串数组"}'
   const list = calls(

@@ -1,5 +1,6 @@
 // 从执行记录和对话里找出运行过的命令。对话里的参数来自模型，可能是任何形状，不能直接当成对象用。
 import type { ChatItem } from './model'
+import { agentCommand, codexCommand } from './command-status'
 export type Run = { text: string; result: string; ok: boolean }
 
 // 从 JSON 文本里取一个字符串字段；文本可能被截断，所以不整体解析。
@@ -36,21 +37,16 @@ export function pairResults(items: ChatItem[]): Map<string, string | undefined> 
   }
   return out
 }
-// 一条命令的结果。没有运行（被拒绝、参数无效、没启动、还没结果）返回 null。
-function ended(r?: string): Omit<Run, 'text'> | null {
-  if (r == null || /^\{"(rejected|halted|error)":/.test(r) || /"notStarted":true/.test(r)) return null
-  if (/^\{"interrupted":true/.test(r)) return { result: '结果未知', ok: false }
-  if (/"timedOut":true/.test(r)) return { result: '超时', ok: false }
-  const code = /"code":(\d+)/.exec(r)?.[1]
-  return { result: code === '0' ? '正常' : code ? '退出码 ' + code : '结果未知', ok: code === '0' }
-}
 // 对话里真正运行过的命令：内置智能体的在工具调用里，Codex 的在步骤里。
 export function chatRuns(items: ChatItem[]): Run[] {
   const results = pairResults(items)
   return items.flatMap((x) => {
-    if (x.kind === 'step' && x.name === 'command') return [{ text: x.title ?? '', result: x.exit == null ? '结果未知' : x.exit ? '退出码 ' + x.exit : '正常', ok: x.exit === 0 }]
+    if (x.kind === 'step' && x.name === 'command') {
+      const end = codexCommand(x.status, x.exit)
+      return end ? [{ text: x.title ?? '', ...end }] : []
+    }
     return (x.calls ?? []).flatMap((c) => {
-      const end = c.name === 'run_command' ? ended(results.get(x.id + ' ' + c.id)) : null
+      const end = c.name === 'run_command' ? agentCommand(results.get(x.id + ' ' + c.id)) : null
       const text = end && commandText(c.args)
       return end && text ? [{ text, ...end }] : []
     })
@@ -61,8 +57,11 @@ export function finished(kind?: string, title = ''): Run | null {
   const m = kind === 'command' ? /^命令(?:完成|失败|结束) · 退出码 ([^\s（]+)(（.*?）)? · (?:[\d.]+ 秒 · )?([\s\S]+)$/.exec(title) : null
   if (!m) return null
   const why = m[2]?.slice(1, -1)
-  const result = m[1] === '0' ? '正常' : /^\d+$/.test(m[1]) ? '退出码 ' + m[1] : ''
-  return { text: m[3], result: [result, why].filter(Boolean).join('，') || '结果未知', ok: m[1] === '0' && !why }
+  const failed = title.startsWith('命令失败')
+  const ok = m[1] === '0' && !failed && !why
+  const code = /^[1-9]\d*$/.test(m[1]) ? '退出码 ' + m[1] : ''
+  const result = [code, why].filter(Boolean).join('，') || (failed ? '失败' : '结果未知')
+  return { text: m[3], result: ok ? '正常' : result, ok }
 }
 // Codex 用登录 shell 包了一层，界面上只显示里面的命令；解不开的原样显示。写法和 runtime/codex-chat-runner.cjs 的 plain 一致。
 export function unwrap(command: string): string {

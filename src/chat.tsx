@@ -11,6 +11,7 @@ import { time, type ChatItem, type Command, type Data, type Live, type Model, ty
 import * as pick from './open-request'
 import { draftSkills, menuId, saveDraftSkills, SkillChips, SkillMenu, type Library } from './skills'
 import { cutSlash, matchSkills, slashAt } from './skill-view'
+import { agentCommand, codexCommand } from './command-status'
 
 // ---------- 打开项目 ----------
 
@@ -265,7 +266,11 @@ function outcome(name: string, r: string | undefined, live: boolean): [string, s
   if (/^\{"interrupted":true/.test(r)) return ['结果未知', 'warn']
   if (/^\{"error":/.test(r)) return [field(r, 'error') || '没有执行', 'warn']
   if (name === 'propose_patch') return ['已写入 ' + (r.match(/"status":"written"/g)?.length ?? 0) + ' 个文件', '']
-  if (name === 'run_command') return /"code":(\d+)/.test(r) ? ['退出码 ' + /"code":(\d+)/.exec(r)![1], /"code":0\b/.test(r) ? '' : 'warn'] : ['已结束', 'warn']
+  if (name === 'run_command') {
+    const end = agentCommand(r)
+    if (!end) return [field(r, 'error') || '没有启动', 'warn']
+    return end.ok ? ['退出码 0', ''] : [end.result, 'warn']
+  }
   return ['', '']
 }
 type Call = { id: string; name: string; args: string }
@@ -316,10 +321,12 @@ function Step({ name, args, result, live }: { name: string; args: string; result
   )
 }
 
-const CODEX_STATUS: Record<string, string> = { declined: '已拒绝', interrupted: '已中断', failed: '失败', inProgress: '进行中' }
+const CODEX_STATUS: Record<string, string> = { declined: '已拒绝', interrupted: '已中断', failed: '失败', inProgress: '进行中', completed: '' }
 function CodexStep({ x }: { x: ChatItem }) {
-  const bad = x.status !== 'completed' || (x.exit != null && x.exit !== 0)
-  const label = x.name === 'command' && x.exit != null ? '退出码 ' + x.exit : CODEX_STATUS[x.status ?? ''] ?? ''
+  const end = x.name === 'command' ? codexCommand(x.status, x.exit) : null
+  const bad = end ? !end.ok : x.status !== 'completed'
+  const status = x.status && Object.hasOwn(CODEX_STATUS, x.status) ? CODEX_STATUS[x.status] : '结果未知'
+  const label = end ? (end.ok ? '退出码 0' : end.result) : status
   const files = x.files?.map((f) => ({ create: '新增 ', modify: '', delete: '删除 ' })[f.action] + f.path).join('，')
   return (
     <details className="step">

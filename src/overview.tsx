@@ -45,6 +45,8 @@ export function Overview({ m, data, reviewer, go, plan, goal }: { m: Model; data
   // 看历史版本时只列属于那个版本的。命令、提交、用量是整项任务累计的，分不到某一版，就不显示。
   const runs = history ? [] : t.mode === 'chat' ? chatRuns(data.chat?.task === t.id ? data.chat.items : []) : t.events.flatMap((e) => finished(e.kind, e.title) ?? [])
   const reviews = (t.reviews ?? []).filter((r) => !history || reviewOf(m, r)).reverse()
+  // 单任务的旧事件只有退出码，缺失时无法判断是启动失败还是进程中断。
+  const uncertain = t.mode !== 'chat' && runs.some((r) => r.result === '结果未知')
   const commits = history ? [] : (t.plan ?? []).filter((s) => s.commit)
   const baseline = baselineOf(m)
   const spent = [...t.operations, t.op]
@@ -74,7 +76,7 @@ export function Overview({ m, data, reviewer, go, plan, goal }: { m: Model; data
         </Block>
       )}
       {runs.length > 0 && (
-        <Block title="运行过的命令" note={runs.length + ' 次'}>
+        <Block title={uncertain ? '命令记录' : '运行过的命令'} note={runs.length + (uncertain ? ' 条' : ' 次')}>
           {runs.slice(-LAST).reverse().map((r, i) => (
             <Row key={i} name={unwrap(r.text)} title={r.text} value={r.result} kind={r.ok ? '' : 'yellow'} mono />
           ))}
