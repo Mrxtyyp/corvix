@@ -26,6 +26,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 ### Changed
 
 - Cost details now list all applicable price-check dates and explain where to verify Corvix credits. Completed chat turns with missing costs show an unknown amount.
+- Chat and Overview now distinguish zero from missing token counts. An incomplete input or output total is marked unknown. Team and workflow records also flag estimated output counts.
 
 - The [install and upgrade checklist](docs/product/install-checklist.en.md) now covers stored worktree paths, moves within one volume and rollback compatibility.
 - Added checks for canvas versions and media on reopen, model usage and cost sources, and review proxy selection. Requests do not use the new proxy rules yet.

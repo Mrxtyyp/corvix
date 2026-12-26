@@ -22,8 +22,25 @@ export type Usage = {
   // 分不清长短上下文，按短档估算
   rough?: boolean
 }
-// 一次运行里和金额有关的部分
+// 一次运行里和用量、金额有关的部分
 type Run = { usage?: Usage | null; consumed?: number; ended?: number } | null | undefined
+
+// 各自累计输入和输出，任一轮缺数时只将对应的合计标为未知。未发请求或尚在等首份用量的轮次不计。
+export function totalTokens(runs: Run[]) {
+  let input: number | null = 0
+  let output: number | null = 0
+  let estimated = false
+  let any = false
+  for (const run of runs) {
+    const u = run?.usage
+    if (u?.requests === 0 || (!u && !(run?.consumed && run.ended))) continue
+    any = true
+    input = input == null || u?.input == null ? null : input + u.input
+    output = output == null || u?.output == null ? null : output + u.output
+    estimated ||= !!u?.estimated
+  }
+  return any ? { input, output, estimated } : null
+}
 
 // 输入里有多少命中缓存。没报缓存的不参与计算，一个都没报就是 null。
 export function hitRate(list: (Usage | null | undefined)[]): string | null {
