@@ -49,6 +49,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - Existing tasks could fail to open after a restart of the computer.
 - When a submitted video job has not reported its cost yet, the canvas total now says one cost is unknown instead of showing nothing spent while the job is being checked.
 - The remote check rejected models that think before answering.
+- A tool call with no recorded outcome from an earlier run now shows an unknown result. Starting a retry leaves that status intact.
 - The interface froze for several seconds when hundreds of files were added at once.
 - Browser sign-in can be canceled while a check is still waiting, and the window says it was canceled. An approval that arrives later is revoked and does not affect a new sign-in.
 - A malformed command from a model could leave the interface blank.
