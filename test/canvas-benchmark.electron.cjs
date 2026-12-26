@@ -51,6 +51,7 @@ async function measure(layers, rows) {
   const { doc, runs } = fixture(layers, rows)
   const win = new BrowserWindow({ width: 1440, height: 900, useContentSize: true, show: false, webPreferences })
   const wc = win.webContents
+  const views = []
   const unexpected = []
   const command = (event, req) => {
     if (event.sender !== wc) return
@@ -60,8 +61,10 @@ async function measure(layers, rows) {
     let payload
     if (kind === 'list') payload = { list: [{ id: 'demo', title: doc.title, cards: doc.cards.length, at: 1700000000000 }] }
     else if (kind === 'open') payload = { doc, runs }
-    else if (kind === 'save') payload = { rev: req.rev + 1 }
-    else if (kind === 'quote') payload = { error: '离线' }
+    else if (kind === 'save') {
+      views.push(req.doc.view)
+      payload = { rev: req.rev + 1 }
+    } else if (kind === 'quote') payload = { error: '离线' }
     else unexpected.push(kind)
     wc.send('projection', { canvas: { id, kind, ...payload } })
   }
@@ -95,6 +98,62 @@ async function measure(layers, rows) {
     await frame(() => !!document.querySelector('.sidebar .skills-entry[title*="卡片"]'))
     await js(() => document.querySelector('.sidebar .skills-entry[title*="卡片"]').click())
     await frame(() => !!document.querySelector('.boards li button'))
+    if (process.argv.includes('--pan-release')) {
+      await js(() => document.querySelector('.boards li button').click())
+      await frame(() => document.querySelector('[data-card=c0-0] img')?.naturalWidth === 32)
+      click(await point('[data-card=c0-0] header'))
+      await frame(() => !!document.querySelector('.cv-card.on'))
+      const view = () => js(() => {
+        const m = new DOMMatrix(document.querySelector('.board-in').style.transform)
+        return { x: m.e, y: m.f, z: m.a }
+      })
+      const start = await js(() => {
+        const r = document.querySelector('.board').getBoundingClientRect()
+        return { x: Math.round(r.left + 24), y: Math.round(r.top + 24) }
+      })
+      const end = { x: start.x + 52, y: start.y + 36 }
+      const pan = async cancel => {
+        const before = await view()
+        mouse('mouseDown', start)
+        mouse('mouseMove', { x: start.x + 12, y: start.y + 10 })
+        await frame(() => true)
+        assert.deepEqual(await view(), { x: before.x + 12, y: before.y + 10, z: before.z })
+        if (cancel === 'Escape') {
+          // 拖动时用方向键移动卡片并触发保存，临时视图不能跟着写入。
+          const prior = views.length
+          for (const type of ['keyDown', 'keyUp']) wc.sendInputEvent({ type, keyCode: 'Right' })
+          await frame(() => document.querySelector('.cv-card.on').style.transform.includes('88px'))
+          await js(() => window.dispatchEvent(new Event('blur')))
+          await frame(() => document.querySelector('main [role=status]').textContent.includes('已保存'))
+          assert.ok(views.length > prior)
+          assert.deepEqual(views.at(-1), before)
+          for (const type of ['keyDown', 'keyUp']) wc.sendInputEvent({ type, keyCode: 'Escape' })
+        } else if (cancel === 'pointercancel') {
+          await js(() => document.querySelector('.board').dispatchEvent(new PointerEvent('pointercancel', { bubbles: true })))
+        }
+        mouse('mouseUp', end)
+        await frame(() => true)
+        return view()
+      }
+      const initial = await view()
+      const expected = { x: initial.x + 52, y: initial.y + 36, z: initial.z }
+      const moved = await pan()
+      const escaped = await pan('Escape')
+      const interrupted = await pan('pointercancel')
+      await js(() => window.dispatchEvent(new Event('blur')))
+      await frame(() => document.querySelector('main [role=status]').textContent.includes('已保存'))
+      assert.deepEqual({ moved, escaped, interrupted, saved: views.at(-1) }, {
+        moved: expected, escaped: expected, interrupted: expected, saved: expected,
+      })
+      assert.ok(await js(() => !!document.querySelector('[data-card=c0-0].on')))
+      assert.ok(views.every(v => v.x === expected.x && v.y === expected.y && v.z === expected.z))
+      click(start)
+      await frame(() => !document.querySelector('.cv-card.on'))
+      assert.deepEqual(await view(), expected)
+      assert.deepEqual(unexpected, [])
+      console.log('pan-release', doc.cards.length, 'cards')
+      return
+    }
     await js(() => document.querySelector('.boards li button').click())
     await frame(() => document.querySelector('[data-card=c0-0] img')?.naturalWidth === 32)
     assert.deepEqual(await js(() => ['[data-card]', '[data-edge]'].map(s => document.querySelectorAll(s).length)), [doc.cards.length, doc.edges.length])

@@ -212,7 +212,6 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
 
   // ---------- 视图 ----------
   const paint = useCallback((v: CanvasView) => {
-    live.current = v
     if (inner.current) inner.current.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.z})`
     if (board.current) {
       const g = 24 * v.z * (v.z < 0.4 ? 4 : 1)
@@ -225,6 +224,8 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   // 视图不进撤销记录，但会随画布保存。
   const look = useCallback(
     (v: CanvasView, wait = 160) => {
+      // 平移预览只更新样式，确认后的视图才参与后续保存。
+      live.current = v
       paint(v)
       // 缩放后立即关窗也要保留当前视图，不必等渲染节流结束。
       if (now.current) save.change({ ...now.current, view: v })
@@ -236,6 +237,11 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     [paint, save],
   )
   const rect = () => board.current!.getBoundingClientRect()
+  const panView = (a: Extract<Act, { type: 'pan' }>, e: Pointer) => {
+    const dx = e.clientX - a.px, dy = e.clientY - a.py
+    if (!a.moved && Math.hypot(dx, dy) <= 3) return null
+    return { ...a.view, x: a.view.x + dx, y: a.view.y + dy }
+  }
   const at = (e: { clientX: number; clientY: number }) => {
     const r = rect()
     return toBoard(live.current, e.clientX - r.left, e.clientY - r.top)
@@ -318,8 +324,10 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     if (!a) return
     const z = live.current.z
     if (a.type === 'pan') {
-      a.moved ||= Math.hypot(e.clientX - a.px, e.clientY - a.py) > 3
-      if (a.moved) paint({ ...a.view, x: a.view.x + e.clientX - a.px, y: a.view.y + e.clientY - a.py })
+      const preview = panView(a, e)
+      if (!preview) return
+      a.moved = true
+      paint(preview)
     } else if (a.type === 'move') {
       a.moved ||= Math.hypot(e.clientX - a.px, e.clientY - a.py) > 3
       const snap = (n: number) => (e.altKey ? n : Math.round(n / GRID) * GRID)
@@ -340,7 +348,9 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     act.current = null
     if (!a) return
     if (a.type === 'pan') {
-      if (a.moved) look(live.current, 0)
+      if (!dropped) return paint(live.current)
+      const end = panView(a, e)
+      if (end) look(end, 0)
       else select(NONE)
     } else if (a.type === 'move') {
       if (shift && dropped) edit((d) => ({ ...d, cards: d.cards.map((c) => (shift.ids.has(c.id) ? { ...c, x: c.x + shift.dx, y: c.y + shift.dy } : c)) }))
