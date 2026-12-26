@@ -101,6 +101,37 @@ test('回放 · 重启后接口降级：接续失败只重建一次，接口恢�
   assert.equal(rpc('turn/start')[2].input[0].text, '第三轮')
 })
 
+test('回放 · 截断的 JSON 和普通文本混入迟到回执，只交付有效回复一次', async t => {
+  const { w, rpc, replay } = await open(t)
+  replay({ lateReceipt: true, inject: ['{"method":"item/completed","params":', '工具启动提示'] })
+  await say(w, '记住青柠')
+  assert.match(notes(w), /无法识别的输出/)
+  assert.deepEqual(items(w, 'assistant').map(x => x.text), ['好了'])
+  assert.equal(w.task().operations.at(-1).phase, '正常退出')
+  replay()
+  await say(w, '暗号是什么')
+  assert.equal(last(w), '你让我记住的是 青柠')
+  assert.equal(rpc('thread/start').length, 1)
+  assert.equal(rpc('turn/start').length, 2)
+})
+
+test('回放 · 结束通知缺轮次编号，不提前完成，人工停止后能接着聊', async t => {
+  const { w, rpc, replay } = await open(t)
+  replay({ inject: [JSON.stringify({ method: 'turn/completed', params: { threadId: '$T', turn: { status: 'completed' } } })] })
+  await w.command('chat-send', { text: '慢' })
+  await until(() => w.task().op?.step?.includes('sleep'))
+  assert.equal(last(w), '我先跑一条慢命令')
+  await w.command('stop')
+  await idle(w)
+  assert.equal(w.task().operations.at(-1).phase, '已停止')
+  assert.equal(rpc('turn/interrupt').length, 1)
+  assert.equal(rpc('turn/start').length, 1)
+  replay()
+  await say(w, '记住青柠')
+  assert.equal(last(w), '好了')
+  assert.equal(rpc('turn/start').length, 2)
+})
+
 test('回放 · 回执最后才到：先到的回复和结束通知仍归到这一轮，只记一次', async (t) => {
   const { w, replay } = await open(t)
   replay({ lateReceipt: true })
