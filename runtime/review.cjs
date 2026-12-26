@@ -4,6 +4,7 @@
 const { createHash } = require('node:crypto')
 const http = require('node:http')
 const https = require('node:https')
+const { isIP } = require('node:net')
 const { meter } = require('./usage.cjs')
 const { scrubber, deepScrub, exposes } = require('./redact.cjs')
 const { route } = require('./proxy.cjs')
@@ -12,6 +13,9 @@ const sha = (data) => createHash('sha256').update(data).digest('hex')
 const MAX_MATERIAL = 120 * 1024
 const SEVERITIES = ['blocker', 'major', 'minor']
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
+const PROXY_KEYS = ['https_proxy', 'HTTPS_PROXY', 'no_proxy', 'NO_PROXY']
+const proxyEnv = (env = process.env) => Object.fromEntries(PROXY_KEYS.filter((key) => Object.hasOwn(env, key)).map((key) => [key, env[key]]))
+const timedOut = (error) => error?.name === 'TimeoutError' || error?.cause?.name === 'TimeoutError'
 
 // 复核请求只读取调用方显式传入的代理环境，不把代理设置扩散到画布、媒体或本机 CLI。
 // 代理账号由 route 以不可枚举字段返回，手工建立 CONNECT 隧道后不进入请求记录或错误文本。
@@ -19,6 +23,10 @@ function proxyRequest(url, init, choice) {
   const target = new URL(url)
   const proxy = new URL(choice.proxy)
   const proxyClient = proxy.protocol === 'https:' ? https : http
+  const proxyHost = proxy.hostname.replace(/^\[|\]$/g, '')
+  const targetHost = target.hostname.replace(/^\[|\]$/g, '')
+  const targetFamily = isIP(targetHost)
+  const targetAuthority = targetFamily === 6 ? '[' + targetHost + ']' : targetHost
   const headers = { ...(init.headers ?? {}), connection: 'close' }
   const signal = init.signal
   return new Promise((resolve, reject) => {
@@ -31,10 +39,10 @@ function proxyRequest(url, init, choice) {
       reject(error)
     }
     const connect = proxyClient.request({
-      hostname: proxy.hostname,
+      hostname: proxyHost,
       port: proxy.port || (proxy.protocol === 'https:' ? 443 : 80),
       method: 'CONNECT',
-      path: target.hostname + ':' + (target.port || 443),
+      path: targetAuthority + ':' + (target.port || 443),
       headers: choice.authorization ? { 'proxy-authorization': choice.authorization } : {},
       agent: false,
       signal,
@@ -51,14 +59,14 @@ function proxyRequest(url, init, choice) {
       tunnel = socket
       tunnel.on('error', fail)
       const request = https.request({
-        hostname: target.hostname,
+        hostname: targetHost,
         port: target.port || 443,
         method: init.method ?? 'GET',
         path: target.pathname + target.search,
         headers,
         socket: tunnel,
         agent: false,
-        servername: target.hostname,
+        ...(targetFamily ? {} : { servername: targetHost }),
         signal,
       }, async (response) => {
         try {
@@ -264,7 +272,7 @@ async function send({ url, body, model, env = process.env, timeout = 120000 }) {
     }, env)
     return parse(res.status, redact(await res.text()), redact, [key], { url, model })
   } catch (e) {
-    const reason = e.name === 'TimeoutError' ? '超时' : e.cause?.code || e.code || e.message
+    const reason = timedOut(e) ? '超时' : e.cause?.code || e.code || e.message
     return { status: 'failed', error: '请求未完成 · ' + redact(reason) }
   }
 }
@@ -284,7 +292,7 @@ async function probeRequest({ url, key, keys, payload, timeout, env = process.en
     }, env)
     return { status: res.status, text: await res.text() }
   } catch (e) {
-    if (e.name === 'TimeoutError') return { error: 'timeout', message: `超过 ${Math.round(timeout / 1000)} 秒没有完成，请求可能已经送达并计费` }
+    if (timedOut(e)) return { error: 'timeout', message: `超过 ${Math.round(timeout / 1000)} 秒没有完成，请求可能已经送达并计费` }
     return { error: e.proxy ? 'proxy' : 'network', message: String(e.cause?.code || e.code || e.message) }
   }
 }
@@ -387,6 +395,7 @@ module.exports = {
   sha,
   prefix,
   redactor,
+  proxyEnv,
   containsKey,
   MAX_MATERIAL,
 }

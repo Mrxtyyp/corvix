@@ -1,5 +1,6 @@
 // NET-01 · 复核发送层接入系统代理。只使用本机代理回环替身，不访问外部网络。
 import assert from 'node:assert/strict'
+import http from 'node:http'
 import test from 'node:test'
 import { createRequire } from 'node:module'
 import { HOST, proxyLab } from './helpers/proxy-lab.mjs'
@@ -11,6 +12,14 @@ const env = (base, proxy) => ({
   CORVIX_REVIEW_API_KEY: KEY,
   CORVIX_REVIEW_MODEL: 'review-model',
   HTTPS_PROXY: proxy,
+})
+
+test('设置页复核配置只透传四个代理环境变量', () => {
+  assert.deepEqual(review.proxyEnv({ HTTPS_PROXY: 'upper', https_proxy: '', NO_PROXY: 'a.test', PATH: '/bin' }), {
+    HTTPS_PROXY: 'upper',
+    https_proxy: '',
+    NO_PROXY: 'a.test',
+  })
 })
 
 test('复核正文请求使用 HTTPS_PROXY，并把代理账号放在 CONNECT 请求头', async (t) => {
@@ -72,10 +81,44 @@ test('复核回环目标始终直连，其他目标不会被代理实验室代�
     url,
     body: '{}',
     model: 'review-model',
-    env: { ...env(url, lab.proxy), NO_PROXY: '*' },
+    env: env(url, lab.proxy),
     timeout: 3000,
   })
   assert.equal(r.status, 'done')
   assert.equal(lab.requests.at(-1).via, 'direct')
   assert.equal(lab.tunnels.length, 0)
+})
+
+test('代理 CONNECT 和上游响应超时都保留超时与计费不确定提示', async (t) => {
+  const lab = await proxyLab(t, { respond: () => null })
+  const previous = process.env.NODE_TLS_REJECT_UNAUTHORIZED
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
+  t.after(() => {
+    if (previous === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED
+    else process.env.NODE_TLS_REJECT_UNAUTHORIZED = previous
+  })
+  lab.mode = 'silent'
+  const env0 = env(lab.url, lab.proxy)
+  const sent = await review.send({ url: lab.url, body: '{}', model: 'review-model', env: env0, timeout: 100 })
+  assert.match(sent.error, /超时/)
+  const probed = await review.probe({ url: lab.url, model: 'review-model', key: KEY, env: { HTTPS_PROXY: lab.proxy }, timeout: 100 })
+  assert.equal(probed.ok, false)
+  assert.match(probed.message, /可能已经送达并计费/)
+})
+
+test('IPv6 字面量代理使用无方括号的连接主机', async (t) => {
+  const proxy = http.createServer()
+  proxy.on('connect', (req, socket) => socket.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n'))
+  await new Promise((resolve) => proxy.listen(0, '::1', resolve))
+  t.after(() => new Promise((resolve) => proxy.close(resolve)))
+  const port = proxy.address().port
+  const r = await review.send({
+    url: 'https://review.corvix.test:443/v1/chat/completions',
+    body: '{}',
+    model: 'review-model',
+    env: { ...env('https://review.corvix.test/v1', `http://[::1]:${port}`) },
+    timeout: 1000,
+  })
+  assert.match(r.error, /HTTP 502/)
+  assert.ok(!r.error.includes('ENOTFOUND'))
 })
