@@ -12,6 +12,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - **Desktop sign-in.** Sign in with your website username or email and password, or authorize the device in a browser. Check credits and manage device sessions. Signing in does not upload local projects or artwork.
 - **Infinite canvas.** Connect text and reference images, generate images and videos, compare versions and submit batches. Video jobs with a saved remote ID can resume polling after a restart.
 - **Agent center.** Configure each role's instructions, model, skills, working directory and permissions. Search roles, copy or disable them, and reopen their conversations.
+- Switching agents, changing the agent revision or losing the scheduler connection clears stale confirmations. The prompt about uncommitted changes names the agent that will start the chat.
 - **Shared model settings.** Register API services and local CLIs once, then choose a compatible model for each workflow. The Chinese and English READMEs include screenshots of the new tools.
 - **Real repositories.** Each task has its own worktree and `corvix/` branch. Your working directory stays as it was.
 - **Executors.** The local Codex CLI, or a model service compatible with OpenAI Chat Completions. With a service, the built-in agent reads code, proposes patches and asks to run commands, and each one needs approval.
