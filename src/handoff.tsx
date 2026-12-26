@@ -19,7 +19,7 @@ export type Exchange = {
   rows: { id: string; group: keyof typeof groups; text: string }[]
   preview?: { id: string; target?: Target; text: string; body?: string; bytes: number }
 }
-type Props = { h: Exchange; send: Command; error: string; blocked: boolean }
+type Props = { h: Exchange; send: Command; error: string; blocked: boolean; dismiss?: () => void }
 type Submit = (action: string, fields?: Record<string, unknown>) => void
 const keyOf = (a: Target) => [a.id, a.rev, a.bind].join('/')
 
@@ -53,10 +53,18 @@ function Records({ items, total, more, off }: { items: Item[]; total: number; mo
   </div>
 }
 
-export function HandoffCenter({ h, send, error, blocked }: Props) {
+export function HandoffCenter({ h, send, error, blocked, dismiss }: Props) {
   const [busy, wait] = useState(false)
   const unsub = useRef<(() => void) | null>(null)
   useEffect(() => () => unsub.current?.(), [])
+  useEffect(() => {
+    // 数据库故障可能先随其他请求返回，此时仍可向调度器关闭面板。
+    if (blocked && unsub.current) {
+      unsub.current()
+      unsub.current = null
+      wait(false)
+    }
+  }, [blocked])
   const submit: Submit = (action, fields = {}) => {
     if (unsub.current || (blocked && action !== 'close')) return
     const id = crypto.randomUUID()
@@ -69,17 +77,17 @@ export function HandoffCenter({ h, send, error, blocked }: Props) {
     })
     send('handoff', { ...fields, id, action, task: h.task })
   }
-  return <Modal title="双向交接中心" close={() => submit('close')}>
+  return <Modal title="双向交接中心" close={dismiss ?? (() => submit('close'))}>
     <div className="ho-frame">
       <div className="ho-breadcrumb"><span>{h.title}</span><code>v1.{h.version} · {h.hash?.slice(0, 10)}</code></div>
       {error && <div role="alert">{error}</div>}
       {h.notice && !error && <p className="conflict">{h.notice}</p>}
-      <Workspace key={h.task + ':' + h.rev} h={h} submit={submit} off={busy || blocked} />
+      <Workspace key={h.task + ':' + h.rev} h={h} submit={submit} off={busy || blocked} blocked={blocked} />
     </div>
   </Modal>
 }
 
-function Workspace({ h, submit, off }: { h: Exchange; submit: Submit; off: boolean }) {
+function Workspace({ h, submit, off, blocked }: { h: Exchange; submit: Submit; off: boolean; blocked: boolean }) {
   const item = h.records[0]
   const [history, show] = useState(item?.status === 'returned')
   const [archive, ask] = useState(false)
@@ -89,6 +97,13 @@ function Workspace({ h, submit, off }: { h: Exchange; submit: Submit; off: boole
   const target = h.targets.find((a) => keyOf(a) === receiver)
   const p = h.preview
   const back = h.returning
+  if (blocked) return <>
+    <p>交接已暂停。如已确认发送或交回，请重开核实结果。</p>
+    {note && <>
+      <h3><label htmlFor="ho-note">{back ? '交回备注' : '补充说明'} · 请在关闭前复制</label></h3>
+      <textarea id="ho-note" value={note} readOnly />
+    </>}
+  </>
   const toggle = (id: string) => select((old) => old.includes(id) ? old.filter((x) => x !== id) : [...old, id])
   const incoming = item?.status === 'sending' || item?.status === 'unknown'
   const valid = back ? !!ids.length : !!target && (!!ids.length || !!note.trim())
@@ -136,7 +151,7 @@ function Workspace({ h, submit, off }: { h: Exchange; submit: Submit; off: boole
           {Object.entries(groups).map(([group, title]) => {
             const rows = h.rows.filter((r) => r.group === group)
             return !!rows.length && <fieldset key={group}><legend>{title}</legend>
-              {rows.map((r) => <label key={r.id}><input type="checkbox" checked={ids.includes(r.id)} onChange={() => toggle(r.id)} />
+              {rows.map((r) => <label key={r.id}><input type="checkbox" disabled={off} checked={ids.includes(r.id)} onChange={() => toggle(r.id)} />
                 {group === 'file' && <FileText />}<span>{r.text}</span></label>)}
             </fieldset>
           })}
@@ -145,12 +160,12 @@ function Workspace({ h, submit, off }: { h: Exchange; submit: Submit; off: boole
           {back ? <><h3>交回原任务</h3><p className="ho-route">{item.title}<ArrowRight />本机交接记录</p>
             <p>请核对答复后单独勾选。交回不会调用模型、修改原任务或自动验收。</p></> :
             <><h3>选择接手岗位</h3>
-            {h.targets.map((a) => <label key={keyOf(a)}><input type="radio" name="handoff-agent" checked={a === target}
+            {h.targets.map((a) => <label key={keyOf(a)}><input type="radio" name="handoff-agent" disabled={off} checked={a === target}
               onChange={() => choose(keyOf(a))} /><span><b>{a.name}</b><small>{a.host} · {a.model}</small></span></label>)}
             {!h.targets.length && <p className="conflict">没有可用的 API 岗位。请先在模型与工具中检测对话模型，再到智能体中心绑定并启用岗位。</p>}
             <p>只使用岗位提示词和所选材料。不会带入聊天历史、文件正文或技能。CLI 岗位暂不可接手。</p></>}
           <h3><label htmlFor="ho-note">{back ? '交回备注' : '补充说明'}</label><small>{note.length} / 1200</small></h3>
-          <textarea id="ho-note" value={note} maxLength={1200} placeholder={back ? '可选，写下你的核对意见' : '例如，请核对历史订单为空时的处理方式'} onChange={(e) => write(e.target.value)} />
+          <textarea id="ho-note" value={note} readOnly={off} maxLength={1200} placeholder={back ? '可选，写下你的核对意见' : '例如，请核对历史订单为空时的处理方式'} onChange={(e) => write(e.target.value)} />
         </section>
       </div>}
       {archive && <p className="conflict">结束后保留记录，不会自动交回或重试。</p>}
