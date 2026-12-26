@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>文件定位 · 离线样例</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <main>
+    <header><strong>鸦序　/　文件预览</strong><span>离线演示</span></header>
+    <h1>从复核意见定位到代码</h1>
+    <p>只读查看虚构工作树。输入相对路径和行号，或选用下面的样例。</p>
+    <form>
+      <label for="location">文件位置</label>
+      <div class="bar">
+        <input id="location" autocomplete="off" spellcheck="false" value="src/orders.ts:4" aria-describedby="feedback">
+        <button class="primary">定位</button>
+      </div>
+    </form>
+    <nav aria-label="定位样例">
+      <button data-ref="src/orders.ts:4">检查空订单</button>
+      <button data-ref="说明/验收 示例.md:2">中文路径</button>
+      <button data-ref="记录/检查.txt:80">长文件第 80 行</button>
+      <button data-ref="src/orders.ts:99">行号超出范围</button>
+      <button data-ref="src/removed.ts:1">文件已删除</button>
+      <button data-ref="../private:1">工作树外</button>
+    </nav>
+    <section aria-label="当前预览">
+      <div id="feedback" role="status"></div>
+      <pre tabindex="0" aria-label="只读文件内容"></pre>
+    </section>
+    <footer>
+      <span>仅在此页生成引用，不访问剪贴板或外部编辑器。</span>
+      <button id="cite" disabled>生成引用</button>
+    </footer>
+    <output aria-live="polite"></output>
+  </main>
+</body>
+</html>
