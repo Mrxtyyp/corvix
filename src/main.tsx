@@ -421,7 +421,9 @@ function App() {
         </aside>
       )}
       {data.handoff && !lost && <HandoffCenter key={data.handoff.task} h={data.handoff} send={send} error={failure || error} blocked={!!failure} />}
-      {creating === 'task' && <NewTask {...project} />}
+      {creating === 'task' && (
+        <NewTask {...project} />
+      )}
       {creating === 'chat' && <NewChat
           {...project}
           from={from}
