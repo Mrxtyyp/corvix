@@ -180,11 +180,13 @@ app.whenReady().then(async () => {
     protocol.unhandle(media.SCHEME)
     protocol.handle(media.SCHEME, req => media.serve(path.join(dir, 'canvases'), req))
     for (const width of [32, 1024]) await measure(20, 24, 912, width)
-  } else if (process.argv.includes('--compare-edges')) {
-    for (const edges of [1, 240, 912]) await measure(20, 24, edges)
-  } else {
-    for (const [layers, rows] of [[4, 4], [10, 12], [20, 24]]) await measure(layers, rows)
+    return
   }
+  if (process.argv.includes('--compare-edges')) {
+    for (const edges of [1, 240, 912]) await measure(20, 24, edges)
+    return
+  }
+  for (const [layers, rows] of [[4, 4], [10, 12], [20, 24]]) await measure(layers, rows)
 }).finally(() => fs.rmSync(dir, { recursive: true, force: true })).then(() => app.exit(0), (err) => {
   console.error(err)
   app.exit(1)
