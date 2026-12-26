@@ -12,6 +12,7 @@ const out = await build({
 export * from './runs'
 export * from './panes'
 export { Overview } from './overview'
+export { SettingsPage } from './settings'
 export { AgentPending, ChangesPane, RepoAcceptance, RepoApproval, ReviewsPane, RunActions } from './repo'
 export { ChatTab, mentionFile } from './chat'
 export { TaskCenter } from './task-center'
@@ -133,6 +134,28 @@ test('技能页选用的草稿重挂后只属于当时的接收方，换服务�
   ui.pickSkill(id, { id: 'check', name: '乙专用清单' }, 'b')
   assert.match(show('b'), /乙专用清单/)
   assert.doesNotMatch(show('a'), /乙专用清单/)
+})
+
+test('最后一个模型服务已删除但旧密钥待清理时，重开设置仍有重试入口', () => {
+  const page = (pendingDelete, error = '') => {
+    const d = data()
+    d.settings.pendingDelete = pendingDelete
+    return render(ui.SettingsPage, { data: d, initialTab: 'profiles', send: assert.fail, close: assert.fail, error })
+  }
+  for (const count of [1, 2]) {
+    const html = page(count, '上次删除未成功')
+    assert.ok(plainText(html).includes('有 ' + count + ' 个已解除绑定的旧密钥'))
+    assert.match(plainText(html), /上次刷新时.*后台.*重试.*确认当前状态/)
+    assert.match(html, /role="alert">上次删除未成功/)
+    assert.ok(button(html, '重试删除旧密钥'))
+    assert.ok(button(html, '新增'))
+    assert.equal(button(html, '保存服务'), undefined)
+  }
+  for (const count of [0, undefined]) {
+    const html = page(count)
+    assert.ok(button(html, '保存服务'))
+    assert.equal(button(html, '重试删除旧密钥'), undefined)
+  }
 })
 
 test('切换 API 显示接收方和发送范围，只有原服务有效时才显示取消入口', () => {

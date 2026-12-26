@@ -141,12 +141,14 @@ function describe(r: AnyRole, data: Data): string {
 function Profiles({ data, send, error, close, saving, setSaving }: {
   data: Data; send: Command; error: string; close: () => void; saving: boolean; setSaving: (on: boolean) => void
 }) {
-  const profiles = data.settings!.profiles
-  const [editing, edit] = useState<Partial<Profile> | null>(profiles.length ? null : {})
+  const { profiles, pendingDelete } = data.settings!
+  // 最后一个服务删掉后，仍可能需要从列表重试删除旧密钥。
+  const showList = profiles.length > 0 || !!pendingDelete
+  const [editing, edit] = useState<Partial<Profile> | null>(showList ? null : {})
   const [saved, say] = useState(false)
   const [checking, check] = useState<{ p: Profile; model: string } | null>(null)
   if (editing) return <ProfileForm initial={editing} send={send} saving={saving} setSaving={setSaving}
-    cancel={() => profiles.length ? edit(null) : close()} saved={() => { edit(null); say(true) }} />
+    cancel={() => showList ? edit(null) : close()} saved={() => { edit(null); say(true) }} />
   return (
     <section className="form service-list">
       {error && <p role="alert">{error}</p>}
@@ -161,9 +163,9 @@ function Profiles({ data, send, error, close, saving, setSaving }: {
         </button>
       </h3>
       {!profiles.length && <p className="muted">兼容 Chat Completions 的服务，例如 OpenRouter、DeepSeek、本机 Ollama。</p>}
-      {!!data.settings!.pendingDelete && (
+      {!!pendingDelete && (
         <p className="conflict">
-          有 {data.settings!.pendingDelete} 个已解除绑定的旧密钥还没确认从钥匙串删除（不会再被使用）。
+          上次刷新时，有 {pendingDelete} 个已解除绑定的旧密钥还没确认从钥匙串删除，不会再用于模型请求。后台可能已经清理，点击重试可确认当前状态。
           <button className="end" onClick={() => send('settings', { action: 'purge-keys' })}>
             重试删除旧密钥
           </button>
