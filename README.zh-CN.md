@@ -233,7 +233,7 @@ npm start
 - 设置里可以选 Claude Code，但还没有用真实的 Claude Code 验证过。
 - Codex 的多轮对话用的是它标为实验性的接口，在 codex-cli 0.179.0 上验证过，升级后可能要调整。
 - Skills 只用本机替身测过，还没有用真实的 Codex 和 GitHub 验证。只支持公开仓库。
-- 标准价写在源码里，2026-12-22 核对过，可能落后于官方价格。
+- [标准价与覆盖清单](docs/usage-pricing.md)于 2026-12-26 核对。美元估算可能落后于公开价格，OpenRouter 扣费请查服务账单，Corvix 积分请另查账号流水。
 
 ## 验证
 

@@ -234,7 +234,7 @@ Limits to be aware of:
 - Claude Code can be selected in the settings but has not been verified with the real tool.
 - Codex conversations rely on an interface that Codex marks as experimental. It was verified with codex-cli 0.179.0 and may need changes after an upgrade.
 - Skills have been tested with local stand-ins only, not with the real Codex CLI or GitHub. Only public repositories are supported.
-- List prices are part of the source. They were checked on 2026-12-22 and can fall behind the official ones.
+- [List prices and coverage](docs/usage-pricing.md) were checked on 2026-12-26. USD estimates may lag provider prices. Check OpenRouter charges against its statement and Corvix credits separately in the account ledger.
 
 ## Verification
 

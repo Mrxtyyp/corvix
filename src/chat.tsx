@@ -202,7 +202,7 @@ function Usage({ op }: { op: Op }) {
   const model = op.usage?.models?.join(' → ') || op.usage?.model || op.tool?.model
   const who = op.tool?.name === 'agent' ? op.tool.model : 'Codex' + (model ? ' ' + model : '')
   const hit = hitRate([op.usage])
-  const cost = money(op.usage)
+  const cost = money(op.usage) ?? totalMoney([op])
   const s = op.approved && op.ended ? (op.ended - op.approved) / 1000 : 0
   return (
     <p className="usage">

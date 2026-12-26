@@ -40,24 +40,25 @@ export function dollars(usd: number): string {
   return '$' + (usd >= 0.1 ? usd.toFixed(2) : String(Number(usd.toPrecision(2))))
 }
 export type Money = { text: string; title: string }
-const listed = (u: Usage) => '按 OpenAI 公布的标准价折算（' + (u.asOf ?? '日期未知') + ' 核对，写入缓存按 30 分钟档），不是实际扣费。用订阅登录的 Codex 不按次收费'
+const listed = (dates: string[]) => '按 OpenAI 公布的标准价折算（' + dates.join('、') + ' 核对，写入缓存按 30 分钟档），不是实际扣费。订阅费用以账单为准'
+const POINTS = 'Corvix 官方模型按请求计分，扣分请查积分流水，美元金额不含积分'
 const ROUGH = '其中有的只知道整轮合计，按短上下文档估算，实际可能更高'
 const BILLED = 'OpenRouter 报的实际扣费'
-const BYOK = 'OpenRouter 收的手续费，加上它估算的上游费用。上游用的是你自己的 Key，以那边的账单为准'
+const BYOK = 'OpenRouter 报的扣费加上游费用的估算合计。上游用的是你自己的 Key，以那边的账单为准'
 const from = (list: Usage[]) => new Set(list.flatMap((u) => u.sources ?? [u.priced ?? 'list']))
 const label = (list: Usage[]) => (from(list).has('list') ? '等值' : from(list).has('byok') ? '估算' : '扣费') + (list.some((u) => u.rough) ? '约 ' : ' ')
 // 列出用到的每种来源。
 function explain(list: Usage[]): string[] {
   const kinds = from(list)
-  const first = list.find((u) => from([u]).has('list'))
-  const parts = [first && listed(first), list.some((u) => u.rough) && ROUGH, kinds.has('byok') && BYOK, kinds.has('billed') && BILLED].filter((x): x is string => !!x)
+  const dates = new Set(list.filter((u) => from([u]).has('list')).map((u) => u.asOf ?? '日期未知'))
+  const parts = [dates.size > 0 && listed([...dates]), list.some((u) => u.rough) && ROUGH, kinds.has('byok') && BYOK, kinds.has('billed') && BILLED].filter((x): x is string => !!x)
   return kinds.size > 1 ? ['合计里有几种来源：' + parts[0], ...parts.slice(1)] : parts
 }
 // 一轮的金额。算不出就是 null。
 export function money(u?: Usage | null): Money | null {
   if (u?.usd == null) return null
   const who = u.priced === 'list' && ([...new Set(u.models)].join('、') || u.model)
-  return { text: label([u]) + dollars(u.usd), title: [(who ? who + ' ' : '') + explain([u])[0], ...explain([u]).slice(1)].join('。') }
+  return { text: label([u]) + dollars(u.usd), title: (who ? who + ' ' : '') + [...explain([u]), POINTS].join('。') }
 }
 // 几轮加在一起。发出去过、已经结束、却算不出金额的轮数单独说明，不当成零；没发出去的不算。
 export function totalMoney(runs: Run[]): Money | null {
@@ -65,7 +66,7 @@ export function totalMoney(runs: Run[]): Money | null {
   const missing = runs.filter((o) => o?.consumed && o.ended && o.usage?.usd == null && o.usage?.requests !== 0).length
   if (!known.length && !missing) return null
   const why = '没有金额的原因：这一轮是旧版本记录的，或者服务没报全用量、价格表里没有这个模型'
-  if (!known.length) return { text: '金额未知', title: why }
+  if (!known.length) return { text: '金额未知', title: why + '。' + POINTS }
   const sum = known.reduce((n, u) => n + u.usd!, 0)
-  return { text: label(known) + dollars(sum) + (missing ? '，另有 ' + missing + ' 轮未知' : ''), title: [...explain(known), ...(missing ? [why] : [])].join('。') }
+  return { text: label(known) + dollars(sum) + (missing ? '，另有 ' + missing + ' 轮未知' : ''), title: [...explain(known), ...(missing ? [why] : []), POINTS].join('。') }
 }
