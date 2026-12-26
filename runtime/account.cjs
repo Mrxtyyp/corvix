@@ -59,7 +59,9 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
     if (!Number.isSafeInteger(x.id) || typeof x.name !== 'string' || !Number.isSafeInteger(x.credits) || !Array.isArray(x.models)) throw Error('账号响应异常')
     const models = x.models.filter(m => typeof m.id === 'string' && m.id.length <= 160 && Number.isSafeInteger(m.points) && m.points > 0)
       .map(({ id, points }) => ({ id, points }))
-    return { user: { id: x.id, name: x.name, credits: x.credits, models } }
+    // 仅转交明确的验证结果，不传邮箱地址。旧站点可能没有此字段。
+    const status = typeof x.verified === 'boolean' ? { emailVerified: x.verified } : {}
+    return { user: { id: x.id, name: x.name, credits: x.credits, models, ...status } }
   }
   // 用户已经取消，官网却刚好批准：撤销这次授权，不保存。不走 api()，它的 401 处理会清掉本机已有的登录。
   const discard = (key) => tokenPattern.test(key) && request(site + '/api/logout', {

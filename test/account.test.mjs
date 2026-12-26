@@ -59,6 +59,28 @@ test('桌面密码登录不打开浏览器，只发送登录字段，密码和�
   assert.equal(saved.size, 1)
 })
 
+test('账号只带回明确的邮箱验证标记，旧服务或异常字段不冒充已验证或未验证', async () => {
+  const { cfg, calls } = fixture()
+  let verified = false
+  const account = createAccount({ ...cfg, request: async (url, options) => {
+    const response = await cfg.request(url, options)
+    if (!url.endsWith('/me')) return response
+    return Response.json({ ...await response.json(), verified })
+  } })
+  const original = { id: 8, name: 'test', credits: 5, models: [offer] }
+  const login = await account('login', { login: 'test-user', password: 'test-passphrase' })
+  assert.deepEqual(login.user, { ...original, emailVerified: false })
+  verified = true
+  assert.deepEqual((await account('status')).user, { ...original, emailVerified: true })
+  const unknown = [undefined, null, 'false', 'true', 0, 1, {}, []]
+  for (const value of unknown) {
+    verified = value
+    assert.deepEqual((await account('status')).user, original)
+  }
+  assert.equal(calls.length, 3 + unknown.length)
+  assert.ok(calls.slice(1).every(([url, opts]) => url === site + '/api/me' && opts.method === 'GET'))
+})
+
 test('浏览器确认前无凭据，主进程不转发设备令牌；价格变更和串号拦截，退出撤销', async () => {
   const { account, saved, installed, cfg } = fixture()
   const results = [await account('start'), await account('poll')]
