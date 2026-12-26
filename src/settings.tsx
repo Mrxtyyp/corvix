@@ -208,25 +208,40 @@ function Profiles({ data, send, error, close, saving, setSaving }: {
         </article>
       ))}
       <div className="actions"><button className="end primary" onClick={close}>完成</button></div>
-      {checking && (
-        <Modal title="远程检测" close={() => check(null)}>
-          <p>
-            会用 <code>{checking.model}</code> 向 <code>{checking.p.host}</code> 发送最多三条固定样例（一条文本回复、两条工具调用），不含任何项目内容，可能产生少量费用。每条最多等 60 秒，不会自动重试。
-          </p>
-          <div className="actions">
-            <button onClick={() => check(null)}>取消</button>
-            <button
-              className="primary"
-              onClick={() => {
-                send('settings', { action: 'check-profile', profile: checking.p.id, model: checking.model, confirm: true })
-                check(null)
-              }}
-            >
-              确认检测
-            </button>
-          </div>
-        </Modal>
-      )}
+      {checking && <RemoteCheck {...checking} profiles={profiles} send={send} close={() => check(null)} />}
     </section>
   )
+}
+
+function RemoteCheck({ p, model, profiles, close, send }: {
+  p: Profile; model: string; profiles: Profile[]; close: () => void; send: Command
+}) {
+  const current = profiles.find((item) => item.id === p.id)
+  const slot = (item: Profile) => modelsOf(item).find((m) => m.model === model)
+  const before = slot(p)?.check
+  const now = current && slot(current)
+  const changed = !current?.keySet || current.host !== p.host || current.baseUrl !== p.baseUrl ||
+    current.name !== p.name || !now || now.check?.stage === '检测中' ||
+    now.check?.at !== before?.at || now.check?.stage !== before?.stage
+  // 地址恢复成旧值时，也要从列表重新选择。其他模型的检测进度不影响本次确认。
+  const [expired, expire] = useState(false)
+  useEffect(() => {
+    if (changed) expire(true)
+  }, [changed])
+  return <Modal title="远程检测" close={close}>
+    {changed || expired ? <>
+      <p role="alert">服务、模型或检测状态已变化。本次确认已失效，请返回列表重新核对。</p>
+      <div className="actions"><button onClick={close}>返回列表</button></div>
+    </> : <>
+      <p>{p.name} · <code>{p.baseUrl}</code></p>
+      <p>会用 <code>{model}</code> 向 <code>{p.host}</code> 发送最多三条固定样例（一条文本回复、两条工具调用），不含任何项目内容，可能产生少量费用。每条最多等 60 秒，不会自动重试。</p>
+      <div className="actions">
+        <button onClick={close}>取消</button>
+        <button className="primary" onClick={() => {
+          send('settings', { action: 'check-profile', profile: p.id, model, confirm: true })
+          close()
+        }}>确认检测</button>
+      </div>
+    </>}
+  </Modal>
 }

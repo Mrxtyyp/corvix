@@ -18,6 +18,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - **Independent review.** The full request is shown before it is sent, and selected findings can go back for rework. The reviewer can be a model service or a local CLI running read-only.
 - **Project conversations.** Multiple turns, streamed replies and messages added while the agent is running. A conversation can be split into a plan whose steps are reviewed and accepted one at a time, and each accepted step is committed to the task branch. Folders that are not Git repositories are limited to conversation.
 - **Switching models.** Move between Codex and model services within one conversation. Earlier content is handed to the new model. One service can hold several models.
+- Remote checks now show the service name and full base URL. Select the model again if its destination, key binding status or check result changes before you confirm.
 - **Settings.** Choose the executor and reviewer, manage model services and check tool-call support remotely. API keys go to the macOS keychain.
 - **Files tab.** Browse the task directory and preview files, with additions, changes and deletions marked.
 - **Skills.** Create, edit, search, enable and disable skills, and type `/` in a conversation to use them with Codex or a model service. Install from a folder, a ZIP file or a public GitHub repository after reading the files. Updates show a diff first, and exports are checked for keys, credential files and personal paths.
