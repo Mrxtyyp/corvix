@@ -4,6 +4,7 @@ import { AlertTriangle, Menu, MessageSquare, PanelRight, Plus, RefreshCw } from 
 import { tone } from './views'
 import { ChangesPane, NewTask, RepoAcceptance, RepoApproval, RepoTask, ReviewsPane, staleBanner } from './repo'
 import { ChatGoal, ChatTab, mentionFile, NewChat, PlanPanel } from './chat'
+import { liveReplies } from './chat-live'
 import { Files } from './files'
 import { Overview } from './overview'
 import { Boundary } from './boundary'
@@ -78,13 +79,15 @@ function App() {
     show(true)
   }
   useEffect(() => {
+    const stream = liveReplies(setLive)
     const unbind = window.workbench.subscribe((msg) => {
       if (msg.lost) {
+        stream.update()
         creatingWith.current = null
         disconnect(true)
         return
       }
-      if (msg.live) return setLive(msg.live)
+      if (msg.live) return stream.receive(msg.live)
       const d = msg.data
       const pending = creatingWith.current
       if (pending && pending.id === msg.id) creatingWith.current = null
@@ -92,6 +95,7 @@ function App() {
       if (latest.current.epoch !== d.epoch || !msg.id) warn('')
       latest.current.serial = d.serial
       latest.current.epoch = d.epoch
+      stream.update(d)
       update(d)
       if (pending && pending.id === msg.id && !msg.error && d.selected && d.chat?.task === d.selected) {
         if (!applyPendingPick(d.selected, pending.pick, d.chatTarget?.ok ? d.chatTarget.bind : '')) warn('对话接收方已变化或尚未确定，请重新选用技能')
