@@ -287,6 +287,33 @@ test('历史版本：页签、概况和复核页只数这个版本的；整项�
   for (const x of ['复核模型', '第一步标题', '777', 'newbase', '运行过的命令']) assert.ok(current.includes(x), x)
 })
 
+test('停止后重开仍有占用时可手动核实，普通停止期间不提前显示核实按钮', () => {
+  const op = { id: 'o', kind: 'chat', pid: 9, stopping: true, phase: '正在停止' }
+  const page = (op, more = {}) => {
+    const m = model({ op, state: op.phase }, { locked: true, ...more })
+    return render(ui.ChatTab, { m, data: data(), error: '', mentioned: 0, configure() {} })
+  }
+  assert.equal(button(page(op), '核实进程与磁盘'), undefined)
+  for (const observation of [{ leader: false, group: false, child: false }, { leader: true, group: true, child: null }]) {
+    const recovered = { ...op, observation }
+    const html = page(recovered)
+    assert.ok(button(html, '核实进程与磁盘'))
+    assert.match(html, /停止后待核实/)
+    assert.doesNotMatch(html, /正在工作，可以随时补充|重试这一轮/)
+    assert.equal(button(html, '停止'), undefined)
+    assert.equal(button(html, '请求停止'), undefined)
+    assert.equal(button(page(recovered, { history: true }), '核实进程与磁盘'), undefined)
+    assert.equal(button(page(recovered, { lost: true, failure: '调度失联' }), '核实进程与磁盘'), undefined)
+  }
+  const lost = { id: 'o', kind: 'chat', pid: 9, phase: '失联 · 只读' }
+  for (const running of [true, false]) {
+    const html = page({ ...lost, observation: { leader: running, group: running, child: false } })
+    assert.equal(!!button(html, '请求停止'), running)
+    assert.equal(button(html, '停止'), undefined)
+    assert.ok(button(html, '核实进程与磁盘'))
+  }
+})
+
 test('失联：批准、拒绝、停止、重试都不能点；数据库故障但调度在线时仍能停止', () => {
   const pendings = [
     { id: 'p', kind: 'patch', at: 1, files: [{ path: 'a', action: 'create', bytes: 1, diff: '+a' }] }, { id: 'p', kind: 'command', at: 1, cmd: 'ls', args: [], cwd: '/w' },

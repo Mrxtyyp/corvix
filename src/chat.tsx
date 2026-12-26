@@ -5,7 +5,7 @@ import { hitRate, money, tokens, totalMoney } from './usage'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Check, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
 import { Modal } from './views'
-import { AgentPending, PickRepo, RunActions } from './repo'
+import { AgentPending, displayOperation, PickRepo, RunActions } from './repo'
 import { ModelPicker } from './model-picker'
 import { time, type ChatItem, type Command, type Data, type Live, type Model, type Op, type PlanStep, type Task } from './model'
 import * as pick from './open-request'
@@ -66,7 +66,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
   const chat = data.chat?.task === t.id ? data.chat : null
   const items = chat?.items ?? []
   const target = data.chatTarget
-  const op = t.op
+  const op = displayOperation(t.op)
   const unknown = !!op && /状态未知|失联|待核实/.test(op.phase)
   const granted = !!target?.ok && target.granted
   // 正在输出的回复；正式的那条到了就让位。
@@ -173,7 +173,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
       ) : t.team || t.parentTeam ? (
         <div className="tc-back">{op && !unknown && <RunActions m={m} />}<span>协作对话 · 请在任务中心派发或回复</span></div>
       ) : (
-        <Composer key={t.id + ':' + (target?.ok ? target.bind : '')} m={m} data={data} error={error} mentioned={mentioned} granted={granted} blocked={!!failure || unknown || t.readOnly === true} configure={configure} skills={skills} manage={manage} />
+        <Composer key={t.id + ':' + (target?.ok ? target.bind : '')} m={m} data={data} error={error} mentioned={mentioned} granted={granted} verifying={unknown} blocked={!!failure || unknown || t.readOnly === true} configure={configure} skills={skills} manage={manage} />
       )}
     </>
   )
@@ -359,7 +359,7 @@ function Switcher({ m, data, disabled }: { m: Model; data: Data; disabled: boole
     value={now.kind === 'invalid' ? undefined : now} change={(value) => m.send('chat-executor', { value })} />
 }
 
-function Composer({ m, data, error, mentioned, granted, blocked, configure, skills, manage }: { m: Model; data: Data; error: string; mentioned: number; granted: boolean; blocked: boolean; configure: () => void; skills: Library; manage: () => void }) {
+function Composer({ m, data, error, mentioned, granted, verifying, blocked, configure, skills, manage }: { m: Model; data: Data; error: string; mentioned: number; granted: boolean; verifying: boolean; blocked: boolean; configure: () => void; skills: Library; manage: () => void }) {
   const { t, send } = m
   const target = data.chatTarget
   const op = t.op
@@ -499,6 +499,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
       </div>
     )
   const access = t.chat?.access ?? 'read'
+  const hint = verifying ? '请先核实进程与磁盘' : op?.stopping ? '正在停止，暂时无法发送' : '它正在工作，可以随时补充或纠正'
   const can = !blocked && !sent && !!draft.trim() && draft.length <= 20000 && !op?.stopping && !(op && picks.length)
   const submit = () => {
     if (!can) return
@@ -520,7 +521,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
         aria-label="消息"
         value={draft}
         maxLength={20000}
-        placeholder={op ? '它正在工作，可以随时补充或纠正' : agent ? '发消息给' + agent.name : '说说想做什么，或者先问问代码。输入 / 选用技能'}
+        placeholder={op ? hint : agent ? '发消息给' + agent.name : '说说想做什么，或者先问问代码。输入 / 选用技能'}
         onChange={(e) => {
           setDraft(e.target.value)
           follow(e.target)
@@ -565,7 +566,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
           <Gear />
         </button>
         <span className="grow" />
-        {op && !op.stopping && op.pid && (
+        {op && !op.stopping && !op.teamExit && !verifying && op.pid && (
           <button className="red" disabled={m.lost} onClick={() => send('stop')}>
             <Square />
             停止

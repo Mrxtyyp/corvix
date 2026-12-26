@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AlertTriangle, Menu, MessageSquare, PanelRight, Plus, RefreshCw } from 'lucide-react'
 import { tone } from './views'
-import { ChangesPane, NewTask, RepoAcceptance, RepoApproval, RepoTask, ReviewsPane, staleBanner } from './repo'
+import { ChangesPane, displayOperation, NewTask, RepoAcceptance, RepoApproval, RepoTask, ReviewsPane, staleBanner } from './repo'
 import { ChatGoal, ChatTab, mentionFile, NewChat, PlanPanel } from './chat'
 import { Files } from './files'
 import { Overview } from './overview'
@@ -147,7 +147,7 @@ function App() {
   }
   const n = (history ? data.history : 0) || t?.versions.length || 0
   const v = t?.versions[n - 1]
-  const state = history ? '历史只读' : failure ? '失联 · 只读' : t?.state || ''
+  const state = history ? '历史只读' : failure ? '失联 · 只读' : displayOperation(t?.op)?.phase || t?.state || ''
   const unverified = !history && !!(failure || t?.scanError)
   const uncertain = !!(failure || t?.issue || t?.op?.observation)
   // 设置里的执行者与复核者，用于界面文字。
