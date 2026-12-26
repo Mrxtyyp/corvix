@@ -362,7 +362,10 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
         }
       }
       setLine(null)
-    } else setBox(null)
+    } else {
+      if (!dropped) select(a.had)
+      setBox(null)
+    }
   }
 
   // ---------- 放卡片 ----------
