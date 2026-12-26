@@ -20,7 +20,13 @@
 
 Project conversations were added later and are not part of these nine scenarios. Their plans, reviews, rework, acceptance and commits have been run end to end once with a Codex stand-in and once with a loopback model service. A real model service completed step 1 through to the automatic commit. The real Codex CLI has only handled short conversations.
 
-Skills are not part of the nine scenarios either. Automated tests cover malicious archives and links, reading before installing, update diffs, enabling project skills by content, disabling during a run, retrying after a failure, switching models and export checks, all with local stand-ins and a loopback GitHub. With the real Codex CLI we only confirmed that it can load skills from a given folder, without running a turn. The real GitHub has not been contacted.
+### Skills verification
+
+[#35](https://github.com/iquhe/corvix/issues/35) tracks Skills separately from T08 (stale results) on this page. Automated tests use local stand-ins and loopback services to check malicious archives and links, previews before installation, update diffs, approval of specific file contents, disabling during a run, retries, model switches and exports.
+
+- On macOS the maintainer tested the public `obra/superpowers/systematic-debugging` Skill at commit `522986d`. This covered the GitHub preview, opening `SKILL.md`, installation, checking for updates, removal, automatic disabling after content changes and recovery from failures.
+- Codex CLI `0.180.0-alpha.5.1` read an attachment from the Skill copy in a read-only turn and left the worktree clean. That turn took place before the test profile used `--cx-user-home`. Isolation and cleanup of the user Skill directory were verified separately afterwards.
+- Diffs after a real upstream change, other platforms and the system Keychain remain unverified.
 
 ## Sample and prerequisites
 

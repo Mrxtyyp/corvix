@@ -59,7 +59,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 
 ### Limits
 
-Verified only on macOS (Apple silicon). The private DMG uses an ad hoc signature and has not been notarized by Apple. macOS may block launch after download. The system proxy is not used for model requests. Claude Code can be selected but has not been verified with the real tool. Skills have not been verified with the real Codex CLI or GitHub. See the [README](README.md#known-limitations) for the full list.
+Verified only on macOS (Apple silicon). The private DMG uses an ad hoc signature and has not been notarized by Apple. macOS may block launch after download. The system proxy is not used for model requests. Claude Code can be selected but has not been verified with the real tool. [Skills testing](docs/product/acceptance.en.md) covered a public GitHub repository and a read-only Codex CLI turn. Comparing a Skill against a real upstream change remains untested. See the [README](README.md#known-limitations) for the full list.
 
 ## 0.1.4 RC5 · Unreleased
 

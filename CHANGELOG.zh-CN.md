@@ -59,7 +59,7 @@
 
 ### 限制
 
-只在 macOS（Apple 芯片）上验证过。内测 DMG 仅有本地临时签名，未经 Apple 公证，下载后系统可能阻止启动。模型请求不走系统代理。Claude Code 可选但没有用真实工具验证过，Skills 还没有用真实的 Codex 和 GitHub 验证过。完整说明见 [README](README.zh-CN.md#已知限制)。
+只在 macOS（Apple 芯片）上验证过。内测 DMG 仅有本地临时签名，未经 Apple 公证，下载后系统可能阻止启动。模型请求不走系统代理。Claude Code 可选但没有用真实工具验证过。[技能验收](docs/product/acceptance.md)覆盖了公开 GitHub 仓库和真实 Codex CLI 的只读回合。远端技能实际变化后的差异展示仍待验证。完整说明见 [README](README.zh-CN.md#已知限制)。
 
 ## 0.1.4 RC5 · 尚未发布
 
