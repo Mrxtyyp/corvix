@@ -82,3 +82,20 @@ No pair of versions has passed a rollback check yet. Until one is recorded, the 
 | IDs passed, failed and not tested | |
 | Does anything block distribution, and why | |
 | Environments not covered | |
+
+## Additional check for developers
+
+Use Node.js 22, Git and tar in a full checkout that contains commit `7ae87b1`. The script reads the old source from local Git objects. Run it separately.
+
+```sh
+node --test scripts/upgrade-check.mjs
+```
+
+The old scheduler writes to a temporary test profile. Once it has exited, the script replaces only the scheduler code and starts the current version twice. It uses a CLI stand-in, loopback services and a temporary file for test credentials. The four checks cover these cases.
+
+- An upgrade with a patch awaiting approval preserves the worktree lock and versions. The old approval expires. A manual retry requires confirming that the previous process exited.
+- After a service timeout, a late reply cannot change the result. Restarting sends nothing. A manual retry adds one request.
+- Two read-only chats in the same project resume their own sessions. Switching between them sends nothing.
+- A video with a saved job ID is submitted once. The new version checks that ID, retrieves the result and preserves the canvas and cost on the next restart.
+
+These results cover a one-way source upgrade. The DMG on a second Mac, the system Keychain and rollback still need separate verification. Leave A1–D2 unchanged.
