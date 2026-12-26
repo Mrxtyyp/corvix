@@ -258,7 +258,12 @@ function reviewEnv() {
   if (r?.kind !== 'api') return {}
   const x = settingsStore.resolve(settings, r)
   if (!x) return {}
-  return { CORVIX_REVIEW_BASE_URL: x.p.baseUrl, CORVIX_REVIEW_MODEL: x.model, CORVIX_REVIEW_API_KEY: profileKey(x.p) || '' }
+  return {
+    CORVIX_REVIEW_BASE_URL: x.p.baseUrl,
+    CORVIX_REVIEW_MODEL: x.model,
+    CORVIX_REVIEW_API_KEY: profileKey(x.p) || '',
+    ...review.proxyEnv(),
+  }
 }
 // 给界面的设置视图：不含任何密钥，只说明是否已绑定。
 function settingsView() {

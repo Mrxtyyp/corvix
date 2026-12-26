@@ -2,13 +2,101 @@
 // 请求体在预览时就生成，批准后原样发送；发送前会重新生成一遍，与预览逐字节比对。
 // 密钥只在发送那一刻从环境变量读取，不写进任务记录、日志或请求留档。
 const { createHash } = require('node:crypto')
+const http = require('node:http')
+const https = require('node:https')
+const { isIP } = require('node:net')
 const { meter } = require('./usage.cjs')
 const { scrubber, deepScrub, exposes } = require('./redact.cjs')
+const { route } = require('./proxy.cjs')
 
 const sha = (data) => createHash('sha256').update(data).digest('hex')
 const MAX_MATERIAL = 120 * 1024
 const SEVERITIES = ['blocker', 'major', 'minor']
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
+const PROXY_KEYS = ['https_proxy', 'HTTPS_PROXY', 'no_proxy', 'NO_PROXY']
+const proxyEnv = (env = process.env) => Object.fromEntries(PROXY_KEYS.filter((key) => Object.hasOwn(env, key)).map((key) => [key, env[key]]))
+const timedOut = (error) => error?.name === 'TimeoutError' || error?.cause?.name === 'TimeoutError'
+
+// 复核请求只读取调用方显式传入的代理环境，不把代理设置扩散到画布、媒体或本机 CLI。
+// 代理账号由 route 以不可枚举字段返回，手工建立 CONNECT 隧道后不进入请求记录或错误文本。
+function proxyRequest(url, init, choice) {
+  const target = new URL(url)
+  const proxy = new URL(choice.proxy)
+  const proxyClient = proxy.protocol === 'https:' ? https : http
+  const proxyHost = proxy.hostname.replace(/^\[|\]$/g, '')
+  const targetHost = target.hostname.replace(/^\[|\]$/g, '')
+  const targetFamily = isIP(targetHost)
+  const targetAuthority = targetFamily === 6 ? '[' + targetHost + ']' : targetHost
+  const headers = { ...(init.headers ?? {}), connection: 'close' }
+  const signal = init.signal
+  return new Promise((resolve, reject) => {
+    let settled = false
+    let tunnel
+    const fail = (error) => {
+      if (settled) return
+      settled = true
+      tunnel?.destroy()
+      reject(error)
+    }
+    const connect = proxyClient.request({
+      hostname: proxyHost,
+      port: proxy.port || (proxy.protocol === 'https:' ? 443 : 80),
+      method: 'CONNECT',
+      path: targetAuthority + ':' + (target.port || 443),
+      headers: {
+        host: targetAuthority + ':' + (target.port || 443),
+        ...(choice.authorization ? { 'proxy-authorization': choice.authorization } : {}),
+      },
+      agent: false,
+      signal,
+    })
+    connect.on('response', (res) => {
+      res.resume()
+      fail(Object.assign(Error('代理返回 HTTP ' + res.statusCode), { status: res.statusCode }))
+    })
+    connect.on('connect', (res, socket) => {
+      if (res.statusCode !== 200) {
+        socket.destroy()
+        return fail(Object.assign(Error('代理返回 HTTP ' + res.statusCode), { status: res.statusCode }))
+      }
+      tunnel = socket
+      tunnel.on('error', fail)
+      const request = https.request({
+        hostname: targetHost,
+        port: target.port || 443,
+        method: init.method ?? 'GET',
+        path: target.pathname + target.search,
+        headers,
+        socket: tunnel,
+        agent: false,
+        ...(targetFamily ? {} : { servername: targetHost }),
+        signal,
+      }, async (response) => {
+        try {
+          const chunks = []
+          for await (const chunk of response) chunks.push(chunk)
+          if (settled) return
+          settled = true
+          tunnel.destroy()
+          resolve({ status: response.statusCode, text: async () => Buffer.concat(chunks).toString('utf8') })
+        } catch (error) {
+          fail(error)
+        }
+      })
+      request.on('error', fail)
+      request.end(init.body)
+    })
+    connect.on('error', fail)
+    connect.end()
+  })
+}
+
+async function request(url, init, env = process.env) {
+  const choice = route(url, env)
+  if (choice.mode === 'error') throw Object.assign(Error(choice.reason), { proxy: true })
+  if (choice.mode === 'direct') return fetch(url, init)
+  return proxyRequest(url, init, choice)
+}
 
 const SYSTEM = [
   '你是一名独立的代码复核者。只根据用户提供的需求、验收条件和代码差异做判断，不要假设看不到的代码，也不要替作者辩护。',
@@ -178,37 +266,37 @@ async function send({ url, body, model, env = process.env, timeout = 120000 }) {
   const key = env.CORVIX_REVIEW_API_KEY
   const redact = redactor(env)
   try {
-    const res = await fetch(url, {
+    const res = await request(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
       body,
       redirect: 'error',
       signal: AbortSignal.timeout(timeout),
-    })
+    }, env)
     return parse(res.status, redact(await res.text()), redact, [key], { url, model })
   } catch (e) {
-    const reason = e.name === 'TimeoutError' ? '超时' : e.cause?.code || e.code || e.message
+    const reason = timedOut(e) ? '超时' : e.cause?.code || e.code || e.message
     return { status: 'failed', error: '请求未完成 · ' + redact(reason) }
   }
 }
 
 // 检测用的单次请求。发送前对最终正文检查全部已保存的密钥：服务可能在上一条回复里回显了别的服务的密钥，不能再带出去。
 // 响应头和正文放在同一段里等，正文迟迟不来也算超时，不会误报成格式错误。返回 { error, message } 或 { status, text }，text 是原文，展示前必须遮蔽。
-async function probeRequest({ url, key, keys, payload, timeout }) {
+async function probeRequest({ url, key, keys, payload, timeout, env = process.env }) {
   const body = JSON.stringify(payload)
   if (exposes(body, keys())) return { error: 'exposed', message: '服务的回复里出现了已保存的密钥，已停止检测，没有继续发送' }
   try {
-    const res = await fetch(url, {
+    const res = await request(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
       body,
       redirect: 'error',
       signal: AbortSignal.timeout(timeout),
-    })
+    }, env)
     return { status: res.status, text: await res.text() }
   } catch (e) {
-    if (e.name === 'TimeoutError') return { error: 'timeout', message: `超过 ${Math.round(timeout / 1000)} 秒没有完成，请求可能已经送达并计费` }
-    return { error: 'network', message: String(e.cause?.code || e.code || e.message) }
+    if (timedOut(e)) return { error: 'timeout', message: `超过 ${Math.round(timeout / 1000)} 秒没有完成，请求可能已经送达并计费` }
+    return { error: e.proxy ? 'proxy' : 'network', message: String(e.cause?.code || e.code || e.message) }
   }
 }
 
@@ -225,10 +313,10 @@ function liveKeys(key, known) {
     return [...seen]
   }
 }
-async function probe({ url, model, key, known, timeout = 60000 }) {
+async function probe({ url, model, key, known, timeout = 60000, env = process.env }) {
   const keys = liveKeys(key, known)
   const redact = (x) => scrubber(keys())(x)
-  const r = await probeRequest({ url, key, keys, timeout, payload: { model, stream: false, messages: [{ role: 'user', content: '只回复两个字母：OK' }] } })
+  const r = await probeRequest({ url, key, keys, timeout, env, payload: { model, stream: false, messages: [{ role: 'user', content: '只回复两个字母：OK' }] } })
   if (r.error) return { ok: false, stage: r.error === 'exposed' ? '安全检查' : '连接', message: clip(redact(r.message), 300) }
   const text = redact(r.text)
   if (r.status === 401 || r.status === 403) return { ok: false, stage: '鉴权', message: `HTTP ${r.status} · ${clip(text, 240)}` }
@@ -257,7 +345,7 @@ function assistantTurn(msg) {
 
 // 工具调用检测（F06）：第一步看模型能否发起工具调用，第二步看能否接收工具结果并继续回答。
 // 样例只有一个虚构的 echo_number 工具，不含项目内容。
-async function probeTools({ url, model, key, known, timeout = 60000 }) {
+async function probeTools({ url, model, key, known, timeout = 60000, env = process.env }) {
   const keys = liveKeys(key, known)
   const redact = (x) => scrubber(keys())(x)
   keys()
@@ -267,7 +355,7 @@ async function probeTools({ url, model, key, known, timeout = 60000 }) {
   }
   const ask = async (messages, stage) => {
     const fail = (message, at = stage) => ({ fail: { ok: false, tools: false, stage: at, message } })
-    const r = await probeRequest({ url, key, keys, timeout, payload: { model, stream: false, tools: [tool], tool_choice: 'auto', messages } })
+    const r = await probeRequest({ url, key, keys, timeout, env, payload: { model, stream: false, tools: [tool], tool_choice: 'auto', messages } })
     if (r.error === 'exposed') return fail(r.message, '安全检查')
     if (r.error) return fail('连接失败 · ' + clip(redact(r.message), 200))
     if (r.status < 200 || r.status >= 300) return fail(`HTTP ${r.status} · ${clip(redact(r.text), 200)}`)
@@ -310,6 +398,7 @@ module.exports = {
   sha,
   prefix,
   redactor,
+  proxyEnv,
   containsKey,
   MAX_MATERIAL,
 }

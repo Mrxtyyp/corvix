@@ -9,6 +9,7 @@ const settingsStore = require('./settings.cjs')
 const media = require('./media-files.cjs')
 const { parse, argsFor, checkDir, checkRoot } = require('./faults.cjs')
 const { profile, fault } = parse(process.argv, true)
+const { proxyEnv } = require('./review.cjs')
 const isolated = !!profile
 process.umask(0o077)
 const parent = fs.realpathSync.native(
@@ -279,6 +280,7 @@ async function start() {
     'CORVIX_REVIEW_MODEL',
   ])
     if (host[key]) env[key === 'TMPDIR' ? 'CORVIX_USER_TMPDIR' : key] = host[key]
+  Object.assign(env, proxyEnv(host))
   worker = fork(path.join(__dirname, 'scheduler.cjs'), argsFor(profile, fault), {
     cwd: root,
     execArgv: [],

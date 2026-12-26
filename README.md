@@ -230,7 +230,7 @@ Limits to be aware of:
 ## Known limitations
 
 - Verified on macOS 27.3 (Apple silicon) only. First launch of the private build on other machines remains unverified.
-- API chat and review use Chat Completions-compatible services. The canvas uses the media endpoints described above. Review proxy selection has unit tests. [Connecting it to the request layer](https://github.com/iquhe/corvix/issues/45) is still pending. Current requests do not use the system proxy.
+- API chat and review use Chat Completions-compatible services. The canvas uses the media endpoints described above. Review requests can use the explicitly passed `https_proxy`/`HTTPS_PROXY` and `no_proxy`/`NO_PROXY` environment variables. Canvas, media and local CLI requests keep their existing network behavior.
 - Claude Code can be selected in the settings but has not been verified with the real tool.
 - Codex conversations rely on an interface that Codex marks as experimental. It was verified with codex-cli 0.179.0 and may need changes after an upgrade.
 - Skills have been tested with local stand-ins only, not with the real Codex CLI or GitHub. Only public repositories are supported.
@@ -244,7 +244,9 @@ npm run build
 npm test
 ```
 
-On 2026-12-26, the merged `alpha/integration` build passed type checking and the production build on macOS. The full suite ran 911 tests and all 911 passed. The 10 approved collaborator PRs in this batch (#128, #129, #130, #131, #132, #135, #136, #137, #138 and #139) were independently reviewed, merged and included in this verification. PR #134 remains open because the privacy cleanup issue #68 still has two reproducible edge cases under review.
+On 2026-12-26, the merged `alpha/integration` baseline passed type checking and the production build on macOS. Its full suite ran 911 tests and all 911 passed. PR #140 adds focused regression coverage, with review-proxy 6/6, proxy-lab 4/4, proxy 35/35, review-chain 19/19, runtime-isolation 76/76 and chat-steps-guard 7/7 passing. The full suite was not rerun after these focused additions. The 10 approved collaborator PRs in this batch (#128, #129, #130, #131, #132, #135, #136, #137, #138 and #139) were independently reviewed, merged and included in the baseline. PR #134 remains open because the privacy cleanup issue #68 still has two reproducible edge cases under review.
+
+The review proxy path in [#45](https://github.com/iquhe/corvix/issues/45) is covered by dedicated offline tests for proxy routing, authentication, timeout handling, IPv6 literals and the desktop scheduler environment boundary.
 
 After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately. All four simulated canvas receipt scenarios passed and are counted separately.
 

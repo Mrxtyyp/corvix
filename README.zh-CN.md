@@ -229,7 +229,7 @@ npm start
 ## 已知限制
 
 - 目前仅在 macOS 27.3（Apple 芯片）上验证过。内测包在其他设备上的首次启动仍需验证。
-- 对话与复核使用 Chat Completions 兼容接口，画布使用上文所述的媒体接口。复核请求的代理选择规则已有单元测试，[发送层接入](https://github.com/iquhe/corvix/issues/45)仍待完成。当前请求不走系统代理。
+- 对话与复核使用 Chat Completions 兼容接口，画布使用上文所述的媒体接口。复核请求会读取显式传入的 `https_proxy`/`HTTPS_PROXY` 和 `no_proxy`/`NO_PROXY`，画布、媒体和本机 CLI 保持原有网络行为。
 - 设置里可以选 Claude Code，但还没有用真实的 Claude Code 验证过。
 - Codex 的多轮对话用的是它标为实验性的接口，在 codex-cli 0.179.0 上验证过，升级后可能要调整。
 - Skills 只用本机替身测过，还没有用真实的 Codex 和 GitHub 验证。只支持公开仓库。
@@ -243,7 +243,9 @@ npm run build
 npm test
 ```
 
-2026-12-26 对合入后的 `alpha/integration` 构建完成类型检查和生产构建。完整测试共 911 项，全部通过。本批次 10 个已批准的合作 PR（#128、#129、#130、#131、#132、#135、#136、#137、#138、#139）已经过独立复核并合入。#134 暂未合入，因为隐私清理任务 #68 仍有两个可复现的边界问题在修复中。
+2026-12-26 对合入后的 `alpha/integration` 基线构建完成类型检查和生产构建。基线完整测试共 911 项，全部通过。#140 另外补充了定向回归，其中 review-proxy 6/6、proxy-lab 4/4、proxy 35/35、review-chain 19/19、runtime-isolation 76/76、chat-steps-guard 7/7 均通过。新增定向测试后没有再次运行全量测试。本批次 10 个已批准的合作 PR（#128、#129、#130、#131、#132、#135、#136、#137、#138、#139）已经过独立复核并合入基线。#134 暂未合入，因为隐私清理任务 #68 仍有两个可复现的边界问题在修复中。
+
+[#45](https://github.com/iquhe/corvix/issues/45) 的复核代理发送层已补充离线测试，覆盖代理路由、鉴权、超时、IPv6 字面量和桌面调度器的代理环境透传。
 
 构建后另行运行 `node_modules/.bin/electron test/canvas-receipt.electron.cjs`，4 个模拟回执场景均通过。这 4 项单独计数。
 
