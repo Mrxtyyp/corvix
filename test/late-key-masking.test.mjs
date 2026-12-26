@@ -3,10 +3,11 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { createRequire } from 'node:module'
 import { openChat, say } from './helpers/chat.mjs'
-import { harness, until } from './helpers/harness.mjs'
+import { harness, tempDir, until } from './helpers/harness.mjs'
 
 const canvasStore = createRequire(import.meta.url)('../runtime/canvas-store.cjs')
 const PART = 16
@@ -26,8 +27,14 @@ function query(w, type, kind, extra = {}) {
 function onDisk(root, part, dir = root) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const file = path.join(dir, e.name)
-    if (e.isDirectory()) return e.name === 'worktrees' ? [] : onDisk(root, part, file)
-    return e.isFile() && fs.readFileSync(file).includes(part) ? [path.relative(root, file)] : []
+    try {
+      if (e.isDirectory()) return e.name === 'worktrees' ? [] : onDisk(root, part, file)
+      return e.isFile() && fs.readFileSync(file).includes(part) ? [path.relative(root, file)] : []
+    } catch (error) {
+      // 枚举后，调度器可能已经把临时文件改名。权限等其他错误仍应让测试失败。
+      if (error.code === 'ENOENT') return []
+      throw error
+    }
   })
 }
 const later = (w, key, error) => w.command('settings', { action: 'save-profile', profile: { name: '后加', baseUrl: 'https://x.example.invalid/v1', model: 'm' }, key }, error)
@@ -38,6 +45,57 @@ async function draw(w, title, text) {
   assert.equal(r.error, undefined)
   return canvas
 }
+
+test('只剩移走的画布时也能登记清理结果，空引用不创建目录', (t) => {
+  const root = tempDir(t, 'cx-removed-')
+  const data = canvasStore.create({ root, exposes: () => false })
+  const base = path.join(root, 'canvases')
+  const ref = 'ref-' + randomUUID()
+  data.remove(data.make('移走'))
+  fs.rmdirSync(base)
+  data.markPurged([])
+  assert.ok(!fs.existsSync(base))
+  data.markPurged([ref])
+  assert.equal(fs.statSync(base).mode & 0o777, 0o700)
+  assert.deepEqual(canvasStore.create({ root, exposes: () => false }).purged(), [ref])
+})
+
+test('调度器清理移走的画布后，画布与任务库都登记同一条引用', async (t) => {
+  const h = harness(t)
+  const mark = 'mk-' + randomUUID()
+  const data = canvasStore.create({ root: h.root, exposes: () => false })
+  const removed = data.remove(data.make('移走 ' + mark))
+  fs.rmdirSync(path.join(h.root, 'canvases'))
+  const w = h.launch()
+  await w.ready()
+  await later(w, mark)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(removed, 'canvas.json'), 'utf8')).title, '移走 ***')
+  const db = new DatabaseSync(path.join(h.root, 'state.db'), { readOnly: true })
+  try {
+    const refs = db.prepare('SELECT ref FROM purged').all().map((row) => row.ref)
+    assert.equal(refs.length, 1)
+    assert.deepEqual(data.purged(), refs)
+  } finally {
+    db.close()
+  }
+})
+
+test('扫描期间清理标记原子改名，仍会检查其余文件', (t) => {
+  const root = tempDir(t, 'cx-rename-')
+  const mark = randomUUID()
+  const dest = path.join(root, 'purged.json')
+  const temp = dest + '.' + randomUUID()
+  fs.writeFileSync(temp, '[]')
+  fs.writeFileSync(path.join(root, 'runs.json'), mark)
+  const list = fs.readdirSync
+  t.mock.method(fs, 'readdirSync', (...args) => {
+    const entries = list(...args)
+    fs.renameSync(temp, dest)
+    return entries
+  }, { times: 1 })
+  assert.deepEqual(onDisk(root, mark), ['runs.json'])
+  assert.ok(fs.existsSync(dest))
+})
 
 test('画布、移走的画布和生成记录一起清理；修订号不变，还能接着编辑；重启后也没有', async (t) => {
   const mark = 'mk-' + randomUUID()

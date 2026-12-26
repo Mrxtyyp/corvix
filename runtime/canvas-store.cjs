@@ -245,7 +245,12 @@ function create({ root, exposes }) {
       }
     },
     markPurged(refs) {
-      if (folders().length) write(swept, [...new Set([...(this.purged() ?? []), ...refs])])
+      if (!refs.length) return
+      const previous = this.purged()
+      if (previous === null) return
+      // 可能只剩移走的画布，登记文件的父目录已经不在了。
+      fs.mkdirSync(base, { recursive: true, mode: 0o700 })
+      write(swept, [...new Set([...previous, ...refs])])
     },
     // 后来才存成密钥的文字，从全部画布里清掉，包括移走的。修订号不变：界面上打开的画布还能接着保存。
     // 返回 { failed, fixed }：没能清理的文件数；不能改写的字段里还有几处。
