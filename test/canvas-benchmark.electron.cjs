@@ -43,6 +43,8 @@ function fixture(layers, rows) {
       }
     }
   }
+  // 只让第一张卡片的旧版本缺失，当前版本和其他卡片仍然能加载。
+  if (process.argv.includes('--missing-version')) runs[0].files[0].media = 'f'.repeat(64) + '.png'
   const doc = tidy({ title: '连线基准', cards, edges, view: { x: 0, y: 0, z: 1 } })
   return { doc: { ...doc, rev: 1 }, runs }
 }
@@ -96,6 +98,43 @@ async function measure(layers, rows) {
     await js(() => document.querySelector('.sidebar .skills-entry[title*="卡片"]').click())
     await frame(() => !!document.querySelector('.boards li button'))
     await js(() => document.querySelector('.boards li button').click())
+    if (process.argv.includes('--missing-version')) {
+      await frame(() => document.querySelector('[data-card=c0-0] img')?.naturalWidth === 32)
+      click(await point('[data-card=c0-0] header'))
+      await frame(() => !!document.querySelector('.cv-card.on'))
+      click(await point('.cv-panel nav button:nth-child(2)'))
+      await frame(() => !!document.querySelector('.cv-files .cv-lost'))
+      const switchToOther = async () => click(await point('.cv-files li:not(.on) .row button:first-child'))
+      const missing = () => !!document.querySelector('.cv-files .on .cv-lost') && !!document.querySelector('.cv-card.on .cv-lost')
+      const restored = () => {
+        const img = document.querySelector('.cv-card.on img')
+        return img?.naturalWidth === 32 && img.src === document.querySelector('.cv-files .on img')?.src
+      }
+      await switchToOther()
+      await frame(missing)
+      await switchToOther()
+      await frame(() => !!document.querySelector('.cv-files .on img'))
+      assert.ok(await js(() => !!document.querySelector('.cv-card.on img')), '切回可用版本后卡片仍提示文件缺失')
+      await frame(restored)
+      click(await point('[aria-label=撤销]'))
+      await frame(missing)
+      click(await point('[aria-label=重做]'))
+      await frame(restored)
+      // 展示下游的素材栏，不给卡片绑定服务。保持下游选中，改变上游版本。
+      wc.send('projection', { data: { serial: 2, tasks: [], settings: { theme: 'blade',
+        profiles: [{ id: 'demo', name: '离线样例', keySet: true }] } } })
+      click(await point('[data-card=c1-0] header'))
+      const references = () => document.querySelectorAll('.cv-refs img').length === 2 &&
+        [...document.querySelectorAll('.cv-refs img')].every(img => img.naturalWidth === 32)
+      await frame(references)
+      click(await point('[aria-label=撤销]'))
+      await frame(() => !!document.querySelector('.cv-refs .cv-lost'))
+      click(await point('[aria-label=重做]'))
+      await frame(references)
+      assert.deepEqual(unexpected, [])
+      console.log('missing-version', doc.cards.length, 'cards')
+      return
+    }
     await frame(() => document.querySelector('[data-card=c0-0] img')?.naturalWidth === 32)
     assert.deepEqual(await js(() => ['[data-card]', '[data-edge]'].map(s => document.querySelectorAll(s).length)), [doc.cards.length, doc.edges.length])
     const a = '[data-card=c0-0]', b = '[data-card=c1-0]'
@@ -162,7 +201,10 @@ app.whenReady().then(async () => {
     const bitmap = Buffer.from(color.repeat(32 * 24), 'hex')
     images.set(key.repeat(64) + '.png', nativeImage.createFromBitmap(bitmap, { width: 32, height: 24 }).toPNG())
   }
-  protocol.handle('corvix-media', req => new Response(images.get(new URL(req.url).pathname.slice(1)), { headers: { 'content-type': 'image/png' } }))
+  protocol.handle('corvix-media', req => {
+    const png = images.get(new URL(req.url).pathname.slice(1))
+    return png ? new Response(png, { headers: { 'content-type': 'image/png' } }) : new Response(null, { status: 404 })
+  })
   console.log(process.platform, process.arch, os.cpus()[0].model, 'Electron', process.versions.electron, 'Chromium', process.versions.chrome)
   for (const [layers, rows] of [[4, 4], [10, 12], [20, 24]]) await measure(layers, rows)
 }).finally(() => fs.rmSync(dir, { recursive: true, force: true })).then(() => app.exit(0), (err) => {

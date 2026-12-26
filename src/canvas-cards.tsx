@@ -71,7 +71,8 @@ export const Card = memo(function Card({ canvas, card, runs, x, y, w, on, show, 
         )}
       </header>
       {card.kind === 'image' && <Media canvas={canvas} file={{ media: card.media! }} show={show} alt={title} />}
-      {gen && made.file && <Media canvas={canvas} file={made.file} show={show} alt={title + '的结果'} />}
+      {/* 文件缺失状态只属于当前版本。 */}
+      {gen && made.file && <Media key={made.file.media} canvas={canvas} file={made.file} show={show} alt={title + '的结果'} />}
       {doing && <div className="cv-bar" />}
       {card.kind === 'text' || (gen && !made.file) ? (
         <textarea value={card.text ?? ''} maxLength={20000} aria-label={title + '内容'} placeholder={card.kind === 'text' ? '写提示词，再连到要生成的卡片上' : '写要生成什么，或者连一张文字卡片'} onChange={(e) => write(card.id, e.target.value)} />

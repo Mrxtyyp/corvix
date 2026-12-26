@@ -338,7 +338,7 @@ function Make({ id, doc, runs, c, mine, profiles, blocked, edit, flush, remove, 
               const file = card.media ? { media: card.media } : shownFile(card, runs).file
               return (
                 <li key={card.id}>
-                  {file ? <Media canvas={id} file={file} show alt={card.name ?? NAMES[card.kind]} /> : <span className="cv-media none">还没生成</span>}
+                  {file ? <Media key={file.media} canvas={id} file={file} show alt={card.name ?? NAMES[card.kind]} /> : <span className="cv-media none">还没生成</span>}
                   {kind === 'video' ? (
                     <select aria-label="这张图怎么用" value={edge.role} onChange={(e) => role(edge, e.target.value as LinkRole)}>
                       {[...new Set([edge.role ?? 'first', ...roles])].map((r) => (
