@@ -114,13 +114,20 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
     if (op === 'status') return pending && pending.until > Date.now() ? pairing() : current(token)
     if (op === 'logout') {
       let revoked = false
+      let cleanup = ''
       if (token) {
         invalid.add(token)
-        try { await api('logout', {}, token); revoked = true } catch { /* 断网可本地退出，提示用户在官网撤销。 */ }
-        store.remove(ref)
+        let reply
+        try {
+          reply = await api('logout', {}, token)
+          revoked = true
+          cleanup = reply.cleanup ?? ''
+        } catch { /* 断网可本地退出，提示用户在官网撤销。 */ }
+        // 401 已在 api() 内调用 forget()。其他结果仍要清理本机凭据，且不能让钥匙串异常把退出变成通用错误。
+        if (reply?.reason !== 'device_unauthorized') cleanup ||= forget(token)
       }
       pending = undefined
-      return { signedOut: true, revoked }
+      return { signedOut: true, revoked, ...(cleanup ? { error: cleanup } : {}) }
     }
     if (!token) return { expired: true, error: '登录已过期，请重新登录。' }
     const state = await current(token)

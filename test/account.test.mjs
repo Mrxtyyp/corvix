@@ -314,6 +314,38 @@ for (const [name, revoke, want] of [
     assert.equal((await make()('status')).user.id, 8, '重启后仍登录')
   })
 
+test('退出时服务器已注销但本机凭据清理失败：仍返回已退出并提示清理结果未知', async () => {
+  const { make, vault, saved, seen } = revoking()
+  const account = make(vault)
+  await signIn(account)
+  vault.remove = () => { throw Error('模拟钥匙串删除失败') }
+
+  const result = await account('logout')
+  assert.equal(result.signedOut, true)
+  assert.equal(result.revoked, true)
+  assert.match(result.error, /本机凭据清理失败或结果未知/)
+  assert.equal(saved.size, 1, '清理失败时保留记录，等待用户核实')
+
+  const calls = seen.length
+  const status = await account('status')
+  assert.equal(status.user, undefined, '当前会话已拉黑旧凭据')
+  assert.equal(seen.length, calls, '退出后刷新不能再次发送旧凭据')
+})
+
+test('退出时服务器已判定设备失效且本机清理失败：不重复删除并保留退出结果', async () => {
+  const { make, vault, state, saved } = revoking()
+  const account = make(vault)
+  await signIn(account)
+  state.dead = '*'
+  vault.remove = () => { throw Error('模拟钥匙串删除失败') }
+
+  const result = await account('logout')
+  assert.equal(result.signedOut, true)
+  assert.equal(result.revoked, true)
+  assert.match(result.error, /本机凭据清理失败或结果未知/)
+  assert.equal(saved.size, 1)
+})
+
 for (const [label, readMode, useKeychainLookup] of [
   ['读取返回空值', 'null', false],
   ['读取抛出异常', 'throw', false],
