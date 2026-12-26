@@ -21,6 +21,8 @@ export { WorkflowEditor } from './workflow-editor'
 export { WorkflowSetup } from './workflow-run'
 export { ParallelPage } from './parallel'
 export { HandoffButton, HandoffCenter } from './handoff'
+export { NewTask, executorLabel } from './repo'
+export { SettingsPage as CliSettings } from './settings'
 export { SkillsPage, pickSkill, applyPendingPick, draftSkills } from './skills'
 export { createElement } from 'react'
 export { renderToStaticMarkup } from 'react-dom/server'`,
@@ -148,6 +150,53 @@ test('切换 API 显示接收方和发送范围，只有原服务有效时才显
   assert.ok(button(html, '取消切换，回到 甲服务 · 甲模型'))
   assert.ok(button(html, '同意，继续'))
   assert.doesNotMatch(show(), /取消切换/)
+})
+
+test('新建任务和概况只用选中 Codex 的检测结果，不套用自动路径的版本', () => {
+  const d = data()
+  d.tools = { status: 'runnable', version: '自动版', path: '/auto' }
+  const page = () => plainText(render(ui.NewTask, { data: d, send: assert.fail, close: assert.fail }))
+  assert.match(page(), /可运行 · 自动版/)
+  const selected = { id: 'codex-alt', tool: 'codex', path: '/chosen', models: ['m'] }
+  d.settings.cliCatalog = [{ id: 'codex', tool: 'codex', models: [] }, selected]
+  d.settings.executor = { kind: 'cli', tool: 'codex', cliId: selected.id, model: 'm' }
+  assert.doesNotMatch(page(), /自动版|可运行/)
+  assert.match(page(), /未检测.*检测全部本机 CLI/)
+  const check = { tool: 'codex', status: 'login-unknown', path: selected.path, version: '手选版' }
+  d.settings.clis = { codex: d.tools, [selected.id]: check }
+  assert.match(page(), /手选版.*登录未知/)
+  assert.doesNotMatch(page(), /自动版|codex login/)
+  assert.match(ui.executorLabel(d), /手选版.*m/)
+  const overridden = (executor) => ui.executorLabel(d, { chat: { executor } })
+  assert.match(overridden({ kind: 'cli', tool: 'codex', cliId: 'codex' }), /自动版/)
+  assert.match(overridden({ kind: 'cli', tool: 'codex', path: '/chosen' }), /手选版/)
+  assert.doesNotMatch(overridden({ kind: 'cli', tool: 'codex', path: '/old' }), /自动版|手选版/)
+  assert.doesNotMatch(overridden({ kind: 'cli', tool: 'codex', cliId: 'missing' }), /自动版|手选版/)
+  d.settings.clis[selected.id] = { ...check, path: undefined, status: 'runnable' }
+  assert.match(page(), /未检测/)
+  assert.doesNotMatch(page(), /自动版|手选版/)
+  d.settings.clis[selected.id] = { ...check, path: '/previous' }
+  assert.match(page(), /未检测/)
+  assert.doesNotMatch(page(), /自动版|手选版/)
+  d.settings.clis[selected.id] = { tool: 'codex', status: 'missing', reason: '无法运行', path: selected.path }
+  assert.match(page(), /无法运行/)
+  assert.doesNotMatch(page(), /未找到|安装 ChatGPT/)
+  d.settings.clis[selected.id] = { tool: 'codex', status: 'missing', reason: '不应回显' }
+  assert.match(page(), /未找到.*手选路径/)
+  assert.doesNotMatch(page(), /自动版|安装 ChatGPT|不应回显/)
+  d.settings.executor = { kind: 'cli', tool: 'codex', cliId: 'codex' }
+  d.tools = { status: 'missing', reason: '无法运行' }
+  assert.match(page(), /无法运行.*重新检测/)
+})
+
+test('本机 CLI 区分路径不存在和版本检测失败，提示只重检已保存的路径', () => {
+  const d = data()
+  d.settings.clis = {
+    codex: { tool: 'codex', status: 'missing' },
+    claude: { tool: 'claude', status: 'missing', path: '/custom', reason: '无法运行' },
+  }
+  const html = render(ui.CliSettings, { data: d, initialTab: 'cli', error: '', send: assert.fail, close: assert.fail })
+  assert.match(plainText(html), /重新检测.*已保存.*Codex 未找到.*Claude Code 无法运行/)
 })
 
 test('仓库任务和项目对话：失效预览只显示原因和恢复入口，新预览仍需批准', () => {
