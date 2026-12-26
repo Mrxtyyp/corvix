@@ -47,7 +47,10 @@ export function Files({ m, masks, mention, go }: { m: Model; masks?: number; men
   // 刚打开、版本变了、一轮做完时，重新读已经展开的目录和正在看的文件。
   const refresh = () => {
     for (const d of open) ask('list', d)
-    if (viewing) ask('read', viewing.path)
+    if (viewing) {
+      setFile(null)
+      ask('read', viewing.path)
+    }
   }
   useEffect(refresh, [t.versions.length, t.operations.length])
   // 新保存了密钥：手里的文件名和内容可能不该再显示，先清空再重新读。
@@ -139,33 +142,33 @@ export function Files({ m, masks, mention, go }: { m: Model; masks?: number; men
                 <pre aria-hidden="true">{Array.from({ length: file.content!.split('\n').length }, (_, i) => i + 1).join('\n')}</pre>
                 <pre>{file.content || '空文件'}</pre>
               </div>
+              <div className="actions inline">
+                {viewing.mark && (
+                  <button
+                    onClick={() => {
+                      close()
+                      go(1)
+                    }}
+                  >
+                    <FileDiff />
+                    看改动
+                  </button>
+                )}
+                {!history && (
+                  <button
+                    className="primary"
+                    onClick={() => {
+                      close()
+                      mention(viewing.path)
+                    }}
+                  >
+                    <AtSign />
+                    在对话里提到它
+                  </button>
+                )}
+              </div>
             </>
           )}
-          <div className="actions inline">
-            {viewing.mark && (
-              <button
-                onClick={() => {
-                  close()
-                  go(1)
-                }}
-              >
-                <FileDiff />
-                看改动
-              </button>
-            )}
-            {!history && (
-              <button
-                className="primary"
-                onClick={() => {
-                  close()
-                  mention(viewing.path)
-                }}
-              >
-                <AtSign />
-                在对话里提到它
-              </button>
-            )}
-          </div>
         </Modal>
       )}
     </section>
