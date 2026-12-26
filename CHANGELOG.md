@@ -53,6 +53,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - Browser sign-in can be canceled while a check is still waiting, and the window says it was canceled. An approval that arrives later is revoked and does not affect a new sign-in.
 - A malformed command from a model could leave the interface blank.
 - When text already used on a canvas is saved as a key, it is now removed from canvases and generation records too, including canvases that were moved away. File names containing a key are masked in the list of changes.
+- After you remove the last model service, you can still retry deleting leftover keys from the model services page.
 - Refreshing the worktree just after a file changed could fail with a version error. It now reads the current state as expected.
 - Failed file previews now show the reason and hide the actions for mentioning the file or viewing changes. Old contents are cleared while the preview reloads.
 - If adding a hosted model failed just after the device was revoked on the website, the app kept showing you as signed in. It now returns to the sign-in page and says that the sign-in is no longer valid.
