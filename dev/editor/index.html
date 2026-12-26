@@ -30,10 +30,10 @@
     </nav>
     <section aria-label="当前预览">
       <div id="feedback" role="status"></div>
-      <pre tabindex="0" aria-label="只读文件内容"></pre>
+      <pre tabindex="0" aria-label="只读文件内容" aria-describedby="feedback keys"></pre>
     </section>
     <footer>
-      <span>仅在此页生成引用，不访问剪贴板或外部编辑器。</span>
+      <span id="keys">在预览区按 Esc 返回输入框，按 Tab 前往引用按钮。引用仅显示在本页。</span>
       <button id="cite" disabled>生成引用</button>
     </footer>
     <output aria-live="polite"></output>

@@ -23,6 +23,7 @@ section { margin: 24px 0 16px; background: #fff; border: 1px solid #cdd1c8; bord
 #feedback.error { color: #842c17; background: #fbe6db; }
 pre { margin: 0; padding: 16px 0; max-height: 40vh; font: 14px/2 ui-monospace, monospace; overflow: auto; }
 pre:empty { display: none; }
+pre:focus-visible { outline-offset: -3px; }
 pre span { display: block; padding: 0 16px; min-width: max-content; }
 pre span::before { content: attr(data-line); display: inline-block; width: 32px; color: #68716b; }
 pre [aria-current] { background: #fff1c8; box-shadow: inset 4px 0 #b06115; }

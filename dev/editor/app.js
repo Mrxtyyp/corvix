@@ -26,9 +26,10 @@ function clear(message, error = false) {
   statusLine.classList.toggle('error', error)
   statusLine.textContent = message
   field.setAttribute('aria-invalid', String(error))
+  if (error) field.focus()
 }
 
-function locate() {
+function locate(moveFocus = true) {
   const match = /^([^:\\?#\x00-\x1f]+):([1-9]\d*)$/.exec(field.value)
   if (!match) return clear('请输入相对路径和正整数行号，例如 src/orders.ts:4。', true)
   const [, file, number] = match
@@ -44,7 +45,10 @@ function locate() {
     if (i + 1 === Number(number)) line.setAttribute('aria-current', 'location')
     preview.append(line)
   })
-  preview.querySelector('[aria-current]').scrollIntoView({ block: 'nearest' })
+  if (moveFocus) {
+    preview.focus({ preventScroll: true })
+    preview.querySelector('[aria-current]').scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
   selected = file + ':' + number
   cite.disabled = false
 }
@@ -55,4 +59,7 @@ for (const button of document.querySelectorAll('[data-ref]')) {
   button.onclick = () => { field.value = button.dataset.ref; locate() }
 }
 cite.onclick = () => { if (selected) output.textContent = '引用　' + selected }
-locate()
+preview.onkeydown = e => {
+  if (e.key === 'Escape' && !e.isComposing) field.focus()
+}
+locate(false)
