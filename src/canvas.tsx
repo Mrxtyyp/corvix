@@ -121,6 +121,17 @@ const NO_RUNS: CanvasRun[] = []
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && !!t.closest('input, textarea, select, dialog')
 const GRID = 8
 
+// 预览和松手用相同的坐标换算。最后一次移动可能还没绘制，松手时重新计算。
+function cardShift(a: Extract<Act, { type: 'move' }>, e: Pointer, z: number) {
+  const dx = e.clientX - a.px, dy = e.clientY - a.py
+  if (!a.moved && Math.hypot(dx, dy) <= 3) return null
+  const snap = (n: number) => e.altKey ? n : Math.round(n / GRID) * GRID
+  return { ids: a.ids, dx: snap(dx / z), dy: snap(dy / z) }
+}
+function cardWidth(a: Extract<Act, { type: 'size' }>, e: Pointer, z: number) {
+  return Math.round(Math.min(1200, Math.max(160, a.w + (e.clientX - a.px) / z)))
+}
+
 function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared & { id: string; back: () => void }) {
   const [doc, setDoc] = useState<CanvasDoc | null>(null)
   const [runs, setRuns] = useState<CanvasRun[]>([])
@@ -321,10 +332,11 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
       a.moved ||= Math.hypot(e.clientX - a.px, e.clientY - a.py) > 3
       if (a.moved) paint({ ...a.view, x: a.view.x + e.clientX - a.px, y: a.view.y + e.clientY - a.py })
     } else if (a.type === 'move') {
-      a.moved ||= Math.hypot(e.clientX - a.px, e.clientY - a.py) > 3
-      const snap = (n: number) => (e.altKey ? n : Math.round(n / GRID) * GRID)
-      if (a.moved) setShift({ ids: a.ids, dx: snap((e.clientX - a.px) / z), dy: snap((e.clientY - a.py) / z) })
-    } else if (a.type === 'size') setSizing({ id: a.id, w: Math.round(Math.min(1200, Math.max(160, a.w + (e.clientX - a.px) / z))) })
+      const next = cardShift(a, e, z)
+      if (!next) return
+      a.moved = true
+      setShift(next)
+    } else if (a.type === 'size') setSizing({ id: a.id, w: cardWidth(a, e, z) })
     else if (a.type === 'link') {
       const over = targetCard(e)
       setLine({ from: a.from, ...at(e), over: over === a.from ? '' : over })
@@ -343,11 +355,17 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
       if (a.moved) look(live.current, 0)
       else select(NONE)
     } else if (a.type === 'move') {
-      if (shift && dropped) edit((d) => ({ ...d, cards: d.cards.map((c) => (shift.ids.has(c.id) ? { ...c, x: c.x + shift.dx, y: c.y + shift.dy } : c)) }))
-      else if (!a.moved && a.only) select(new Set([a.only]))
+      if (dropped) {
+        const end = cardShift(a, e, live.current.z)
+        if (end && (end.dx || end.dy)) edit((d) => ({ ...d, cards: d.cards.map((c) => (end.ids.has(c.id) ? { ...c, x: c.x + end.dx, y: c.y + end.dy } : c)) }))
+        else if (!end && a.only) select(new Set([a.only]))
+      }
       setShift(null)
     } else if (a.type === 'size') {
-      if (sizing && dropped) edit((d) => change(d, sizing.id, { w: sizing.w }))
+      if (dropped) {
+        const w = cardWidth(a, e, live.current.z)
+        if (w !== a.w) edit((d) => change(d, a.id, { w }))
+      }
       setSizing(null)
     } else if (a.type === 'link') {
       // 快速松手时 React 可能还没有绘制最后一帧，以松手落点为准。

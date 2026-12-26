@@ -50,6 +50,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - When a submitted video job has not reported its cost yet, the canvas total now says one cost is unknown instead of showing nothing spent while the job is being checked.
 - The remote check rejected models that think before answering.
 - The interface froze for several seconds when hundreds of files were added at once.
+- Moving or resizing a canvas card now uses the pointer position at release, even when the last preview frame lags behind.
 - Browser sign-in can be canceled while a check is still waiting, and the window says it was canceled. An approval that arrives later is revoked and does not affect a new sign-in.
 - A malformed command from a model could leave the interface blank.
 - When text already used on a canvas is saved as a key, it is now removed from canvases and generation records too, including canvases that were moved away. File names containing a key are masked in the list of changes.

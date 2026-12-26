@@ -100,6 +100,53 @@ async function measure(layers, rows) {
     assert.deepEqual(await js(() => ['[data-card]', '[data-edge]'].map(s => document.querySelectorAll(s).length)), [doc.cards.length, doc.edges.length])
     const a = '[data-card=c0-0]', b = '[data-card=c1-0]'
     click(await point(a + ' header'))
+    if (process.argv.includes('--drop-position')) {
+      await frame(() => !!document.querySelector('[data-card=c0-0].on'))
+      const geometry = () => js(() => {
+        const el = document.querySelector('[data-card=c0-0]')
+        const matrix = new DOMMatrix(el.style.transform)
+        return [matrix.e, matrix.f, el.offsetWidth]
+      })
+      const [x, y, width] = await geometry()
+      const drag = async (handle, cancel = false) => {
+        const start = await point(a + handle)
+        mouse('mouseDown', start)
+        mouse('mouseMove', { x: start.x + 8, y: start.y + 8 })
+        await frame(() => true)
+        if (cancel) {
+          for (const type of ['keyDown', 'keyUp']) wc.sendInputEvent({ type, keyCode: 'Escape' })
+          await frame(() => true)
+        }
+        // 松手比上一帧预览更远，期间没有额外的 mouseMove。
+        mouse('mouseUp', { x: start.x + 32, y: start.y + 24 })
+        await frame(() => true)
+        return geometry()
+      }
+      const moved = await drag(' header')
+      const resized = await drag(' [data-size]')
+      assert.deepEqual({ moved, resized }, {
+        moved: [x + 32, y + 24, width], resized: [x + 32, y + 24, width + 32],
+      })
+      for (const expected of [moved, [x, y, width]]) {
+        click(await point('[aria-label=撤销]'))
+        await frame(() => true)
+        assert.deepEqual(await geometry(), expected)
+      }
+      for (const handle of [' header', ' [data-size]']) {
+        assert.deepEqual(await drag(handle, true), [x, y, width])
+        click(await point(a + handle))
+        await frame(() => true)
+        assert.ok(await js(() => document.querySelector('[aria-label=撤销]').disabled), '取消和单击不应写入历史')
+      }
+      click(await point('[aria-label=缩小]'))
+      await frame(() => document.querySelector('.cv-zoom').textContent.includes('80%'))
+      // 32 / 0.8 = 40，24 / 0.8 = 30，纵向吸附到最近的 8 像素网格。
+      assert.deepEqual(await drag(' header'), [x + 40, y + 32, width])
+      assert.deepEqual(await drag(' [data-size]'), [x + 40, y + 32, width + 40])
+      assert.deepEqual(unexpected, [])
+      console.log('drop-position', doc.cards.length, 'cards')
+      return
+    }
     await frame(() => !!document.querySelector('.cv-card.on'))
     const values = { drag: [], zoom: [], select: [], version: [] }
     // 每对正反操作恢复初始位置和比例。先预热四轮。
