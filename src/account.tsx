@@ -22,8 +22,8 @@ export function AccountEntry() {
     try {
       const next = await window.workbench.account(op, input)
       if (next.busy || op === 'open') return warn(next.error ?? '')
-      // 网络异常保留当前账号，只有明确撤销或过期才退回登录页。
-      if (next.error && !next.expired && user) return warn(next.error)
+      // 网络异常保留当前账号。明确退出即使伴随本机清理提示，也要先切回未登录态。
+      if (next.error && !next.expired && !next.signedOut && user) return warn(next.error)
       set(next)
       select(undefined)
     } catch {

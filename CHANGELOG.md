@@ -45,6 +45,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - The interface froze for several seconds when hundreds of files were added at once.
 - A malformed command from a model could leave the interface blank.
 - Refreshing the worktree just after a file changed could fail with a version error. It now reads the current state as expected.
+- If adding a hosted model failed just after the device was revoked on the website, the app kept showing you as signed in. It now returns to the sign-in page and says that the sign-in is no longer valid.
 
 ### Limits
 
