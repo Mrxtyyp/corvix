@@ -81,7 +81,7 @@ export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, te
       <button className={'item skills-entry ' + (boards.on ? 'chosen' : '')} aria-current={boards.on || undefined} title="用卡片和连线生成图片、视频" onClick={boards.show}>
         <SquareDashedMousePointer />
         <span className="name">画布</span>
-        {boards.active ? <span className="mark run">生成中</span> : <span className="mark">{boards.count || ''}</span>}
+        {boards.active ? <span className={lost ? 'mark' : 'mark run'}>{lost ? '待核实' : '生成中'}</span> : <span className="mark">{boards.count || ''}</span>}
       </button>
       <nav className="tasks" aria-label="对话与任务">
         {!groups.length && <p className="muted">{tasks.length ? '协作记录请到任务中心查看' : '还没有对话和任务'}</p>}

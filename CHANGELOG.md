@@ -36,6 +36,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - The full version number has moved from the footer to the bottom of the settings window.
 - Earlier versions show the acceptance criteria as they were at the time. Older versions whose criteria changed before this update did not keep the original text and say so.
 - The order sample is no longer shown in the interface and remains only for automated tests.
+- If the scheduler disconnects, the open canvas becomes read-only. You can switch pages and return in the same window to copy text even if the save is unconfirmed.
 
 ### Fixed
 

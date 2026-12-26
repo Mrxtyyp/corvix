@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, Download, PanelRight, Play, RefreshCw, Settings as Gear, Square, Trash2, X } from 'lucide-react'
 import { Modal } from './views'
 import { askCanvas, batchSummary, sendAll, sendOne } from './canvas-api'
+import { useCanvasOffline } from './canvas-offline'
 import { Elapsed, Media } from './canvas-cards'
 import { busy, bytes, change, costText, filesOf, generationDefaults, isGen, isPicture, link, long, NAMES, nowText, paramText, quoteKey, runsOf, shownFile, sourcesOf, spentText, totalText, whyNot } from './canvas-view'
 import { dollars } from './usage'
@@ -45,6 +46,7 @@ type Edit = (next: (d: CanvasDoc) => CanvasDoc, merge?: string) => void
 type Props = { id: string; doc: CanvasDoc; runs: CanvasRun[]; chosen: CanvasCard[]; profiles: Profile[]; blocked: boolean; edit: Edit; flush: () => Promise<boolean>; remove: () => void; leave: () => void; configure: () => void; close: () => void; used: (c: CanvasCard) => void }
 
 export function Panel(p: Props) {
+  const lost = useCanvasOffline()
   const { chosen, close } = p
   const c = chosen.length === 1 ? chosen[0] : undefined
   const [tab, show] = useState<'make' | 'past'>('make')
@@ -55,7 +57,7 @@ export function Panel(p: Props) {
         {c && isGen(c) ? (
           <>
             <button className={tab === 'make' ? 'active' : ''} aria-current={tab === 'make' || undefined} onClick={() => show('make')}>
-              生成
+              {lost ? '提示词' : '生成'}
             </button>
             <button className={tab === 'past' ? 'active' : ''} aria-current={tab === 'past' || undefined} onClick={() => show('past')}>
               版本
@@ -69,7 +71,15 @@ export function Panel(p: Props) {
           <PanelRight />
         </button>
       </nav>
-      <div className="pane">{!c ? chosen.length ? <Several {...p} /> : <Whole {...p} /> : !isGen(c) ? <Plain {...p} c={c} /> : tab === 'make' ? <Make {...p} c={c} mine={mine} past={() => show('past')} /> : <Past {...p} c={c} mine={mine} />}</div>
+      <div className="pane">
+        {c && isGen(c) ? tab === 'make' ? <Make {...p} c={c} mine={mine} past={() => show('past')} /> : <Past {...p} c={c} mine={mine} />
+          : lost ? <section className="block">
+            <p>调度失联，画布只读。请先复制需要的文字。</p>
+            {c?.kind === 'text' && <textarea aria-label="提示词" readOnly value={c.text ?? ''} />}
+            {c?.media && <Media canvas={p.id} file={{ media: c.media }} show alt={c.name ?? '图片'} />}
+          </section>
+          : c ? <Plain {...p} c={c} /> : chosen.length ? <Several {...p} /> : <Whole {...p} />}
+      </div>
     </aside>
   )
 }
@@ -199,8 +209,9 @@ function Save({ id, media, title }: { id: string; media: string; title: string }
 // ---------- 生成 ----------
 const ROLE: Record<LinkRole, string> = { first: '首帧', last: '尾帧', ref: '参考图' }
 function Make({ id, doc, runs, c, mine, profiles, blocked, edit, flush, remove, configure, used, past }: Props & { c: CanvasCard; mine: CanvasRun[]; past: () => void }) {
+  const lost = useCanvasOffline()
   const profile = profiles.find((p) => p.id === c.profile)
-  const { list, error: listError, loading, reload } = useModels(profile)
+  const { list, error: listError, loading, reload } = useModels(lost ? undefined : profile)
   const kind = c.kind === 'gen-image' ? 'image' : 'video'
   const options = list.filter((m) => m.kind === kind)
   const model = options.find((m) => m.id === c.model)
@@ -232,11 +243,19 @@ function Make({ id, doc, runs, c, mine, profiles, blocked, edit, flush, remove, 
     // 内容一变，正在路上的那次核对立刻作废，不等下一次开始。
     turn.current++
     setQuote(null)
+    if (lost) return
     const wait = setTimeout(() => void check(), 250)
     return () => clearTimeout(wait)
-  }, [key, check])
+  }, [key, check, lost])
   const doing = mine.find(busy)
   const last = mine.at(-1)
+  if (lost) return (
+    <section className="block">
+      <p>调度失联，请重开核实生成结果和费用。</p>
+      {error && <p className="conflict" role="status">{error}</p>}
+      <textarea aria-label="这张卡片自己的提示词" readOnly value={c.text ?? ''} />
+    </section>
+  )
   const go = async () => {
     if (!quote?.hash || clicked.current) return
     const at = key
@@ -444,6 +463,7 @@ function Choice<T extends string | number>({ name, list, value, set, text = Stri
 }
 // 没成功时：原因、有没有可能已经扣费、还能不能接着取。
 function Trouble({ id, run }: { id: string; run: CanvasRun }) {
+  const lost = useCanvasOffline()
   const [error, warn] = useState('')
   return (
     <div className="cv-trouble">
@@ -453,9 +473,9 @@ function Trouble({ id, run }: { id: string; run: CanvasRun }) {
       </p>
       <p className="small">
         {run.cost != null ? '服务报告扣费 ' + dollars(run.cost) + '。' : run.sent === false ? '没有扣费。' : '费用未确认，服务可能已经扣费，重新生成会再算一次钱。'}
-        {(run.resumable || run.kept) && '任务还在，接着取不会再扣一次。'}
+        {!lost && (run.resumable || run.kept) && '任务还在，接着取不会再扣一次。'}
       </p>
-      {(run.resumable || run.kept) && (
+      {!lost && (run.resumable || run.kept) && (
         <button onClick={() => void askCanvas('resume', { canvas: id, run: run.id }).then((r) => r.error && warn(r.error))}>
           <RefreshCw />
           接着取
@@ -468,6 +488,7 @@ function Trouble({ id, run }: { id: string; run: CanvasRun }) {
 
 // ---------- 版本 ----------
 function Past({ id, doc, c, mine, runs, edit }: Props & { c: CanvasCard; mine: CanvasRun[] }) {
+  const lost = useCanvasOffline()
   const now = shownFile(c, runs).file?.media
   if (!mine.length)
     return (
@@ -481,7 +502,7 @@ function Past({ id, doc, c, mine, runs, edit }: Props & { c: CanvasCard; mine: C
         <section className="block cv-run" key={r.id}>
           <div className="title">
             <h3>{new Date(r.at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</h3>
-            <span className={'mark ' + (busy(r) ? 'run' : r.status === 'done' ? '' : 'red')}>{r.status === 'done' ? (r.cost == null ? '金额未知' : '扣费 ' + dollars(r.cost)) : nowText(r)}</span>
+            <span className={'mark ' + (busy(r) && !lost ? 'run' : r.status === 'done' ? '' : 'red')}>{lost && busy(r) ? '待核实' : r.status === 'done' ? (r.cost == null ? '金额未知' : '扣费 ' + dollars(r.cost)) : nowText(r)}</span>
           </div>
           {!!r.files?.length && (
             <ul className="cv-files">
@@ -489,11 +510,11 @@ function Past({ id, doc, c, mine, runs, edit }: Props & { c: CanvasCard; mine: C
                 <li key={f.media} className={f.media === now ? 'on' : ''}>
                   <Media canvas={id} file={f} show alt={'这一版的' + (r.kind === 'image' ? '图片' : '视频')} />
                   <div className="row">
-                    <button disabled={f.media === now} onClick={() => edit((d) => change(d, c.id, { pick: f.media }))}>
+                    <button disabled={lost || f.media === now} onClick={() => edit((d) => change(d, c.id, { pick: f.media }))}>
                       {f.media === now ? <Check /> : null}
                       {f.media === now ? '正在用' : '用这个'}
                     </button>
-                    <Save id={id} media={f.media} title={doc.title} />
+                    {!lost && <Save id={id} media={f.media} title={doc.title} />}
                   </div>
                   <span className="small">{[f.w && f.w + ' × ' + f.h, f.type.toUpperCase(), bytes(f.bytes)].filter(Boolean).join('，')}</span>
                 </li>
@@ -510,7 +531,7 @@ function Past({ id, doc, c, mine, runs, edit }: Props & { c: CanvasCard; mine: C
             <p className="small">{[paramText(r.params), r.images.length && '用了 ' + r.images.length + ' 张图', '发给 ' + r.host].filter(Boolean).join(' · ')}</p>
             {r.intent && <p className="small">请求编号 {r.intent}</p>}
             <p className="cv-quote">{r.prompt || '没有提示词'}</p>
-            {r.prompt && r.prompt !== c.text && (
+            {!lost && r.prompt && r.prompt !== c.text && (
               <button className="quiet" onClick={() => edit((d) => change(d, c.id, { text: r.prompt }))}>
                 把这段提示词放回卡片
               </button>

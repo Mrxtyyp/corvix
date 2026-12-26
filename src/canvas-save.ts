@@ -19,7 +19,7 @@ async function finishClose() {
     const limit = new Promise<boolean>((resolve) => { timeout = window.setTimeout(() => resolve(false), 15000) })
     const ok = await Promise.race([done, limit])
     if (!ok && pending.size) {
-      if (!window.confirm('画布尚未确认保存。确定放弃未保存的修改并关闭窗口吗？取消可返回画布继续编辑或重试。')) return
+      if (!window.confirm('画布尚未确认保存。确定放弃未保存的修改并关闭窗口吗？取消可返回画布查看修改、复制文字。')) return
       window.removeEventListener('beforeunload', beforeClose)
     }
     // 让 Electron 先完成当前这次关闭的取消。期间有新编辑时，下一次关闭仍会经过检查。

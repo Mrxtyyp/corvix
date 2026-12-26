@@ -3,6 +3,7 @@ import { memo, useEffect, useState } from 'react'
 import { AlertTriangle, Film, ImagePlus } from 'lucide-react'
 import { busy, clock, nowText, paramText, shownFile, srcOf } from './canvas-view'
 import { dollars } from './usage'
+import { useCanvasOffline } from './canvas-offline'
 import type { CanvasCard, CanvasRun } from './model'
 
 export function Elapsed({ since }: { since?: number }) {
@@ -43,10 +44,12 @@ type Props = {
   write: (id: string, text: string) => void
 }
 export const Card = memo(function Card({ canvas, card, runs, x, y, w, on, show, aim, modelName, write }: Props) {
+  const readOnly = useCanvasOffline()
   const made = shownFile(card, runs)
   const last = runs.at(-1)
-  const doing = busy(last) ? last : undefined
-  const bad = !doing && last && last.status !== 'done' ? last : undefined
+  const pending = busy(last)
+  const doing = pending && !readOnly ? last : undefined
+  const bad = !pending && last && last.status !== 'done' ? last : undefined
   const title = card.kind === 'text' ? '文字' : card.kind === 'image' ? card.name || '图片' : card.kind === 'gen-image' ? '生成图片' : '生成视频'
   const gen = card.kind === 'gen-image' || card.kind === 'gen-video'
   const cost = made.file && runs.find((r) => r.files?.includes(made.file!))?.cost
@@ -54,7 +57,7 @@ export const Card = memo(function Card({ canvas, card, runs, x, y, w, on, show, 
     <article className={['cv-card', card.kind, on && 'on', aim && 'aim-' + aim].filter(Boolean).join(' ')} data-card={card.id} aria-label={title} style={{ width: w, transform: `translate(${x}px, ${y}px)` }}>
       <header>
         <b>{title}</b>
-        {doing ? (
+        {pending && readOnly ? <span className="mark">待核实</span> : doing ? (
           <span className="mark run">
             {nowText(doing)} <Elapsed since={doing.began} />
           </span>
@@ -74,7 +77,7 @@ export const Card = memo(function Card({ canvas, card, runs, x, y, w, on, show, 
       {gen && made.file && <Media canvas={canvas} file={made.file} show={show} alt={title + '的结果'} />}
       {doing && <div className="cv-bar" />}
       {card.kind === 'text' || (gen && !made.file) ? (
-        <textarea value={card.text ?? ''} maxLength={20000} aria-label={title + '内容'} placeholder={card.kind === 'text' ? '写提示词，再连到要生成的卡片上' : '写要生成什么，或者连一张文字卡片'} onChange={(e) => write(card.id, e.target.value)} />
+        <textarea readOnly={readOnly} value={card.text ?? ''} maxLength={20000} aria-label={title + '内容'} placeholder={card.kind === 'text' ? '写提示词，再连到要生成的卡片上' : '写要生成什么，或者连一张文字卡片'} onChange={(e) => write(card.id, e.target.value)} />
       ) : (
         gen && card.text && <p className="cv-prompt">{card.text}</p>
       )}
@@ -92,8 +95,8 @@ export const Card = memo(function Card({ canvas, card, runs, x, y, w, on, show, 
         </footer>
       )}
       {gen && <i className="cv-port in" data-in aria-hidden="true" />}
-      {card.kind !== 'gen-video' && <i className="cv-port out" data-out aria-hidden="true" title="从这里拉一条线到要生成的卡片" />}
-      <i className="cv-size" data-size aria-hidden="true" />
+      {!readOnly && card.kind !== 'gen-video' && <i className="cv-port out" data-out aria-hidden="true" title="从这里拉一条线到要生成的卡片" />}
+      {!readOnly && <i className="cv-size" data-size aria-hidden="true" />}
     </article>
   )
 })

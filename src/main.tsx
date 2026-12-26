@@ -231,7 +231,7 @@ function App() {
         </Boundary>
       ) : page === 'canvas' ? (
         <Boundary>
-          <CanvasPage profiles={data.settings?.profiles ?? []} blocked={!!failure} notice={failure || undefined} menu={drawerButton} configure={() => configure('profiles')} changed={() => void boards.reload()} />
+          <CanvasPage profiles={data.settings?.profiles ?? []} blocked={!!failure} lost={lost} notice={failure || undefined} menu={drawerButton} configure={() => configure('profiles')} changed={() => void boards.reload()} />
         </Boundary>
       ) : skilling ? (
         <SkillsPage library={library} task={data.selected ?? null} blocked={!!failure} notice={failure || undefined} chosen={skill} choose={chooseSkill} use={useSkill} menu={drawerButton} />

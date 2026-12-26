@@ -6,14 +6,18 @@ import { dollars } from './usage'
 const waiting = new Map<string, (r: CanvasReply) => void>()
 const watching = new Set<(canvas: string, run: CanvasRun) => void>()
 let bound = false
+// 只有主进程的失联通知会让当前窗口永久离线。单条回执超时仍可按原编号核对。
+let disconnected = false
 function bind() {
   if (bound) return
   bound = true
   window.workbench.subscribe(({ canvas, lost }) => {
     if (lost) {
+      disconnected = true
       for (const [id, done] of waiting) done({ id, kind: '', lost: true, error: '调度失联，请退出并重开核实' })
       waiting.clear()
     }
+    if (disconnected) return
     if (canvas?.event === 'run' && canvas.canvas && canvas.run) for (const f of watching) f(canvas.canvas, canvas.run)
     else if (canvas) {
       waiting.get(canvas.id)?.(canvas)
@@ -62,6 +66,8 @@ export function askCanvas(kind: string, extra: { canvas?: string; [key: string]:
   bind()
   return new Promise((done) => {
     const id = crypto.randomUUID()
+    // 尚未投递，不记录点击编号，也不能把这次拒绝当成提交结果未知。
+    if (disconnected) return done({ id, kind, error: '调度失联，没有发送，请退出并重开核实' })
     const canvas = kind === 'run' && extra.canvas
     if (canvas && !track(canvas, id, true)) {
       return done({ id, kind, error: '无法在本机记录请求编号，没有发送。请检查本机存储。' })
