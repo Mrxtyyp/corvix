@@ -451,6 +451,48 @@ test('任务中心收到缺失 ID、未关联主任务或缺失子记录的摘�
   }
 })
 
+test('协作重开后旧审批改为核实，其他岗位仍在等待的请求不受影响', () => {
+  const team = { at: 1, limit: 1, people: [{ role: 'dev', id: 'd', title: '开发岗' }, { role: 'qa', id: 'q', title: '检查岗' }] }
+  const tasks = [model({ team, op: { id: 'old' } }).t, model({ id: 'part', parentTeam: 't1', op: { id: 'live' } }).t]
+  const view = { id: 't1', round: 1, status: '待审批', label: '等待操作审批' }
+  const live = { id: 'live', task: 'part', role: 'qa', active: true, pending: true, phase: '执行中', at: 2 }
+  for (const phase of ['重启待核实', '状态未知 · 停止未确认', '失联 · 只读']) {
+    const old = { id: 'old', task: 't1', role: 'dev', active: true, pending: true, phase, at: 1 }
+    for (const turns of [[old], [old, live], [live, old]]) {
+      const data = { tasks, teams: [{ ...view, turns }] }
+      const original = structuredClone(data)
+      const queue = ui.taskQueue(data)
+      const both = turns.length === 2
+      assert.equal(queue.items.get('t1').label, both ? '待批准' : '待核实')
+      assert.equal(queue.teams[0].label, both ? '等待操作审批' : '执行结果待核实')
+      const html = render(ui.TaskCenter, { data, queue, chosen: 't1', send: assert.fail })
+      assert.ok(button(html, '开发岗 · 核实执行结果'))
+      assert.equal(button(html, '开发岗 · 查看审批请求'), undefined)
+      assert.equal(!!button(html, '检查岗 · 查看审批请求'), both)
+      assert.deepEqual(data, original)
+    }
+  }
+})
+
+test('停止后重启留下进程观察记录时，任务中心恢复核实入口，普通停止不提前催办', () => {
+  const team = { at: 1, limit: 1, people: [{ role: 'dev', id: 'd', title: '开发岗' }] }
+  const turn = { id: 'o', task: 't1', role: 'dev', active: true, pending: false, phase: '正在停止', at: 1 }
+  const view = { id: 't1', round: 1, status: '执行中', label: '开发进行中', turns: [turn] }
+  for (const observation of [undefined, { leader: false, group: false }, { leader: true, group: true }]) {
+    const op = { id: 'o', kind: 'chat', phase: turn.phase, stopping: true, observation }
+    const tasks = [model({ team, op }).t]
+    const data = { tasks, teams: [view] }
+    const queue = ui.taskQueue(data)
+    const html = render(ui.TaskCenter, { data, queue, chosen: 't1', send: assert.fail })
+    assert.equal(queue.items.get('t1')?.label, observation ? '待核实' : undefined)
+    assert.equal(queue.teams[0].status, observation ? '待审批' : '执行中')
+    assert.equal(!!button(html, '开发岗 · 核实执行结果'), !!observation)
+    assert.equal(queue.teams[0].label, observation ? '执行结果待核实' : '开发进行中')
+    assert.equal(turn.phase, '正在停止')
+    assert.equal(view.status, '执行中')
+  }
+})
+
 test('在途重启与工具审批在工作流图和操作栏保持一致，不提示重复派发', () => {
   const flow = { title: '测试计划', version: 1, approvals: [], resets: [], nodes: [
     { id: 'n1', title: '核对结果', kind: 'step', roles: ['qa'], needs: [] },
@@ -458,13 +500,13 @@ test('在途重启与工具审批在工作流图和操作栏保持一致，不�
   ] }
   const team = { people: [{ id: 'q', role: 'qa', title: '测试员' }], limit: 1, at: 1, flow }
   const tasks = [model({ team }).t, model({ id: 'part', parentTeam: 't1', op: { id: 'op' } }).t]
-  for (const pending of [false, true]) {
-    const turn = { role: 'qa', id: 'op', node: 'n1', task: 'part', round: 1, at: 1, active: true, pending, phase: pending ? '执行中' : '重启待核实' }
+  for (const [pending, phase] of [[false, '重启待核实'], [true, '执行中'], [true, '重启待核实']]) {
+    const turn = { role: 'qa', id: 'op', node: 'n1', task: 'part', round: 1, at: 1, active: true, pending, phase }
     const rows = [{ id: 'n1', status: 'running' }, { id: 'n2', status: 'blocked' }]
     const teams = [{ id: 't1', status: '待审批', turns: [turn], rows, round: 1 }]
     const html = render(ui.TaskCenter, { data: { tasks, teams }, chosen: 't1', send: assert.fail })
-    assert.ok(button(html, pending ? '测试员 · 处理审批' : '测试员 · 核实执行结果'))
-    assert.match(html, pending ? /data-state="待审批"/ : /data-state="待核实"/)
+    assert.ok(button(html, phase === '执行中' ? '测试员 · 处理审批' : '测试员 · 核实执行结果'))
+    assert.match(html, phase === '执行中' ? /data-state="待审批"/ : /data-state="待核实"/)
     assert.doesNotMatch(html, /预览派发|确认通过|退回返工/)
     for (const fault of [{ turns: [null] }, { gate: 'other' }, { next: [{ node: 'n1', role: 'dev' }] },
       { preview: { packets: [{ node: 'missing', role: 'qa' }] } }]) {
