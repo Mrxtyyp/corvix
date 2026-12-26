@@ -114,6 +114,22 @@ test('主进程仅允许测试档转交显式的凭据替身，正式档忽略�
   assert.equal(Object.hasOwn(normal.env, 'CORVIX_SECRET_FILE'), false)
 })
 
+test('主进程只向调度器透传四个复核代理环境变量', async (t) => {
+  const env = {
+    https_proxy: 'http://lower.test:8080',
+    HTTPS_PROXY: 'http://upper.test:8080',
+    no_proxy: 'review.test',
+    NO_PROXY: '',
+    PATH: '/private/path-should-not-be-copied',
+  }
+  const launch = await desktop(setup(t), options(''), { env })
+  assert.equal(launch.env.https_proxy, env.https_proxy)
+  assert.equal(launch.env.HTTPS_PROXY, env.HTTPS_PROXY)
+  assert.equal(launch.env.no_proxy, env.no_proxy)
+  assert.equal(launch.env.NO_PROXY, env.NO_PROXY)
+  assert.notEqual(launch.env.PATH, env.PATH)
+})
+
 for (const mode of ['closed', 'dialog', 'throw', 'callback', 'disconnect', 'backpressure']) {
   test('桌面主进程 IPC 失联不抛窗、不重发 · ' + mode, async (t) => {
     const worker = Object.assign(new EventEmitter(), { connected: mode !== 'closed', stderr: new EventEmitter() })

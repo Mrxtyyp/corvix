@@ -43,7 +43,10 @@ function proxyRequest(url, init, choice) {
       port: proxy.port || (proxy.protocol === 'https:' ? 443 : 80),
       method: 'CONNECT',
       path: targetAuthority + ':' + (target.port || 443),
-      headers: choice.authorization ? { 'proxy-authorization': choice.authorization } : {},
+      headers: {
+        host: targetAuthority + ':' + (target.port || 443),
+        ...(choice.authorization ? { 'proxy-authorization': choice.authorization } : {}),
+      },
       agent: false,
       signal,
     })

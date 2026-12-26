@@ -43,6 +43,7 @@ test('复核正文请求使用 HTTPS_PROXY，并把代理账号放在 CONNECT �
   assert.equal(lab.requests[0].via, 'proxy')
   assert.equal(lab.tunnels.length, 1)
   assert.equal(lab.tunnels[0].headers['proxy-authorization'], 'Basic ' + Buffer.from('review:p@ss').toString('base64'))
+  assert.equal(lab.tunnels[0].headers.host, new URL(lab.url).host)
   assert.ok(!JSON.stringify(r).includes('p@ss'))
   assert.ok(!JSON.stringify(r).includes(KEY))
 })
