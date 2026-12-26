@@ -25,7 +25,15 @@ function query(w, type, kind, extra = {}) {
 }
 // 磁盘上还能读到标记的文件。密钥替身和用户自己的工作树不算。
 function onDisk(root, part, dir = root) {
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+  let entries
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch (error) {
+    // 枚举父目录后，调度器可能已经移走整个子目录。其他错误仍应让测试失败。
+    if (error.code === 'ENOENT') return []
+    throw error
+  }
+  return entries.flatMap((e) => {
     const file = path.join(dir, e.name)
     try {
       if (e.isDirectory()) return e.name === 'worktrees' ? [] : onDisk(root, part, file)
@@ -95,6 +103,26 @@ test('扫描期间清理标记原子改名，仍会检查其余文件', (t) => {
   }, { times: 1 })
   assert.deepEqual(onDisk(root, mark), ['runs.json'])
   assert.ok(fs.existsSync(dest))
+})
+
+test('扫描期间目录消失，仍会检查同级文件', (t) => {
+  const root = tempDir(t, 'cx-dir-race-')
+  const mark = randomUUID()
+  const gone = path.join(root, 'gone')
+  fs.mkdirSync(gone)
+  fs.writeFileSync(path.join(gone, 'old.txt'), mark)
+  fs.writeFileSync(path.join(root, 'keep.txt'), mark)
+  const list = fs.readdirSync
+  let first = true
+  t.mock.method(fs, 'readdirSync', (...args) => {
+    const entries = list(...args)
+    if (first && path.resolve(args[0]) === path.resolve(root)) {
+      first = false
+      fs.rmSync(gone, { recursive: true, force: true })
+    }
+    return entries
+  })
+  assert.deepEqual(onDisk(root, mark), ['keep.txt'])
 })
 
 test('画布、移走的画布和生成记录一起清理；修订号不变，还能接着编辑；重启后也没有', async (t) => {
