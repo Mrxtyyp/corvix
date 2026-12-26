@@ -11,7 +11,30 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
   const ref = 'desktop-' + createHash('sha256').update(JSON.stringify([site, root])).digest('hex').slice(0, 32)
   // 测试档不读写系统钥匙串，生产环境没有明文降级。
   const store = vault ?? backend({ CORVIX_USER_HOME: require('node:os').homedir() }, !!isolated)
+  // 记录本会话内已收到明确设备 401 的凭据：即使钥匙串删除失败，当前进程也立即停用旧凭据，不再向服务器重发。
+  const invalid = new Set()
   let pending, busy = false
+  function forget(bearer) {
+    invalid.add(bearer)
+    try {
+      store.remove(ref)
+      return ''
+    } catch {
+      return '本机凭据清理失败或结果未知，请检查钥匙串。'
+    }
+  }
+  function readToken() {
+    const t = store.get(ref)
+    if (t && invalid.has(t)) {
+      try { store.remove(ref) } catch {}
+      return null
+    }
+    if (!t && typeof store.lookup === 'function' && store.lookup(ref) !== 'absent') {
+      throw Error('无法读取本机登录凭据')
+    }
+    return t || null
+  }
+  const expiredError = (base, cleanup) => cleanup ? base + '（' + cleanup + '）' : base
   async function api(route, body, bearer) {
     const response = await request(site + '/api/' + route, {
       method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(15000),
@@ -19,21 +42,21 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
       ...(body && { body: JSON.stringify(body) }),
     })
     if (response.status === 401) {
-      if (bearer) store.remove(ref)
-      return { expired: true }
+      const cleanup = bearer ? forget(bearer) : ''
+      return { reason: bearer ? 'device_unauthorized' : 'login_unauthorized', expired: true, cleanup }
     }
     if (response.status === 410) {
-      pending = undefined
-      return { expired: true }
+      if (!bearer) pending = undefined
+      return { reason: 'gone' }
     }
     if (response.status === 429) throw Object.assign(Error('请求过于频繁'), { code: 'RATE_LIMIT' })
-    if (!response.ok) throw Error('账号服务暂时不可用')
+    if (!response.ok) throw Object.assign(Error('账号服务暂时不可用'), { reason: 'http_error', status: response.status })
     return response.json()
   }
   async function current(token) {
     if (!token) return {}
     const x = await api('me', null, token)
-    if (x.expired) return { expired: true, error: '登录已过期，请重新登录。' }
+    if (x.expired) return { expired: true, error: expiredError('登录已过期，请重新登录。', x.cleanup) }
     if (!Number.isSafeInteger(x.id) || typeof x.name !== 'string' || !Number.isSafeInteger(x.credits) || !Array.isArray(x.models)) throw Error('账号响应异常')
     const models = x.models.filter(m => typeof m.id === 'string' && m.id.length <= 160 && Number.isSafeInteger(m.points) && m.points > 0)
       .map(({ id, points }) => ({ id, points }))
@@ -42,6 +65,7 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
   const pairing = () => ({ code: pending.code, until: pending.until })
   async function remember(key) {
     if (!tokenPattern.test(key)) return { expired: true, error: '授权已失效，请重新登录。' }
+    invalid.delete(key)
     try {
       store.set(ref, key)
       if (store.get(ref) !== key) throw Error('凭据保存失败')
@@ -82,19 +106,28 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
       const x = await api('device/poll', { secret: pending.secret })
       if (x.pending) return pairing()
       pending = undefined
+      if (x.reason === 'gone' || x.expired) return { expired: true, error: '授权已失效，请重新登录。' }
       return remember(x.token)
     }
     if (!['status','logout','install'].includes(op)) return { error: '不支持的账号操作' }
-    const token = store.get(ref)
+    const token = readToken()
     if (op === 'status') return pending && pending.until > Date.now() ? pairing() : current(token)
     if (op === 'logout') {
       let revoked = false
+      let cleanup = ''
       if (token) {
-        try { await api('logout', {}, token); revoked = true } catch { /* 断网可本地退出，提示用户在官网撤销。 */ }
-        store.remove(ref)
+        invalid.add(token)
+        let reply
+        try {
+          reply = await api('logout', {}, token)
+          revoked = true
+          cleanup = reply.cleanup ?? ''
+        } catch { /* 断网可本地退出，提示用户在官网撤销。 */ }
+        // 401 已在 api() 内调用 forget()。其他结果仍要清理本机凭据，且不能让钥匙串异常把退出变成通用错误。
+        if (reply?.reason !== 'device_unauthorized') cleanup ||= forget(token)
       }
       pending = undefined
-      return { signedOut: true, revoked }
+      return { signedOut: true, revoked, ...(cleanup ? { error: cleanup } : {}) }
     }
     if (!token) return { expired: true, error: '登录已过期，请重新登录。' }
     const state = await current(token)
@@ -103,17 +136,23 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
     const model = user?.models.find(m => m.id === input?.id && m.points === input?.points)
     if (!model || input?.uid !== user.id) return { error: '账号、模型或单价已变化，请重新核对。' }
     const x = await api('device/model-key', model, token)
-    if (x.expired) return { expired: true, error: '登录已过期，请重新登录。' }
+    if (x.expired) return { expired: true, error: expiredError('登录已过期，请重新登录。', x.cleanup) }
     if (!tokenPattern.test(x.key)) throw Error('无效的模型授权')
     try {
       await install({ name: 'Corvix 官方 · ' + user.id, baseUrl: site + '/v1', models: [model.id] }, x.key)
     } catch (e) {
       // 即使丢失回执，也要撤销刚签发的授权，不能给一个状态不明的配置留下扣分权限。
+      // 直接依据撤销请求自身的失败原因区分设备授权失效（401）、模型授权不存在（410）与服务/网络异常，不通过二次读取凭据推断会话状态。
       const hash = createHash('sha256').update(x.key).digest('hex')
-      const revoked = await api('device/revoke-model', { hash }, token).catch(() => null)
+      const revoked = await api('device/revoke-model', { hash }, token).catch(() => ({ reason: 'unreachable' }))
+      if (revoked.reason === 'device_unauthorized') {
+        return { expired: true, error: expiredError('登录已失效，未能确认模型是否已保存。请重新登录后核对配置。', revoked.cleanup) }
+      }
       // 调度器明确拒绝时说明原因和恢复办法；原因里不应有授权，仍核对一次再交给界面。
-      if (revoked?.ok && typeof e?.refusal === 'string' && !e.refusal.includes(x.key)) return { error: '没有添加 ' + model.id + '：' + e.refusal + '。原有模型服务和历史对话没有改动，本次模型授权已撤销。' }
-      return { error: revoked?.ok ? '未确认保存，已撤销本次模型授权。请重新核对配置。' : '无法核实模型授权，请在官网撤销桌面会话。' }
+      if (revoked.ok && typeof e?.refusal === 'string' && !e.refusal.includes(x.key)) return { error: '没有添加 ' + model.id + '：' + e.refusal + '。原有模型服务和历史对话没有改动，本次模型授权已撤销。' }
+      if (revoked.ok) return { error: '未确认保存，已撤销本次模型授权。请重新核对配置。' }
+      if (revoked.reason === 'gone') return { error: '无法核实模型授权（模型授权记录已不存在），请在官网核对配置。' }
+      return { error: '无法核实模型授权，请在官网撤销桌面会话。' }
     }
     return { user, installed: true }
   }
