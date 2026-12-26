@@ -24,7 +24,12 @@ export function commandText(json: string): string {
   if (!a || typeof a !== 'object' || Array.isArray(a)) return ''
   const { cmd, args } = a as { cmd?: unknown; args?: unknown }
   if (typeof cmd !== 'string' || !cmd || (args != null && !Array.isArray(args))) return ''
-  return [cmd, ...((args as unknown[] | undefined) ?? []).map(String)].join(' ')
+  // 与执行记录保持相同的转换方式。参数里也可能有无法转成字符串的对象。
+  try {
+    return [cmd, ...((args as unknown[] | undefined) ?? []).map(String)].join(' ')
+  } catch {
+    return ''
+  }
 }
 // 工具结果按“属于哪条回复 + 调用编号”配对：有的模型每条回复都从同一个编号重新开始。
 export function pairResults(items: ChatItem[]): Map<string, string | undefined> {
