@@ -14,9 +14,16 @@ import { waitPending } from '../test/helpers/agent.mjs'
 import { studio } from '../test/helpers/media.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
-const source = '7ae87b12d928827c8e6f321852d4b49655c1f870'
+// #43 正文中的早期构建，以及维护者随后交给第二台 Mac 验收的构建。
+const sources = ['7ae87b12d928827c8e6f321852d4b49655c1f870', '4d6132968679bc67c77a23bbda00e1cc1dd4d569']
 
-async function legacy(t) {
+function scenario(name, check) {
+  for (const source of sources) {
+    test(source.slice(0, 7) + ' → 当前源码：' + name, async (t) => check(t, await legacy(t, source)))
+  }
+}
+
+async function legacy(t, source) {
   const dir = tempDir(t, 'cx-legacy-')
   const env = { PATH: process.env.PATH, HOME: dir, GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
   const input = execFileSync('git', ['--no-replace-objects', 'archive', source, 'runtime', 'test/helpers', 'test/fixtures/fake-codex.mjs', 'test/fixtures/fake-app-server.mjs'], { cwd: root, env, maxBuffer: 4 * 1024 * 1024 })
@@ -48,8 +55,7 @@ function lease(h, task) {
   }
 }
 
-test('7ae87b1 → 当前源码：补丁待批准时退出，升级与再次重启不写入、不重发，核实后才能手动重试', async (t) => {
-  const old = await legacy(t)
+scenario('补丁待批准时退出，升级与再次重启不写入、不重发，核实后才能手动重试', async (t, old) => {
   const { w, h, repo, seen, key } = await old.openChat(t, (_, n) => {
     if (n === 1) return { content: '原来的答复' }
     if (n === 2) return call('propose_patch', { summary: '新建', files: [{ action: 'create', path: 'draft.txt', content: '待批准' }] })
@@ -99,8 +105,7 @@ test('7ae87b1 → 当前源码：补丁待批准时退出，升级与再次重�
   assert.equal(git(saved.workspace, 'status', '--porcelain'), '')
 })
 
-test('7ae87b1 → 当前源码：回环服务超时，迟到答复不能补成成功，跨两次启动不自动重发', async (t) => {
-  const old = await legacy(t)
+scenario('回环服务超时，迟到答复不能补成成功，跨两次启动不自动重发', async (t, old) => {
   const late = Promise.withResolvers()
   const { w, h, seen } = await old.openChat(t, (_, n) => n === 1 ? late.promise : { content: '重试结果' },
     { env: { CORVIX_AGENT_LIMITS: JSON.stringify({ requestMs: 1000 }) } })
@@ -137,8 +142,7 @@ test('7ae87b1 → 当前源码：回环服务超时，迟到答复不能补成�
   }
 })
 
-test('7ae87b1 → 当前源码：同一项目的两条只读对话按原会话接续，选择和重开不主动派发', async (t) => {
-  const old = await legacy(t)
+scenario('同一项目的两条只读对话按原会话接续，选择和重开不主动派发', async (t, old) => {
   const h = old.harness(t)
   const repo = old.makeRepo(t)
   const w = h.launch()
@@ -192,8 +196,7 @@ function canvas(w, kind, extra) {
   })
 }
 
-test('7ae87b1 → 当前源码：已提交的视频只按旧编号续取，费用与画布在再次重启后保留', async (t) => {
-  const old = await legacy(t)
+scenario('已提交的视频只按旧编号续取，费用与画布在再次重启后保留', async (t, old) => {
   const s = await studio(t, { polls: ['in_progress'] })
   const h = old.harness(t, { env: { CORVIX_MEDIA_EVERY: '80' } })
   const w = h.launch()
