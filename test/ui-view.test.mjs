@@ -135,6 +135,30 @@ test('技能页选用的草稿重挂后只属于当时的接收方，换服务�
   assert.doesNotMatch(show('a'), /乙专用清单/)
 })
 
+test('工具结果缺失时，只有当前仍在运行的这一轮可以显示进行中', () => {
+  const attempt = (id, op) => ({
+    id, op, kind: 'assistant', at: 1, text: '',
+    calls: [{ id: 'call_0', name: 'propose_patch', args: JSON.stringify({ summary: id }) }],
+  })
+  const list = [attempt('上轮中断', 'before'), attempt('旧版记录'), attempt('本轮操作', 'now')]
+  const view = (op, more) => {
+    const html = render(ui.ChatTab, { m: model({ op }, more), data: data(list), error: '', mentioned: 0, configure() {} })
+    return [...html.matchAll(/<details class="step"><summary>(.*?)<\/summary>/g)].map(m => plainText(m[1]).trim())
+  }
+  const current = { id: 'now', kind: 'chat', phase: '执行中', pid: 9 }
+  const old = ['补丁 上轮中断 结果未知', '补丁 旧版记录 结果未知']
+  const none = [...old, '补丁 本轮操作 结果未知']
+  assert.deepEqual(view(current), [...old, '补丁 本轮操作 进行中'])
+  assert.deepEqual(view(undefined), none)
+  assert.deepEqual(view({ ...current, phase: '重启待核实' }), none)
+  assert.deepEqual(view({ ...current, phase: '失联 · 只读' }), none)
+  assert.deepEqual(view({ ...current, phase: '状态未知 · 停止未确认' }), none)
+  assert.deepEqual(view(current, { failure: '数据库写入失败 · 结果未知' }), none)
+  assert.deepEqual(view(current, { lost: true, failure: '调度失联 · 只读' }), none)
+  list.push({ id: 'done', op: 'now', kind: 'tool', call: 'call_0', at: 2, text: '{"rejected":true}' })
+  assert.deepEqual(view(current), [...old, '补丁 本轮操作 已拒绝'])
+})
+
 test('切换 API 显示接收方和发送范围，只有原服务有效时才显示取消入口', () => {
   const target = { ...data().chatTarget, granted: false, name: '乙服务', host: 'api.example', model: '乙模型' }
   const show = (previous) => render(ui.ChatTab, {

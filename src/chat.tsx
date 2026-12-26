@@ -68,6 +68,8 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
   const target = data.chatTarget
   const op = t.op
   const unknown = !!op && /状态未知|失联|待核实/.test(op.phase)
+  // 中断的历史调用可能一直没有结果。只有仍能核对到的本轮调用才显示“进行中”。
+  const running = (item: ChatItem) => !!op && item.op === op.id && !unknown && !failure && !m.lost
   const granted = !!target?.ok && target.granted
   // 正在输出的回复；正式的那条到了就让位。
   const typing = live && op && !op.pending && live.task === t.id && !items.some((x) => x.id === live.id) ? live : null
@@ -129,12 +131,12 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
                 {group.at(-1)!.text}，另有 {group.length - 1} 条变更
               </summary>
               {group.slice(0, -1).map((x) => (
-                <Item key={x.id} x={x} results={results} live={!!op} m={m} latest={false} />
+                <Item key={x.id} x={x} results={results} live={running(x)} m={m} latest={false} />
               ))}
             </details>
           ) : (
             <Fragment key={group[0].id}>
-              <Item x={group[0]} results={results} live={!!op} m={m} latest={!t.team && !t.parentTeam && group[0].id === lastPlan} />
+              <Item x={group[0]} results={results} live={running(group[0])} m={m} latest={!t.team && !t.parentTeam && group[0].id === lastPlan} />
               {ends.has(group[0].id) && <Usage op={ends.get(group[0].id)!} />}
             </Fragment>
           ),
