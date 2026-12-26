@@ -42,7 +42,7 @@ function seed(root, task, size) {
   }
 }
 
-async function measure(size) {
+async function measure(size, repeat = false) {
   const { harness, makeRepo } = await import('./helpers/harness.mjs')
   const cleanup = []
   const t = { after: fn => cleanup.unshift(fn) }
@@ -95,10 +95,12 @@ async function measure(size) {
     const shown = performance.now()
     assert.ok(await js(`${talk}.scrollHeight - ${talk}.clientHeight - ${talk}.scrollTop < 2`))
     if (chat.earlier) assert.ok(await js(`${talk}.firstElementChild.textContent.includes("更早的 ${chat.earlier} 条")`))
-    const memory = app.getAppMetrics().find(m => m.pid === wc.getOSProcessId()).memory.workingSetSize
+    const workingSet = () => app.getAppMetrics().find(m => m.pid === wc.getOSProcessId()).memory.workingSetSize
+    const memory = workingSet()
+    const samples = [memory]
     const scroll = [], input = []
     await js(draft + '.focus()')
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < (repeat ? 1802 : 12); i++) {
       const up = i % 2 === 0
       const from = performance.now()
       await js(talk + '.scrollTop = ' + (up ? '0' : talk + '.scrollHeight'))
@@ -109,13 +111,35 @@ async function measure(size) {
       if (i >= 2) {
         scroll.push(moved - from)
         input.push(performance.now() - moved)
+        if (repeat && input.length % 100 === 0) samples.push(workingSet())
       }
     }
     assert.ok(reads > 0)
     assert.equal(sends, 0)
-    const median = list => list.sort((a, b) => a - b)[4].toFixed(1)
+    const median = list => list.sort((a, b) => a - b)[Math.ceil(list.length / 2) - 1].toFixed(1)
     console.log({ size, earlier: chat.earlier, schedulerMs: (ready - start).toFixed(1),
       windowMs: (shown - ready).toFixed(1), rendererKiB: memory, scrollP50: median(scroll), inputP50: median(input) })
+    if (repeat) {
+      // 同一临时库反复重启，核对消息没有重复、丢失或意外发出。
+      const ids = chat.items.map(item => item.id)
+      const restarts = []
+      for (let i = 0; i < 5; i++) {
+        await worker.close()
+        const at = performance.now()
+        worker = h.launch()
+        await worker.ready()
+        restarts.push(Math.round(performance.now() - at))
+        const next = worker.data.chat
+        assert.equal(next.task, task)
+        assert.equal(next.earlier, chat.earlier)
+        assert.deepEqual(next.items.map(item => item.id), ids)
+        assert.ok(!worker.task().op)
+      }
+      assert.equal(sends, 0)
+      await new Promise(resolve => setTimeout(resolve, 5000))
+      assert.equal(sends, 0)
+      console.log({ rounds: input.length, rendererSamplesKiB: samples, afterIdleKiB: workingSet(), restartsMs: restarts, sends })
+    }
   } finally {
     ipcMain.off('command', command)
     win?.destroy()
@@ -126,7 +150,8 @@ async function measure(size) {
 app.whenReady().then(async () => {
   offline()
   ipcMain.handle('account', () => ({}))
-  for (const size of [100, 1000, 10000]) await measure(size)
+  if (process.argv.includes('--repeat')) await measure(10000, true)
+  else for (const size of [100, 1000, 10000]) await measure(size)
 }).finally(() => fs.rmSync(dir, { recursive: true, force: true })).then(() => app.exit(0), (err) => {
   console.error(err)
   app.exit(1)
