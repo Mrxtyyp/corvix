@@ -244,7 +244,7 @@ npm run build
 npm test
 ```
 
-On 2026-12-26, the merged `alpha/integration` build passed type checking and the production build on macOS. The full suite ran 884 tests with 881 passing. Three unrelated `EEXIST` failures came from a known temporary symlink race in `test/chat-steps-guard.test.mjs`; no tests were skipped. The focused account regression passed 22/22 and the Codex replay plus conversation regression passed 52/52.
+On 2026-12-26, the merged `alpha/integration` build passed type checking and the production build on macOS. The full suite ran 911 tests and all 911 passed. The 10 approved collaborator PRs in this batch (#128, #129, #130, #131, #132, #135, #136, #137, #138 and #139) were independently reviewed, merged and included in this verification. PR #134 remains open because the privacy cleanup issue #68 still has two reproducible edge cases under review.
 
 After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately. All four simulated canvas receipt scenarios passed and are counted separately.
 
