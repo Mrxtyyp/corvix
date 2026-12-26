@@ -102,6 +102,54 @@ async function measure(layers, rows) {
     click(await point(a + ' header'))
     await frame(() => !!document.querySelector('.cv-card.on'))
     const values = { drag: [], zoom: [], select: [], version: [] }
+    if (process.argv.includes('--drag-keys')) {
+      const key = async (keyCode, modifiers = []) => {
+        for (const type of ['keyDown', 'keyUp']) wc.sendInputEvent({ type, keyCode, modifiers })
+        await frame(() => true)
+      }
+      const start = await point(a + ' [data-out]')
+      const end = await point('[data-card=c0-1] header')
+      mouse('mouseDown', start)
+      mouse('mouseMove', end)
+      await frame(() => !!document.querySelector('.cv-wires .draft'))
+      await key('Backspace')
+      assert.ok(await js(() => !!document.querySelector('.board')), '拖线时删除导致画布退出')
+      assert.ok(await js(() => !!document.querySelector('[data-card=c0-0]')), '拖线时删除了起点')
+      await key('Escape')
+      mouse('mouseUp', end)
+      await frame(() => !document.querySelector('.cv-wires .draft'))
+      assert.equal(await js(() => document.querySelectorAll('[data-edge]').length), doc.edges.length)
+      // 复制卡片后马上从副本拖线。撤销会移除起点，等松手后才能执行。
+      await key('D', ['control'])
+      const copy = await js(() => document.querySelector('.cv-card.on').dataset.card)
+      assert.ok(!doc.cards.some(c => c.id === copy))
+      const port = await point('.cv-card.on [data-out]')
+      mouse('mouseDown', port)
+      mouse('mouseMove', end)
+      await frame(() => !!document.querySelector('.cv-wires .draft'))
+      await key('Z', ['control'])
+      assert.equal(await js(() => document.querySelector('.cv-card.on')?.dataset.card), copy)
+      await key('Delete')
+      assert.equal(await js(() => document.querySelector('.cv-card.on')?.dataset.card), copy)
+      mouse('mouseUp', end)
+      await frame(() => !document.querySelector('.cv-wires .draft'))
+      assert.ok(await js(id => [...document.querySelectorAll('[data-edge]')].some(e => e.dataset.edge === id + ' c0-1'), copy))
+      await key('Z', ['control'])
+      assert.equal(await js(() => document.querySelectorAll('[data-edge]').length), doc.edges.length)
+      await key('Z', ['control'])
+      assert.equal(await js(() => document.querySelectorAll('[data-card]').length), doc.cards.length)
+      mouse('mouseDown', await point(a + ' [data-out]'))
+      await frame(() => !!document.querySelector('.cv-wires .draft'))
+      await key('Z', ['control', 'shift'])
+      assert.equal(await js(() => document.querySelectorAll('[data-card]').length), doc.cards.length)
+      await key('Escape')
+      mouse('mouseUp', end)
+      await key('Z', ['control', 'shift'])
+      assert.equal(await js(() => document.querySelectorAll('[data-card]').length), doc.cards.length + 1)
+      assert.deepEqual(unexpected, [])
+      console.log('drag-keys', doc.cards.length, 'cards')
+      return
+    }
     // 每对正反操作恢复初始位置和比例。先预热四轮。
     for (let i = -4; i < 20; i++) {
       const forward = i % 2 === 0

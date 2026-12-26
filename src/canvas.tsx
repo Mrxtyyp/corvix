@@ -438,6 +438,11 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
       return
     }
     const run = (f: () => void) => (e.preventDefault(), f())
+    // 拖动尚未结束时，删除或撤销可能移除正在使用的卡片（例如连线起点）。
+    if (act.current && (cmd ? e.key.toLowerCase() === 'z' : e.key === 'Delete' || e.key === 'Backspace')) {
+      e.preventDefault()
+      return
+    }
     if (cmd && e.key.toLowerCase() === 'z') return run(() => travel(!e.shiftKey))
     if (cmd && e.key === 'a') return run(() => select(new Set(doc.cards.map((c) => c.id))))
     if (cmd && e.key === 'd' && sel.size)
