@@ -1,4 +1,4 @@
-// npm run build 后用 Electron 运行。只测交互，静态色块由内存协议提供。
+// npm run build 后用 Electron 运行。默认使用内存色块，--compare-media 读取临时目录的合成 PNG。
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -47,8 +47,9 @@ function fixture(layers, rows) {
   return { doc: { ...doc, rev: 1 }, runs }
 }
 
-async function measure(layers, rows, edges) {
+async function measure(layers, rows, edges, mediaWidth) {
   const { doc, runs } = fixture(layers, rows)
+  const gallery = mediaWidth && require('./helpers/canvas-media.cjs').create(dir, mediaWidth, rows, doc, runs)
   // 保持公共边和全部卡片、版本不变，单独改变 SVG 连线数。
   if (edges) doc.edges = doc.edges.slice(0, edges)
   const win = new BrowserWindow({ width: 1440, height: 900, useContentSize: true, show: false, webPreferences })
@@ -59,6 +60,9 @@ async function measure(layers, rows, edges) {
     if (req.type === 'read') return wc.send('projection', { data: { serial: 1, tasks: [], settings: { theme: 'blade', profiles: [] } } })
     if (req.type !== 'canvas') return
     const { kind, id } = req
+    if (gallery && ['list', 'open', 'save'].includes(kind)) {
+      return wc.send('projection', { canvas: { id, kind, ...gallery.reply(req) } })
+    }
     let payload
     if (kind === 'list') payload = { list: [{ id: 'demo', title: doc.title, cards: doc.cards.length, at: 1700000000000 }] }
     else if (kind === 'open') payload = { doc, runs }
@@ -96,6 +100,11 @@ async function measure(layers, rows, edges) {
     await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
     await frame(() => !!document.querySelector('.sidebar .skills-entry[title*="卡片"]'))
     await js(() => document.querySelector('.sidebar .skills-entry[title*="卡片"]').click())
+    if (gallery) {
+      await gallery.check({ js, frame, point, click })
+      assert.deepEqual(unexpected, [])
+      return
+    }
     await frame(() => !!document.querySelector('.boards li button'))
     await js(() => document.querySelector('.boards li button').click())
     await frame(() => document.querySelector('[data-card=c0-0] img')?.naturalWidth === 32)
@@ -166,7 +175,12 @@ app.whenReady().then(async () => {
   }
   protocol.handle('corvix-media', req => new Response(images.get(new URL(req.url).pathname.slice(1)), { headers: { 'content-type': 'image/png' } }))
   console.log(process.platform, process.arch, os.cpus()[0].model, 'Electron', process.versions.electron, 'Chromium', process.versions.chrome)
-  if (process.argv.includes('--compare-edges')) {
+  if (process.argv.includes('--compare-media')) {
+    const media = require('../runtime/media-files.cjs')
+    protocol.unhandle(media.SCHEME)
+    protocol.handle(media.SCHEME, req => media.serve(path.join(dir, 'canvases'), req))
+    for (const width of [32, 1024]) await measure(20, 24, 912, width)
+  } else if (process.argv.includes('--compare-edges')) {
     for (const edges of [1, 240, 912]) await measure(20, 24, edges)
   } else {
     for (const [layers, rows] of [[4, 4], [10, 12], [20, 24]]) await measure(layers, rows)
