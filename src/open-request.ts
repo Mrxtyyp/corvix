@@ -1,7 +1,16 @@
 // 新建任务时“哪一次打开结果能用来建任务”的规则。单独成模块，方便不经界面直接测试。
 // 规则：只认最近一次“打开”或“选择仓库”请求的成功结果；用户在结果回来之前或之后手动改了路径，
 // 这次请求就作废，迟到的结果既不能改回输入框，也不能用来建任务，必须重新打开。
-import type { Opened } from './model'
+import type { Command, Data, Opened } from './model'
+
+export type ProjectProps = {
+  data: Data
+  send: Command
+  close: (() => void) | undefined
+  pending: boolean
+  blocked: boolean
+  notice: string
+}
 
 export type Selection = {
   // 最近一次打开请求的编号；用户手动编辑路径后清空

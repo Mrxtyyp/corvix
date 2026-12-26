@@ -14,6 +14,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - **Agent center.** Configure each role's instructions, model, skills, working directory and permissions. Search roles, copy or disable them, and reopen their conversations.
 - **Shared model settings.** Register API services and local CLIs once, then choose a compatible model for each workflow. The Chinese and English READMEs include screenshots of the new tools.
 - **Real repositories.** Each task has its own worktree and `corvix/` branch. Your working directory stays as it was.
+- New task and project chat dialogs stay open until creation succeeds. Edit and retry after a refusal, or copy your input before closing if the scheduler disconnects.
 - **Executors.** The local Codex CLI, or a model service compatible with OpenAI Chat Completions. With a service, the built-in agent reads code, proposes patches and asks to run commands, and each one needs approval.
 - **Independent review.** The full request is shown before it is sent, and selected findings can go back for rework. The reviewer can be a model service or a local CLI running read-only.
 - **Project conversations.** Multiple turns, streamed replies and messages added while the agent is running. A conversation can be split into a plan whose steps are reviewed and accepted one at a time, and each accepted step is committed to the task branch. Folders that are not Git repositories are limited to conversation.

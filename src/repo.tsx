@@ -42,7 +42,7 @@ const conditionText = (t: Task, id: string) => t.conditions?.find((c) => c.id ==
 // ---------- 选仓库 ----------
 
 // 选择并打开一个本地仓库，新建任务和项目对话共用。
-export function PickRepo({ data, send, sel, setSel, title, plain, known, children }: { known?: boolean; data: Data; send: Command; sel: pick.Selection; setSel: Dispatch<SetStateAction<pick.Selection>>; title: string; plain?: boolean; children?: ReactNode }) {
+export function PickRepo({ data, send, sel, setSel, title, plain, known, blocked, children }: { known?: boolean; blocked?: boolean; data: Data; send: Command; sel: pick.Selection; setSel: Dispatch<SetStateAction<pick.Selection>>; title: string; plain?: boolean; children?: ReactNode }) {
   const path = sel.path
   const opened = pick.current(sel, data.opened)
   // 这次请求的结果回来时，把输入框规范成仓库的真实路径。
@@ -62,7 +62,7 @@ export function PickRepo({ data, send, sel, setSel, title, plain, known, childre
         {title}
       </h3>
       <div className="row">
-        <button onClick={() => ask('pick-repo')}>
+        <button disabled={blocked} onClick={() => ask('pick-repo')}>
           <FolderOpen />
           {plain ? '选择文件夹…' : '选择仓库…'}
         </button>
@@ -71,14 +71,15 @@ export function PickRepo({ data, send, sel, setSel, title, plain, known, childre
           aria-label={plain ? '文件夹路径' : '仓库路径'}
           placeholder={plain ? '或者粘贴文件夹的绝对路径' : '或者粘贴仓库根目录的绝对路径'}
           value={path}
+          readOnly={blocked}
           onChange={(e) => setSel((s) => pick.edit(s, e.target.value))}
         />
-        <button disabled={!path.trim()} onClick={() => ask('open-repo', { path: path.trim() })}>
+        <button disabled={blocked || !path.trim()} onClick={() => ask('open-repo', { path: path.trim() })}>
           打开
         </button>
       </div>
-      {sel.asked && !opened && <p className="muted">等待打开结果。取消了选择或打开失败时（原因显示在页面顶部），请重新选择或粘贴路径后打开。</p>}
-      {!known && !sel.asked && !!path.trim() && <p className="conflict">请点“打开”核对这个仓库后再继续。</p>}
+      {!blocked && sel.asked && !opened && <p className="muted">等待打开结果。取消了选择或打开失败时，请重新选择或粘贴路径后打开。</p>}
+      {!blocked && !known && !sel.asked && !!path.trim() && <p className="conflict">请点“打开”核对这个仓库后再继续。</p>}
       {opened && (
         <dl>
           <dt>{opened.plain ? '文件夹' : '仓库'}</dt>
@@ -111,7 +112,7 @@ export function PickRepo({ data, send, sel, setSel, title, plain, known, childre
 
 // ---------- 新建任务 ----------
 
-export function NewTask({ data, send, close }: { data: Data; send: Command; close: () => void }) {
+export function NewTask({ data, send, close, pending, blocked, notice }: pick.ProjectProps) {
   // 路径输入和打开请求的规则见 open-request.ts：手动编辑会作废正在等待或已返回的打开结果。
   const [sel, setSel] = useState(() => pick.initial(data.opened?.path ?? ''))
   const [title, setTitle] = useState('')
@@ -125,14 +126,14 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
     filled.length >= 1 && filled.length <= 10 && conditions.every((c) => c.length <= 300)
   return (
     <Modal title="新建任务" close={close}>
-      <PickRepo data={data} send={send} sel={sel} setSel={setSel} title="1 · 选择本地 Git 仓库">
+      <PickRepo data={data} send={send} sel={sel} setSel={setSel} blocked={blocked} title="1 · 选择本地 Git 仓库">
         {opened?.dirty && (
           <p className="conflict">
             Corvix 只基于已提交的代码建任务工作树。请先在源仓库提交这些改动，或用 git stash 等方式移走，让工作区恢复干净，再重新打开。建好之后，你在源仓库继续改代码不影响任务。
           </p>
         )}
       </PickRepo>
-      <section className="form">
+      <fieldset disabled={blocked} className="form executor-check">
         <h3>
           <Bot />
           执行者 · {executorLabel(data)}
@@ -159,7 +160,7 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
         ) : (
           <p className="muted">执行者在“设置”里选择和检测；申请实施时会再检测一次。</p>
         )}
-      </section>
+      </fieldset>
       <section className="form">
         <h3>
           <ListChecks />
@@ -167,12 +168,13 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
         </h3>
         <label className="field">
           标题
-          <input value={title} maxLength={80} placeholder="一句话说明要做什么" onChange={(e) => setTitle(e.target.value)} />
+          <input readOnly={blocked} value={title} maxLength={80} placeholder="一句话说明要做什么" onChange={(e) => setTitle(e.target.value)} />
         </label>
         <label className="field">
           目标
           <textarea
             value={goal}
+            readOnly={blocked}
             maxLength={2000}
             placeholder="写清需求和约束，执行者会原样收到"
             onChange={(e) => setGoal(e.target.value)}
@@ -186,6 +188,7 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
               <input
                 className="grow"
                 aria-label={'验收条件 C' + (i + 1)}
+                readOnly={blocked}
                 value={c}
                 maxLength={300}
                 onChange={(e) => setConditions(conditions.map((x, k) => (k === i ? e.target.value : x)))}
@@ -193,24 +196,25 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
               <button
                 className="quiet"
                 aria-label={'删除 C' + (i + 1)}
-                disabled={conditions.length === 1}
+                disabled={blocked || conditions.length === 1}
                 onClick={() => setConditions(conditions.filter((_, k) => k !== i))}
               >
                 <Trash2 />
               </button>
             </div>
           ))}
-          <button disabled={conditions.length >= 10} onClick={() => setConditions([...conditions, ''])}>
+          <button disabled={blocked || conditions.length >= 10} onClick={() => setConditions([...conditions, ''])}>
             <Plus />
             添加条件
           </button>
         </fieldset>
       </section>
+      {notice && <p role="alert">{notice}</p>}
       <div className="actions">
-        <button onClick={close}>取消</button>
+        <button disabled={pending} onClick={close}>取消</button>
         <button
           className="primary"
-          disabled={!ready}
+          disabled={blocked || !ready}
           onClick={() => {
             send('new', {
               item: 'repo',
@@ -220,11 +224,10 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
               goal: goal.trim(),
               conditions: filled,
             })
-            close()
           }}
         >
           <Plus />
-          建立任务工作树
+          {pending ? '正在创建…' : '建立任务工作树'}
         </button>
       </div>
       <p className="muted">会在源仓库登记一个 corvix/ 开头的分支和一个工作树，不改动源仓库里的任何文件。</p>

@@ -14,35 +14,35 @@ import { cutSlash, matchSkills, slashAt } from './skill-view'
 
 // ---------- 打开项目 ----------
 
-export function NewChat({ data, from, send, close }: { data: Data; from?: string; send: Command; close: (started?: boolean) => void }) {
+export function NewChat({ data, from, send, close, pending, blocked, notice }: pick.ProjectProps & { from?: string }) {
   const [sel, setSel] = useState(() => pick.initial(from || (data.opened?.path ?? '')))
   const [ack, setAck] = useState<string | null>(null)
   const opened = pick.current(sel, data.opened)
   const ready = pick.canChat(sel, data.opened, ack)
   return (
-    <Modal title="打开项目，开始对话" close={() => close()}>
+    <Modal title="打开项目，开始对话" close={close}>
       <p className="muted">适合较大或还没想清楚的任务：先一起看代码、理清需求、定下步骤，再动手。目标和验收条件可以在对话中补写。</p>
-      <PickRepo data={data} send={send} sel={sel} setSel={setSel} title="选择项目文件夹" plain>
+      <PickRepo data={data} send={send} sel={sel} setSel={setSel} title="选择项目文件夹" plain blocked={blocked}>
         {opened?.plain && <p className="conflict">{opened.plain}：可以对话，不能改代码。要改代码，先建仓库并提交一次，再重新打开。</p>}
         {opened?.dirty && (
           <label className="radio">
-            <input type="checkbox" checked={ack === opened.req} onChange={(e) => setAck(e.target.checked ? (opened.req ?? null) : null)} />
+            <input type="checkbox" disabled={blocked} checked={ack === opened.req} onChange={(e) => setAck(e.target.checked ? (opened.req ?? null) : null)} />
             有 {opened.dirtyCount} 处未提交改动。我知道对话只基于已提交的代码，不包含这些改动
           </label>
         )}
       </PickRepo>
+      {notice && <p role="alert">{notice}</p>}
       <div className="actions">
-        <button onClick={() => close()}>取消</button>
+        <button disabled={pending} onClick={close}>取消</button>
         <button
           className="primary"
-          disabled={!ready}
+          disabled={blocked || !ready}
           onClick={() => {
             send('new', { item: 'chat', path: opened!.path, openReq: opened!.req, withoutChanges: opened!.dirty })
-            close(true)
           }}
         >
           <MessageSquare />
-          开始对话
+          {pending ? '正在创建…' : '开始对话'}
         </button>
       </div>
       {!opened?.plain && <p className="muted">会在仓库里登记一个 corvix/ 开头的分支和一个独立工作树，不改动你工作区里的任何文件。</p>}

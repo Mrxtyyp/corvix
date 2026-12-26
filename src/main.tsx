@@ -43,6 +43,8 @@ function App() {
   const [side, show] = useState(window.innerWidth > NARROW)
   const [pane, setPane] = useState<Pane>('info')
   const [creating, create] = useState<'' | 'task' | 'chat'>('')
+  const [creation, setCreation] = useState<'' | 'pending' | 'unknown'>('')
+  const creatingProject = useRef<{ id: string; previous?: string; chat: boolean } | null>(null)
   // 从某个项目的分组里点“新对话”时，先填好它的路径
   const [from, setFrom] = useState('')
   const [configuring, configure] = useState<false | 'roles' | 'profiles'>(false)
@@ -81,28 +83,46 @@ function App() {
     const unbind = window.workbench.subscribe((msg) => {
       if (msg.lost) {
         creatingWith.current = null
+        creatingProject.current = null
+        setCreation((state) => state === 'pending' ? 'unknown' : state)
         disconnect(true)
         return
       }
       if (msg.live) return setLive(msg.live)
       const d = msg.data
       const pending = creatingWith.current
-      if (pending && pending.id === msg.id) creatingWith.current = null
+      const request = creatingProject.current
+      const reply = request?.id === msg.id ? request : null
+      const current = d && d.serial > latest.current.serial && !d.outage
+      // 刷新、切换任务或迟到的回执都不能收走草稿。结果不明时只允许复制和关闭。
+      const created = reply && current && !msg.error && d.selected && d.selected !== reply.previous &&
+        (reply.chat ? d.chat?.task === d.selected : d.tasks.some((task) => task.id === d.selected && !task.mode))
+      if (reply || (request && d?.outage)) {
+        creatingProject.current = null
+        creatingWith.current = null
+        setCreation(created || (current && msg.error) ? '' : 'unknown')
+        if (created) {
+          create('')
+          turn('')
+          setCarry(undefined)
+        }
+      }
       if (!d || d.serial <= latest.current.serial) return
       if (latest.current.epoch !== d.epoch || !msg.id) warn('')
       latest.current.serial = d.serial
       latest.current.epoch = d.epoch
       update(d)
-      if (pending && pending.id === msg.id && !msg.error && d.selected && d.chat?.task === d.selected) {
+      if (created && pending && pending.id === msg.id && d.selected) {
         if (!applyPendingPick(d.selected, pending.pick, d.chatTarget?.ok ? d.chatTarget.bind : '')) warn('对话接收方已变化或尚未确定，请重新选用技能')
         else bump((n) => n + 1)
       }
-      if (msg.error && msg.id === latest.current.request) warn(msg.error)
+      if (msg.error && (reply || msg.id === latest.current.request)) warn(msg.error)
     })
     window.workbench.command({ type: 'read', protocol: 1, id: crypto.randomUUID() })
     return unbind
   }, [])
   const send: Command = (type, extra = {}) => {
+    if (type === 'new' && (creatingProject.current || lost || data?.outage || data?.history)) return
     warn('')
     const id = typeof extra.id === 'string' ? extra.id : crypto.randomUUID()
     latest.current.request = id
@@ -117,6 +137,16 @@ function App() {
       op: t?.op?.id || t?.preview?.id,
       generation: t?.op?.generation,
       ...extra,
+    }
+    // 主进程会直接忽略超过上限的普通命令。按实际序列化的消息判断，保留输入供修改。
+    if ((type === 'new' || type === 'open-repo') && JSON.stringify(req).length > 8192) {
+      return warn(type === 'new' ? '创建内容太长，请缩短目标、验收条件或路径后重试。' : '项目路径太长，请缩短后重新打开。')
+    }
+    if (type === 'new') {
+      const chat = extra.item === 'chat'
+      creatingProject.current = { id, previous: t?.id, chat }
+      if (chat && carry) creatingWith.current = { id, pick: carry }
+      setCreation('pending')
     }
     window.workbench.command(req)
   }
@@ -135,8 +165,22 @@ function App() {
   const failure = lost ? '调度失联 · 当前仅显示已保存状态，请退出并重开核实。' : data.outage
   const open = (kind: 'task' | 'chat', path = '') => {
     toggle(false)
+    warn('')
+    setCreation('')
     setFrom(path)
     create(kind)
+  }
+  const pending = creation === 'pending' && !failure
+  const project = {
+    data, send, pending, blocked: !!failure || !!creation || history,
+    notice: creation === 'unknown' ? (failure || '') + ' 创建结果未知，请先复制输入，重开核实后再决定是否重试。'
+      : failure ? failure + ' 请在关闭前复制输入。'
+      : history ? '历史版本只读。请返回当前版本后再创建。' : error,
+    close: pending ? undefined : () => {
+      create('')
+      setCarry(undefined)
+      warn('')
+    },
   }
   const chat = t?.mode === 'chat'
   const select = (task: string, h = 0) => {
@@ -376,37 +420,8 @@ function App() {
         </aside>
       )}
       {data.handoff && !lost && <HandoffCenter key={data.handoff.task} h={data.handoff} send={send} error={failure || error} blocked={!!failure} />}
-      {creating === 'task' && (
-        <NewTask
-          data={data}
-          send={(type, extra) => {
-            if (type === 'new') turn('')
-            send(type, extra)
-          }}
-          close={() => create('')}
-        />
-      )}
-      {creating === 'chat' && <NewChat
-          data={data}
-          from={from}
-          send={(type, extra) => {
-            // 真的开始了新对话才离开 Skills 页面
-            if (type === 'new') {
-              turn('')
-              setCarry(undefined)
-              if (carry) {
-                const id = crypto.randomUUID()
-                creatingWith.current = { id, pick: carry }
-                return send(type, { ...extra, id })
-              }
-            }
-            send(type, extra)
-          }}
-          close={(started) => {
-            create('')
-            if (!started) setCarry(undefined)
-          }}
-        />}
+      {creating === 'task' && <NewTask {...project} />}
+      {creating === 'chat' && <NewChat {...project} from={from} />}
       {configuring && !lost && <SettingsPage data={data} send={send} initialTab={configuring} error={error} close={() => configure(false)} />}
     </div>
   )
