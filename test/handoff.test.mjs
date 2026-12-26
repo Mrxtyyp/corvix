@@ -106,9 +106,18 @@ test('伪造编号、过期角色、密钥、越界路径及空选都不生成�
 test('批准前改动工作树或更换密钥会作废预览，重启不保留批准入口', async (t) => {
   const { w, h, mock, profile, seen } = await setup(t)
   await prepare(w)
-  const old = panel(w).preview.id
+  const { id: old, hash } = panel(w).preview
   fs.writeFileSync(path.join(w.task().repo.workspace, 'new.txt'), '第二版')
-  await approve(w, old, /来源已变化/)
+  // 后台轮询可能先发现变化并撤回预览。用批准回包里的提示区分两条拒绝路径。
+  const { data, error } = await approve(w, old, /来源已变化|预览已失效/)
+  const current = data.handoff
+  assert.notEqual(current.hash, hash)
+  assert.equal(current.preview, undefined)
+  if (current.notice) {
+    assert.match(current.notice, /旧预览已失效/)
+    assert.match(error, /预览已失效/)
+  } else assert.match(error, /来源已变化/)
+  assert.equal(seen.length, 0)
   await prepare(w)
   const another = panel(w).preview.id
   await w.command('settings', { action: 'save-profile', profile: { id: profile, name: '新配置', baseUrl: mock.base, model: 'chat-m' }, key: 'sk-local-' + randomUUID() })
