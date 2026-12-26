@@ -117,6 +117,9 @@ export type Op = {
   review?: string
   findings?: Finding[]
 }
+// 重启或停止后，旧请求可能还在记录里。只有执行中的操作能接收决定。
+export const activeApproval = (op?: Op) => op?.phase === '执行中' && !op.stopping ? op.pending : undefined
+
 // 分步计划里的一步。
 export type PlanStep = { title: string; goal: string; conditions: { id: string; text: string }[] }
 export type Step = PlanStep & { id: string; status: 'todo' | 'doing' | 'done'; commit?: string | null; at?: number; until?: number }

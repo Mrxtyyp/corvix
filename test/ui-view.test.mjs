@@ -15,6 +15,7 @@ export { Overview } from './overview'
 export { AgentPending, ChangesPane, RepoAcceptance, RepoApproval, ReviewsPane, RunActions } from './repo'
 export { ChatTab, mentionFile } from './chat'
 export { TaskCenter } from './task-center'
+export { mark } from './sidebar'
 export { taskQueue } from './task-queue'
 export { ReviewFiles } from './task-center-files'
 export { WorkflowEditor } from './workflow-editor'
@@ -311,6 +312,27 @@ test('失联：批准、拒绝、停止、重试都不能点；数据库故障�
   const single = (more) => render(ui.RunActions, { m: model({ mode: 'task', op }, more) })
   assert.ok(button(single({ failure: '数据库写入失败' }), '请求停止'))
   assert.equal(single({ failure: '调度失联 · 只读', lost: true }), '')
+})
+
+test('重启或停止后，留在记录里的旧请求不再提示批准，只有新请求可处理', () => {
+  const pending = { id: 'p', kind: 'patch', at: 1, files: [{ path: 'a', action: 'create', bytes: 1, diff: '+a' }] }
+  const page = (m) => render(ui.ChatTab, { m, data: data(), error: '', mentioned: 0, configure() {} })
+  for (const phase of ['重启待核实', '失联 · 只读', '状态未知 · 停止未确认', '正在停止', '等待进程组退出']) {
+    const op = { id: '原操作', kind: 'chat', phase, pid: 9, pending }
+    const m = model({ state: phase, op }, { locked: true })
+    assert.equal(render(ui.AgentPending, { m }), '', phase)
+    assert.notEqual(ui.mark(m.t).text, '等你批准', phase)
+    const html = page(m)
+    assert.doesNotMatch(html, /批准这一次|等待你批准|拒绝/)
+    if (/待核实|失联|未知/.test(phase)) assert.ok(button(html, '核实进程与磁盘'), phase)
+  }
+  const op = { id: '新操作', kind: 'chat', phase: '执行中', pid: 10, pending: { ...pending, id: '新请求' } }
+  const m = model({ state: op.phase, op }, { locked: true })
+  assert.equal(ui.mark(m.t).text, '等你批准')
+  assert.ok(button(page(m), '仅批准这一次'))
+  assert.ok(button(page(m), '拒绝'))
+  assert.doesNotMatch(page({ ...m, history: true }), /批准这一次|拒绝/)
+  assert.notEqual(ui.mark(m.t, '历史只读').text, '等你批准')
 })
 
 test('协作主进程已结束时不再提示停止，重启后能看见保存的退出回执', () => {

@@ -7,7 +7,7 @@ import { ArrowDown, ArrowUp, Check, ListChecks, ListOrdered, Loader, MessageSqua
 import { Modal } from './views'
 import { AgentPending, PickRepo, RunActions } from './repo'
 import { ModelPicker } from './model-picker'
-import { time, type ChatItem, type Command, type Data, type Live, type Model, type Op, type PlanStep, type Task } from './model'
+import { activeApproval, time, type ChatItem, type Command, type Data, type Live, type Model, type Op, type PlanStep, type Task } from './model'
 import * as pick from './open-request'
 import { draftSkills, menuId, saveDraftSkills, SkillChips, SkillMenu, type Library } from './skills'
 import { cutSlash, matchSkills, slashAt } from './skill-view'
@@ -77,7 +77,8 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
   const stick = useRef(true)
   const top = useRef(0)
   const [away, setAway] = useState(false)
-  const tail = items.at(-1)?.id + '|' + op?.pending?.id + '|' + op?.queued?.length + '|' + !!op + '|' + typing?.text.length
+  const pending = activeApproval(op)
+  const tail = items.at(-1)?.id + '|' + pending?.id + '|' + op?.queued?.length + '|' + !!op + '|' + typing?.text.length
   const toEnd = () => {
     const el = list.current
     if (!el) return
@@ -139,7 +140,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
             </Fragment>
           ),
         )}
-        {op?.pending && <AgentPending m={m} />}
+        {pending && <AgentPending m={m} />}
         {op?.queued?.map((q) => (
           <div className="bubble mine waiting" key={q.id}>
             <p>{q.text}</p>
@@ -151,7 +152,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
             <Rich text={unfinished(typing.text)} />
           </div>
         )}
-        {op && !op.pending && !unknown && !failure && !typing?.text && <Working op={op} thinking={!!typing?.thinking} />}
+        {op && !pending && !unknown && !failure && !typing?.text && <Working op={op} thinking={!!typing?.thinking} />}
         {unknown && <RunActions m={m} />}
         {!t.team && !t.parentTeam && !op && chat?.retry && granted && !history && (
           <div className="middle">
@@ -162,7 +163,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
           </div>
         )}
       </div>
-      {away && op?.pending && !history && !failure && (
+      {away && pending && !history && !failure && (
         <button className="jump" onClick={toEnd}>
           <ArrowDown />
           有一项在等你批准
