@@ -25,6 +25,8 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 
 ### Changed
 
+- Cost details now list all applicable price-check dates and explain where to verify Corvix credits. Completed chat turns with missing costs show an unknown amount.
+
 - The [install and upgrade checklist](docs/product/install-checklist.en.md) now covers stored worktree paths, moves within one volume and rollback compatibility.
 - Added checks for canvas versions and media on reopen, model usage and cost sources, and review proxy selection. Requests do not use the new proxy rules yet.
 
@@ -36,8 +38,6 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - The order sample is no longer shown in the interface and remains only for automated tests.
 
 ### Fixed
-
-- Cost details now list all applicable price-check dates and explain where to verify Corvix credits. Completed chat turns with missing costs show an unknown amount.
 
 - Adding an official model now names the executor, reviewer or agents still using the previous one and where to change them. The existing service and conversation history stay as they were.
 - When a message with several skills failed to send and you then selected only one of them again, its text was sent twice. The latest selection now applies. Skills you did not select again are left out, and the conversation says so.
