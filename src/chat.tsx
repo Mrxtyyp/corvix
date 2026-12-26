@@ -53,11 +53,13 @@ export function NewChat({ data, from, send, close }: { data: Data; from?: string
 // ---------- 对话 ----------
 
 // 没发出去的草稿按对话保存，切换任务或页签不丢。
-const drafts = new Map<string, string>()
+// 每次编辑都得到独立的草稿。即使重新输入的文字相同，也不属于上一次发送。
+type Draft = { text: string }
+const drafts = new Map<string, Draft>()
 // 从文件树里提到一个文件：接在草稿后面。
 export function mentionFile(task: string, path: string) {
-  const now = drafts.get(task) ?? ''
-  drafts.set(task, now + (now && !/\s$/.test(now) ? ' ' : '') + '`' + path + '` ')
+  const now = drafts.get(task)?.text ?? ''
+  drafts.set(task, { text: now + (now && !/\s$/.test(now) ? ' ' : '') + '`' + path + '` ' })
 }
 const returned = new Map<string, string>()
 
@@ -363,11 +365,13 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
   const { t, send } = m
   const target = data.chatTarget
   const op = t.op
-  const [draft, setText] = useState(() => drafts.get(t.id) ?? '')
-  const [sent, setSent] = useState('')
-  const setDraft = (s: string) => {
-    drafts.set(t.id, s)
-    setText(s)
+  const [currentDraft, setText] = useState(() => drafts.get(t.id))
+  const draft = currentDraft?.text ?? ''
+  const [sent, setSent] = useState<{ id: string; draft?: Draft; picks: ReturnType<typeof draftSkills> }>()
+  const setDraft = (text: string) => {
+    const next = { text }
+    drafts.set(t.id, next)
+    setText(next)
   }
   const box = useRef<HTMLTextAreaElement>(null)
   // 选用的技能。“/”菜单按光标位置打开；at 是菜单里选中的第几个。
@@ -410,7 +414,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
   useEffect(() => {
     if (seen.current === mentioned) return
     seen.current = mentioned
-    setText(drafts.get(t.id) ?? '')
+    setText(drafts.get(t.id))
     setPicks(draftSkills(t.id, bind))
     box.current?.focus()
   }, [mentioned])
@@ -418,23 +422,24 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
   useEffect(() => {
     if (picks.length) box.current?.focus()
   }, [granted])
-  // 消息真正进了对话（或排上队）才清空输入框；没发成功就留着。
-  const landed = !!sent && (data.chat?.items.some((x) => x.id === sent) || op?.queued?.some((q) => q.id === sent))
+  // 收到回执时用户可能已经开始写下一条。只移除这次发送的草稿和技能，保留后来选的同名技能。
+  const landed = !!sent && (data.chat?.items.some((x) => x.id === sent.id) || op?.queued?.some((q) => q.id === sent.id))
   useEffect(() => {
-    if (!landed) return
-    setDraft('')
-    keep([])
-    setSent('')
+    if (!landed || !sent) return
+    if (drafts.get(t.id) === sent.draft) setDraft('')
+    keep(draftSkills(t.id, bind).filter(s => !sent.picks.includes(s)))
+    setSent(undefined)
   }, [landed])
   useEffect(() => {
-    if (error) setSent('')
+    if (error) setSent(undefined)
   }, [error])
   // 上一轮结束时没来得及用上的插话，放回输入框。
   const unsent = t.chat?.unsent
   useEffect(() => {
     if (!unsent || returned.get(t.id) === unsent.id) return
     returned.set(t.id, unsent.id)
-    setDraft(draft ? unsent.text + '\n\n' + draft : unsent.text)
+    const current = drafts.get(t.id)?.text
+    setDraft(current ? unsent.text + '\n\n' + current : unsent.text)
   }, [unsent?.id])
   const used = [...t.operations, ...(op ? [op] : [])].reduce((n, o) => ({ input: n.input + (o.usage?.input ?? 0), output: n.output + (o.usage?.output ?? 0), rough: n.rough || !!o.usage?.estimated }), { input: 0, output: 0, rough: false })
   const cost = totalMoney([...t.operations, op])
@@ -503,7 +508,7 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
   const submit = () => {
     if (!can) return
     const id = crypto.randomUUID()
-    setSent(id)
+    setSent({ id, draft: currentDraft, picks })
     send('chat-send', { id, bind: target.bind, text: draft.trim(), ...(picks.length ? { skills: picks.map((s) => s.id) } : {}) })
   }
   return (
