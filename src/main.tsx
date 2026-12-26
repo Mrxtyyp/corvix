@@ -407,7 +407,7 @@ function App() {
             if (!started) setCarry(undefined)
           }}
         />}
-      {configuring && !lost && <SettingsPage data={data} send={send} initialTab={configuring} error={error} close={() => configure(false)} />}
+      {configuring && <SettingsPage data={data} send={send} lost={lost} initialTab={configuring} error={error} close={() => configure(false)} />}
     </div>
   )
 }

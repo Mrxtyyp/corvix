@@ -1,10 +1,11 @@
 // 设置页：开发执行者、独立复核者各自选接入方式（本机 CLI / 模型服务），以及模型服务列表。
 // API Key 只在输入框里停留到保存为止：保存后立刻清空，界面只显示“已设置 / 未设置”。
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { Bot, KeyRound, Plus, RefreshCw, Terminal, ShieldCheck, Trash2 } from 'lucide-react'
 import { catalog, cliLabel, ModelPicker } from './model-picker'
 import { ProfileForm } from './model-service'
 import { Badge, Modal } from './views'
+import { SettingsStatus } from './settings-status'
 import { modelsOf, time, type CliEntry, type CliTool, type Command, type Data, type Profile, type Role, type Settings } from './model'
 
 declare const __CORVIX_VERSION__: string
@@ -28,58 +29,64 @@ function sameSource(data: Data): string {
 }
 
 type SettingsTab = 'roles' | 'profiles' | 'cli'
-export function SettingsPage({ data, send, error, close, initialTab = 'roles' }: { initialTab?: SettingsTab; data: Data; send: Command; error: string; close: () => void }) {
+export function SettingsPage({ data, send, error, close, lost = false, initialTab = 'roles' }: { initialTab?: SettingsTab; data: Data; send: Command; error: string; close: () => void; lost?: boolean }) {
   const s = data.settings
   const [tab, select] = useState(initialTab)
   const [saving, setSaving] = useState(false)
+  const [unknown, setUnknown] = useState(false)
+  const readOnly = lost || unknown
   useEffect(() => {
-    if (tab === 'cli' && !s?.clis) send('settings', { action: 'detect' })
-  }, [tab])
+    if (!readOnly && tab === 'cli' && !s?.clis) send('settings', { action: 'detect' })
+  }, [tab, readOnly])
   if (!s) return null
   const warn = sameSource(data)
   return (
-    <Modal title="模型与工具" close={() => { if (!saving) close() }}>
+    <Modal title="模型与工具" close={() => { if (!saving || readOnly) close() }}>
+      {readOnly && <p role="alert">{lost ? '调度失联' : '保存结果未知'}，请先复制需要保留的设置，重开后核实。</p>}
       <div className="service-tabs" role="group" aria-label="设置分类">
-        <button disabled={saving} aria-pressed={tab === 'profiles'} onClick={() => select('profiles')}><KeyRound />模型服务</button>
-        <button disabled={saving} aria-pressed={tab === 'cli'} onClick={() => select('cli')}><Terminal />本机 CLI</button>
-        <button disabled={saving} aria-pressed={tab === 'roles'} onClick={() => select('roles')}><Bot />执行与复核</button>
+        <button disabled={saving || readOnly} aria-pressed={tab === 'profiles'} onClick={() => select('profiles')}><KeyRound />模型服务</button>
+        <button disabled={saving || readOnly} aria-pressed={tab === 'cli'} onClick={() => select('cli')}><Terminal />本机 CLI</button>
+        <button disabled={saving || readOnly} aria-pressed={tab === 'roles'} onClick={() => select('roles')}><Bot />执行与复核</button>
       </div>
-      {tab === 'cli' ? (
-        <CliCatalog data={data} send={send} error={error} close={close} />
-      ) : tab === 'profiles' ? (
-        <Profiles data={data} send={send} error={error} close={close} saving={saving} setSaving={setSaving} />
-      ) : (
-        <>
-          {error && <p role="alert">{error}</p>}
-          <RoleCard data={data} send={send} role="executor" />
-          <RoleCard data={data} send={send} role="reviewer" />
-          {warn && <p className="conflict">{warn}，复核的独立性会打折。建议复核选另一家的模型或工具。</p>}
-          <div className="actions">
-            <span className="small">Corvix {__CORVIX_VERSION__}</span>
-            <button className="end" onClick={close}>完成</button>
-          </div>
-        </>
-      )}
+      <SettingsStatus.Provider value={{ readOnly, serial: data.serial, profiles: s.profiles, uncertain: () => setUnknown(true) }}>
+        {tab === 'cli' ? (
+          <CliCatalog data={data} send={send} error={error} close={close} />
+        ) : tab === 'profiles' ? (
+          <Profiles data={data} send={send} error={error} close={close} saving={saving} setSaving={setSaving} />
+        ) : !readOnly && (
+          <>
+            {error && <p role="alert">{error}</p>}
+            <RoleCard data={data} send={send} role="executor" />
+            <RoleCard data={data} send={send} role="reviewer" />
+            {warn && <p className="conflict">{warn}，复核的独立性会打折。建议复核选另一家的模型或工具。</p>}
+            <div className="actions">
+              <span className="small">Corvix {__CORVIX_VERSION__}</span>
+              <button className="end" onClick={close}>完成</button>
+            </div>
+          </>
+        )}
+      </SettingsStatus.Provider>
     </Modal>
   )
 }
 
 function CliCatalog({ data, send, error, close }: { data: Data; send: Command; error: string; close: () => void }) {
+  const { readOnly } = useContext(SettingsStatus)
   const s = data.settings!
   return (
     <section className="form">
       <div className="row"><h3>本机命令行工具</h3>
-        <button className="end" onClick={() => send('settings', { action: 'detect' })}><RefreshCw />重新检测</button>
+        <button className="end" disabled={readOnly} onClick={() => send('settings', { action: 'detect' })}><RefreshCw />重新检测</button>
       </div>
       <p className="small">路径留空自动查找。保存后，所有引用此工具的岗位和对话都从这里读取路径。Claude Code 目前仅用于单次任务与复核。</p>
       {error && <p role="alert">{error}</p>}
-      {catalog(s).map((c) => <CliRow key={c.id} entry={c} data={data} send={send} />)}
+      {catalog(s).map((c) => <CliRow key={c.id} entry={c} data={data} send={send} readOnly={readOnly} />)}
       <div className="actions"><button className="end primary" onClick={close}>完成</button></div>
     </section>
   )
 }
 
-function CliRow({ entry: c, data, send }: { entry: CliEntry; data: Data; send: Command }) {
+function CliRow({ entry: c, data, send, readOnly }: { entry: CliEntry; data: Data; send: Command; readOnly: boolean }) {
   const [path, setPath] = useState(c.path ?? '')
   const [models, setModels] = useState(c.models.join('\n'))
   const status = data.settings?.clis?.[c.id]
@@ -91,11 +98,11 @@ function CliRow({ entry: c, data, send }: { entry: CliEntry; data: Data; send: C
       <div className="row"><h3><Terminal />{cliLabel(c)}</h3>
         <span className="end" /><Badge text={status ? STATUS[status.status] + (status.version ? ' · ' + status.version : '') : '未检测'} />
       </div>
-      <label className="field">可执行文件路径<input aria-label={cliLabel(c) + ' 路径'} maxLength={1024} value={path} placeholder={status?.path || '留空自动查找'} onChange={(e) => setPath(e.target.value)} /></label>
-      <label className="field">可选模型 ID<textarea aria-label={cliLabel(c) + ' 可选模型 ID'} rows={2} placeholder="每行一个；不填时使用工具默认模型" value={models} onChange={(e) => setModels(e.target.value)} /></label>
+      <label className="field">可执行文件路径<input readOnly={readOnly} aria-label={cliLabel(c) + ' 路径'} maxLength={1024} value={path} placeholder={status?.path || '留空自动查找'} onChange={(e) => setPath(e.target.value)} /></label>
+      <label className="field">可选模型 ID<textarea readOnly={readOnly} aria-label={cliLabel(c) + ' 可选模型 ID'} rows={2} placeholder="每行一个；不填时使用工具默认模型" value={models} onChange={(e) => setModels(e.target.value)} /></label>
       <div className="actions inline">
         <span className="small grow">{invalid ? '最多 20 个模型，每个 ID 不超过 200 字' : dirty ? '更改待保存' : '当前配置 · ' + (c.models.length ? c.models.length + ' 个模型及工具默认值' : '工具默认模型')}</span>
-        <button className="primary" disabled={invalid || !dirty} onClick={() => send('settings', { action: 'save-cli', cliId: c.id, path: path.trim(), models: list })}>保存 {cliLabel(c)}</button>
+        <button className="primary" disabled={readOnly || invalid || !dirty} onClick={() => send('settings', { action: 'save-cli', cliId: c.id, path: path.trim(), models: list })}>保存 {cliLabel(c)}</button>
       </div>
     </article>
   )
@@ -145,6 +152,8 @@ function Profiles({ data, send, error, close, saving, setSaving }: {
   const [editing, edit] = useState<Partial<Profile> | null>(profiles.length ? null : {})
   const [saved, say] = useState(false)
   const [checking, check] = useState<{ p: Profile; model: string } | null>(null)
+  const { readOnly } = useContext(SettingsStatus)
+  if (readOnly && !editing) return null
   if (editing) return <ProfileForm initial={editing} send={send} saving={saving} setSaving={setSaving}
     cancel={() => profiles.length ? edit(null) : close()} saved={() => { edit(null); say(true) }} />
   return (

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { Film, Image as Picture, KeyRound, RefreshCw, ShieldCheck } from 'lucide-react'
 import { Modal } from './views'
 import { askCanvas } from './canvas-api'
 import { modelsOf, type CanvasModel, type Command, type Profile } from './model'
+import { matchesSavedProfile, SettingsStatus } from './settings-status'
 
 type Props = {
   initial: Partial<Profile>
@@ -44,6 +45,7 @@ export function catalogAuthorization(initial: Partial<Profile>, baseUrl: string,
 }
 
 export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }: Props) {
+  const { readOnly, serial: currentSerial, profiles, uncertain } = useContext(SettingsStatus)
   const [name, setName] = useState(initial.name ?? '')
   const [base, setBase] = useState(initial.baseUrl ?? '')
   const [key, setKey] = useState('')
@@ -61,6 +63,23 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
   const lookup = useRef(0)
   const unsubscribe = useRef<() => void>(() => {})
   useEffect(() => () => { unsubscribe.current(); lookup.current++ }, [])
+  useEffect(() => {
+    if (!readOnly) return
+    setKey('')
+    unsubscribe.current()
+    lookup.current++
+  }, [readOnly])
+
+  if (readOnly) return (
+    <section className="form service-editor">
+      <p className="small">已清空 API Key 输入框。已绑定的密钥请在重开后核对。</p>
+      <label className="field">服务名称<input readOnly value={name} /></label>
+      <label className="field">Base URL<input readOnly value={base} /></label>
+      <label className="field">图片模型 ID<input readOnly value={image} /></label>
+      <label className="field">视频模型 ID<input readOnly value={video} /></label>
+      <label className="field service-chat">对话模型 ID<textarea readOnly rows={3} value={models} /></label>
+    </section>
+  )
 
   const baseUrl = base.trim().replace(/\/+$/, '')
   const invalid = addressError(baseUrl)
@@ -119,19 +138,27 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
     if (!chat.length && !image.trim() && !video.trim()) return warn('请至少填写一个图片、视频或对话模型 ID。')
     if (chat.length > 20 || chat.some((m) => m.length > 200)) return warn('最多填写 20 个对话模型，每个 ID 不超过 200 字。')
     const id = crypto.randomUUID()
+    const profile = { id: initial.id, name: name.trim() || new URL(baseUrl).hostname, baseUrl, models: chat, imageModel: image.trim(), videoModel: video.trim() }
+    let serial = currentSerial
     // 等本次设置命令确认后才离开表单，不能把后台刷新当成保存成功。
     setSaving(true)
     warn('')
     unsubscribe.current = window.workbench.subscribe((msg) => {
-      if (msg.id !== id && !msg.lost) return
+      if (msg.id !== id && !msg.lost) {
+        if (msg.data) serial = Math.max(serial, msg.data.serial)
+        return
+      }
       unsubscribe.current()
       setSaving(false)
-      if (msg.lost || msg.error) return warn(msg.error ?? '连接已断开，请重开设置核实保存结果。')
+      if (msg.lost) return uncertain()
+      if (msg.error) return warn(msg.error)
+      const current = msg.data && msg.data.serial > serial &&
+        msg.data.settings?.profiles.some(p => matchesSavedProfile(p, profiles, profile))
+      if (!current) return uncertain()
       saved()
     })
     send('settings', {
-      id, action: 'save-profile',
-      profile: { id: initial.id, name: name.trim() || new URL(baseUrl).hostname, baseUrl, models: chat, imageModel: image.trim(), videoModel: video.trim() },
+      id, action: 'save-profile', profile,
       ...(key ? { key } : {}),
     })
     setKey('')
