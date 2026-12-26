@@ -42,7 +42,25 @@ function seed(root, task, size) {
   }
 }
 
-async function measure(size, { repeat = false, fixed = false, reopen = false } = {}) {
+// 只在 --heap 和 --hour 模式采样。每次采完即断开调试器，避免跨阶段保留节点引用。
+async function sampleHeap(wc) {
+  const client = wc.debugger
+  client.attach()
+  try {
+    const used = async () => Math.round((await client.sendCommand('Runtime.getHeapUsage')).usedSize / 1024)
+    const beforeKiB = await used()
+    await client.sendCommand('HeapProfiler.collectGarbage')
+    const afterKiB = await used()
+    const { nodes, jsEventListeners } = await client.sendCommand('Memory.getDOMCounters')
+    await client.sendCommand('DOM.enable')
+    const { detachedNodes } = await client.sendCommand('DOM.getDetachedDomNodes')
+    return { beforeKiB, afterKiB, nodes, jsEventListeners, detachedTrees: detachedNodes.length }
+  } finally {
+    client.detach()
+  }
+}
+
+async function measure(size, { repeat = false, fixed = false, reopen = false, heap = false, hour = false } = {}) {
   const { harness, makeRepo } = await import('./helpers/harness.mjs')
   const cleanup = []
   const t = { after: fn => cleanup.unshift(fn) }
@@ -102,6 +120,7 @@ async function measure(size, { repeat = false, fixed = false, reopen = false } =
     const memory = workingSet()
     const samples = [memory]
     const phases = []
+    const rounds = hour ? 3600 : repeat ? 1800 : 10
     const record = async phase => {
       const state = await js(`({
         elements: document.getElementsByTagName('*').length,
@@ -109,12 +128,14 @@ async function measure(size, { repeat = false, fixed = false, reopen = false } =
         draftLength: ${draft}.value.length
       })`)
       assert.equal(state.messages, chat.items.length)
-      phases.push({ phase, rendererKiB: workingSet(), ...state })
+      const sample = { phase, rendererKiB: workingSet(), ...state, ...(heap ? await sampleHeap(wc) : {}) }
+      phases.push(sample)
+      if (hour) console.log(phase, Math.round((performance.now() - shown) / 1000), '秒', sample.afterKiB, 'KiB', sample.detachedTrees, '棵脱离文档的节点树')
     }
     if (repeat) await record('initial')
     const scroll = [], input = []
     await js(draft + '.focus()')
-    for (let i = 0; i < (repeat ? 1802 : 12); i++) {
+    for (let i = 0; i < rounds + 2; i++) {
       const up = i % 2 === 0
       const from = performance.now()
       await js(talk + '.scrollTop = ' + (up ? '0' : talk + '.scrollHeight'))
@@ -129,6 +150,9 @@ async function measure(size, { repeat = false, fixed = false, reopen = false } =
         scroll.push(scrolled - from)
         input.push(performance.now() - moved)
         if (repeat && input.length % 100 === 0) samples.push(workingSet())
+        // 长时组每轮至少约一秒。等待和采样不计入交互耗时。
+        if (hour) await new Promise(resolve => setTimeout(resolve, Math.max(0, 1000 - (performance.now() - from))))
+        if (heap && input.length % 300 === 0 && input.length < rounds) await record('round-' + input.length)
       }
     }
     assert.ok(reads > 0)
@@ -208,6 +232,8 @@ app.whenReady().then(async () => {
   offline()
   ipcMain.handle('account', () => ({}))
   if (process.argv.includes('--reopen')) await measure(10000, { reopen: true })
+  else if (process.argv.includes('--hour')) await measure(10000, { repeat: true, heap: true, fixed: true, hour: true })
+  else if (process.argv.includes('--heap')) await measure(10000, { repeat: true, heap: true, fixed: process.argv.includes('--fixed-draft') })
   else if (process.argv.includes('--fixed-draft')) await measure(10000, { repeat: true, fixed: true })
   else if (process.argv.includes('--repeat')) await measure(10000, { repeat: true })
   else for (const size of [100, 1000, 10000]) await measure(size)
