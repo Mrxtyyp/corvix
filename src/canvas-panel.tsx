@@ -523,10 +523,11 @@ function Past({ id, doc, c, mine, runs, edit }: Props & { c: CanvasCard; mine: C
 }
 
 // ---------- 一次运行多张 ----------
-export function Batch({ id, doc, runs, cards, flush, close }: { id: string; doc: CanvasDoc; runs: CanvasRun[]; cards: CanvasCard[]; flush: () => Promise<boolean>; close: () => void }) {
+export function Batch({ id, doc, runs, cards, flush, notice, close }: { id: string; doc: CanvasDoc; runs: CanvasRun[]; cards: CanvasCard[]; flush: () => Promise<boolean>; notice?: string; close: () => void }) {
   // 打开时的那几张；之后边生成边变少，不影响这份清单。
   const [list] = useState(cards)
   const [quotes, set] = useState(new Map<string, CanvasQuote>())
+  const [checkError, warn] = useState('')
   const [off, skip] = useState<Set<string>>(new Set())
   const [failed, fail] = useState<string[]>([])
   const [state, work] = useState<'ask' | 'sending' | 'stopping' | 'ended'>('ask')
@@ -542,20 +543,33 @@ export function Batch({ id, doc, runs, cards, flush, close }: { id: string; doc:
     else close()
   }
   useEffect(() => {
+    if (notice) return
     let on = true
     halt.current = false
     void (async () => {
-      if (!(await flush())) return
+      const saved = await flush()
+      if (!on) return
+      if (!saved) return warn('画布没有保存。请返回画布，按保存提示处理后重试。')
       for (const c of list) {
         const r = await askCanvas('quote', { canvas: id, card: c.id })
         if (!on) return
+        if (r.lost) return warn(r.error ?? '调度失联，请退出并重开核实。')
         set((was) => new Map(was).set(c.id, r.quote ?? { card: c.id, prompt: '', images: [], problem: r.error }))
       }
     })()
     return () => {
       on = false
     }
-  }, [])
+  }, [notice])
+  // 只有确认前能断定本批还没提交。已经点过生成的，继续按实际回执提示用户核对。
+  if (state === 'ask' && (notice || checkError)) {
+    return (
+      <Modal title="一次生成多张" close={quit}>
+        <p className="conflict" role="alert">本批尚未提交。{notice || checkError}</p>
+        <div className="actions"><button onClick={quit}>返回画布</button></div>
+      </Modal>
+    )
+  }
   const ready = list.flatMap((c) => {
     const q = quotes.get(c.id)
     return q?.hash && !off.has(c.id) ? [q] : []

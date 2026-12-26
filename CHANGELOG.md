@@ -35,6 +35,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - Switching models mid-conversation no longer hands over command output or old summaries, and recognized local paths become relative. In very long conversations, the earlier part keeps only what you said.
 - The full version number has moved from the footer to the bottom of the settings window.
 - Earlier versions show the acceptance criteria as they were at the time. Older versions whose criteria changed before this update did not keep the original text and say so.
+- If the canvas fails to save or the scheduler disconnects before you confirm a batch, the dialog explains that the batch has yet to be submitted and lets you return to the canvas.
 - The order sample is no longer shown in the interface and remains only for automated tests.
 
 ### Fixed

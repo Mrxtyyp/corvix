@@ -33,12 +33,18 @@ async function check(mode) {
   const data = store.create({ root: h.root, exposes: () => false })
   const canvas = data.make('回执测试')
   const calls = []
+  let rejectSave = mode === '核对前保存失败'
+  let quotes = 0, grants = 0, heldSave
   let win, worker, held
   const send = (m) => win && !win.isDestroyed() && win.webContents.send('projection', m)
   const command = (event, req) => {
     if (event.sender !== win.webContents) return
     if (req.type === 'read') return send({ data: worker.data })
     if (req.type !== 'canvas') return
+    if (req.kind === 'save' && rejectSave) return send({ canvas: { id: req.id, kind: req.kind, error: '模拟保存失败' } })
+    if (req.kind === 'save' && mode === '等待保存时取消') return void (heldSave = req)
+    if (req.kind === 'quote' && ++quotes >= 2 && mode === '核对中失联') return send({ lost: true })
+    if (req.kind === 'grant') grants++
     if (req.kind === 'run') calls.push(req.id)
     worker.child.send(req)
   }
@@ -73,12 +79,60 @@ async function check(mode) {
     await visible('!!document.querySelector(".boards li button")')
     await js('document.querySelector(".boards li button").click()')
     await visible('document.querySelectorAll("[data-card]").length === 3')
+    if (rejectSave || mode === '等待保存时取消') {
+      await js('document.querySelector(".cv-title").select()')
+      await win.webContents.insertText('未保存的新名称')
+      await visible('document.querySelector(".cv-title").value === "未保存的新名称"')
+    }
   }
   ipcMain.on('command', command)
   protocol.handle(media.SCHEME, (req) => media.serve(data.base, req))
   try {
     await open()
     await js('Array.from(document.querySelectorAll("main>header button")).find(b => b.textContent.includes("运行没生成")).click()')
+    if (mode === '等待保存时取消') {
+      await until(() => heldSave)
+      await visible('!!document.querySelector("dialog[open]")')
+      await js('document.querySelector("dialog [aria-label=关闭]").click()')
+      await visible('!document.querySelector("dialog")')
+      worker.child.send(heldSave)
+      await visible('document.querySelector("main [role=status]").textContent.includes("已保存")')
+      assert.equal(data.doc(canvas).title, '未保存的新名称')
+      assert.equal(quotes + grants + calls.length + service.posts().length, 0)
+      console.log(mode, '通过，修改已保存，没有继续核对或生成')
+      return
+    }
+    if (rejectSave || mode === '核对中失联' || mode === '确认前失联') {
+      if (mode === '确认前失联') {
+        await visible('!!document.querySelector("dialog button.primary:enabled")')
+        send({ lost: true })
+      }
+      await visible('!!document.querySelector("main > [role=alert]")')
+      await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+      const text = await js('document.querySelector("dialog").innerText')
+      assert.match(text, /本批尚未提交/)
+      assert.match(text, rejectSave ? /没有保存/ : /调度失联/)
+      assert.doesNotMatch(text, /正在核对|同意并生成|以实际扣费为准/)
+      assert.equal(quotes, rejectSave ? 0 : mode === '核对中失联' ? 2 : 3)
+      await js('document.querySelector("dialog .actions button").click()')
+      await visible('!document.querySelector("dialog")')
+      if (rejectSave) {
+        assert.equal(data.doc(canvas).title, '回执测试')
+        rejectSave = false
+        await js('document.querySelector("main > [role=alert] button").click()')
+        await visible('document.querySelector("main [role=status]").textContent.includes("已保存")')
+        assert.equal(data.doc(canvas).title, '未保存的新名称')
+        await js('Array.from(document.querySelectorAll("main>header button")).find(b => b.textContent.includes("运行没生成")).click()')
+        await visible('!!document.querySelector("dialog button.primary:enabled")')
+        assert.equal(quotes, 3)
+      }
+      assert.equal(grants, 0)
+      assert.equal(calls.length, 0)
+      assert.equal(service.posts().length, 0)
+      assert.equal(data.runs(canvas).runs.length, 0)
+      console.log(mode, '通过，没有授权或生成')
+      return
+    }
     await visible('!!document.querySelector("dialog[open] button.primary:enabled")')
     await js('document.querySelector("dialog button.primary").click()')
     await until(() => held && data.runs(canvas).runs[0]?.status === 'done')
@@ -119,6 +173,7 @@ app.whenReady().then(async () => {
   session.defaultSession.enableNetworkEmulation({ offline: true })
   session.defaultSession.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !['file:', 'data:', media.SCHEME + ':'].includes(new URL(d.url).protocol) }))
   for (const mode of ['调度失联', '超时前关窗', '静默丢回执', '停止后面的']) await check(mode)
+  for (const mode of ['等待保存时取消', '核对前保存失败', '核对中失联', '确认前失联']) await check(mode)
 }).then(() => app.exit(0), (e) => {
   console.error(e)
   app.exit(1)
