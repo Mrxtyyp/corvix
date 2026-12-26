@@ -44,7 +44,7 @@ function App() {
   const [pane, setPane] = useState<Pane>('info')
   const [creating, create] = useState<'' | 'task' | 'chat'>('')
   const [creation, setCreation] = useState<'' | 'pending' | 'unknown'>('')
-  const creatingProject = useRef<{ id: string; previous?: string; chat: boolean } | null>(null)
+  const creatingProject = useRef<{ id: string; previous: Set<string>; chat: boolean } | null>(null)
   // 从某个项目的分组里点“新对话”时，先填好它的路径
   const [from, setFrom] = useState('')
   const [configuring, configure] = useState<false | 'roles' | 'profiles'>(false)
@@ -95,8 +95,9 @@ function App() {
       const reply = request?.id === msg.id ? request : null
       const current = d && d.serial > latest.current.serial && !d.outage
       // 刷新、切换任务或迟到的回执都不能收走草稿。结果不明时只允许复制和关闭。
-      const created = reply && current && !msg.error && d.selected && d.selected !== reply.previous &&
-        (reply.chat ? d.chat?.task === d.selected : d.tasks.some((task) => task.id === d.selected && !task.mode))
+      const created = reply && current && !msg.error && d.selected && !reply.previous.has(d.selected) &&
+        d.tasks.some((task) => task.id === d.selected && task.type === 'repo' && !task.team &&
+          (reply.chat ? task.mode === 'chat' && d.chat?.task === task.id : !task.mode))
       if (reply || (request && d?.outage)) {
         creatingProject.current = null
         creatingWith.current = null
@@ -144,7 +145,7 @@ function App() {
     }
     if (type === 'new') {
       const chat = extra.item === 'chat'
-      creatingProject.current = { id, previous: t?.id, chat }
+      creatingProject.current = { id, previous: new Set(data?.tasks.map((task) => task.id)), chat }
       if (chat && carry) creatingWith.current = { id, pick: carry }
       setCreation('pending')
     }
@@ -421,7 +422,10 @@ function App() {
       )}
       {data.handoff && !lost && <HandoffCenter key={data.handoff.task} h={data.handoff} send={send} error={failure || error} blocked={!!failure} />}
       {creating === 'task' && <NewTask {...project} />}
-      {creating === 'chat' && <NewChat {...project} from={from} />}
+      {creating === 'chat' && <NewChat
+          {...project}
+          from={from}
+        />}
       {configuring && !lost && <SettingsPage data={data} send={send} initialTab={configuring} error={error} close={() => configure(false)} />}
     </div>
   )

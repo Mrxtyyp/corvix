@@ -60,6 +60,16 @@ async function check(theme, item, stage) {
   try {
     await w.ready()
     await w.command('settings', { action: 'set-theme', theme })
+    let existing
+    if (stage === 'existing') {
+      // 让回执切回已有的另一项，确保仅凭选中项变化不能认定创建成功。
+      await w.command('open-repo', { path: repo })
+      const fields = { item, path: repo, title: '已有任务', goal: '原目标', conditions: ['原条件'] }
+      await w.command('new', fields)
+      existing = w.data
+      await w.command('new', { ...fields, title: '当前任务' })
+      assert.notEqual(w.data.selected, existing.selected)
+    }
     w.child.on('message', send)
     ipcMain.on('command', command)
     await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
@@ -94,7 +104,7 @@ async function check(theme, item, stage) {
       assert.ok(JSON.stringify(created()[0]).length <= 8192)
       return
     }
-    if (['retry', 'pending', 'stale'].includes(stage)) {
+    if (['retry', 'pending', 'stale', 'existing'].includes(stage)) {
       await click(submit)
       await until(() => created().length === 1)
       const req = created()[0]
@@ -137,10 +147,14 @@ async function check(theme, item, stage) {
       }), '等待回执时不能重复提交、改写或误关')
       await frame()
       assert.equal(created().length, 1)
-      if (stage === 'stale') {
-        send({ id: req.id, data: { ...w.data, serial: w.data.serial - 1 } })
+      if (stage === 'stale' || stage === 'existing') {
+        const data = existing
+          ? { ...w.data, selected: existing.selected, chat: existing.chat, serial: w.data.serial + 1 }
+          : { ...w.data, serial: w.data.serial - 1 }
+        send({ id: req.id, data })
+        await frame()
+        assert.deepEqual(await draft(), original, '没有新增任务时不能关闭创建表单')
         await until(() => run(() => document.querySelector('dialog [role=alert]')?.textContent.includes('核实')))
-        assert.deepEqual(await draft(), original)
         assert.ok(await run(s => !!document.querySelector(s + ':disabled'), submit))
         await click('dialog [aria-label=关闭]')
         await until(() => run(() => !document.querySelector('dialog')))
@@ -186,7 +200,7 @@ app.whenReady().then(async () => {
   session.defaultSession.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !['file:', 'data:'].includes(new URL(d.url).protocol) }))
   ipcMain.handle('account', () => ({}))
   const failures = []
-  for (const theme of ['blade', 'ink']) for (const item of ['repo', 'chat']) for (const stage of ['long', 'lost', 'outage', 'pending', 'stale', 'retry']) {
+  for (const theme of ['blade', 'ink']) for (const item of ['repo', 'chat']) for (const stage of ['long', 'lost', 'outage', 'pending', 'stale', 'existing', 'retry']) {
     if (stage === 'long' && item === 'chat') continue
     try {
       await check(theme, item, stage)
