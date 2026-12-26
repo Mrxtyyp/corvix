@@ -78,7 +78,7 @@ async function main() {
   const ask = (method, params, now) =>
     Promise.race([
       new Promise((ok, no) => {
-        waiting.set(++seq, { ok, no, now })
+        waiting.set(++seq, { method, ok, no, now })
         send({ id: seq, method, params })
       }),
       closed.then((x) => Promise.reject(Error(x.error))),
@@ -105,7 +105,12 @@ async function main() {
     try {
       m = JSON.parse(line)
     } catch {
-      return say('error', '收到无法识别的输出 · ' + line.slice(0, 200))
+      m = null
+    }
+    if (!m || typeof m !== 'object') return say('error', '收到无法识别的输出 · ' + line.slice(0, 200))
+    if ('method' in m && (typeof m.method !== 'string' || !m.method)) {
+      if (m.id != null) send({ id: m.id, error: { code: -32600, message: 'Corvix 要求 method 为非空字符串' } })
+      return say('error', '收到无法识别的输出 · method 必须是非空字符串')
     }
     if (m.method) {
       // 开始一轮的回执还没到，就收到了某一轮的消息：先存着，知道本轮编号后再核对。
@@ -115,15 +120,35 @@ async function main() {
     if (m.id != null) {
       const w = waiting.get(m.id)
       waiting.delete(m.id)
-      if (!m.error) w?.now?.(m.result)
-      return m.error ? w?.no(Error(String(m.error.message ?? JSON.stringify(m.error)))) : w?.ok(m.result)
+      // 写明是哪个接口出的错：升级 Codex 后接口变了，据此就能找到原因。
+      if (m.error) return w?.no(Error(w.method + ' · ' + String(m.error.message ?? JSON.stringify(m.error))))
+      try {
+        w?.now?.(m.result)
+      } catch {
+        return w.no(Error(w.method + ' 的返回缺少字段，无法继续'))
+      }
+      return w?.ok(m.result)
     }
   })
   let starting = false
   const held = []
   const turnOf = (m) => m.params?.turnId ?? m.params?.turn?.id
   const mine = (p) => !!threadId && !!turnId && p.threadId === threadId && (p.turnId ?? p.turn?.id) === turnId
-  const receive = (m) => (m.id != null ? void onRequest(m) : onNotice(m))
+  // 通知缺字段时忽略这一条并写明是哪一种，不让整个对话跟着退出。请求缺字段就拒绝，不放行。
+  const odd = new Set()
+  const malformed = (m) => {
+    if (!odd.has(m.method)) say('error', '收到一条缺少字段的消息，已忽略 · ' + m.method)
+    odd.add(m.method)
+    if (m.id != null) send({ id: m.id, error: { code: -32602, message: 'Corvix 无法识别这个请求' } })
+  }
+  const receive = (m) => {
+    if (m.id != null) return void onRequest(m).catch(() => malformed(m))
+    try {
+      onNotice(m)
+    } catch {
+      malformed(m)
+    }
+  }
 
   // ---- 停止：先请 Codex 中断这一轮，等不到再结束进程，最后才动整个进程组 ----
   const cancel = (why) => {
@@ -231,6 +256,7 @@ async function main() {
     if (m.method === 'thread/tokenUsage/updated') {
       if (p.threadId !== threadId) return
       const { total, last } = p.tokenUsage
+      if (!total || !last) throw Error('用量不完整')
       // 接续会话时会收到之前轮次的累计，可能在这一轮开始之后才到。
       if (turnId && p.turnId === turnId) spent.events.push({ total, last })
       else spent.history.push({ turn: p.turnId, total })
@@ -426,6 +452,7 @@ async function main() {
         ...(model ? { model } : {}),
       },
       (r) => {
+        if (typeof r?.turn?.id !== 'string' || !r.turn.id) throw Error('turn/start 的返回缺少轮次编号')
         turnId = r.turn.id
         print({ delivered: true, turnId })
         for (const m of held.splice(0)) receive(m)

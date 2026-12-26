@@ -14,6 +14,11 @@
 //   no-roots 不支持指定额外的技能目录               skills-miss:<名字> 这个技能没有加载
 //   swap-skill 开始一轮时原来的技能文件夹刚好被改写
 //   old-item 本轮开始后混入旧轮次的回复              old-done 回执之前先到旧轮次的结束通知
+//   replay:{JSON} 离线回放接口变化，各项可以组合：
+//     deny:[方法]            这些方法返回“不支持”
+//     omit:{方法:[字段路径]}  这些方法的返回里去掉字段，例如 sandbox.networkAccess
+//     inject:[行]            开始一轮后先输出这些行，$T、$R 换成当前会话和轮次编号
+//     lateReceipt:true       这一轮的通知全部发完，才返回“开始一轮”的回执
 import fs from 'node:fs'
 import { spawn } from 'node:child_process'
 import path from 'node:path'
@@ -26,7 +31,24 @@ export function serve(record) {
   const file = path.join(path.dirname(process.env.FAKE_CODEX_RECORD), 'threads.json')
   const load = () => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {})
   const store = (t) => fs.writeFileSync(file, JSON.stringify({ ...load(), [t.id]: t }))
-  const out = (m) => process.stdout.write(JSON.stringify(m) + '\n')
+  const replay = mode.startsWith('replay:') ? JSON.parse(mode.slice(7)) : {}
+  const methods = new Map()
+  let receipt = null
+  const out = (m) => {
+    const method = m.result && methods.get(m.id)
+    for (const p of replay.omit?.[method] ?? []) {
+      const keys = p.split('.')
+      const name = keys.pop()
+      const box = keys.reduce((o, k) => o?.[k], m.result)
+      if (box) delete box[name]
+    }
+    if (replay.lateReceipt && method === 'turn/start') return void (receipt = m)
+    process.stdout.write(JSON.stringify(m) + '\n')
+    if (receipt && m.method === 'turn/completed') {
+      process.stdout.write(JSON.stringify(receipt) + '\n')
+      receipt = null
+    }
+  }
   const waiting = new Map()
   let extraRoots = []
   let thread, turn
@@ -191,6 +213,8 @@ export function serve(record) {
     const ok = (result) => out({ id: m.id, result })
     if (m.id != null && !m.method) return waiting.get(m.id)?.(m.result)
     if (m.method) record({ rpc: m.method, params: m.params })
+    methods.set(m.id, m.method)
+    if (replay.deny?.includes(m.method)) return out({ id: m.id, error: { code: -32601, message: 'method not found' } })
     const opened = (p) => ({
       thread: { id: thread.id },
       model: mode.startsWith('model:') ? mode.slice(6) : 'fake',
@@ -241,6 +265,7 @@ export function serve(record) {
       turn = { id: 'turn-' + randomUUID() }
       if (mode === 'old-done') out({ method: 'turn/completed', params: { threadId: thread.id, turn: { id: 'turn-old', status: 'completed', error: null, items: [] } } })
       ok({ turn: { id: turn.id, status: 'inProgress', items: [], error: null } })
+      for (const l of replay.inject ?? []) process.stdout.write(l.replaceAll('$T', thread.id).replaceAll('$R', turn.id) + '\n')
       return void run(m.params)
     }
     if (m.method === 'turn/steer') {

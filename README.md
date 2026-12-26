@@ -13,13 +13,17 @@
 Corvix is a local-first desktop workbench. Set up a service or CLI once and pick a compatible model for each agent, conversation, task, review or canvas card. Coding tasks use separate Git worktrees, with reviews and acceptance records tied to each version. The canvas works without a repository.
 
 > **Alpha · macOS on Apple silicon · Chinese interface**
-> The current development branch is `alpha/integration`. The app version is `0.1.4-rc.5`. You can run it from source. The private test DMG is distributed separately. See the [release notes](CHANGELOG.md).
+> The current development branch is `alpha/integration` at `b8a40b0`. The app version is `0.1.4-rc.5`. You can run it from source. The private test DMG is distributed separately. See the [release notes](CHANGELOG.md).
 
 [Quick start](#quick-start) · [Task center](#task-center) · [Install and upgrade](docs/product/install-checklist.en.md) · [Project board](https://github.com/users/iquhe/projects/1/views/1) · [Available tasks](https://github.com/users/iquhe/projects/1/views/5)
 
 ![Infinite canvas with a reference image and prompts connected to two landscape frames and a video card. The right panel shows the first and last frames.](docs/assets/corvix-alpha-canvas.png)
 
 *The canvas connects two scenes from the same valley, from moonlight to sunrise. These screenshots show the desktop app with sample projects, illustrations and model responses.*
+
+![Merged Alpha workbench captured from the current build. The screenshot uses an empty local workspace and contains no account, project or model credentials.](docs/assets/corvix-alpha-merged-workbench.png)
+
+*This workbench screenshot was captured from the merged `alpha/integration` build on macOS with a blank local workspace.*
 
 ## What it does
 
@@ -240,7 +244,7 @@ npm run build
 npm test
 ```
 
-On 2026-12-24, type checking, the build and all 845 automated tests passed with no skips on macOS 27.3 (arm64), Node.js 22.14.0, npm 11.8.0, Git 2.54.0 and Electron 45.8.1.
+On 2026-12-26, the merged `alpha/integration` build passed type checking and the production build on macOS. The full suite ran 884 tests with 881 passing. Three unrelated `EEXIST` failures came from a known temporary symlink race in `test/chat-steps-guard.test.mjs`; no tests were skipped. The focused account regression passed 22/22 and the Codex replay plus conversation regression passed 52/52.
 
 After building, run `node_modules/.bin/electron test/canvas-receipt.electron.cjs` separately. All four simulated canvas receipt scenarios passed and are counted separately.
 

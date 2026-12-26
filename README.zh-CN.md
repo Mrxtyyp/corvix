@@ -13,13 +13,17 @@
 Corvix 是本地优先的桌面工作台。模型服务和本机工具只需配置一次，智能体、项目对话、执行、复核和画布按用途选用。开发任务在独立的 Git 工作树中进行，复核和验收记录跟随代码版本。画布可以脱离代码仓库单独使用。
 
 > **Alpha · macOS（Apple 芯片）· 中文界面**
-> 当前开发分支为 `alpha/integration`，应用版本为 `0.1.4-rc.5`。仓库提供源码启动方式。内测 DMG 单独提供，尚未公开发布。参见[更新记录](CHANGELOG.zh-CN.md)。
+> 当前开发分支为 `alpha/integration`，合入版本为 `b8a40b0`，应用版本为 `0.1.4-rc.5`。仓库提供源码启动方式。内测 DMG 单独提供，尚未公开发布。参见[更新记录](CHANGELOG.zh-CN.md)。
 
 [快速上手](#快速上手) · [任务中心](#任务中心) · [安装与升级](docs/product/install-checklist.md) · [开发看板](https://github.com/users/iquhe/projects/1/views/1) · [可认领任务](https://github.com/users/iquhe/projects/1/views/5)
 
 ![无限画布中的参考图与文字卡连到两张山湖分镜，再连到视频卡。右栏可指定首帧和尾帧。](docs/assets/corvix-alpha-canvas.png)
 
 *同一片山湖，从月色到日出。本文截图取自桌面应用，项目、插画和模型回复均为演示数据。*
+
+![合入版 Alpha 工作台截图。当前使用空白本地工作区，没有账号、项目或模型凭据。](docs/assets/corvix-alpha-merged-workbench.png)
+
+*这张工作台截图来自 macOS 上合入后的 `alpha/integration` 构建，工作区为空。*
 
 ## 能做什么
 
@@ -239,7 +243,7 @@ npm run build
 npm test
 ```
 
-2026-12-24 在 macOS 27.3（arm64）、Node.js 22.14.0、npm 11.8.0、Git 2.54.0、Electron 45.8.1 上完成类型检查和构建，845 项自动化测试全部通过，无跳过。
+2026-12-26 对合入后的 `alpha/integration` 构建完成类型检查和生产构建。完整测试共 884 项，其中 881 项通过。另有 3 项与本次合并无关的 `test/chat-steps-guard.test.mjs` 临时符号链接竞态失败，没有跳过测试。账号回归 22/22 通过，Codex 回放和对话回归 52/52 通过。
 
 构建后另行运行 `node_modules/.bin/electron test/canvas-receipt.electron.cjs`，4 个模拟回执场景均通过。这 4 项单独计数。
 
