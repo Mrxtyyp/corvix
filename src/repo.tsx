@@ -319,14 +319,18 @@ function lastRun(t: Task) {
 }
 
 // 刚请求停止时仍由调度器收尾。重开或人工核实后留下观察记录，不能只等自动退出。
-export function displayOperation(op: Task['op']) {
-  return op?.phase === '正在停止' && op.observation ? { ...op, phase: '停止后待核实' } : op
+// 如果来不及收到撤回通知，旧审批也已失效。只调整窗口使用的副本，保留核实所需的编号。
+export function taskForDisplay(t: Task): Task {
+  const op = t.op
+  if (op?.phase !== '正在停止') return t
+  const phase = op.observation ? '停止后待核实' : op.phase
+  return { ...t, state: phase, op: { ...op, phase, pending: undefined } }
 }
 
 export function RunActions({ m }: { m: Model }) {
   const { t, history, locked, send, failure } = m
   if (history || m.lost) return null
-  const op = displayOperation(t.op)
+  const op = t.op
   if (op) {
     const unknown = /状态未知|失联|待核实/.test(op.phase)
     const exited = op.observation?.leader === false && op.observation.child === false

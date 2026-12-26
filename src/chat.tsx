@@ -5,7 +5,7 @@ import { hitRate, money, tokens, totalMoney } from './usage'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Check, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
 import { Modal } from './views'
-import { AgentPending, displayOperation, PickRepo, RunActions } from './repo'
+import { AgentPending, PickRepo, RunActions } from './repo'
 import { ModelPicker } from './model-picker'
 import { time, type ChatItem, type Command, type Data, type Live, type Model, type Op, type PlanStep, type Task } from './model'
 import * as pick from './open-request'
@@ -66,7 +66,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
   const chat = data.chat?.task === t.id ? data.chat : null
   const items = chat?.items ?? []
   const target = data.chatTarget
-  const op = displayOperation(t.op)
+  const op = t.op
   const unknown = !!op && /状态未知|失联|待核实/.test(op.phase)
   const granted = !!target?.ok && target.granted
   // 正在输出的回复；正式的那条到了就让位。
@@ -382,6 +382,12 @@ function Composer({ m, data, error, mentioned, granted, verifying, blocked, conf
   const [at, setAt] = useState(0)
   const link = t.chat?.agent
   const agent = link && data.agents?.find((a) => a.id === link.id)
+  const hint = m.lost ? '调度失联，请复制草稿后退出并重开'
+    : m.failure ? '暂时无法发送，请查看错误提示'
+    : verifying ? '请先核实进程与磁盘'
+    : op?.stopping ? '正在停止，暂时无法发送'
+    : op ? '它正在工作，可以随时补充或纠正'
+    : agent ? '发消息给' + agent.name : '说说想做什么，或者先问问代码。输入 / 选用技能'
   const usable = skills.list.filter((s) => s.enabled && !s.error && !picks.some((p) => p.id === s.id))
   const options = slash ? matchSkills(usable, slash.query) : []
   const full = picks.length >= 3
@@ -499,7 +505,6 @@ function Composer({ m, data, error, mentioned, granted, verifying, blocked, conf
       </div>
     )
   const access = t.chat?.access ?? 'read'
-  const hint = verifying ? '请先核实进程与磁盘' : op?.stopping ? '正在停止，暂时无法发送' : '它正在工作，可以随时补充或纠正'
   const can = !blocked && !sent && !!draft.trim() && draft.length <= 20000 && !op?.stopping && !(op && picks.length)
   const submit = () => {
     if (!can) return
@@ -512,6 +517,7 @@ function Composer({ m, data, error, mentioned, granted, verifying, blocked, conf
       {menu && <SkillMenu list={options} at={at} move={setAt} pick={add} full={full} empty={!usable.length} manage={manage} />}
       {agent && !!agent.skills.length && <SkillChips list={agent.skills.map((s) => ({ id: s.id, name: s.title }))} />}
       <SkillChips list={picks} drop={(id) => keep(picks.filter((s) => s.id !== id))} />
+      {m.lost && draft && <p className="conflict" role="alert">{hint}。关闭窗口后未发送的文字可能丢失。</p>}
       <textarea
         ref={box}
         role="combobox"
@@ -521,7 +527,7 @@ function Composer({ m, data, error, mentioned, granted, verifying, blocked, conf
         aria-label="消息"
         value={draft}
         maxLength={20000}
-        placeholder={op ? hint : agent ? '发消息给' + agent.name : '说说想做什么，或者先问问代码。输入 / 选用技能'}
+        placeholder={hint}
         onChange={(e) => {
           setDraft(e.target.value)
           follow(e.target)
