@@ -5,10 +5,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { idle, items, say } from './helpers/chat.mjs'
-import { harness, makeRepo, until } from './helpers/harness.mjs'
+import { fakeCodex, harness, makeRepo, until } from './helpers/harness.mjs'
 
-async function open(t) {
-  const h = harness(t)
+async function open(t, options) {
+  const h = harness(t, options)
   const w = h.launch()
   await w.ready()
   const repo = makeRepo(t)
@@ -78,6 +78,59 @@ test('回放 · 不支持接续旧会话：说明原因，新开会话并带上�
   assert.match(notes(w), /会话接不上了 · .*thread\/resume.*已新开会话/)
   assert.equal(rpc('thread/start').length, 2)
   assert.match(rpc('turn/start').at(-1).input[0].text, /记住青柠[^]*继续/)
+})
+
+test('回放 · 手选路径同址升级：重启后缺失和未登录不发请求，恢复后只接续一次', async t => {
+  // 设置页会同时检测其他工具。显式禁用另一个工具，避免从宿主查找。
+  const { w, h } = await open(t, { env: { CORVIX_CLAUDE_PATH: '/dev/null' } })
+  const dir = path.join(h.dir, '手选 目录')
+  fs.mkdirSync(dir)
+  const log = path.join(dir, 'calls.ndjson')
+  const install = (version, login = 'ok') => fakeCodex(dir, {
+    FAKE_CODEX_RECORD: log, FAKE_CODEX_VERSION: version, FAKE_CODEX_LOGIN: login,
+  })
+  const rpc = method => fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse)
+    .filter(c => c.rpc === method).map(c => c.params)
+  const bin = install('1.0.0-test')
+  await w.command('settings', { action: 'save-cli', cliId: 'codex', path: bin, models: [] })
+  const { bind } = w.data.chatTarget
+  assert.equal(w.data.chatTarget.granted, false)
+  await w.command('chat-grant', { bind })
+  await say(w, '记住青柠')
+  assert.equal(w.task().operations.at(-1).tool.version, 'codex-cli 1.0.0-test')
+  await w.close()
+  fs.unlinkSync(bin)
+  const next = h.launch()
+  await next.ready()
+  const check = async status => {
+    await next.command('settings', { action: 'detect' })
+    const detected = next.data.settings.clis.codex
+    assert.equal(detected.status, status)
+    assert.equal(next.data.chatTarget.bind, bind)
+    return detected
+  }
+  await check('missing')
+  await next.command('chat-send', { text: '文件已移走', bind }, /未找到 Codex/)
+  assert.equal(install('2.0.0-test', 'out'), bin)
+  assert.equal((await check('login-unknown')).version, 'codex-cli 2.0.0-test')
+  await next.command('chat-send', { text: '尚未登录', bind }, /登录状态未知/)
+  assert.equal(next.task().operations.length, 1)
+  assert.deepEqual(items(next, 'user').map(x => x.text), ['记住青柠'])
+  assert.equal(rpc('turn/start').length, 1)
+  install('2.0.0-test')
+  await check('runnable')
+  await say(next, '暗号是什么')
+  assert.equal(last(next), '你让我记住的是 青柠')
+  assert.deepEqual(next.task().operations.map(o => [o.tool.path, o.tool.version]), [
+    [bin, 'codex-cli 1.0.0-test'], [bin, 'codex-cli 2.0.0-test'],
+  ])
+  assert.deepEqual([rpc('thread/start').length, rpc('thread/resume').length], [1, 1])
+  const turns = rpc('turn/start')
+  assert.equal(turns.length, 2)
+  assert.equal(turns[0].threadId, turns[1].threadId)
+  assert.deepEqual(turns.map(p => p.input[0].text), ['记住青柠', '暗号是什么'])
+  for (const p of turns) assert.deepEqual(p.sandboxPolicy, { type: 'readOnly', networkAccess: false })
+  assert.equal(h.calls().filter(c => c.rpc).length, 0, '不能退回自动查找的工具')
 })
 
 test('回放 · 重启后接口降级：接续失败只重建一次，接口恢复后接着新会话', async t => {
