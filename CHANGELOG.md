@@ -37,6 +37,8 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 
 ### Fixed
 
+- Cost details now list all applicable price-check dates and explain where to verify Corvix credits. Completed chat turns with missing costs show an unknown amount.
+
 - Adding an official model now names the executor, reviewer or agents still using the previous one and where to change them. The existing service and conversation history stay as they were.
 - When a message with several skills failed to send and you then selected only one of them again, its text was sent twice. The latest selection now applies. Skills you did not select again are left out, and the conversation says so.
 - Stopping a restored video job now stops local polling. A missing submission acknowledgement pauses the rest of a batch so the original request can be checked.

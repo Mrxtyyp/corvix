@@ -85,3 +85,26 @@ for (const [name, requests, missed, want] of [
     assert.equal(u.asOf, want.priced === 'list' ? AS_OF : undefined, '只有折算的才带核对日期')
     assert.match(ui.money(u).text, want.text)
   })
+
+test('跨核价日保留各轮日期，区分等值、实际扣费与官方积分', () => {
+  const usage = round([list('openai/gpt-6.2-sol'), paid(0.01)])
+  const old = { ...usage, asOf: '2026-12-22' }
+  const total = ui.totalMoney([{ usage: old }, { usage }, { usage: { ...old, asOf: undefined } }])
+  for (const part of ['2026-12-22', AS_OF, '日期未知', '标准价', '实际扣费', '积分流水']) {
+    assert.ok(total.title.includes(part), part)
+  }
+  assert.match(ui.money(usage).title, /积分流水/)
+  assert.match(ui.totalMoney([{ consumed: 1, ended: 2 }]).title, /积分流水/)
+})
+
+test('一轮换模型跨长档，缺单价或缺用量时不能只计前半轮', () => {
+  const first = list('openai/gpt-6.2-sol', { prompt_tokens: 300000 })
+  const long = (270000 * 4 + 20000 * 0.2 + 10000 * 5 + 5000 * 15) / 1e6
+  const usage = round([first, list('gpt-5.3-codex')])
+  near(usage.usd, long + CODEX, '按请求分档')
+  assert.equal(ui.hitRate([usage]), '10%')
+  assert.deepEqual(usage.models, ['openai/gpt-6.2-sol', 'gpt-5.3-codex'])
+  for (const second of [list('unknown'), [undefined, 'gpt-5.3-codex']]) {
+    assert.equal(ui.money(round([first, second])), null)
+  }
+})

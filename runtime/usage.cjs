@@ -6,8 +6,8 @@
 // 缺少折算需要的数、或者价格表里没有的模型，都不猜，金额为空。
 
 // 每百万 tokens 的美元标准价：[输入, 命中缓存的输入, 输出]。缓存价为空表示没有折扣。
-// 来源 https://developers.openai.com/api/docs/pricing 的 Standard 一栏，2026-12-22 核对。改价后连同日期一起更新。
-const AS_OF = '2026-12-22'
+// Standard 表及 GPT-5.3 Codex 模型页见 docs/usage-pricing.md。复核后同步日期、清单和固定样例。
+const AS_OF = '2026-12-26'
 // 5.6 及以后：写入缓存另外收费；长上下文加价。
 const CURRENT = {
   'gpt-6.3-astra': [8, 0.4, 40],
