@@ -291,9 +291,12 @@ function profileText(v, max, name) {
 }
 // 设置请求：不进请求摘要、不写审计。密钥只在内存里经过一次，直接交给钥匙串。
 function settingsAction(req) {
+  const before = JSON.stringify(settings.profiles)
   try {
     applySettings(req)
   } catch (e) {
+    // 有些错误发生在保存之后（例如旧密钥没删掉）。只有服务配置确实没动过，才能告诉官方模型安装“已拒绝”。
+    e.refused = JSON.stringify(settings.profiles) === before
     // 设置本身的错误更重要，照原样告诉用户；清理照做，没做完的会自动重试。
     sweepNow()
     throw e
@@ -387,6 +390,16 @@ function applySettings(req) {
       guard(!redaction.exposes(value, secrets), field + '里不能包含密钥')
     const id = existing?.id ?? settingsStore.newId()
     const hostChanged = !!existing && existing.host !== cfg.host
+    // 官方模型按模型单独授权，装新模型会替换同一账号的旧模型。旧模型还有人用时拒绝，并一次列出全部使用者，不自动换模型。
+    if (existing && req.official === true) {
+      const uses = (r) => r?.kind === 'api' && r.profile === id && !models.includes(r.model || existing.model)
+      const roles = [['executor', '开发执行者'], ['reviewer', '独立复核者']].filter(([k]) => uses(settings[k])).map((x) => x[1])
+      const agents = roster.all().filter((x) => uses(x.executor)).map((x) => '“' + redactAll()(x.name) + '”')
+      const names = agents.slice(0, 5).join('、') + (agents.length > 5 ? '等 ' + agents.length + ' 个' : '')
+      const used = [...roles, names && '智能体' + names].filter(Boolean)
+      const where = [roles.length && '“模型与工具”', agents.length && '“智能体中心”'].filter(Boolean).join('和')
+      guard(!used.length, '已添加的官方模型正在被' + used.join('、') + '使用。请到' + where + '改用其他模型，再重新添加')
+    }
     if (existing)
       for (const [k, label] of [['executor', '开发执行者'], ['reviewer', '独立复核者']]) {
         const r = settings[k]
@@ -603,7 +616,7 @@ function projection(t) {
   projected.set(t.id, { mark, value })
   return value
 }
-function send(id, error) {
+function send(id, error, refused) {
   if (closing) return
   if (!process.connected) return closeIPC('before-send')
   const all = store.all()
@@ -615,7 +628,7 @@ function send(id, error) {
   const parallelView = redaction.deepScrub(parallel.view(all, teams, exchange, outage), redaction.cleaner(knownSecrets()))
   const data = { tasks, agents, teams, handoff: exchange, parallel: parallelView, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
   try {
-    process.send({ id, data, error }, (e) => {
+    process.send({ id, data, error, refused }, (e) => {
       if (e) closeIPC('callback', e)
     })
   } catch (e) {
@@ -627,7 +640,7 @@ function fail(e, id) {
     if (!outage) audit(root, { event: 'sqlite-error', code: e.code, message: e.message })
     outage = '数据库写入失败 · 结果未知，已停止派发。可安全停止，退出重开后核实。'
   }
-  send(id, outage || (e.code ? '现场不可用 · ' + e.code : e.message))
+  send(id, outage || (e.code ? '现场不可用 · ' + e.code : e.message), !outage && !e.code && e.refused === true)
 }
 function freeze(t, reason) {
   if (t.issue !== reason) {

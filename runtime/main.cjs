@@ -181,7 +181,8 @@ async function start() {
       const id = require('node:crypto').randomUUID()
       const prior = latest?.settings?.profiles.find((p) => p.name === profile.name && p.baseUrl === profile.baseUrl)
       let settled = false
-      const finish = (error) => {
+      // refusal：调度器明确拒绝且配置没有改动时的原因。断开、超时等情况不知道是否已保存，不能当成拒绝。
+      const finish = (error, refusal) => {
         if (settled) return
         settled = true
         clearTimeout(timer)
@@ -189,17 +190,17 @@ async function start() {
         worker.off('exit', disconnected)
         worker.off('disconnect', disconnected)
         worker.off('error', disconnected)
-        if (error) reject(Error('未收到模型配置成功的回执'))
+        if (error) reject(Object.assign(Error('未收到模型配置成功的回执'), { refusal }))
         else resolve()
       }
-      const receive = (msg) => { if (msg.id === id) finish(msg.error) }
+      const receive = (msg) => { if (msg.id === id) finish(msg.error, msg.refused === true ? msg.error : undefined) }
       const disconnected = () => finish(true)
       const timer = setTimeout(disconnected, 15000)
       worker.on('message', receive)
       worker.once('exit', disconnected)
       worker.once('disconnect', disconnected)
       worker.once('error', disconnected)
-      forward({ protocol: 1, id, type: 'settings', action: 'save-profile', profile: { ...profile, id: prior?.id }, key }, disconnected)
+      forward({ protocol: 1, id, type: 'settings', action: 'save-profile', official: true, profile: { ...profile, id: prior?.id }, key }, disconnected)
     }),
   })
   ipcMain.handle('account', (event, op, input) => localFrame(event) ? account(op, input) : { error: '拒绝非本机窗口请求' })
