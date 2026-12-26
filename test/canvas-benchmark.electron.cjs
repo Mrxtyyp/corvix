@@ -122,6 +122,21 @@ async function measure(layers, rows) {
         await frame(() => true)
         assert.deepEqual(await selected(), ['c1-1'], cancel + ' 后应保留框选前的卡片')
       }
+      // 松手时框选区域可能比上一帧更小或更大。两次都从同一张选中卡片开始。
+      await expand()
+      mouse('mouseUp', near)
+      await frame(() => !document.querySelector('.cv-box'))
+      assert.deepEqual(await selected(), ['c0-0', 'c1-1'], '收回选框时应排除松手范围外的卡片')
+      click(await point('[data-card=c1-1] header'))
+      await frame(() => document.querySelectorAll('.cv-card.on').length === 1)
+      begin()
+      mouse('mouseMove', near)
+      await frame(() => document.querySelectorAll('.cv-card.on').length === 2)
+      mouse('mouseUp', far)
+      await frame(() => !document.querySelector('.cv-box'))
+      assert.deepEqual(await selected(), ['c0-0', 'c1-0', 'c1-1'], '放大选框时应包含松手范围内的卡片')
+      click(await point('[data-card=c1-1] header'))
+      await frame(() => document.querySelectorAll('.cv-card.on').length === 1)
       const times = []
       begin()
       for (let i = -4; i < 20; i++) {
