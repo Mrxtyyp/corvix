@@ -13,7 +13,7 @@
 Corvix is a local-first desktop workbench. Set up a service or CLI once and pick a compatible model for each agent, conversation, task, review or canvas card. Coding tasks use separate Git worktrees, with reviews and acceptance records tied to each version. The canvas works without a repository.
 
 > **Alpha · macOS on Apple silicon · Chinese interface**
-> The current development branch is `alpha/integration` at `b8a40b0`. The app version is `0.1.4-rc.5`. You can run it from source. The private test DMG is distributed separately. See the [release notes](CHANGELOG.md).
+> The current development branch is `alpha/integration` at `f6c0c79`. The app version is `0.1.4-rc.5`. You can run it from source. The private test DMG is distributed separately. See the [release notes](CHANGELOG.md).
 
 [Quick start](#quick-start) · [Task center](#task-center) · [Install and upgrade](docs/product/install-checklist.en.md) · [Project board](https://github.com/users/iquhe/projects/1/views/1) · [Available tasks](https://github.com/users/iquhe/projects/1/views/5)
 
@@ -34,6 +34,7 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 - **Single tasks.** For small work with a clear goal, write the acceptance criteria and hand it over.
 - **Shared model settings.** Manage service URLs, API keys and local CLIs in one place. Switch models in project chats or keep an agent's conversations tied to its configured model.
 - **Independent review.** Choose files and send them to another model. You see the full request before it goes out, and you pick which findings to send back for rework.
+- **Privacy cleanup.** Text saved later as a model key is removed from canvases, moved canvases and generation records. File names containing a saved key are masked in the change list, and cleanup state survives restarts.
 - **Skills.** Write a routine down once as a skill, then type `/` in a conversation to use it. Skills can be written, imported and exported, or installed and updated from public GitHub repositories.
 - **Acceptance by version.** You record the evidence for each criterion. The executor’s own account and the review findings are for reference only.
 - **Visible usage.** Each turn shows the model, duration, cache hit rate and cost. Codex usage is converted at OpenAI’s list prices as an equivalent, OpenRouter shows the charge it reports, and anything that cannot be worked out is shown as unknown.
@@ -244,7 +245,9 @@ npm run build
 npm test
 ```
 
-On 2026-12-26, the merged `alpha/integration` baseline passed type checking and the production build on macOS. Its full suite ran 911 tests and all 911 passed. PR #140 adds focused regression coverage, with review-proxy 6/6, proxy-lab 4/4, proxy 35/35, review-chain 19/19, runtime-isolation 76/76 and chat-steps-guard 7/7 passing. The full suite was not rerun after these focused additions. The 10 approved collaborator PRs in this batch (#128, #129, #130, #131, #132, #135, #136, #137, #138 and #139) were independently reviewed, merged and included in the baseline. PR #134 remains open because the privacy cleanup issue #68 still has two reproducible edge cases under review.
+On 2026-12-26, the merged `alpha/integration` baseline passed type checking and the production build on macOS. Its full suite ran 911 tests and all 911 passed. PR #140 adds focused regression coverage, with review-proxy 6/6, proxy-lab 4/4, proxy 35/35, review-chain 19/19, runtime-isolation 76/76 and chat-steps-guard 7/7 passing. The full suite was not rerun after these focused additions. The 10 approved collaborator PRs in this batch (#128, #129, #130, #131, #132, #135, #136, #137, #138 and #139) and privacy cleanup PR #134 were independently reviewed, merged and included in the baseline.
+
+PR #134 resolved its CHANGELOG conflict at fixed commit `0d39f7a`. The focused privacy suites `test/late-key-masking.test.mjs`, `test/canvas-ipc.test.mjs` and `test/chat-purge.test.mjs` passed 44/44. A temporary merge with `alpha/integration` passed the related 54/54 regression set. The post-merge full `npm test`, real Electron window, system Keychain and real model service remain outside this verification.
 
 The review proxy path in [#45](https://github.com/iquhe/corvix/issues/45) is covered by dedicated offline tests for proxy routing, authentication, timeout handling, IPv6 literals and the desktop scheduler environment boundary.
 
