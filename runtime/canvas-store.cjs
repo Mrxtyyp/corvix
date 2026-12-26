@@ -5,6 +5,7 @@
 //   work/        正在生成的临时目录
 const fs = require('node:fs')
 const path = require('node:path')
+const { traces, cleaner, scrubFields, residue } = require('./redact.cjs')
 const { createHash, randomUUID } = require('node:crypto')
 const { whole } = require('./media-api.cjs')
 
@@ -16,6 +17,9 @@ const MEDIA = /^[0-9a-f]{64}\.(png|jpeg|webp|mp4|webm)$/
 const fail = (m) => {
   throw Error(m)
 }
+// 画布和生成记录里放文字的字段。编号、模型、地址和素材指纹不改写，否则连线、续取和核对会对不上。
+const TEXT = new Set(['title', 'text', 'name', 'prompt', 'error', 'note', 'service'])
+const isText = (k) => TEXT.has(k)
 const guard = (ok, m) => ok || fail(m)
 const num = (x, min, max, label) => {
   guard(Number.isFinite(x) && x >= min && x <= max, label + '不对')
@@ -97,6 +101,8 @@ function tidy(doc) {
 
 function create({ root, exposes }) {
   const base = path.join(root, 'canvases')
+  const bin = path.join(root, 'canvases-removed')
+  const swept = path.join(base, 'purged.json')
   const dirOf = (id) => {
     guard(UUID.test(id ?? ''), '没有这张画布')
     return path.join(base, id)
@@ -114,6 +120,15 @@ function create({ root, exposes }) {
       fail(e.code === 'ENOENT' ? missing : '画布文件读不了，没有改动它 · ' + path.basename(file))
     }
   }
+  const folders = () =>
+    [base, bin].flatMap((d) => {
+      try {
+        return fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(d, e.name))
+      } catch (e) {
+        if (e.code === 'ENOENT') return []
+        throw e
+      }
+    })
   const doc = (id) => load(at(id, 'canvas.json'), '没有这张画布，可能已经移走')
   const log = (id) => load(at(id, 'runs.json'), '没有这张画布，可能已经移走')
   const same = (x) => createHash('sha256').update(x).digest('hex')
@@ -199,7 +214,6 @@ function create({ root, exposes }) {
     },
     // 移走而不是删除，需要时能搬回来。
     remove(id) {
-      const bin = path.join(root, 'canvases-removed')
       fs.mkdirSync(bin, { recursive: true, mode: 0o700 })
       const to = path.join(bin, new Date().toISOString().replace(/[:.]/g, '-') + '-' + id)
       fs.renameSync(dirOf(id), to)
@@ -219,6 +233,47 @@ function create({ root, exposes }) {
       const temp = to + '.' + randomUUID()
       fs.writeFileSync(temp, data, { flag: 'wx', mode: 0o644 })
       fs.renameSync(temp, to)
+    },
+    // 哪些密钥条目已经清理过画布。只记条目名，不记密钥。还没有画布时没有要清理的，返回 null。
+    purged() {
+      if (!folders().length) return null
+      try {
+        const refs = JSON.parse(fs.readFileSync(swept, 'utf8'))
+        return Array.isArray(refs) ? refs : []
+      } catch {
+        return []
+      }
+    },
+    markPurged(refs) {
+      if (!refs.length) return
+      const previous = this.purged()
+      if (previous === null) return
+      // 可能只剩移走的画布，登记文件的父目录已经不在了。
+      fs.mkdirSync(base, { recursive: true, mode: 0o700 })
+      write(swept, [...new Set([...previous, ...refs])])
+    },
+    // 后来才存成密钥的文字，从全部画布里清掉，包括移走的。修订号不变：界面上打开的画布还能接着保存。
+    // 返回 { failed, fixed }：没能清理的文件数；不能改写的字段里还有几处。
+    purge(keys, known) {
+      const clean = cleaner(known)
+      const n = { failed: 0, fixed: 0 }
+      for (const dir of folders())
+        for (const name of ['canvas.json', 'runs.json']) {
+          const file = path.join(dir, name)
+          try {
+            const raw = fs.readFileSync(file, 'utf8')
+            if (!traces(raw, keys)) continue
+            const before = JSON.parse(raw)
+            const after = scrubFields(before, clean, isText)
+            const left = residue(after, keys, isText)
+            guard(!left.text, '正文里仍能读出密钥')
+            n.fixed += left.fixed
+            if (JSON.stringify(after) !== JSON.stringify(before)) write(file, after)
+          } catch (e) {
+            if (e.code !== 'ENOENT') n.failed++
+          }
+        }
+      return n
     },
     // 生成记录只在这里改。change 直接改传进去的记录。
     change(id, fn) {

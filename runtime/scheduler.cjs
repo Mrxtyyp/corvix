@@ -135,14 +135,18 @@ function refreshSecrets() {
 // ---------- 事后清理 ----------
 // 刚认识的密钥可能早就作为普通文字留在历史、任务和执行日志里。“已知”（立即遮蔽）和“存量已清理完”分开记：
 // 没清理完的留在 todo 里，重新保存、操作结束、定时和重启后都会接着做，直到做完。密钥本身只在内存里。
-const todo = { keys: new Map(), store: false, dirs: new Set(), fixed: 0, dropped: 0, retryAt: 0 }
+const canvases = canvasStore.create({ root, exposes: (s) => redaction.exposes(s, knownSecrets()) })
+const todo = { keys: new Map(), store: false, canvas: false, stuck: 0, dirs: new Set(), fixed: 0, dropped: 0, retryAt: 0 }
 const unfinished = (ref) => [...todo.keys.values()].includes(ref)
 const runsDir = () => path.join(root, 'runs')
 function addTodo(fresh, refs) {
-  const done = new Set(store.purged())
+  // 任务库和画布分开登记：以前只清理过任务库的，这里会再补一次画布。
+  const drawn = canvases.purged()
+  const done = new Set(store.purged().filter((ref) => !drawn || drawn.includes(ref)))
   for (const k of fresh) if (!refs.get(k) || !done.has(refs.get(k))) todo.keys.set(k, refs.get(k) ?? null)
   if (!todo.keys.size) return
   todo.store = true
+  todo.canvas = true
   for (const name of fs.existsSync(runsDir()) ? fs.readdirSync(runsDir()) : []) todo.dirs.add(name)
 }
 function sweepStore() {
@@ -182,6 +186,17 @@ function sweepStore() {
   }
   return true
 }
+function sweepCanvases() {
+  try {
+    const { failed, fixed } = canvases.purge([...todo.keys.keys()], knownSecrets())
+    todo.stuck = fixed
+    if (!failed) todo.canvas = false
+    else audit(root, { event: 'purge-error', stage: 'canvas', count: failed })
+  } catch (e) {
+    audit(root, { event: 'purge-error', stage: 'canvas', code: e.code ?? 'ERROR' })
+  }
+  return !todo.canvas
+}
 // 清理一个日志目录。正在写的先跳过，等操作结束。
 function sweepDir(name) {
   if (running.has(name)) return true
@@ -193,11 +208,19 @@ function sweepDir(name) {
   return true
 }
 function sweepDone() {
-  if (!todo.keys.size || todo.store || todo.dirs.size) return
+  if (!todo.keys.size || todo.store || todo.canvas || todo.dirs.size) return
   const refs = [...todo.keys.values()].filter(Boolean)
   todo.keys.clear()
   // 路径或编号里还有同样文字的，不登记为清理完，下次启动会再核对一遍。
-  if (!todo.fixed) for (const ref of refs) store.markPurged(ref)
+  if (!todo.fixed && !todo.stuck) {
+    try {
+      canvases.markPurged(refs)
+      for (const ref of refs) store.markPurged(ref)
+    } catch (e) {
+      // 只是没记下来：下次启动会再核对一遍。
+      audit(root, { event: 'purge-error', stage: 'mark', code: e.code ?? 'ERROR' })
+    }
+  }
   // 换掉或解绑的旧密钥一直留到现在才删：清理完之前它是重启后继续清理的唯一依据。
   const waiting = refs.filter((ref) => settings.trash?.includes(ref))
   if (waiting.length) {
@@ -210,6 +233,7 @@ function sweepNow() {
   if (!todo.keys.size) return 0
   let failed = 0
   if (todo.store && !sweepStore()) failed++
+  if (todo.canvas && !sweepCanvases()) failed++
   for (const name of [...todo.dirs]) if (!sweepDir(name)) failed++
   sweepDone()
   return failed
@@ -220,6 +244,7 @@ function sweepSoon() {
   const step = () => {
     if (closing || outage || !todo.keys.size) return
     if (todo.store && !sweepStore()) return
+    if (todo.canvas && !sweepCanvases()) return
     const name = names.shift()
     if (name === undefined) return sweepDone()
     if (todo.dirs.has(name)) sweepDir(name)
@@ -308,8 +333,9 @@ function settingsAction(req) {
   }
   if (!todo.keys.size) return
   const failed = sweepNow()
-  const { fixed, dropped } = todo
-  if (!todo.keys.size) todo.fixed = todo.dropped = 0
+  const { dropped } = todo
+  const fixed = todo.fixed + todo.stuck
+  if (!todo.keys.size) todo.fixed = todo.stuck = todo.dropped = 0
   guard(!failed, '设置已保存，但有 ' + failed + ' 处旧记录还没能清理掉密钥。已记下，会自动重试；也可以检查数据目录后重新保存一次')
   const tell = [
     fixed && fixed + ' 处路径或编号里也有和密钥相同的文字，为避免损坏任务没有改写，请自行处理',
@@ -598,6 +624,29 @@ function closeIPC(stage, error) {
 const projected = new Map()
 // 界面上显示的正文。投影和批准判断共用这一个函数，不会出现“显示遮过了、却还能批准”。
 const shown = (value) => redaction.scrubFields(value, redaction.cleaner(knownSecrets()), redaction.taskText)
+// 改动列表里的文件名也要遮住，任务库里的原名不动。遮住后可能重名，加序号区分；同一个文件在各层里写法相同。
+// 名字已经不是真名，新文件不能再拿它去勾选复核，所以同时去掉正文并说明原因。
+function maskNames(versions) {
+  const clean = redaction.cleaner(knownSecrets())
+  for (const v of versions ?? []) {
+    const names = new Map()
+    const used = new Set([...(v.diff ?? []), ...(v.untracked ?? [])].map((x) => x.file))
+    const rename = (x) => {
+      const safe = clean(x.file)
+      if (safe === x.file) return false
+      if (!names.has(x.file)) {
+        let name = safe
+        for (let i = 2; used.has(name); i++) name = safe + '（' + i + '）'
+        used.add(name)
+        names.set(x.file, name)
+      }
+      x.file = names.get(x.file)
+      return true
+    }
+    for (const x of v.diff ?? []) rename(x)
+    for (const x of v.untracked ?? []) if (rename(x)) Object.assign(x, { text: undefined, skipped: '文件名里有已保存的密钥' })
+  }
+}
 // 等待批准的内容被遮过：和实际将要执行的不一样，只能拒绝。
 const maskedPending = (op) => !!op?.pending && (op.masked === op.pending.id || JSON.stringify(shown(op.pending)) !== JSON.stringify(op.pending))
 function projection(t) {
@@ -617,6 +666,7 @@ function projection(t) {
   }
   if (staleReason) task.preview = { id: p.id, kind: p.kind, version: p.version, staleReason }
   const value = shown(task)
+  maskNames(value.versions)
   if (maskedPending(t.op)) value.op.masked = t.op.pending.id
   projected.set(t.id, { mark, value })
   return value
@@ -2824,7 +2874,7 @@ function sendCanvas(msg) {
 }
 const boards = canvasRuns.create({
   root,
-  store: canvasStore.create({ root, exposes: (s) => redaction.exposes(s, knownSecrets()) }),
+  store: canvases,
   secrets: knownSecrets,
   exposes: (s) => redaction.exposes(s, knownSecrets()),
   clean: (s) => redaction.cleaner(knownSecrets())(String(s)),

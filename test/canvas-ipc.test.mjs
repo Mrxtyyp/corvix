@@ -66,15 +66,28 @@ test('从新建到出图：没同意不发，同意绑定这个接收方；进�
 })
 
 test('没绑定 Key、服务删掉、内容里有密钥，都说清；提示词里后来才保存的密钥也遮住', async (t) => {
-  const { w, profile, canvas, save, key } = await open(t)
+  const { h, w, profile, canvas, save, key } = await open(t)
   const later = 'sk-later-' + randomUUID()
   assert.match((await save(w, [{ id: 't', kind: 'text', ...at, text: '用 ' + key }])).error, /已保存的密钥/)
   await save(w, [{ id: 'g', kind: 'gen-image', ...at, profile, model: 'acme/paint', text: '用 ' + later }])
-  await w.command('settings', { action: 'save-profile', profile: { name: '另一个', baseUrl: 'https://x.example.invalid/v1', model: 'm' }, key: later })
-  assert.ok(!JSON.stringify(await ask(w, 'open', { canvas })).includes(later))
-  const q = (await ask(w, 'quote', { canvas, card: 'g' })).quote
-  assert.match(q.problem, /已保存的密钥/)
-  assert.equal(q.hash, undefined)
+  const dir = path.join(h.root, 'canvases', canvas)
+  const add = (k, error) => w.command('settings', { action: 'save-profile', profile: { name: '另一个', baseUrl: 'https://x.example.invalid/v1', model: 'm' }, key: k }, error)
+  const quote = async () => (await ask(w, 'quote', { canvas, card: 'g' })).quote
+  // 画布写不进去、还没清理完时：界面照样遮住，生成也拦下。
+  fs.chmodSync(dir, 0o500)
+  try {
+    await add(later, /没能清理/)
+    assert.ok(!JSON.stringify(await ask(w, 'open', { canvas })).includes(later))
+    const q = await quote()
+    assert.match(q.problem, /已保存的密钥/)
+    assert.equal(q.hash, undefined)
+  } finally {
+    fs.chmodSync(dir, 0o700)
+  }
+  // 清理完以后提示词里已经没有原文，用户看到和将要发出的都是遮住后的文字。
+  await add('sk-next-' + randomUUID())
+  const clean = await quote()
+  assert.deepEqual([clean.problem, clean.prompt], [undefined, '用 ***'])
   await save(w, [{ id: 'g', kind: 'gen-image', ...at, profile: 'gone', model: 'acme/paint', text: '画' }])
   assert.match((await ask(w, 'quote', { canvas, card: 'g' })).quote.problem, /不在设置里/)
   for (const kind of ['nope', undefined]) assert.match((await ask(w, kind, { canvas })).error, /无效请求/)
