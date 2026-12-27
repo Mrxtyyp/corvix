@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, Download, PanelRight, Play, RefreshCw, Settings as Gear, Square, Trash2, X } from 'lucide-react'
 import { Modal } from './views'
+import { useCanvasPasteLimit } from './canvas-paste'
 import { askCanvas, batchSummary, sendAll, sendOne } from './canvas-api'
 import { Elapsed, Media } from './canvas-cards'
 import { busy, bytes, change, costText, filesOf, generationDefaults, isGen, isPicture, link, long, NAMES, nowText, paramText, quoteKey, runsOf, shownFile, sourcesOf, spentText, totalText, whyNot } from './canvas-view'
@@ -208,6 +209,7 @@ function Make({ id, doc, runs, c, mine, profiles, blocked, edit, flush, remove, 
   const [error, warn] = useState('')
   const [sending, send] = useState(false)
   const clicked = useRef(false)
+  const pasteLimit = useCanvasPasteLimit()
   const set = (more: Partial<CanvasCard>) => {
     edit((d) => change(d, c.id, more))
     used({ ...c, ...more })
@@ -383,7 +385,9 @@ function Make({ id, doc, runs, c, mine, profiles, blocked, edit, flush, remove, 
             </button>
           </p>
         ))}
-        <textarea aria-label="这张卡片自己的提示词" value={c.text ?? ''} maxLength={20000} placeholder={texts.length ? '还想补充的，写在这里' : '写要生成什么'} onChange={(e) => edit((d) => change(d, c.id, { text: e.target.value }), 'text ' + c.id)} />
+        <textarea aria-label="这张卡片自己的提示词" value={c.text ?? ''} maxLength={20000} placeholder={texts.length ? '还想补充的，写在这里' : '写要生成什么'}
+          onPaste={pasteLimit.onPaste} onInput={pasteLimit.clear} onChange={(e) => edit((d) => change(d, c.id, { text: e.target.value }), 'text ' + c.id)} />
+        {pasteLimit.notice && <p className="conflict" role="alert">{pasteLimit.notice}</p>}
         {quote?.host && !quote.granted && !quote.problem && (
           <p className="cv-consent">
             第一次发给 <code>{quote.host}</code>，请确认：这张画布的提示词和连进来的图片会发给它，按服务计费。同意后，这张画布不再另问，但每次生成仍要你点。

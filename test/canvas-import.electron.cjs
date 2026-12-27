@@ -39,9 +39,13 @@ async function check(theme) {
   const { promise: canceled, resolve: didCancel } = Promise.withResolvers()
   const command = async (e, req) => {
     if (e.sender !== wc) return
-    if (req.type === 'read') return wc.send('projection', { data: { serial: 1, tasks: [], settings: { theme, profiles: [] } } })
+    if (req.type === 'read') return wc.send('projection', { data: { serial: 1, tasks: [], settings: {
+      theme, profiles: [{ id: 'demo', name: '离线占位', baseUrl: 'https://example.invalid', keySet: true }],
+    } } })
     if (req.type !== 'canvas') return
     const { kind, id } = req
+    if (kind === 'models') return wc.send('projection', { canvas: { id, kind, models: [] } })
+    if (kind === 'quote') return wc.send('projection', { canvas: { id, kind, error: '测试画布未选择模型' } })
     assert.ok(['list', 'open', 'paste', 'pick', 'save'].includes(kind), kind)
     if (kind === 'paste') requests.push(Buffer.from(req.data, 'base64').length)
     let result
@@ -122,7 +126,7 @@ async function check(theme) {
     // 末尾的表情刚好跨过上限，不能留下半个字符，也不能替换原选区。
     const before = store.doc(canvas)
     const long = '文'.repeat(MAX.text - 1) + '🌱'
-    assert.equal(await send('paste', [], long, '.cv-title'), false)
+    assert.equal(await send('paste', [], '新标题', '.cv-title'), false)
     await js(() => document.body.appendChild(document.createElement('dialog')).showModal())
     assert.equal(await send('paste', ['丁.png'], long, 'dialog'), false)
     await js(() => document.querySelector('dialog').remove())
@@ -161,7 +165,48 @@ async function check(theme) {
     assert.equal(await js(() => window.failed), false)
     assert.deepEqual(store.doc(canvas), picked)
     assert.equal(requests.length, 5)
-    console.log(theme, '拖放、读取失败和中止、取消、混合粘贴、文字上限与离开后迟到回执通过')
+    // 合成 paste 没有浏览器默认动作。仅在未被取消时模拟编辑器插入，不读写系统剪贴板。
+    const replace = async (selector, start, end, text) => {
+      const prior = await js((s, a, b) => {
+        const field = document.querySelector(s)
+        field.focus()
+        field.setSelectionRange(a, b)
+        return field.value
+      }, selector, start, end)
+      const stopped = await send('paste', [], text, selector)
+      if (!stopped) await wc.insertText(text)
+      return { prior, stopped }
+    }
+    async function limit(selector, size, start, end, text, alert) {
+      const { prior, stopped } = await replace(selector, start, end, text)
+      assert.ok(stopped, selector + ' 不应替换原文或保存截短内容')
+      await until((s, n) => document.querySelector(s)?.innerText.includes(String(n)), alert, size)
+      assert.ok(await js((s, a, b, value) => {
+        const f = document.querySelector(s)
+        return f.value === value && f.selectionStart === a && f.selectionEnd === b
+      }, selector, start, end, prior))
+    }
+    const source = '.cv-card.text textarea'
+    await limit(source, MAX.text, MAX.text - 2, MAX.text, '甲🌱', 'main [role=alert]')
+    assert.equal((await replace(source, MAX.text - 2, MAX.text, '🌸')).stopped, false)
+    await saved(5)
+    assert.equal(store.doc(canvas).cards[3].text, '文'.repeat(MAX.text - 2) + '🌸')
+    await limit('.cv-title', MAX.title, 0, 2, '标'.repeat(MAX.title), 'main [role=alert]')
+    const title = '标'.repeat(MAX.title - 2) + '🌱'
+    assert.equal((await replace('.cv-title', 0, MAX.title, title)).stopped, false)
+    await saved(5)
+    assert.equal(store.doc(canvas).title, title)
+    await js(() => document.querySelector('.cv-dock button:nth-child(3)').click())
+    await saved(6)
+    await js(() => { if (!document.querySelector('.cv-panel')) document.querySelector('.cv-open').click() })
+    const prompt = '.cv-panel textarea'
+    await until(s => !!document.querySelector(s), prompt)
+    await limit(prompt, MAX.text, 0, 0, long, '.cv-panel [role=alert]')
+    assert.equal((await replace(prompt, 0, MAX.text, '甲'.repeat(MAX.text - 2) + '\r\n乙')).stopped, false)
+    await saved(6)
+    assert.equal(store.doc(canvas).cards[5].text, '甲'.repeat(MAX.text - 2) + '\n乙')
+    assert.ok(await js(() => !document.querySelector('.cv-panel [role=alert], main [role=alert]')))
+    console.log(theme, '拖放、读取失败和中止、取消、混合粘贴、名称与提示词选区、文字上限和离开后迟到回执通过')
   } finally {
     ipcMain.off('command', command)
     win.destroy()

@@ -7,6 +7,7 @@ import { createCanvasSave } from './canvas-save'
 import { Batch, knownModel, Panel } from './canvas-panel'
 import { boxOf, busy, change, depthsOf, duplicate, fit, freeSpot, fresh, generationDefaults, HEIGHT, isGen, link, notMade, overlap, remember, roomOf, spentText, srcOf, step, toBoard, WIDTH, whyNot, wire, without, zoomAt, type Past } from './canvas-view'
 import { Boundary } from './boundary'
+import { useCanvasPasteLimit } from './canvas-paste'
 import { when } from './sidebar'
 import { dollars } from './usage'
 import type { CanvasBrief, CanvasCard, CanvasDoc, CanvasRun, CanvasView, CardKind, Profile } from './model'
@@ -136,6 +137,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   const [runs, setRuns] = useState<CanvasRun[]>([])
   const [error, warn] = useState('')
   const [importError, reportImport] = useState('')
+  const pasteLimit = useCanvasPasteLimit()
   const [view, setView] = useState<CanvasView>({ x: 0, y: 0, z: 1 })
   const [sel, select] = useState<Set<string>>(NONE)
   const [edge, pickEdge] = useState('')
@@ -550,7 +552,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   const spent = spentText(runs)
   return (
     <>
-      <main>
+      <main onPaste={pasteLimit.onPaste} onInput={pasteLimit.clear}>
         <header>
           {menu}
           <button className="quiet" aria-label="全部画布" title="全部画布" onClick={async () => { if (await flush()) back() }}>
@@ -581,6 +583,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
             <PanelRight />
           </button>
         </header>
+        {pasteLimit.notice && <div role="alert">{pasteLimit.notice}<button className="end" onClick={pasteLimit.clear}>关闭</button></div>}
         {(notice || error || importError) && (
           <div role="alert">
             <AlertTriangle />
