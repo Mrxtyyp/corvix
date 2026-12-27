@@ -38,6 +38,8 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - **Usage and cost.** Each turn shows the cache hit rate and cost, and states whether the figure is a list-price equivalent or an actual charge. Anything that cannot be worked out is shown as unknown.
 - Project chat keeps the plan and goal editors open until the save is confirmed. You can revise oversized or rejected entries, or copy the original text from the open dialog if the result is uncertain.
 
+- The remote model tests now check text and tool response timeouts separately. A stalled test server closes its connections after three seconds and the test fails.
+
 ### Changed
 
 - Selecting a generation card on a densely connected canvas now shows available inputs faster. The panel skips this search when no model service is available.
