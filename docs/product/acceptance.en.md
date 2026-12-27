@@ -4,6 +4,45 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="pr-147-210"></a>
+
+## 2026-12-27 · Integration checks for PRs #147–#210
+
+The 64 PRs from Mrxtyyp were integrated in four batches starting at `9e8af77`. Each reviewed head was checked against the merge tree. Multiple PRs touched 35 files. Both changelogs retained all 53 new lines in their respective languages. PRs #177, #202 and #203 share one implementation of the command header. The four batch commits are `b502148`, `5762867`, `1fb6599` and `4e2b658`.
+
+The checks below ran on an Apple silicon Mac at `e8c5dc1`. Each row is counted separately.
+
+| Check | Result |
+| --- | --- |
+| Type checking and Vite production build | Passed with a warning for a JavaScript bundle over 500 kB |
+| Full suite on Node.js 22.14.0 | 1,011/1,011 passed with no skips |
+| Upgrades from prior source revisions | 11/11 passed using disposable data for pending patches, timeouts, parallel sessions, team reviews and video retrieval |
+| Electron 45.8.1 windows | 28/28 passed, including temporary directory cleanup after process exit |
+| Additional window scenarios | 10/10 passed, including canvas selection, dragging, undo, view recovery, reopening a 10,000-message chat and reviewing 10,000 files |
+| Link tests on Node.js 24.1.0 | 7/7 passed. Three cases had failed with `EEXIST` when replacing dangling links. The fixtures now use `unlinkSync` and retain the original assertions |
+
+In a Computer Use check with 204 synthetic catalog entries, searching for `fast` returned 202 matches with the exact ID first. After a selection on page two, the last page displayed entries 201–202 and disabled Next. The item stayed selected on page two, and the count stayed at three on returning to page one. See the [catalog screenshot](../assets/corvix-alpha-model-catalog.png).
+
+Run these commands in a full clone with dependencies and Electron installed. The window tests use isolated directories and a mock keychain. This run used the development host signed and verified by the project launcher on macOS. The commands below use the same Electron version from local dependencies.
+
+```sh
+npm run build
+node --test --test-concurrency=3 test/*.test.mjs
+node --test scripts/upgrade-check.mjs
+node --test scripts/window-check.mjs
+for scenario in pan-release missing-version box-select drag-link selection-keys drop-position drag-keys
+do
+  node_modules/.bin/electron test/canvas-benchmark.electron.cjs "--$scenario" || exit 1
+done
+node_modules/.bin/electron test/canvas-receipt.electron.cjs --view-restart
+node_modules/.bin/electron test/chat-scale.electron.cjs --reopen
+node_modules/.bin/electron test/change-details.electron.cjs --files
+```
+
+This run used no paid models, live accounts or system keychain. First installation, upgrades and rollback of a DMG on a second Mac remain unverified.
+
+## First-release scenarios
+
 **Alpha coverage.** The nine first-release scenarios ran on macOS with Node.js 22 and Git on 2026-12-26 (UTC). The real tools column retains the results from 2026-12-22, when Codex CLI or models on OpenRouter ran in small temporary repositories.
 
 | Scenario | Automated | Real tools |

@@ -4,6 +4,45 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="pr-147-210"></a>
+
+## 2026-12-27 · PR #147–#210 集成验收
+
+以 `9e8af77` 为基线，按编号分四批集成 Mrxtyyp 的 64 个 PR。逐条核对复验版本并重算合并结果。35 个文件有多条 PR 修改，双语更新记录各保留 53 行新增内容。#177、#202 和 #203 共用的命令字段只引入一次。四批结果分别为 `b502148`、`5762867`、`1fb6599` 和 `4e2b658`。
+
+在 Apple 芯片 Mac 上测试源码 `e8c5dc1`，各组单独计数。
+
+| 检查 | 结果 |
+| --- | --- |
+| 类型检查与 Vite 生产构建 | 通过。主 JS 包超过 500 kB，构建有体积提示 |
+| Node.js 22.14.0 全量回归 | 1,011/1,011 通过，零跳过 |
+| 旧源码升级到当前源码 | 11/11 通过。临时数据覆盖待批准补丁、请求超时、双会话、协作复验及视频续取 |
+| Electron 45.8.1 窗口 | 28/28 通过，检查每组进程退出后的临时目录 |
+| 额外窗口专项 | 10/10 通过。包括画布拖线、框选、撤销、视图恢复、万条消息重开和万文件差异 |
+| Node.js 24.1.0 链接回归 | 7/7 通过。旧测试在替换悬空链接时出现三次 `EEXIST`。改用 `unlinkSync` 移除测试链接，保留原断言 |
+
+在已搜索 `fast` 的离线窗口中，用 Computer Use 验证跨页选择。204 个候选中有 202 个匹配，完整 ID 排在首位。第二页勾选后，末页显示第 201–202 项并禁用「下一页」。返回第二页仍可见勾选，返回首页后已选数为 3。见[演示截图](../assets/corvix-alpha-model-catalog.png)。
+
+在完整检出中安装依赖和 Electron 后运行以下命令。窗口用例使用隔离目录和模拟钥匙串。本次在 macOS 上用项目启动器生成并验签的开发宿主运行 Electron，以下命令使用同版本的本地 Electron。
+
+```sh
+npm run build
+node --test --test-concurrency=3 test/*.test.mjs
+node --test scripts/upgrade-check.mjs
+node --test scripts/window-check.mjs
+for scenario in pan-release missing-version box-select drag-link selection-keys drop-position drag-keys
+do
+  node_modules/.bin/electron test/canvas-benchmark.electron.cjs "--$scenario" || exit 1
+done
+node_modules/.bin/electron test/canvas-receipt.electron.cjs --view-restart
+node_modules/.bin/electron test/chat-scale.electron.cjs --reopen
+node_modules/.bin/electron test/change-details.electron.cjs --files
+```
+
+本轮未使用付费模型、真实账号或系统钥匙串，未在第二台 Mac 上验证 DMG 首装、升级和回退。
+
+## 首版场景
+
 **Alpha 覆盖情况。** 2026-12-26（UTC）在 macOS 上用 Node.js 22 和 Git 复跑首版九个场景。真实工具一栏保留 2026-12-22 的记录，指在临时小仓库里使用 Codex CLI 或 OpenRouter 模型的结果。
 
 | 场景 | 自动化 | 真实工具 |

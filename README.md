@@ -27,13 +27,13 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 
 ## What it does
 
-- **Task center.** Send one delivery to separate testing and architecture roles in parallel. Review findings by version, request rework and make the final decision yourself.
-- **Infinite canvas.** Connect text and reference images to image or video generation cards. Run cards in batches, compare results and choose a version for downstream cards.
+- **Task center.** Send one delivery to separate testing and architecture roles in parallel. Confirm the round and version before requesting changes or accepting a delivery. If the task changes, check the new version before confirming.
+- **Infinite canvas.** Connect text and reference images to image or video generation cards. Run cards in batches and compare versions. The canvas list counts missing charges and updates the total when the provider reports them.
 - **Agent center.** Start from a template and configure a role's instructions, model, skills, working directory and permissions. Browse chat history by role.
 - **Project conversations.** Open a project and talk it through before changing anything. For larger work, ask for a step-by-step plan, confirm it, then review and accept one step at a time.
 - **Single tasks.** For small work with a clear goal, write the acceptance criteria and hand it over.
 - **Shared model settings.** Manage service URLs, API keys and local CLIs in one place. Switch models in project chats or keep an agent's conversations tied to its configured model.
-- **Independent review.** Choose files and send them to another model. You see the full request before it goes out, and you pick which findings to send back for rework.
+- **Independent review.** Filter files by path, expand diffs and check your selection. Corvix flags file count and path length limits before preview. Inspect the request before sending and choose which findings to send back for rework.
 - **Privacy cleanup.** Text saved later as a model key is removed from canvases, moved canvases and generation records. File names containing a saved key are masked in the change list, and cleanup state survives restarts.
 - **Skills.** Write a routine down once as a skill, then type `/` in a conversation to use it. Skills can be written, imported and exported, or installed and updated from public GitHub repositories.
 - **Acceptance by version.** You record the evidence for each criterion. The executor’s own account and the review findings are for reference only.
@@ -112,13 +112,15 @@ Sign-in is optional. The desktop session lasts 30 days and is stored in macOS Ke
 
 Under 模型服务 (Model services), enter the base URL without an endpoint, query string or credentials. Use HTTPS for remote services. HTTP is also supported on loopback addresses. Keys stay in the macOS Keychain. Leave the key field empty to retain the key for the original service. If you change the host, enter the key again. Whitespace in the key blocks saving and chat model discovery.
 
-- **Chat models.** Confirm the destination for a single `GET /models` request. This sends no project or conversation content. Corvix reuses a saved key only for the matching base URL. You can also enter up to 20 IDs, one per line. The first is the default.
+- **Chat models.** Confirm the destination for a single `GET /models` request. This sends no project or conversation content. Corvix reuses a saved key only for the matching base URL. An exact model ID appears first in search results. Each page shows up to 100 matches. Selections persist across pages and searches. You can also enter up to 20 IDs, one per line. The first is the default.
 - **Canvas models.** Set one optional default each for images and videos. Enter model IDs or load the public `/images/models` and `/videos/models` catalogs without a key. Generation requires compatible catalogs and the corresponding `/images` or `/videos` endpoints. Saving a service does not start generation.
 - **Local CLI.** Under 本机 CLI, leave the executable path blank for automatic detection or enter an absolute path. Register up to 20 model IDs per tool or use the tool default. Agents and project chats support Codex and API models. Single tasks and review also support Claude Code. Changing to a new Codex path requires confirmation before sending.
 
 If your previous settings used two paths for the same tool, both are preserved. Avoid opening agent conversations or saving the new `cliCatalog` settings with older builds.
 
-![Models and tools with one example service configured for images, video and chat, and separate tabs for local CLIs and role selection.](docs/assets/corvix-alpha-models.png)
+![Demo catalog with fast as the first of 202 matches. Selected models persist across pages.](docs/assets/corvix-alpha-model-catalog.png)
+
+[View the service, CLI and role settings overview](docs/assets/corvix-alpha-models.png)
 
 ### Agent center
 
@@ -252,7 +254,11 @@ npm run build
 npm test
 ```
 
-### Source verification
+### Integration checks for PRs #147–#210
+
+On 2026-12-27, the combined source at `e8c5dc1` passed type checking and the production build on an Apple silicon Mac. All 1,011 Node.js 22.14.0 tests passed with no skips. The 11 upgrade scenarios and 28 Electron window suites passed separately. See the [acceptance record and commands](docs/product/acceptance.en.md#pr-147-210).
+
+### Earlier source verification
 
 On 2026-12-27, commit `a108041` passed type checking and the production build on an Apple silicon Mac with Node.js 22.24.0. Running `node --test --test-concurrency=3 test/*.test.mjs` covered the same files as `npm test`. All 937 tests passed.
 
