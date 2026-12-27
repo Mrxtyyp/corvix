@@ -7,6 +7,36 @@ type Offer = { id: string; points: number }
 type User = { id: number; name: string; credits: number; models: Offer[] }
 export type AccountReply = { site?: string; error?: string; code?: string; until?: number; user?: User; installed?: boolean; signedOut?: boolean; revoked?: boolean; expired?: boolean; canceled?: boolean; busy?: boolean; providers?: { google: boolean; github: boolean } }
 
+// 密码只留在原生密码框，组件状态仅记录哪一项超限。关闭弹窗也会卸载表单。
+function LoginForm({ loading, submit }: { loading: boolean; submit: (input: { login: string; password: string }) => void }) {
+  const [invalid, mark] = useState({ login: false, password: false })
+  function check(form: HTMLFormElement) {
+    const login = form.elements.namedItem('login') as HTMLInputElement
+    const password = form.elements.namedItem('password') as HTMLInputElement
+    const next = { login: login.value.length > 254, password: password.value.length > 256 }
+    if (next.login !== invalid.login || next.password !== invalid.password) mark(next)
+    if (!next.login && !next.password) return { login, password }
+  }
+  return <form className="account-login" onInput={e => check(e.currentTarget)} onBlur={e => check(e.currentTarget)} onSubmit={e => {
+    e.preventDefault()
+    if (loading) return
+    // 自动填充可能没有触发输入事件，提交前再检查一次。
+    const fields = check(e.currentTarget)
+    if (!fields) return
+    const password = fields.password.value
+    fields.password.value = ''
+    submit({ login: fields.login.value, password })
+  }}>
+    <label>用户名或邮箱<input autoFocus required name="login" autoComplete="username" placeholder="请输入官网注册的用户名或邮箱"
+      aria-invalid={invalid.login || undefined} aria-describedby={invalid.login ? 'login-limit' : undefined} /></label>
+    {invalid.login && <p role="alert" id="login-limit">用户名或邮箱最多 254 个字符，请核对后再登录。</p>}
+    <label>密码<input required name="password" autoComplete="current-password" type="password" placeholder="请输入密码"
+      aria-invalid={invalid.password || undefined} aria-describedby={invalid.password ? 'password-limit' : undefined} /></label>
+    {invalid.password && <p role="alert" id="password-limit">密码最多 256 个字符，请核对后再登录。</p>}
+    <button className="primary" type="submit" disabled={loading || invalid.login || invalid.password}>{loading ? '连接中…' : '登录'}</button>
+  </form>
+}
+
 export function AccountEntry() {
   const [opened, show] = useState(false)
   const [result, set] = useState<AccountReply>({})
@@ -97,18 +127,7 @@ export function AccountEntry() {
         </> : <>
           {result.canceled && <p role="status">已取消浏览器授权，没有登录。可以重新获取授权码，或使用账号密码登录。</p>}
           {result.signedOut && <p role="status">{result.revoked ? '已退出，当前设备的官方模型授权已失效。已添加的服务仍保留在本机设置中。' : '本机已退出，未能确认服务器撤销。请在官网撤销桌面会话。'}</p>}
-          <form className="account-login" onSubmit={(e) => {
-            e.preventDefault()
-            const form = e.currentTarget
-            const values = new FormData(form)
-            const password = form.elements.namedItem('password') as HTMLInputElement
-            password.value = ''
-            void call('login', { login: values.get('login'), password: values.get('password') })
-          }}>
-            <label>用户名或邮箱<input autoFocus required name="login" autoComplete="username" placeholder="请输入官网注册的用户名或邮箱" maxLength={254} /></label>
-            <label>密码<input required name="password" autoComplete="current-password" type="password" placeholder="请输入密码" maxLength={256} /></label>
-            <button className="primary" type="submit" disabled={loading}>{loading ? '连接中…' : '登录'}</button>
-          </form>
+          <LoginForm loading={loading} submit={input => void call('login', input)} />
           <div className="row">
             <small>还没有账号？</small><button className="link" disabled={loading} onClick={() => void call('open', 'register')}>前往官网注册 <ExternalLink /></button>
             <button className="link end" disabled={loading} onClick={() => void call('start')}>浏览器授权登录</button>
