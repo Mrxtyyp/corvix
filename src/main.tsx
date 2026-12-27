@@ -344,7 +344,7 @@ function App() {
               <PanelRight />
             </button>
           </nav>
-          <div className="pane" key={[t?.id, at === 'info' || at === 'files' ? '' : [n, history, unverified].join('-'), at].join(' ')}>
+          <div className="pane" key={[t?.id, at === 'info' || at === 'files' || at === 'accept' ? '' : [n, history, unverified].join('-'), at].join(' ')}>
             <Boundary>
             {at === 'info' && (
               <Overview
@@ -370,7 +370,7 @@ function App() {
             )}
             {at === 'changes' && <ChangesPane m={m} go={go} />}
             {at === 'reviews' && <ReviewsPane m={m} go={go} />}
-            {at === 'accept' && <RepoAcceptance m={m} go={go} />}
+            {at === 'accept' && <RepoAcceptance m={m} go={go} serial={data.serial} />}
             </Boundary>
           </div>
         </aside>
