@@ -9,6 +9,7 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 ### Added
 
 - **Task center.** Assign existing agents, review a delivery in parallel, route feedback to the developer and record a final decision for the checked version. Each outbound round needs confirmation.
+- You can copy a team task draft while it is being submitted. If the connection drops or the result is unclear, the form keeps your text and lets you cancel or return to the template. A late reply no longer triggers a dispatch preview. If pasted requirements exceed a field limit, you can shorten the full text before proceeding. Quick setup keeps read-only instructions at the end of the draft.
 - **Desktop sign-in.** Sign in with your website username or email and password, or authorize the device in a browser. Check credits and manage device sessions. Signing in does not upload local projects or artwork.
 - The desktop account panel shows email verification status when the site reports it. Refresh the account to see changes. The email address stays off the panel.
 - **Infinite canvas.** Connect text and reference images, generate images and videos, compare versions and submit batches. Video jobs with a saved remote ID can resume polling after a restart.

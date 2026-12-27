@@ -133,8 +133,8 @@ function Preview({ draft, levels }: { draft: Workflow; levels: string[][] }) {
 
 type Confirmation = { title: string; text: string; button: string; run: () => void }
 
-export function WorkflowEditor({ close, setup, busy }: {
-  close: () => void; busy?: boolean; setup?: (draft: Workflow, back: () => void) => ReactNode
+export function WorkflowEditor({ close, setup, busy, blocked, onBack }: {
+  close: () => void; busy?: boolean; blocked?: boolean; onBack?: () => void; setup?: (draft: Workflow, back: () => void) => ReactNode
 }) {
   const [configuring, configure] = useState(false)
   const [library, setLibrary] = useState(() => readLibrary())
@@ -200,7 +200,11 @@ export function WorkflowEditor({ close, setup, busy }: {
   }
   const cancelCopy = () => { warn(''); setCopy(undefined) }
   if (configuring && setup) {
-    const back = () => { if (!busy) configure(false) }
+    const back = () => {
+      if (busy) return
+      configure(false)
+      onBack?.()
+    }
     return <Modal title="用模板创建任务" close={back}><div className="wf-setup">{setup(draft, back)}</div></Modal>
   }
   if (confirm) return <Modal title={confirm.title} close={() => ask(undefined)}>
@@ -223,7 +227,7 @@ export function WorkflowEditor({ close, setup, busy }: {
           <button disabled={!editable} onClick={() => { warn(''); setCopy(unused(draft.name, library.items, true)) }}><Copy />保存副本</button>
           {!builtIn && <button disabled={!editable || !dirty} onClick={() => write(source?.name ?? null, { ...draft, name: draft.name.trim() })}><Check />保存模板</button>}
           <button disabled={!valid} onClick={() => show(true)}><Eye />预览计划</button></>}
-          {setup && <button className="primary" disabled={!valid || busy} onClick={() => configure(true)}>使用此流程<ChevronRight /></button>}
+          {setup && <button className="primary" disabled={!valid || busy || blocked} onClick={() => configure(true)}>使用此流程<ChevronRight /></button>}
         </div>
       </div>
       {(error || library.error) && <div role="alert">{error || library.error}</div>}
