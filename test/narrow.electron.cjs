@@ -108,10 +108,43 @@ async function check(theme) {
     await click('.model-choice')
     await click('.model-options button:last-child')
     await see(m => document.querySelector('.model-choice')?.title.endsWith(m), model)
+    // 不能按浏览器自动截短后的岗位指令保存。缩短到各自上限后，仍需用户点击。
+    const values = {}
+    for (const [key, sel, max] of [
+      ['prompt', '.ac-editor textarea', 8000],
+      ['name', '.ac-editor input[placeholder^="例如"]', 40],
+      ['description', '.ac-editor input[placeholder^="用一句话"]', 120],
+    ]) {
+      const exact = '甲'.repeat(max - 2) + '😀'
+      const long = exact + '仅核对'
+      const fill = async value => {
+        await js(s => { const f = document.querySelector(s); f.focus(); f.select() }, sel)
+        await wc.insertText(value)
+        await js(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))))
+      }
+      await fill(long)
+      const state = await js(s => {
+        const f = document.querySelector(s)
+        const button = document.querySelector('.ac-footer .primary')
+        const hint = document.getElementById(f.getAttribute('aria-describedby'))
+        f.select()
+        const selected = f.value.slice(f.selectionStart, f.selectionEnd)
+        const off = button.disabled
+        button.click()
+        return { selected, off, invalid: f.getAttribute('aria-invalid'), warning: hint?.textContent }
+      }, sel)
+      assert.equal(state.selected.length, long.length, key + ' 末尾不能被丢弃')
+      assert.ok(state.selected === long && state.off && state.invalid === 'true' && state.warning?.includes(String(max)))
+      assert.equal(saves.length, 0)
+      await fill(exact)
+      await see(s => !document.querySelector(s).hasAttribute('aria-invalid') && !document.querySelector('.ac-footer .primary').disabled, sel)
+      values[key] = exact
+    }
     await tab('.ac-footer button', '.ac-footer .primary')
     await click('.ac-footer .primary')
     await see(() => document.querySelector('.ac-footer .primary')?.disabled)
     assert.equal(saves.length, 1)
+    for (const [key, value] of Object.entries(values)) assert.ok(saves[0].profile[key] === value, key + ' 保存原文')
     // 延迟保存回执。期间的新输入不能在成功回执到达时被静默丢掉，原文仍可选中复制。
     const draft = await js(() => {
       const f = document.querySelector('.ac-editor textarea')

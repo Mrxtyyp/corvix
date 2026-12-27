@@ -215,7 +215,14 @@ function AgentEditor({ editor, data, send, pending, blocked, cancel, save, setti
   const permissions = !api ? 'Codex 可在沙箱内运行命令，沙箱不限制读取范围。'
     : access === 'read' ? '此岗位只能读取，不能提交补丁或执行命令。'
     : form.commands ? '补丁和命令必须经你逐次批准。' : '每次补丁都须经你批准，命令已禁用。'
-  const ready = form.name.trim() && form.prompt.trim() && verified && selectedModel && !busy
+  // 末尾可能有重要约束。输入时保留全文，保存前按岗位原有上限逐项提示。
+  const nameLong = form.name.length > 40
+  const descriptionLong = form.description.length > 120
+  const promptLong = form.prompt.length > 8000
+  const limit = [nameLong && '智能体名称最多 40 字', descriptionLong && '岗位说明最多 120 字',
+    promptLong && '岗位提示词最多 8000 字'].filter(Boolean).join('，')
+  const invalid = (bad: boolean) => bad ? { 'aria-invalid': true, 'aria-describedby': 'agent-limit' } : {}
+  const ready = !limit && form.name.trim() && form.prompt.trim() && verified && selectedModel && !busy
   useEffect(() => {
     if (blocked) return
     let active = true
@@ -245,11 +252,12 @@ function AgentEditor({ editor, data, send, pending, blocked, cancel, save, setti
               {(Object.keys(icons) as Icon[]).map((icon) => <button key={icon} disabled={busy} aria-label={labels[icon]} title={labels[icon]} aria-pressed={icon === form.icon} onClick={() => change({ icon })}><Face icon={icon} /></button>)}
             </div>
             <div className="ac-pair">
-              <label>智能体名称<input readOnly={busy} maxLength={40} placeholder="例如，技术架构师" value={form.name} onChange={(e) => change({ name: e.target.value })} /></label>
-              <label>岗位说明<input readOnly={busy} maxLength={120} placeholder="用一句话描述它负责的工作（可选）" value={form.description} onChange={(e) => change({ description: e.target.value })} /></label>
+              <label>智能体名称<input readOnly={busy} {...invalid(nameLong)} placeholder="例如，技术架构师" value={form.name} onChange={(e) => change({ name: e.target.value })} /></label>
+              <label>岗位说明<input readOnly={busy} {...invalid(descriptionLong)} placeholder="用一句话描述它负责的工作（可选）" value={form.description} onChange={(e) => change({ description: e.target.value })} /></label>
             </div>
-            <label>岗位提示词<textarea readOnly={busy} value={form.prompt} maxLength={8000} rows={5} placeholder="写清职责、工作方法和输出格式。不要填写密钥。" onChange={(e) => change({ prompt: e.target.value })} /></label>
+            <label>岗位提示词<textarea readOnly={busy} value={form.prompt} {...invalid(promptLong)} rows={5} placeholder="写清职责、工作方法和输出格式。不要填写密钥。" onChange={(e) => change({ prompt: e.target.value })} /></label>
             <small>每轮都包含岗位指令，不能借此扩大权限。{form.prompt.length} / 8000</small>
+            {limit && <p className="conflict" id="agent-limit" role="alert">{limit}。请缩短后再保存。</p>}
           </section>
           <section>
             <div className="row"><h3>执行方式与模型</h3><button className="link end" disabled={busy} onClick={settings}>管理模型与工具</button></div>
@@ -294,7 +302,7 @@ function AgentEditor({ editor, data, send, pending, blocked, cancel, save, setti
         </div>
       </div>
       <div className="ac-footer">
-        <small className="grow">{blocked ? '请先复制输入，重开后核对岗位配置。' : editor.original ? '保存后请开启新对话，旧对话将只供查看。' : !ready && !pending ? '请填写名称、提示词并核对模型和目录。' : '配置保存在本机，首次对话前确认接收方。'}</small>
+        <small className="grow">{blocked ? '请先复制输入，重开后核对岗位配置。' : limit ? '输入过长，请先缩短标出的内容。' : editor.original ? '保存后请开启新对话，旧对话将只供查看。' : !ready && !pending ? '请填写名称、提示词并核对模型和目录。' : '配置保存在本机，首次对话前确认接收方。'}</small>
         <button disabled={pending} onClick={cancel}>取消</button>
         <button className="primary" disabled={!ready || (form.skills.length > 0 && (loading || !!missing.length))} onClick={submit}>{pending ? '保存中…' : '保存智能体'}</button>
       </div>
