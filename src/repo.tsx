@@ -419,6 +419,22 @@ function RunSummary({ t }: { t: Task }) {
 
 // ---------- 差异与复核 ----------
 
+// 折叠时只保留原生摘要和复核勾选，展开后再构造逐行正文。
+function ChangeDetails({ initial, text, skipped, children }: { initial: boolean; text?: string; skipped?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(initial)
+  const body = useMemo(() => {
+    if (!open) return null
+    if (text) return <DiffBlock text={text} />
+    return <p className="muted">{skipped || '没有可显示的差异正文'}</p>
+  }, [open, text, skipped])
+  return (
+    <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      {children}
+      {body}
+    </details>
+  )
+}
+
 function DiffBlock({ text }: { text: string }) {
   return (
     <pre className="diff">
@@ -452,7 +468,7 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
               <span className="count">{rows.length}</span>
             </h3>
             {rows.map((row) => (
-              <details key={layer + row.file} open={opened.has(layer + row.file)}>
+              <ChangeDetails key={layer + row.file} initial={opened.has(layer + row.file)} text={row.text}>
                 <summary>
                   {pick && (
                     <input
@@ -466,8 +482,7 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
                   <code>{row.file}</code>
                   <span className="end small">{lineCount(row.text)}</span>
                 </summary>
-                <DiffBlock text={row.text} />
-              </details>
+              </ChangeDetails>
             ))}
           </section>
         )
@@ -480,7 +495,8 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
           <span className="end small">默认不纳入复核</span>
         </h3>
         {untracked.map((u) => (
-          <details key={u.file} open={opened.has('新文件' + u.file)}>
+          <ChangeDetails key={u.file} initial={opened.has('新文件' + u.file)} text={u.text}
+            skipped={u.text ? undefined : (u.skipped || '没有可显示的差异正文') + '，不能纳入复核。'}>
             <summary>
               {pick && (
                 <input
@@ -495,8 +511,7 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
               <code>{u.file}</code>
               <span className="end small">{u.skipped ?? kb(u.bytes)}</span>
             </summary>
-            {u.text ? <DiffBlock text={u.text} /> : <p className="muted">{u.skipped}，不能纳入复核。</p>}
-          </details>
+          </ChangeDetails>
         ))}
       </section>
       )}
