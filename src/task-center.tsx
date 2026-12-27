@@ -400,7 +400,7 @@ function Detail({ view, tasks, data, submit, open, off, send }: {
           return <div key={x.id}>
             <div className="row"><b>{member(x.role).title}</b><small>第 {x.round} 轮 · {x.kind === 'ask' ? '咨询' : x.verdict || x.phase}</small>
               <button className="quiet end" disabled={off} onClick={() => open(x.task)}>对话<ArrowUpRight /></button></div>
-            <small title={price?.title}>{when(x.at)} · v1.{x.version} · {op.ended ? ((op.ended - x.at) / 1000).toFixed(1) + ' 秒' : x.phase} · 输入 {tokens(op.usage?.input, op.usage?.estimated)} / 输出 {tokens(op.usage?.output)} tokens · {price?.text || '金额未知'}</small>
+            <small title={price?.title}>{when(x.at)} · v1.{x.version} · {op.ended ? ((op.ended - x.at) / 1000).toFixed(1) + ' 秒' : x.phase} · 输入 {tokens(op.usage?.input, op.usage?.estimated)} / 输出 {tokens(op.usage?.output, op.usage?.estimated)} tokens · {price?.text || '金额未知'}</small>
             <details><summary>发出的内容</summary><pre>{x.text}</pre></details>
             {x.summary && <><small>模型回复 · 执行证据请查看对话</small><p className="tc-copy">{x.summary}</p></>}
             {!!op.decisions?.length && <small>操作审批 {op.decisions.length} 次 · 已批准 {op.decisions.filter((d) => d.approved).length} 次 · 收到结果 {op.decisions.filter((d) => d.results?.length).length} 次</small>}

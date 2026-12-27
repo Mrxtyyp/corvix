@@ -10,17 +10,22 @@ const out = await build({
   stdin: {
     contents: `export * from './diff'
 export * from './runs'
+export { taskForDisplay } from './repo'
 export * from './panes'
 export { Overview } from './overview'
+export { SettingsPage } from './settings'
 export { AgentPending, ChangesPane, RepoAcceptance, RepoApproval, ReviewsPane, RunActions } from './repo'
 export { ChatTab, mentionFile } from './chat'
 export { TaskCenter } from './task-center'
+export { mark } from './sidebar'
 export { taskQueue } from './task-queue'
 export { ReviewFiles } from './task-center-files'
 export { WorkflowEditor } from './workflow-editor'
 export { WorkflowSetup } from './workflow-run'
 export { ParallelPage } from './parallel'
 export { HandoffButton, HandoffCenter } from './handoff'
+export { NewTask, executorLabel } from './repo'
+export { SettingsPage as CliSettings } from './settings'
 export { SkillsPage, pickSkill, applyPendingPick, draftSkills } from './skills'
 export { createElement } from 'react'
 export { renderToStaticMarkup } from 'react-dom/server'`,
@@ -56,6 +61,48 @@ const calls = (...list) => list.flatMap(([args, result], i) => [
   { id: 'a' + i, kind: 'assistant', at: 1, text: '', calls: [{ id: 'call_0', name: 'run_command', args }] },
   ...(result === undefined ? [] : [{ id: 'r' + i, kind: 'tool', at: 1, call: 'call_0', text: result }]),
 ])
+
+test('对话单轮、输入框和概况区分已报零、缺失和估算，历史版不显示累计', () => {
+  const page = (list, history = false) => {
+    const operations = list.map((usage, i) => ({ id: 'op' + i, kind: 'chat', phase: '正常退出', consumed: 1, ended: 2, usage }))
+    const items = operations.map((o) => ({ id: 'a' + o.id, op: o.id, kind: 'assistant', at: 2, text: '收到' }))
+    const props = { m: model({ operations }, { history }), data: data(items) }
+    return [plainText(render(ui.ChatTab, { ...props, error: '', mentioned: 0, configure() {} })), plainText(render(ui.Overview, props))]
+  }
+  const half = { input: null, output: 7, usd: 0, priced: 'billed' }
+  const [chat, overview] = page([half])
+  assert.match(chat, /输入 未知 输出 7 扣费 \$0.*已用 未知 \/ 7 tokens/)
+  assert.match(overview, /累计用量 输入 未知，输出 7.*金额 扣费 \$0/)
+  const complete = { input: 10, cached: 5, output: 0 }
+  const [mixed, total] = page([complete, half])
+  assert.match(mixed, /输入 10 缓存命中 50% 输出 0.*已用 未知 \/ 7 tokens/)
+  assert.match(total, /累计用量 输入 未知，输出 7.*缓存命中 50%/)
+  const [estimated, approximate] = page([{ input: 5, output: null, estimated: true }])
+  assert.match(estimated, /输入 约 5 输出 未知.*已用 约 5 \/ 未知 tokens/)
+  assert.match(approximate, /累计用量 输入 约 5，输出 未知/)
+  assert.match(page([{ input: 0, output: 0 }])[0], /输入 0 输出 0.*已用 0 \/ 0 tokens/)
+  assert.match(page([complete, undefined])[1], /累计用量 输入 未知，输出 未知/)
+  assert.doesNotMatch(page([{ input: 0, output: 0, requests: 0 }]).join(' '), /累计用量|已用|输入 0|输出 0/)
+  assert.doesNotMatch(page([complete], true).join(' '), /累计用量|已用/)
+})
+
+test('协作记录和工作流节点同时标出估算的输入和输出', () => {
+  const role = { id: 'q', role: 'qa', title: '测试员', access: 'read' }
+  const op = { id: 'op', consumed: 1, ended: 2, usage: { input: 12, output: 3, estimated: true } }
+  const turn = { id: op.id, task: 'part', role: role.role, round: 1, phase: '正常退出', at: 1, version: 1, text: '核对' }
+  const flow = { title: '测试', version: 1, approvals: [], resets: [], nodes: [
+    { id: 'n1', title: '核对', kind: 'step', roles: ['qa'], needs: [] },
+    { id: 'n2', title: '人工确认', kind: 'approval', roles: [], needs: ['n1'] },
+  ] }
+  for (const workflow of [false, true]) {
+    const team = { at: 1, limit: 1, people: [role], flow: workflow ? flow : undefined }
+    const tasks = [model({ team }).t, model({ id: 'part', parentTeam: 't1', operations: [op] }).t]
+    const teams = [{ id: 't1', status: '待验收', stage: 'accept', round: 1, turns: [workflow ? { ...turn, node: 'n1' } : turn],
+      rows: workflow ? [{ id: 'n1', status: 'rework' }, { id: 'n2', status: 'blocked' }] : undefined }]
+    const html = render(ui.TaskCenter, { data: { tasks, teams }, chosen: 't1', send: assert.fail })
+    assert.match(plainText(html), /输入 约 12 \/ 输出 约 3 tokens/)
+  }
+})
 
 test('同仓并行在没有协作任务时仍有入口，目录异常和只读空状态不提供回收动作', () => {
   const page = (report) => render(ui.TaskCenter, { data: { tasks: [], teams: [], parallel: report }, chosen: '', send() {} })
@@ -105,6 +152,30 @@ test('只读交接界面区分不可用、外发核对、结果未知与本地�
   assert.doesNotMatch(closed, /新建交接|仅批准本次发送|确认交回/)
 })
 
+test('对话中断时保留排队文字，不承诺继续转交或提示插话', () => {
+  const queued = [{ id: 'q1', text: '保留甲' }, { id: 'q2', text: '保留乙' }]
+  const show = (op, more) => render(ui.ChatTab, {
+    m: model({ op: { id: 'run', kind: 'chat', pid: 91, phase: '执行中', queued, ...op } }, more),
+    data: data(), error: '', mentioned: 0, configure() {},
+  })
+  assert.match(plainText(show({})), /保留甲 排队中.*保留乙 排队中/)
+  assert.match(show({}), /title="插话/)
+  for (const [op, more, reason] of [
+    [{ phase: '重启待核实' }, {}, /核实/],
+    [{ phase: '状态未知 · 停止未确认', stopping: true }, {}, /核实/],
+    [{ phase: '正在停止', stopping: true }, {}, /正在停止/],
+    [{}, { lost: true, failure: '调度失联' }, /未确认/],
+    [{}, { failure: '无法保存' }, /未确认/],
+  ]) {
+    const html = show(op, more)
+    const hints = [...html.matchAll(/class="bubble mine waiting">.*?<span class="small">(.*?)<\/span>/g)]
+    assert.equal(hints.length, 2)
+    for (const [, hint] of hints) assert.match(hint, reason)
+    assert.match(plainText(html), /保留甲.*保留乙/)
+    assert.doesNotMatch(html, /下一步之前|title="插话/)
+  }
+})
+
 test('从技能页新建对话期间切换接收方，必须重新选择技能', () => {
   const pending = { skill: { id: 's', name: '核对' }, bind: 'a' }
   assert.equal(ui.applyPendingPick('new-chat', pending, 'b'), false)
@@ -135,6 +206,30 @@ test('技能页选用的草稿重挂后只属于当时的接收方，换服务�
   assert.doesNotMatch(show('a'), /乙专用清单/)
 })
 
+test('工具结果缺失时，只有当前仍在运行的这一轮可以显示进行中', () => {
+  const attempt = (id, op) => ({
+    id, op, kind: 'assistant', at: 1, text: '',
+    calls: [{ id: 'call_0', name: 'propose_patch', args: JSON.stringify({ summary: id }) }],
+  })
+  const list = [attempt('上轮中断', 'before'), attempt('旧版记录'), attempt('本轮操作', 'now')]
+  const view = (op, more) => {
+    const html = render(ui.ChatTab, { m: model({ op }, more), data: data(list), error: '', mentioned: 0, configure() {} })
+    return [...html.matchAll(/<details class="step"><summary>(.*?)<\/summary>/g)].map(m => plainText(m[1]).trim())
+  }
+  const current = { id: 'now', kind: 'chat', phase: '执行中', pid: 9 }
+  const old = ['补丁 上轮中断 结果未知', '补丁 旧版记录 结果未知']
+  const none = [...old, '补丁 本轮操作 结果未知']
+  assert.deepEqual(view(current), [...old, '补丁 本轮操作 进行中'])
+  assert.deepEqual(view(undefined), none)
+  assert.deepEqual(view({ ...current, phase: '重启待核实' }), none)
+  assert.deepEqual(view({ ...current, phase: '失联 · 只读' }), none)
+  assert.deepEqual(view({ ...current, phase: '状态未知 · 停止未确认' }), none)
+  assert.deepEqual(view(current, { failure: '数据库写入失败 · 结果未知' }), none)
+  assert.deepEqual(view(current, { lost: true, failure: '调度失联 · 只读' }), none)
+  list.push({ id: 'done', op: 'now', kind: 'tool', call: 'call_0', at: 2, text: '{"rejected":true}' })
+  assert.deepEqual(view(current), [...old, '补丁 本轮操作 已拒绝'])
+})
+
 test('切换 API 显示接收方和发送范围，只有原服务有效时才显示取消入口', () => {
   const target = { ...data().chatTarget, granted: false, name: '乙服务', host: 'api.example', model: '乙模型' }
   const show = (previous) => render(ui.ChatTab, {
@@ -148,6 +243,53 @@ test('切换 API 显示接收方和发送范围，只有原服务有效时才显
   assert.ok(button(html, '取消切换，回到 甲服务 · 甲模型'))
   assert.ok(button(html, '同意，继续'))
   assert.doesNotMatch(show(), /取消切换/)
+})
+
+test('新建任务和概况只用选中 Codex 的检测结果，不套用自动路径的版本', () => {
+  const d = data()
+  d.tools = { status: 'runnable', version: '自动版', path: '/auto' }
+  const page = () => plainText(render(ui.NewTask, { data: d, send: assert.fail, close: assert.fail }))
+  assert.match(page(), /可运行 · 自动版/)
+  const selected = { id: 'codex-alt', tool: 'codex', path: '/chosen', models: ['m'] }
+  d.settings.cliCatalog = [{ id: 'codex', tool: 'codex', models: [] }, selected]
+  d.settings.executor = { kind: 'cli', tool: 'codex', cliId: selected.id, model: 'm' }
+  assert.doesNotMatch(page(), /自动版|可运行/)
+  assert.match(page(), /未检测.*检测全部本机 CLI/)
+  const check = { tool: 'codex', status: 'login-unknown', path: selected.path, version: '手选版' }
+  d.settings.clis = { codex: d.tools, [selected.id]: check }
+  assert.match(page(), /手选版.*登录未知/)
+  assert.doesNotMatch(page(), /自动版|codex login/)
+  assert.match(ui.executorLabel(d), /手选版.*m/)
+  const overridden = (executor) => ui.executorLabel(d, { chat: { executor } })
+  assert.match(overridden({ kind: 'cli', tool: 'codex', cliId: 'codex' }), /自动版/)
+  assert.match(overridden({ kind: 'cli', tool: 'codex', path: '/chosen' }), /手选版/)
+  assert.doesNotMatch(overridden({ kind: 'cli', tool: 'codex', path: '/old' }), /自动版|手选版/)
+  assert.doesNotMatch(overridden({ kind: 'cli', tool: 'codex', cliId: 'missing' }), /自动版|手选版/)
+  d.settings.clis[selected.id] = { ...check, path: undefined, status: 'runnable' }
+  assert.match(page(), /未检测/)
+  assert.doesNotMatch(page(), /自动版|手选版/)
+  d.settings.clis[selected.id] = { ...check, path: '/previous' }
+  assert.match(page(), /未检测/)
+  assert.doesNotMatch(page(), /自动版|手选版/)
+  d.settings.clis[selected.id] = { tool: 'codex', status: 'missing', reason: '无法运行', path: selected.path }
+  assert.match(page(), /无法运行/)
+  assert.doesNotMatch(page(), /未找到|安装 ChatGPT/)
+  d.settings.clis[selected.id] = { tool: 'codex', status: 'missing', reason: '不应回显' }
+  assert.match(page(), /未找到.*手选路径/)
+  assert.doesNotMatch(page(), /自动版|安装 ChatGPT|不应回显/)
+  d.settings.executor = { kind: 'cli', tool: 'codex', cliId: 'codex' }
+  d.tools = { status: 'missing', reason: '无法运行' }
+  assert.match(page(), /无法运行.*重新检测/)
+})
+
+test('本机 CLI 区分路径不存在和版本检测失败，提示只重检已保存的路径', () => {
+  const d = data()
+  d.settings.clis = {
+    codex: { tool: 'codex', status: 'missing' },
+    claude: { tool: 'claude', status: 'missing', path: '/custom', reason: '无法运行' },
+  }
+  const html = render(ui.CliSettings, { data: d, initialTab: 'cli', error: '', send: assert.fail, close: assert.fail })
+  assert.match(plainText(html), /重新检测.*已保存.*Codex 未找到.*Claude Code 无法运行/)
 })
 
 test('仓库任务和项目对话：失效预览只显示原因和恢复入口，新预览仍需批准', () => {
@@ -220,6 +362,52 @@ test('重新预览期间拦截取消和关闭，仅在本次命令失败后显�
   }
 })
 
+test('未启动的工具命令不计入概况，超时、失联和未确认进程退出不能显示成功', () => {
+  const list = calls(
+    ['{"cmd":"missing"}', '{"code":null,"error":"无法启动 · ENOENT","durationMs":1,"groupGone":true}'],
+    ['{"cmd":"late"}', '{"code":null,"notStarted":true,"error":"总时长已到，命令没有启动"}'],
+    ['{"cmd":"slow"}', '{"code":0,"timedOut":true}'],
+    ['{"cmd":"lost"}', '{"interrupted":true}'],
+    ['{"cmd":"child"}', '{"code":0,"groupGone":false}'],
+    ['{"cmd":"long"}', JSON.stringify({ code: 0, timedOut: false, stdout: '{"notStarted":true,"timedOut":true}' + 'x'.repeat(3000) }).slice(0, 2000)],
+  )
+  assert.deepEqual(ui.chatRuns(list), [
+    { text: 'slow', result: '超时', ok: false }, { text: 'lost', result: '结果未知', ok: false },
+    { text: 'child', result: '待核实', ok: false }, { text: 'long', result: '正常', ok: true },
+  ])
+  const chat = render(ui.ChatTab, { m: model(), data: data(list), error: '', mentioned: 0, configure() {} })
+  const labels = [...chat.matchAll(/<summary>(.*?)<\/summary>/g)].map((m) => plainText(m[1]).trim())
+  assert.deepEqual(labels, ['运行 missing 无法启动 · ENOENT', '运行 late 总时长已到，命令没有启动', '运行 slow 超时', '运行 lost 结果未知', '运行 child 待核实', '运行 long 退出码 0'])
+  assert.equal(chat.match(/class="mark green"/g)?.length, 1)
+  const overview = plainText(render(ui.Overview, { m: model(), data: data(list) }))
+  assert.match(overview, /运行过的命令 4 次/)
+  assert.doesNotMatch(overview, /missing|late/)
+})
+
+test('Codex 拒绝的命令保留在对话里，失败和中断不因退出码为零而显示正常', () => {
+  const step = (status, exit) => ({ id: status, kind: 'step', name: 'command', at: 1, title: status, status, exit, text: '' })
+  const list = [step('declined', null), step('failed', 0), step('interrupted', 0), step('completed', 0)]
+  assert.deepEqual(ui.chatRuns(list), [
+    { text: 'failed', result: '失败', ok: false }, { text: 'interrupted', result: '已中断', ok: false },
+    { text: 'completed', result: '正常', ok: true },
+  ])
+  const chat = plainText(render(ui.ChatTab, { m: model(), data: data(list), error: '', mentioned: 0, configure() {} }))
+  assert.match(chat, /declined 已拒绝.*failed 失败.*interrupted 已中断.*completed 退出码 0/)
+  assert.deepEqual(ui.chatRuns([step('failed', 2)]), [{ text: 'failed', result: '退出码 2', ok: false }])
+  assert.deepEqual(ui.chatRuns([step('inProgress', null), step('unrecognized', 0)]), [{ text: 'unrecognized', result: '结果未知', ok: false }])
+  const file = { ...step('__proto__', null), name: 'file', files: [{ action: 'modify', path: 'note.txt' }] }
+  const unknown = render(ui.ChatTab, { m: model(), data: data([file]), error: '', mentioned: 0, configure() {} })
+  assert.match(plainText(unknown), /修改.*note.txt.*结果未知/)
+})
+
+test('单任务缺退出码时保留未知记录，失败和超时不同时标为正常', () => {
+  const events = ['命令结束 · 退出码 无 · 0 秒 · missing', '命令结束 · 退出码 0（超时） · 120 秒 · slow', '命令失败 · 退出码 0 · fail']
+    .map((title) => ({ kind: 'command', title }))
+  const text = plainText(render(ui.Overview, { m: model({ mode: 'task', events }), data: data() }))
+  assert.match(text, /命令记录 3 条 fail 失败 slow 超时 missing 结果未知/)
+  assert.doesNotMatch(text, /运行过的命令|正常/)
+})
+
 test('写坏的命令参数：概况和对话照常显示，只列真正运行过的命令', () => {
   const bad = '{"error":"args 必须是字符串数组"}'
   const list = calls(
@@ -237,6 +425,30 @@ test('写坏的命令参数：概况和对话照常显示，只列真正运行�
   assert.match(plainText(render(ui.ChatTab, { m: model(), data: data(list), error: '', mentioned: 0, configure() {} })), /参数无效的命令/)
   // 过长的参数在投影里会被截断。
   assert.equal(ui.commandText('{"cmd":"node","args":["-e","' + 'x'.repeat(300)), 'node …')
+})
+
+test('对话里有无法转成文字的命令参数时，仍可打开对话和概况，保留其余命令', () => {
+  const list = calls(
+    ['{"cmd":"echo","args":[{"toString":"bad"}]}', '{"code":0}'],
+    ['{"cmd":"echo","args":[[{"toString":null}]]}', undefined],
+    ['{"cmd":"node","args":["--version"]}', '{"code":0}'],
+  )
+  const chat = plainText(render(ui.ChatTab, { m: model(), data: data(list), error: '', mentioned: 0, configure() {} }))
+  assert.equal(chat.match(/参数无效的命令/g)?.length, 2)
+  assert.match(chat, /node --version/)
+  assert.deepEqual(ui.chatRuns(list), [{ text: 'node --version', result: '正常', ok: true }])
+  const overview = plainText(render(ui.Overview, { m: model(), data: data(list) }))
+  assert.match(overview, /运行过的命令 1 次 node --version/)
+  assert.doesNotMatch(overview, /echo/)
+})
+
+test('工具名与对象自带属性重名时按未知操作显示，后面的正常步骤仍可见', () => {
+  const names = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'other_tool']
+  const list = calls(...names.map(() => ['{}', '{"error":"未知工具"}']), ['{"cmd":"pwd"}', '{"code":0}'])
+  names.forEach((name, i) => { list[i * 2].calls[0].name = name })
+  const chat = plainText(render(ui.ChatTab, { m: model(), data: data(list), error: '', mentioned: 0, configure() {} }))
+  for (const name of names) assert.ok(chat.includes('操作 ' + name + ' 未知工具'), name)
+  assert.match(chat, /运行 pwd 退出码 0/)
 })
 
 test('历史验收：显示当时的条件原文；原文没有保存时不配现在的文字', () => {
@@ -287,6 +499,67 @@ test('历史版本：页签、概况和复核页只数这个版本的；整项�
   for (const x of ['复核模型', '第一步标题', '777', 'newbase', '运行过的命令']) assert.ok(current.includes(x), x)
 })
 
+test('失联后保留整段超长草稿，提示先复制，核实恢复后也要缩短才能发', () => {
+  const id = 'offline-draft'
+  const d = data()
+  d.chat.task = id
+  for (let i = 0; i < 120; i++) ui.mentionFile(id, '文件夹/' + '甲'.repeat(170) + i + '.txt')
+  ui.mentionFile(id, '最后一个😀.txt')
+  for (const lost of [true, false]) {
+    const m = model({ id }, { lost, failure: lost ? '调度失联' : '' })
+    const html = render(ui.ChatTab, { m, data: d, error: '', mentioned: 0, configure() {} })
+    assert.ok(html.includes('最后一个😀.txt') && html.includes('分段发送'))
+    assert.equal(html.includes('关闭窗口后未发送'), lost)
+    assert.ok(!/<textarea[^>]*maxlength/i.test(html))
+    assert.ok(/<button[^>]*class="primary send"[^>]*disabled/.test(html))
+  }
+})
+
+test('停止后重开仍有占用时可手动核实，普通停止期间不提前显示核实按钮', () => {
+  const op = { id: 'o', kind: 'chat', pid: 9, stopping: true, phase: '正在停止' }
+  const page = (op, more = {}) => {
+    const t = ui.taskForDisplay({ op, state: op.phase })
+    const m = model(t, { locked: true, ...more })
+    return render(ui.ChatTab, { m, data: data(), error: '', mentioned: 0, configure() {} })
+  }
+  assert.equal(button(page(op), '核实进程与磁盘'), undefined)
+  for (const observation of [{ leader: false, group: false, child: false }, { leader: true, group: true, child: null }]) {
+    const recovered = { ...op, observation }
+    const html = page(recovered)
+    assert.ok(button(html, '核实进程与磁盘'))
+    assert.match(html, /停止后待核实/)
+    assert.doesNotMatch(html, /正在工作，可以随时补充|重试这一轮/)
+    assert.equal(button(html, '停止'), undefined)
+    assert.equal(button(html, '请求停止'), undefined)
+    const pending = { id: 'old', kind: 'patch', files: [], at: 1, summary: '旧请求' }
+    const withPending = { ...recovered, pending }
+    const display = ui.taskForDisplay({ op: withPending, state: op.phase })
+    assert.equal(display.state, '停止后待核实')
+    assert.equal(display.op.id, op.id)
+    assert.equal(display.op.pending, undefined)
+    const interrupted = page(withPending)
+    assert.ok(button(interrupted, '核实进程与磁盘'))
+    assert.equal(button(interrupted, '仅批准这一次'), undefined)
+    assert.equal(button(interrupted, '拒绝'), undefined)
+    assert.equal(withPending.pending.id, 'old', '不能改写原投影')
+    assert.equal(button(page(recovered, { history: true }), '核实进程与磁盘'), undefined)
+    assert.equal(button(page(recovered, { lost: true, failure: '调度失联' }), '核实进程与磁盘'), undefined)
+  }
+  const lost = { id: 'o', kind: 'chat', pid: 9, phase: '失联 · 只读' }
+  const active = { ...lost, phase: '执行中' }
+  assert.match(page(active), /可以随时补充/)
+  const offline = page(active, { lost: true, failure: '调度失联' })
+  assert.doesNotMatch(offline, /可以随时补充/)
+  assert.match(offline, /复制草稿/)
+  assert.doesNotMatch(page(active, { failure: '数据库错误' }), /可以随时补充/)
+  for (const running of [true, false]) {
+    const html = page({ ...lost, observation: { leader: running, group: running, child: false } })
+    assert.equal(!!button(html, '请求停止'), running)
+    assert.equal(button(html, '停止'), undefined)
+    assert.ok(button(html, '核实进程与磁盘'))
+  }
+})
+
 test('失联：批准、拒绝、停止、重试都不能点；数据库故障但调度在线时仍能停止', () => {
   const pendings = [
     { id: 'p', kind: 'patch', at: 1, files: [{ path: 'a', action: 'create', bytes: 1, diff: '+a' }] }, { id: 'p', kind: 'command', at: 1, cmd: 'ls', args: [], cwd: '/w' },
@@ -311,6 +584,27 @@ test('失联：批准、拒绝、停止、重试都不能点；数据库故障�
   const single = (more) => render(ui.RunActions, { m: model({ mode: 'task', op }, more) })
   assert.ok(button(single({ failure: '数据库写入失败' }), '请求停止'))
   assert.equal(single({ failure: '调度失联 · 只读', lost: true }), '')
+})
+
+test('重启或停止后，留在记录里的旧请求不再提示批准，只有新请求可处理', () => {
+  const pending = { id: 'p', kind: 'patch', at: 1, files: [{ path: 'a', action: 'create', bytes: 1, diff: '+a' }] }
+  const page = (m) => render(ui.ChatTab, { m, data: data(), error: '', mentioned: 0, configure() {} })
+  for (const phase of ['重启待核实', '失联 · 只读', '状态未知 · 停止未确认', '正在停止', '等待进程组退出']) {
+    const op = { id: '原操作', kind: 'chat', phase, pid: 9, pending }
+    const m = model({ state: phase, op }, { locked: true })
+    assert.equal(render(ui.AgentPending, { m }), '', phase)
+    assert.notEqual(ui.mark(m.t).text, '等你批准', phase)
+    const html = page(m)
+    assert.doesNotMatch(html, /批准这一次|等待你批准|拒绝/)
+    if (/待核实|失联|未知/.test(phase)) assert.ok(button(html, '核实进程与磁盘'), phase)
+  }
+  const op = { id: '新操作', kind: 'chat', phase: '执行中', pid: 10, pending: { ...pending, id: '新请求' } }
+  const m = model({ state: op.phase, op }, { locked: true })
+  assert.equal(ui.mark(m.t).text, '等你批准')
+  assert.ok(button(page(m), '仅批准这一次'))
+  assert.ok(button(page(m), '拒绝'))
+  assert.doesNotMatch(page({ ...m, history: true }), /批准这一次|拒绝/)
+  assert.notEqual(ui.mark(m.t, '历史只读').text, '等你批准')
 })
 
 test('协作主进程已结束时不再提示停止，重启后能看见保存的退出回执', () => {
@@ -361,6 +655,28 @@ test('内容相同的两个版本：后来那次复核不算到前一个头上�
   const [again, now] = see(4, false, [...versions, version(4, { hash: 'same' })])
   assert.equal(again, 1)
   assert.ok(now[2].includes('已有 1 次复核') && now[3].includes('问题标题') && !now[0].includes('其他版本'))
+})
+
+test('最后一个模型服务已删除但旧密钥待清理时，重开设置仍有重试入口', () => {
+  const page = (pendingDelete, error = '') => {
+    const d = data()
+    d.settings.pendingDelete = pendingDelete
+    return render(ui.SettingsPage, { data: d, initialTab: 'profiles', send: assert.fail, close: assert.fail, error })
+  }
+  for (const count of [1, 2]) {
+    const html = page(count, '上次删除未成功')
+    assert.ok(plainText(html).includes('有 ' + count + ' 个已解除绑定的旧密钥'))
+    assert.match(plainText(html), /上次刷新时.*后台.*重试.*确认当前状态/)
+    assert.match(html, /role="alert">上次删除未成功/)
+    assert.ok(button(html, '重试删除旧密钥'))
+    assert.ok(button(html, '新增'))
+    assert.equal(button(html, '保存服务'), undefined)
+  }
+  for (const count of [0, undefined]) {
+    const html = page(count)
+    assert.ok(button(html, '保存服务'))
+    assert.equal(button(html, '重试删除旧密钥'), undefined)
+  }
 })
 
 test('只有连着三条以上的设置变更才合成一行；提醒、报错和旧记录单独显示，内容一条不少', () => {
@@ -451,6 +767,48 @@ test('任务中心收到缺失 ID、未关联主任务或缺失子记录的摘�
   }
 })
 
+test('协作重开后旧审批改为核实，其他岗位仍在等待的请求不受影响', () => {
+  const team = { at: 1, limit: 1, people: [{ role: 'dev', id: 'd', title: '开发岗' }, { role: 'qa', id: 'q', title: '检查岗' }] }
+  const tasks = [model({ team, op: { id: 'old' } }).t, model({ id: 'part', parentTeam: 't1', op: { id: 'live' } }).t]
+  const view = { id: 't1', round: 1, status: '待审批', label: '等待操作审批' }
+  const live = { id: 'live', task: 'part', role: 'qa', active: true, pending: true, phase: '执行中', at: 2 }
+  for (const phase of ['重启待核实', '状态未知 · 停止未确认', '失联 · 只读']) {
+    const old = { id: 'old', task: 't1', role: 'dev', active: true, pending: true, phase, at: 1 }
+    for (const turns of [[old], [old, live], [live, old]]) {
+      const data = { tasks, teams: [{ ...view, turns }] }
+      const original = structuredClone(data)
+      const queue = ui.taskQueue(data)
+      const both = turns.length === 2
+      assert.equal(queue.items.get('t1').label, both ? '待批准' : '待核实')
+      assert.equal(queue.teams[0].label, both ? '等待操作审批' : '执行结果待核实')
+      const html = render(ui.TaskCenter, { data, queue, chosen: 't1', send: assert.fail })
+      assert.ok(button(html, '开发岗 · 核实执行结果'))
+      assert.equal(button(html, '开发岗 · 查看审批请求'), undefined)
+      assert.equal(!!button(html, '检查岗 · 查看审批请求'), both)
+      assert.deepEqual(data, original)
+    }
+  }
+})
+
+test('停止后重启留下进程观察记录时，任务中心恢复核实入口，普通停止不提前催办', () => {
+  const team = { at: 1, limit: 1, people: [{ role: 'dev', id: 'd', title: '开发岗' }] }
+  const turn = { id: 'o', task: 't1', role: 'dev', active: true, pending: false, phase: '正在停止', at: 1 }
+  const view = { id: 't1', round: 1, status: '执行中', label: '开发进行中', turns: [turn] }
+  for (const observation of [undefined, { leader: false, group: false }, { leader: true, group: true }]) {
+    const op = { id: 'o', kind: 'chat', phase: turn.phase, stopping: true, observation }
+    const tasks = [model({ team, op }).t]
+    const data = { tasks, teams: [view] }
+    const queue = ui.taskQueue(data)
+    const html = render(ui.TaskCenter, { data, queue, chosen: 't1', send: assert.fail })
+    assert.equal(queue.items.get('t1')?.label, observation ? '待核实' : undefined)
+    assert.equal(queue.teams[0].status, observation ? '待审批' : '执行中')
+    assert.equal(!!button(html, '开发岗 · 核实执行结果'), !!observation)
+    assert.equal(queue.teams[0].label, observation ? '执行结果待核实' : '开发进行中')
+    assert.equal(turn.phase, '正在停止')
+    assert.equal(view.status, '执行中')
+  }
+})
+
 test('在途重启与工具审批在工作流图和操作栏保持一致，不提示重复派发', () => {
   const flow = { title: '测试计划', version: 1, approvals: [], resets: [], nodes: [
     { id: 'n1', title: '核对结果', kind: 'step', roles: ['qa'], needs: [] },
@@ -458,13 +816,13 @@ test('在途重启与工具审批在工作流图和操作栏保持一致，不�
   ] }
   const team = { people: [{ id: 'q', role: 'qa', title: '测试员' }], limit: 1, at: 1, flow }
   const tasks = [model({ team }).t, model({ id: 'part', parentTeam: 't1', op: { id: 'op' } }).t]
-  for (const pending of [false, true]) {
-    const turn = { role: 'qa', id: 'op', node: 'n1', task: 'part', round: 1, at: 1, active: true, pending, phase: pending ? '执行中' : '重启待核实' }
+  for (const [pending, phase] of [[false, '重启待核实'], [true, '执行中'], [true, '重启待核实']]) {
+    const turn = { role: 'qa', id: 'op', node: 'n1', task: 'part', round: 1, at: 1, active: true, pending, phase }
     const rows = [{ id: 'n1', status: 'running' }, { id: 'n2', status: 'blocked' }]
     const teams = [{ id: 't1', status: '待审批', turns: [turn], rows, round: 1 }]
     const html = render(ui.TaskCenter, { data: { tasks, teams }, chosen: 't1', send: assert.fail })
-    assert.ok(button(html, pending ? '测试员 · 处理审批' : '测试员 · 核实执行结果'))
-    assert.match(html, pending ? /data-state="待审批"/ : /data-state="待核实"/)
+    assert.ok(button(html, phase === '执行中' ? '测试员 · 处理审批' : '测试员 · 核实执行结果'))
+    assert.match(html, phase === '执行中' ? /data-state="待审批"/ : /data-state="待核实"/)
     assert.doesNotMatch(html, /预览派发|确认通过|退回返工/)
     for (const fault of [{ turns: [null] }, { gate: 'other' }, { next: [{ node: 'n1', role: 'dev' }] },
       { preview: { packets: [{ node: 'missing', role: 'qa' }] } }]) {

@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { Bot, ListChecks, ChevronRight, FolderOpen, MessageSquare, Plus, Settings as Gear, Sparkles, SquareDashedMousePointer } from 'lucide-react'
 import { tone } from './views'
-import type { Command, Task, Theme } from './model'
+import { activeApproval, type Command, type Task, type Theme } from './model'
 import logo from './logo.svg'
 import logoInk from './logo-ink.svg'
 import { AccountEntry } from './account'
@@ -19,7 +19,8 @@ export function when(at: number): string {
 }
 // 右侧写什么：等你批准最优先，其次运行中、需要处理的状态，都没有就写时间。
 export function mark(t: Task, state = t.state): { text: string; tone: string } {
-  if (t.op?.pending) return { text: '等你批准', tone: 'yellow' }
+  if (state === '历史只读') return { text: state, tone: 'yellow' }
+  if (activeApproval(t.op)) return { text: '等你批准', tone: 'yellow' }
   if (t.op) return { text: /核实|失联|停止|未知/.test(state) ? state.split(' · ')[0] : '执行中', tone: /核实|失联|停止|未知/.test(state) ? 'red' : 'run' }
   if (/^(对话中|有改动|待开始|计划完成|已验收)/.test(state)) return { text: when(activeAt(t)), tone: '' }
   if (state === '复核中') return { text: state, tone: 'run' }

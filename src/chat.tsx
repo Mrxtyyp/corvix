@@ -1,16 +1,18 @@
 // 项目对话的界面：打开项目 → 同意接收方 → 多轮对话。改代码时的补丁和命令仍在这里逐次批准，
 // 改完去“变更与复核”，条件写好后去“验收”，流程和单个任务相同。
+import { commandHeader } from './command'
 import { commandText, field, foldNotes, pairResults } from './runs'
-import { hitRate, money, tokens, totalMoney } from './usage'
+import { hitRate, money, tokens, totalMoney, totalTokens } from './usage'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Check, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
 import { Modal } from './views'
 import { AgentPending, PickRepo, RunActions } from './repo'
 import { ModelPicker } from './model-picker'
-import { time, type ChatItem, type Command, type Data, type Live, type Model, type Op, type PlanStep, type Task } from './model'
+import { activeApproval, time, type ChatItem, type Command, type Data, type Live, type Model, type Op, type PlanStep, type Task } from './model'
 import * as pick from './open-request'
 import { draftSkills, menuId, saveDraftSkills, SkillChips, SkillMenu, type Library } from './skills'
 import { cutSlash, matchSkills, slashAt } from './skill-view'
+import { agentCommand, codexCommand } from './command-status'
 
 // ---------- 打开项目 ----------
 
@@ -68,6 +70,8 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
   const target = data.chatTarget
   const op = t.op
   const unknown = !!op && /状态未知|失联|待核实/.test(op.phase)
+  // 中断的历史调用可能一直没有结果。只有仍能核对到的本轮调用才显示“进行中”。
+  const running = (item: ChatItem) => !!op && item.op === op.id && !unknown && !failure && !m.lost
   const granted = !!target?.ok && target.granted
   // 正在输出的回复；正式的那条到了就让位。
   const typing = live && op && !op.pending && live.task === t.id && !items.some((x) => x.id === live.id) ? live : null
@@ -77,7 +81,8 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
   const stick = useRef(true)
   const top = useRef(0)
   const [away, setAway] = useState(false)
-  const tail = items.at(-1)?.id + '|' + op?.pending?.id + '|' + op?.queued?.length + '|' + !!op + '|' + typing?.text.length
+  const pending = activeApproval(op)
+  const tail = items.at(-1)?.id + '|' + pending?.id + '|' + op?.queued?.length + '|' + !!op + '|' + typing?.text.length
   const toEnd = () => {
     const el = list.current
     if (!el) return
@@ -107,6 +112,10 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
   const lastPlan = items.filter((x) => x.plan).at(-1)?.id
   // 工具结果按位置配给前面那条回复：不同模型可能用同一个编号。
   const results = useMemo(() => pairResults(items), [items])
+  const queueHint = failure || m.lost ? '未确认是否送达，请重开后核对'
+    : unknown ? '未确认是否送达，请核实后查看草稿'
+    : op?.stopping ? '正在停止，请在结束后核对草稿'
+    : '排队中，会在下一步之前告诉它'
   return (
     <>
       <div
@@ -129,21 +138,21 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
                 {group.at(-1)!.text}，另有 {group.length - 1} 条变更
               </summary>
               {group.slice(0, -1).map((x) => (
-                <Item key={x.id} x={x} results={results} live={!!op} m={m} latest={false} />
+                <Item key={x.id} x={x} results={results} live={running(x)} m={m} latest={false} />
               ))}
             </details>
           ) : (
             <Fragment key={group[0].id}>
-              <Item x={group[0]} results={results} live={!!op} m={m} latest={!t.team && !t.parentTeam && group[0].id === lastPlan} />
+              <Item x={group[0]} results={results} live={running(group[0])} m={m} latest={!t.team && !t.parentTeam && group[0].id === lastPlan} />
               {ends.has(group[0].id) && <Usage op={ends.get(group[0].id)!} />}
             </Fragment>
           ),
         )}
-        {op?.pending && <AgentPending m={m} />}
+        {pending && <AgentPending m={m} />}
         {op?.queued?.map((q) => (
           <div className="bubble mine waiting" key={q.id}>
             <p>{q.text}</p>
-            <span className="small">排队中，会在下一步之前告诉它</span>
+            <span className="small">{queueHint}</span>
           </div>
         ))}
         {typing?.text && (
@@ -151,7 +160,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
             <Rich text={unfinished(typing.text)} />
           </div>
         )}
-        {op && !op.pending && !unknown && !failure && !typing?.text && <Working op={op} thinking={!!typing?.thinking} />}
+        {op && !pending && !unknown && !failure && !typing?.text && <Working op={op} thinking={!!typing?.thinking} />}
         {unknown && <RunActions m={m} />}
         {!t.team && !t.parentTeam && !op && chat?.retry && granted && !history && (
           <div className="middle">
@@ -162,7 +171,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
           </div>
         )}
       </div>
-      {away && op?.pending && !history && !failure && (
+      {away && pending && !history && !failure && (
         <button className="jump" onClick={toEnd}>
           <ArrowDown />
           有一项在等你批准
@@ -173,7 +182,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
       ) : t.team || t.parentTeam ? (
         <div className="tc-back">{op && !unknown && <RunActions m={m} />}<span>协作对话 · 请在任务中心派发或回复</span></div>
       ) : (
-        <Composer key={t.id + ':' + (target?.ok ? target.bind : '')} m={m} data={data} error={error} mentioned={mentioned} granted={granted} blocked={!!failure || unknown || t.readOnly === true} configure={configure} skills={skills} manage={manage} />
+        <Composer key={t.id + ':' + (target?.ok ? target.bind : '')} m={m} data={data} error={error} mentioned={mentioned} granted={granted} verifying={unknown} blocked={!!failure || unknown || t.readOnly === true} configure={configure} skills={skills} manage={manage} />
       )}
     </>
   )
@@ -202,15 +211,16 @@ function Usage({ op }: { op: Op }) {
   const model = op.usage?.models?.join(' → ') || op.usage?.model || op.tool?.model
   const who = op.tool?.name === 'agent' ? op.tool.model : 'Codex' + (model ? ' ' + model : '')
   const hit = hitRate([op.usage])
+  const used = totalTokens([op])
   const cost = money(op.usage) ?? totalMoney([op])
   const s = op.approved && op.ended ? (op.ended - op.approved) / 1000 : 0
   return (
     <p className="usage">
       <span>{who}</span>
       {s > 0 && <span>{s < 60 ? s.toFixed(1) + ' 秒' : Math.floor(s / 60) + ' 分 ' + Math.round(s % 60) + ' 秒'}</span>}
-      {!!op.usage?.input && <span>输入 {tokens(op.usage.input, op.usage.estimated)}</span>}
+      {used && <span>输入 {tokens(used.input, used.estimated)}</span>}
       {hit && <span title="这一轮的输入里，命中缓存的比例">缓存命中 {hit}</span>}
-      {!!op.usage?.output && <span>输出 {tokens(op.usage.output, op.usage.estimated)}</span>}
+      {used && <span>输出 {tokens(used.output, used.estimated)}</span>}
       {cost && <span title={cost.title}>{cost.text}</span>}
       {op.phase !== '正常退出' && <span className="mark yellow">{op.phase}</span>}
     </p>
@@ -265,7 +275,11 @@ function outcome(name: string, r: string | undefined, live: boolean): [string, s
   if (/^\{"interrupted":true/.test(r)) return ['结果未知', 'warn']
   if (/^\{"error":/.test(r)) return [field(r, 'error') || '没有执行', 'warn']
   if (name === 'propose_patch') return ['已写入 ' + (r.match(/"status":"written"/g)?.length ?? 0) + ' 个文件', '']
-  if (name === 'run_command') return /"code":(\d+)/.test(r) ? ['退出码 ' + /"code":(\d+)/.exec(r)![1], /"code":0\b/.test(r) ? '' : 'warn'] : ['已结束', 'warn']
+  if (name === 'run_command') {
+    const end = agentCommand(r)
+    if (!end) return [field(r, 'error') || '没有启动', 'warn']
+    return end.ok ? ['退出码 0', ''] : [end.result, 'warn']
+  }
   return ['', '']
 }
 type Call = { id: string; name: string; args: string }
@@ -301,7 +315,7 @@ function Reads({ list, results, owner }: { list: Call[]; results: Map<string, st
 }
 function Step({ name, args, result, live }: { name: string; args: string; result?: string; live: boolean }) {
   const [text, tone] = outcome(name, result, live)
-  const [kind, what] = STEP[name]?.(args) ?? ['操作', name]
+  const [kind, what] = Object.hasOwn(STEP, name) ? STEP[name](args) : ['操作', name]
   return (
     <details className="step">
       <summary>
@@ -316,10 +330,12 @@ function Step({ name, args, result, live }: { name: string; args: string; result
   )
 }
 
-const CODEX_STATUS: Record<string, string> = { declined: '已拒绝', interrupted: '已中断', failed: '失败', inProgress: '进行中' }
+const CODEX_STATUS: Record<string, string> = { declined: '已拒绝', interrupted: '已中断', failed: '失败', inProgress: '进行中', completed: '' }
 function CodexStep({ x }: { x: ChatItem }) {
-  const bad = x.status !== 'completed' || (x.exit != null && x.exit !== 0)
-  const label = x.name === 'command' && x.exit != null ? '退出码 ' + x.exit : CODEX_STATUS[x.status ?? ''] ?? ''
+  const end = x.name === 'command' ? codexCommand(x.status, x.exit) : null
+  const bad = end ? !end.ok : x.status !== 'completed'
+  const status = x.status && Object.hasOwn(CODEX_STATUS, x.status) ? CODEX_STATUS[x.status] : '结果未知'
+  const label = end ? (end.ok ? '退出码 0' : end.result) : status
   const files = x.files?.map((f) => ({ create: '新增 ', modify: '', delete: '删除 ' })[f.action] + f.path).join('，')
   return (
     <details className="step">
@@ -359,7 +375,7 @@ function Switcher({ m, data, disabled }: { m: Model; data: Data; disabled: boole
     value={now.kind === 'invalid' ? undefined : now} change={(value) => m.send('chat-executor', { value })} />
 }
 
-function Composer({ m, data, error, mentioned, granted, blocked, configure, skills, manage }: { m: Model; data: Data; error: string; mentioned: number; granted: boolean; blocked: boolean; configure: () => void; skills: Library; manage: () => void }) {
+function Composer({ m, data, error, mentioned, granted, verifying, blocked, configure, skills, manage }: { m: Model; data: Data; error: string; mentioned: number; granted: boolean; verifying: boolean; blocked: boolean; configure: () => void; skills: Library; manage: () => void }) {
   const { t, send } = m
   const target = data.chatTarget
   const op = t.op
@@ -382,6 +398,13 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
   const [at, setAt] = useState(0)
   const link = t.chat?.agent
   const agent = link && data.agents?.find((a) => a.id === link.id)
+  const tooLong = draft.length > 20000
+  const hint = m.lost ? '调度失联，请复制草稿后退出并重开'
+    : m.failure ? '暂时无法发送，请查看错误提示'
+    : verifying ? '请先核实进程与磁盘'
+    : op?.stopping ? '正在停止，暂时无法发送'
+    : op ? '它正在工作，可以随时补充或纠正'
+    : agent ? '发消息给' + agent.name : '说说想做什么，或者先问问代码。输入 / 选用技能'
   const usable = skills.list.filter((s) => s.enabled && !s.error && !picks.some((p) => p.id === s.id))
   const options = slash ? matchSkills(usable, slash.query) : []
   const full = picks.length >= 3
@@ -436,8 +459,9 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
     returned.set(t.id, unsent.id)
     setDraft(draft ? unsent.text + '\n\n' + draft : unsent.text)
   }, [unsent?.id])
-  const used = [...t.operations, ...(op ? [op] : [])].reduce((n, o) => ({ input: n.input + (o.usage?.input ?? 0), output: n.output + (o.usage?.output ?? 0), rough: n.rough || !!o.usage?.estimated }), { input: 0, output: 0, rough: false })
-  const cost = totalMoney([...t.operations, op])
+  const spent = [...t.operations, op]
+  const used = totalTokens(spent)
+  const cost = totalMoney(spent)
   const switcher = link ? <span className="agent-model" title={target?.ok ? target.model : link.title}>{target?.ok ? target.model : link.title}</span> : <Switcher m={m} data={data} disabled={blocked || !!op} />
   if (!target?.ok)
     return (
@@ -499,7 +523,14 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
       </div>
     )
   const access = t.chat?.access ?? 'read'
-  const can = !blocked && !sent && !!draft.trim() && draft.length <= 20000 && !op?.stopping && !(op && picks.length)
+  // 主进程忽略超过上限的命令。按实际发送的字段核对，先用与 UUID 等长的占位符。
+  const header = commandHeader(t, data.epoch, '0'.repeat(36), 'chat-send')
+  const tooLarge = !tooLong && JSON.stringify({
+    ...header, bind, text: draft.trim(), skills: picks.length ? picks.map(s => s.id) : undefined,
+  }).length > 65536
+  const limit = tooLong || tooLarge
+  const can = !blocked && !sent && !limit && !!draft.trim() && !op?.stopping && !(op && picks.length)
+  const sendTitle = limit ? '请先分段发送' : blocked || op?.stopping ? '暂时无法发送' : op ? '插话：在它做下一步之前告诉它（回车）' : '发送（回车）'
   const submit = () => {
     if (!can) return
     const id = crypto.randomUUID()
@@ -511,6 +542,8 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
       {menu && <SkillMenu list={options} at={at} move={setAt} pick={add} full={full} empty={!usable.length} manage={manage} />}
       {agent && !!agent.skills.length && <SkillChips list={agent.skills.map((s) => ({ id: s.id, name: s.title }))} />}
       <SkillChips list={picks} drop={(id) => keep(picks.filter((s) => s.id !== id))} />
+      {m.lost && draft && <p className="conflict" role="alert">{hint}。关闭窗口后未发送的文字可能丢失。</p>}
+      {tooLong && <p id="draft-limit" className="conflict" role="alert">草稿共 {draft.length} 字。每次最多发送 20000 字，请先复制保留全文，再分段发送。</p>}
       <textarea
         ref={box}
         role="combobox"
@@ -518,9 +551,10 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
         aria-controls="skill-options"
         aria-activedescendant={menu && options.length && !full ? menuId(at) : undefined}
         aria-label="消息"
+        aria-invalid={limit || undefined}
+        aria-describedby={limit ? 'draft-limit' : undefined}
         value={draft}
-        maxLength={20000}
-        placeholder={op ? '它正在工作，可以随时补充或纠正' : agent ? '发消息给' + agent.name : '说说想做什么，或者先问问代码。输入 / 选用技能'}
+        placeholder={hint}
         onChange={(e) => {
           setDraft(e.target.value)
           follow(e.target)
@@ -552,6 +586,11 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
           submit()
         }}
       />
+      {tooLarge ? (
+        <p id="draft-limit" className="conflict" role="alert">消息过大，可能含有较多特殊字符。请先复制保留全文，再分段发送。</p>
+      ) : !tooLong && unsent?.text && draft.startsWith(unsent.text) ? (
+        <p className="small" role="status">上一轮的补充消息已退回草稿，发送前请核对。</p>
+      ) : null}
       <div className="row">
         {!t.repo.plain && (!agent || agent.access === 'write') && <div className="segment" role="group" aria-label="权限">
           {(['read', 'write'] as const).map((k) => (
@@ -565,19 +604,19 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
           <Gear />
         </button>
         <span className="grow" />
-        {op && !op.stopping && op.pid && (
+        {op && !op.stopping && !op.teamExit && !verifying && op.pid && (
           <button className="red" disabled={m.lost} onClick={() => send('stop')}>
             <Square />
             停止
           </button>
         )}
-        <button className="primary send" disabled={!can} aria-label="发送" title={op ? '插话：在它做下一步之前告诉它（回车）' : '发送（回车）'} onClick={submit}>
+        <button className="primary send" disabled={!can} aria-label="发送" title={sendTitle} onClick={submit}>
           <ArrowUp />
         </button>
       </div>
       <p className="small">
         {access === 'read' ? '只能看代码' : target.kind === 'codex' ? '在沙箱里直接改，越界时来问你' : agent && !agent.commands ? '仅可提出补丁，命令已禁用' : '补丁和命令仍逐次批准'} · 发给 {target.host}
-        {used.input > 0 && ` · 已用${used.rough ? '约' : ''} ${used.input.toLocaleString()} / ${used.output.toLocaleString()} tokens`}
+        {used && ` · 已用 ${tokens(used.input, used.estimated)} / ${tokens(used.output, used.estimated)} tokens`}
         {cost && (
           <>
             {' · '}

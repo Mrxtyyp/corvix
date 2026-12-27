@@ -4,12 +4,13 @@
 
 ## Alpha · Unreleased
 
-Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use the separately distributed private test DMG for Apple silicon Macs.
+Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use the separately distributed private test DMG for Apple silicon Macs.
 
 ### Added
 
 - **Task center.** Assign existing agents, review a delivery in parallel, route feedback to the developer and record a final decision for the checked version. Each outbound round needs confirmation.
 - **Desktop sign-in.** Sign in with your website username or email and password, or authorize the device in a browser. Check credits and manage device sessions. Signing in does not upload local projects or artwork.
+- The desktop account panel shows email verification status when the site reports it. Refresh the account to see changes. The email address stays off the panel.
 - **Infinite canvas.** Connect text and reference images, generate images and videos, compare versions and submit batches. Video jobs with a saved remote ID can resume polling after a restart.
 - **Agent center.** Configure each role's instructions, model, skills, working directory and permissions. Search roles, copy or disable them, and reopen their conversations.
 - **Shared model settings.** Register API services and local CLIs once, then choose a compatible model for each workflow. The Chinese and English READMEs include screenshots of the new tools.
@@ -27,13 +28,17 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 
 - Selecting a generation card on a densely connected canvas now shows available inputs faster. The panel skips this search when no model service is available.
 - Cost details now list all applicable price-check dates and explain where to verify Corvix credits. Completed chat turns with missing costs show an unknown amount.
+- Chat and Overview now distinguish zero from missing token counts. An incomplete input or output total is marked unknown. Team and workflow records also flag estimated output counts.
 
 - The [install and upgrade checklist](docs/product/install-checklist.en.md) now covers stored worktree paths, moves within one volume and rollback compatibility.
-- Added checks for canvas versions and media on reopen, model usage and cost sources, and review proxy selection. Requests do not use the new proxy rules yet.
+- Added checks for canvas versions and media on reopen, model usage and cost sources, and review proxy selection.
+- API reviews and remote model checks in Settings support proxy environment variables. Loopback requests always connect directly. If a request requires a proxy and its address is invalid, the request stops. See the [README](README.md#known-limitations).
 
 - **New layout.** Conversations are grouped by project on the left and stay in the middle. Overview, files, changes, reviews and acceptance are in the right panel. There are two themes, 锋刃 (Blade) and 水墨 (Ink).
 - Buttons, fields and switches now have rounded corners and clearer emphasis. Consecutive setting changes collapse into one line, while notices such as the worktree scope and automatic rejections stay separate.
+- The task center now prompts you to verify interrupted work after a restart. A pending approval for another role still takes priority.
 - Switching models mid-conversation no longer hands over command output or old summaries, and recognized local paths become relative. In very long conversations, the earlier part keeps only what you said.
+- After an interruption, queued messages now prompt you to check their status. Pasted and returned drafts keep their full text. If a message exceeds 20,000 characters or special characters make it too large to send, the app asks you to split it into parts.
 - The full version number has moved from the footer to the bottom of the settings window.
 - Earlier versions show the acceptance criteria as they were at the time. Older versions whose criteria changed before this update did not keep the original text and say so.
 - The order sample is no longer shown in the interface and remains only for automated tests.
@@ -47,28 +52,36 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - Adding an official model now names the executor, reviewer or agents still using the previous one and where to change them. The existing service and conversation history stay as they were.
 - Selecting a canvas wire clears the card selection. After Select All, Delete and Backspace act on the selected cards even if a wire was selected earlier.
 - When a message with several skills failed to send and you then selected only one of them again, its text was sent twice. The latest selection now applies. Skills you did not select again are left out, and the conversation says so.
+- If you quit while stopping a run, the conversation now offers a verification button on reopen when process and disk checks are still needed. If the connection drops, you can copy your entire draft, including pasted text longer than the message limit.
 - Stopping a restored video job now stops local polling. A missing submission acknowledgement pauses the rest of a batch so the original request can be checked.
 - During a canvas drag, Delete, Backspace and the undo and redo shortcuts are ignored until you release the pointer or press Escape. This keeps the canvas visible when a shortcut would remove the source of a connection.
 - A Codex notification with missing fields no longer ends the whole turn. It is skipped and its type is shown. Errors from an unsupported Codex interface now name the method.
+- After you choose a Codex path, new tasks and Overview show the version and sign-in status detected for that installation.
 - Switching CLI paths requires confirmation for a new recipient. Keys containing whitespace are rejected before saving or fetching chat models.
+- If a reply is interrupted, the saved partial reply stays in the conversation. The typing bubble no longer repeats it when the next turn starts.
 - Existing tasks could fail to open after a restart of the computer.
 - The canvas warns before an edit would exceed 500 cards or 2,000 connections and keeps the current selection. Duplicating cards also checks the 4 MiB canvas size limit.
 - When a submitted video job has not reported its cost yet, the canvas total now says one cost is unknown instead of showing nothing spent while the job is being checked.
 - Switching from a missing canvas file to an available version now restores the preview on the card and in connected cards’ reference lists.
 - The remote check rejected models that think before answering.
+- A tool call with no recorded outcome from an earlier run now shows an unknown result. Starting a retry leaves that status intact.
 - The interface froze for several seconds when hundreds of files were added at once.
 - Moving or resizing a canvas card now uses the pointer position at release, even when the last preview frame lags behind.
 - Browser sign-in can be canceled while a check is still waiting, and the window says it was canceled. An approval that arrives later is revoked and does not affect a new sign-in.
+- Overview excludes declined chat commands and commands that failed to start. Timeouts and unconfirmed process exits no longer appear as successful runs.
 - A malformed command from a model could leave the interface blank.
 - Panning the canvas now stops at the release position. Pressing Escape or canceling the drag restores the previous view without saving the preview.
 - When text already used on a canvas is saved as a key, it is now removed from canvases and generation records too, including canvases that were moved away. File names containing a key are masked in the list of changes.
+- After you remove the last model service, you can still retry deleting leftover keys from the model services page.
 - Refreshing the worktree just after a file changed could fail with a version error. It now reads the current state as expected.
 - Failed file previews now show the reason and hide the actions for mentioning the file or viewing changes. Old contents are cleared while the preview reloads.
+- When a conversation or task needs verification after a restart, approval controls, reminders and shortcuts for the old request are hidden. New requests can still be reviewed.
 - If adding a hosted model failed just after the device was revoked on the website, the app kept showing you as signed in. It now returns to the sign-in page and says that the sign-in is no longer valid.
+- Project conversations flag unreadable command arguments and show tool names that match built-in properties as unknown operations. Other steps and the overview remain accessible.
 
 ### Limits
 
-Verified only on macOS (Apple silicon). The private DMG uses an ad hoc signature and has not been notarized by Apple. macOS may block launch after download. The system proxy is not used for model requests. Claude Code can be selected but has not been verified with the real tool. Skills have not been verified with the real Codex CLI or GitHub. See the [README](README.md#known-limitations) for the full list.
+Verified only on macOS (Apple silicon). The private DMG uses an ad hoc signature and has not been notarized by Apple. macOS may block launch after download. The system proxy is not used for model requests. Claude Code can be selected but has not been verified with the real tool. [Skills testing](docs/product/acceptance.en.md) covered a public GitHub repository and a read-only Codex CLI turn. Comparing a Skill against a real upstream change remains untested. See the [README](README.md#known-limitations) for the full list.
 
 ## 0.1.4 RC5 · Unreleased
 

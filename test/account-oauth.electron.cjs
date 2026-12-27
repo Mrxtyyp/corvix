@@ -22,6 +22,7 @@ const [token, late] = ['T', 'L'].map((c) => c.repeat(43))
 const json = (v, status = 200) => new Response(JSON.stringify(v), { status })
 const saved = new Map(), opened = [], revoked = []
 let starts = 0, poll = () => json({ pending: true }, 202)
+let profile = { id: 8, name: '演示账号', credits: 12, models: [], email: 'private@example.test', verified: false }
 const account = createAccount({
   root: dir, site: 'https://account.example.test', openExternal: (url) => opened.push(url), install() {},
   vault: { get: (k) => saved.get(k), set: (k, v) => saved.set(k, v), remove: (k) => saved.delete(k) },
@@ -30,7 +31,7 @@ const account = createAccount({
     if (url.endsWith('/start')) return json({ device_code: 'D'.repeat(43), user_code: 'ABCD-222' + (++starts + 1), expires_in: 600 })
     if (url.endsWith('/poll')) return poll()
     if (url.endsWith('/logout')) { revoked.push(opts.headers.Authorization); return json({ ok: true }) }
-    if (url.endsWith('/me')) return json({ id: 8, name: '演示账号', credits: 12, models: [] })
+    if (url.endsWith('/me')) return json(profile)
     throw Error('unexpected ' + url)
   },
 })
@@ -101,6 +102,23 @@ app.whenReady().then(async () => {
     await see(/演示账号[^]*12 积分/)
     assert.deepEqual([...saved.values()], [token])
     console.log('重新授权后正常登录，通过')
+    assert.match(await text(), /邮箱未验证/)
+    assert.doesNotMatch(await text(), /private@example|邮箱已验证/)
+    const refresh = () => js(`document.querySelector('.account-box [aria-label="刷新账号"]').click()`)
+    profile = { ...profile, verified: true, credits: 13 }
+    await refresh()
+    await see(/13 积分/)
+    assert.match(await text(), /邮箱已验证/)
+    assert.doesNotMatch(await text(), /private@example|邮箱未验证/)
+    delete profile.verified
+    profile.credits = 14
+    await refresh()
+    await see(/14 积分/)
+    assert.doesNotMatch(await text(), /private@example|邮箱已验证|邮箱未验证/)
+    await click('退出登录')
+    await see(/已退出/)
+    assert.doesNotMatch(await text(), /演示账号|邮箱已验证|邮箱未验证/)
+    console.log('刷新邮箱验证状态、兼容旧服务与退出，通过')
     win.destroy()
   } finally {
     for (const fn of cleanup) await fn()

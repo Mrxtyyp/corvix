@@ -1,9 +1,14 @@
 // NET-01 · 复核发送层接入系统代理。只使用本机代理回环替身，不访问外部网络。
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
 import http from 'node:http'
+import path from 'node:path'
 import test from 'node:test'
 import { createRequire } from 'node:module'
 import { HOST, proxyLab } from './helpers/proxy-lab.mjs'
+import { service } from './helpers/agent.mjs'
+import { harness, tempDir, until } from './helpers/harness.mjs'
 
 const review = createRequire(import.meta.url)('../runtime/review.cjs')
 const KEY = 'sk-review-proxy-12345678'
@@ -67,6 +72,47 @@ test('复核检测使用同一代理规则；坏代理阻断请求，不悄悄�
   assert.match(bad.message, /代理地址只能写到端口/)
   assert.equal(lab.requests.length, 1)
   assert.equal(lab.tunnels.length, 1)
+})
+
+test('设置页远程检测的三次请求均经过指定代理，坏配置在第一步停止', async (t) => {
+  const auth = 'test:' + randomUUID()
+  const key = 'sk-probe-' + randomUUID()
+  const lab = await proxyLab(t, { auth, respond: service([]) })
+  const proxyAuth = 'Basic ' + Buffer.from(auth).toString('base64')
+  const cert = path.join(tempDir(t, 'cx-probe-'), 'lab.pem')
+  fs.writeFileSync(cert, lab.ca, { flag: 'wx' })
+  async function check(https_proxy) {
+    // 只给测试调度器追加回环证书。保留域名检查，不改变父进程或系统的证书设置。
+    const h = harness(t, { env: { https_proxy, HTTPS_PROXY: lab.proxy, no_proxy: '', NO_PROXY: '*', NODE_EXTRA_CA_CERTS: cert } })
+    const w = h.launch()
+    await w.ready()
+    const profile = { name: '测试代理', baseUrl: new URL('/v1', lab.url).href, model: 'demo' }
+    await w.command('settings', { action: 'save-profile', key, profile })
+    const current = () => w.data.settings.profiles[0]
+    await w.command('settings', { action: 'check-profile', profile: current().id, confirm: true })
+    await until(() => current().check && current().check.stage !== '检测中')
+    const visible = JSON.stringify(w.data)
+    for (const value of [key, auth, proxyAuth]) assert.ok(!visible.includes(value))
+    await w.close()
+    return current().check
+  }
+  const ok = await check(lab.proxy)
+  assert.equal(ok.ok, true)
+  assert.equal(ok.tools, true)
+  assert.equal(ok.stage, '工具结果回传')
+  assert.equal(lab.tunnels.length, 3)
+  assert.equal(lab.requests.length, 3)
+  assert.ok(lab.tunnels.every(x => x.headers['proxy-authorization'] === proxyAuth && !x.headers.authorization))
+  assert.ok(lab.requests.every(x => x.via === 'proxy' && !x.headers['proxy-authorization'] && x.headers.authorization === 'Bearer ' + key))
+  const bodies = lab.requests.map(x => JSON.parse(x.body))
+  assert.equal(bodies[0].tools, undefined)
+  assert.equal(bodies[1].tools[0].function.name, 'echo_number')
+  assert.equal(bodies[2].messages.at(-1).role, 'tool')
+  const bad = await check(lab.proxy + '/invalid')
+  assert.equal(bad.ok, false)
+  assert.match(bad.message, /代理地址只能写到端口/)
+  assert.equal(lab.tunnels.length, 3)
+  assert.equal(lab.requests.length, 3)
 })
 
 test('复核回环目标始终直连，其他目标不会被代理实验室代发', async (t) => {

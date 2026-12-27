@@ -2,11 +2,13 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AlertTriangle, Menu, MessageSquare, PanelRight, Plus, RefreshCw } from 'lucide-react'
 import { tone } from './views'
-import { ChangesPane, NewTask, RepoAcceptance, RepoApproval, RepoTask, ReviewsPane, staleBanner } from './repo'
+import { ChangesPane, NewTask, RepoAcceptance, RepoApproval, RepoTask, ReviewsPane, staleBanner, taskForDisplay } from './repo'
 import { ChatGoal, ChatTab, mentionFile, NewChat, PlanPanel } from './chat'
+import { liveReplies } from './chat-live'
 import { Files } from './files'
 import { Overview } from './overview'
 import { Boundary } from './boundary'
+import { commandHeader } from './command'
 import { paneList, type Pane } from './panes'
 import { SettingsPage } from './settings'
 import { TaskCenter, TeamNotice } from './task-center'
@@ -16,7 +18,7 @@ import { AgentCenter } from './agent-center'
 import { mark, Sidebar } from './sidebar'
 import { applyPendingPick, pickSkill, SkillsPage, useLibrary, type PendingPick, type Pick } from './skills'
 import { CanvasPage, useBoards } from './canvas'
-import { type Data, type Live, type Model, type Command } from './model'
+import { activeApproval, type Data, type Live, type Model, type Command } from './model'
 import logo from './logo.svg'
 import logoInk from './logo-ink.svg'
 import './tokens.css'
@@ -61,7 +63,7 @@ function App() {
   const latest = useRef({ serial: 0, epoch: 0, request: '' })
   // 只消费本次创建命令的成功回执，其他任务的切换和刷新不能接走技能。
   const creatingWith = useRef<{ id: string; pick: PendingPick } | null>(null)
-  const tasks = data?.tasks.filter((r) => r.type === 'repo') ?? []
+  const tasks = data?.tasks.filter((r) => r.type === 'repo').map(taskForDisplay) ?? []
   const t = tasks.find((r) => r.id === data?.selected)
   const queue = useMemo(() => data ? taskQueue(data) : undefined, [data?.tasks, data?.teams])
   const draftBind = data?.chatTarget?.ok ? data.chatTarget.bind : ''
@@ -78,13 +80,15 @@ function App() {
     show(true)
   }
   useEffect(() => {
+    const stream = liveReplies(setLive)
     const unbind = window.workbench.subscribe((msg) => {
       if (msg.lost) {
+        stream.update()
         creatingWith.current = null
         disconnect(true)
         return
       }
-      if (msg.live) return setLive(msg.live)
+      if (msg.live) return stream.receive(msg.live)
       const d = msg.data
       const pending = creatingWith.current
       if (pending && pending.id === msg.id) creatingWith.current = null
@@ -92,6 +96,7 @@ function App() {
       if (latest.current.epoch !== d.epoch || !msg.id) warn('')
       latest.current.serial = d.serial
       latest.current.epoch = d.epoch
+      stream.update(d)
       update(d)
       if (pending && pending.id === msg.id && !msg.error && d.selected && d.chat?.task === d.selected) {
         if (!applyPendingPick(d.selected, pending.pick, d.chatTarget?.ok ? d.chatTarget.bind : '')) warn('对话接收方已变化或尚未确定，请重新选用技能')
@@ -107,15 +112,7 @@ function App() {
     const id = typeof extra.id === 'string' ? extra.id : crypto.randomUUID()
     latest.current.request = id
     const req = {
-      id,
-      type,
-      protocol: 1,
-      task: t?.id,
-      rev: t?.rev,
-      epoch: data?.epoch,
-      version: t?.versions.length,
-      op: t?.op?.id || t?.preview?.id,
-      generation: t?.op?.generation,
+      ...commandHeader(t, data?.epoch, id, type),
       ...extra,
     }
     window.workbench.command(req)
@@ -159,7 +156,7 @@ function App() {
   const results = !history && uncertain ? (t?.conditions ?? []).map((c) => ({ item: c.id, text: c.text, status: '待核实' })) : t?.results || []
   const m: Model | undefined =
     t && v
-      ? { t, v, n, history, unverified, failure, lost, send, locked: history || t.locked || !!failure, results, state, executor }
+      ? { t, v, n, serial: data.serial, epoch: data.epoch, history, unverified, failure, lost, send, locked: history || t.locked || !!failure, results, state, executor }
       : undefined
   const banner = history
     ? `历史版本 v1.${n} 只读 · 仅回看当时的差异与记录`
@@ -168,7 +165,7 @@ function App() {
       : t?.issue || staleBanner(t, history) || (/过期/.test(state) ? '当前版本已变化，旧证据仅保留在历史中。' : '')
   const now = t ? (history ? { text: state, tone: 'yellow' } : failure ? { text: state, tone: 'red' } : mark(t, state)) : null
   // 标题栏地方够，写完整状态；左栏里只写前半截。
-  const label = t?.op?.pending && !failure ? now?.text : state
+  const label = activeApproval(t?.op) && !failure ? now?.text : state
   const panes = m ? paneList(m) : []
   const at = panes.some(([k]) => k === pane) ? pane : 'info'
   const toSkills = () => {
@@ -216,7 +213,7 @@ function App() {
   return (
     <div className={'shell ' + (page === 'canvas' || page === 'teams' || page === 'agents' ? '' : skilling ? (library.list.some((s) => s.id === skill) ? 'aside' : '') : t && side ? (['changes', 'reviews', 'accept'].includes(at) ? 'wide' : 'aside') : '')}>
       {drawer && <button className="shade" aria-label="关闭任务导航" onClick={() => toggle(false)} />}
-      <TeamNotice data={data} show={toTeams} visible={page !== 'teams' && !failure && !drawer && !configuring} />
+      <TeamNotice data={{ ...data, teams: queue?.teams }} show={toTeams} visible={page !== 'teams' && !failure && !drawer && !configuring} />
       <Sidebar tasks={tasks} chosen={t} state={state} lost={lost} failure={failure} theme={theme} opened={drawer} teams={{ count: queue?.items.size ?? 0, on: page === 'teams', show: () => toTeams() }} agents={{ count: data.agents?.length ?? 0, on: page === 'agents', show: toAgents }} skills={{ count: library.list.length, on: skilling, show: toSkills }} boards={{ count: boards.count, active: boards.active, on: page === 'canvas', show: toCanvas }} select={(id) => select(id)} open={open} configure={() => configure('profiles')} send={send} />
       {page === 'teams' ? (
         <Boundary>

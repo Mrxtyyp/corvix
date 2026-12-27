@@ -575,10 +575,10 @@ test('R 复审反例：CLI 角色的模型、路径里出现已保存的密钥�
   assert.ok(!fs.readFileSync(path.join(h.root, 'settings.json'), 'utf8').includes(key))
 })
 
-test('R 复审反例：解除绑定时钥匙串删除失败：如实报错，记下待删除；重启后重试删除成功', async (t) => {
+async function pendingUnbind(t) {
   const key = newKey()
   const h = harness(t)
-  let w = h.launch()
+  const w = h.launch()
   await w.ready()
   await settings(w, 'save-profile', { profile: { baseUrl: 'https://a.example.invalid/v1', model: 'm' }, key })
   const id = w.data.settings.profiles[0].id
@@ -586,23 +586,44 @@ test('R 复审反例：解除绑定时钥匙串删除失败：如实报错，记
   const dir = path.dirname(secretFile(h))
   fs.chmodSync(secretFile(h), 0o400)
   fs.chmodSync(dir, 0o500)
-  t.after(() => {
-    try {
-      fs.chmodSync(dir, 0o700)
-    } catch {}
-  })
-  await settings(w, 'unbind-key', { profile: id }, /没能从钥匙串删除/)
+  try {
+    await settings(w, 'unbind-key', { profile: id }, /没能从钥匙串删除/)
+  } finally {
+    fs.chmodSync(dir, 0o700)
+  }
   assert.equal(w.data.settings.profiles[0].keySet, false, '绑定已解除')
   assert.equal(w.data.settings.pendingDelete, 1)
   assert.ok(fs.readFileSync(secretFile(h), 'utf8').includes(key), '密钥还在（如实）')
   assert.ok(!JSON.stringify(w.data).includes(key))
   await w.close()
-  fs.chmodSync(dir, 0o700)
-  fs.chmodSync(secretFile(h), 0o600)
-  w = h.launch()
+  assert.equal(store.load(h.root).trash.length, 1, '重启前待删记录已落盘')
+  return { h, key }
+}
+
+test('解除绑定时钥匙串删除失败，重启后仍不可写，恢复权限后手动重试成功', async (t) => {
+  const { h, key } = await pendingUnbind(t)
+  const w = h.launch()
   await w.ready()
-  assert.equal(w.data.settings.pendingDelete, 1, '重启后仍记得要删')
+  // 首次投影不代表后台清理已结束。原样保存设置会同步清理旧记录，此时替身文件仍只读。
+  await settings(w, 'set-theme', { theme: w.data.settings.theme })
+  await settings(w, 'purge-keys', {}, /没能从钥匙串删除/)
+  assert.equal(w.data.settings.pendingDelete, 1, '重试失败后仍记得要删')
+  assert.ok(fs.readFileSync(secretFile(h), 'utf8').includes(key))
+  fs.chmodSync(secretFile(h), 0o600)
   await settings(w, 'purge-keys')
   assert.equal(w.data.settings.pendingDelete, 0)
   assert.ok(!fs.readFileSync(secretFile(h), 'utf8').includes(key))
+  assert.deepEqual(store.load(h.root).trash, [])
+})
+
+test('解除绑定时钥匙串删除失败，重启前已恢复权限，后台清理后自动删除', async (t) => {
+  const { h, key } = await pendingUnbind(t)
+  fs.chmodSync(secretFile(h), 0o600)
+  const w = h.launch()
+  await w.ready()
+  await until(() => !fs.readFileSync(secretFile(h), 'utf8').includes(key))
+  await w.command('read')
+  assert.equal(w.data.settings.pendingDelete, 0)
+  assert.equal(w.data.settings.profiles[0].keySet, false)
+  assert.deepEqual(store.load(h.root).trash, [])
 })
