@@ -42,7 +42,7 @@ export function AgentCenter({ data, send, blocked, notice, menu, chosen, choose,
   const [editor, edit] = useState<Editing>()
   const [pending, wait] = useState(false)
   const [failure, warn] = useState('')
-  const [question, ask] = useState<{ kind: 'disable' | 'dirty'; agentId: string; agentRev: number }>()
+  const [question, setQuestion] = useState<{ kind: 'disable' | 'dirty'; agentId: string; agentRev: number }>()
   const unsub = useRef<() => void>(() => {})
   useEffect(() => () => unsub.current(), [])
   // 从设置修正 CLI 路径返回时，清掉上一次启动的错误。常规投影刷新保留提示。
@@ -54,11 +54,12 @@ export function AgentCenter({ data, send, blocked, notice, menu, chosen, choose,
   const running = (a: AgentProfile) => chats(a).some((t) => t.op)
   const off = blocked || pending
   // 启动回执可能晚于切换或搜索。原确认不能跟随列表选中项，也不能转给同一岗位的新版本。
+  const ask = (kind?: 'disable' | 'dirty') => setQuestion(kind && current ? { kind, ...refOf(current) } : undefined)
   const confirm = question && !blocked && current?.id === question.agentId && current.rev === question.agentRev &&
     current.enabled && (question.kind !== 'disable' || !running(current)) ? question.kind : undefined
   useEffect(() => {
     if (question && !confirm) {
-      ask(undefined)
+      setQuestion(undefined)
       warn(blocked ? '' : '岗位或当前选择已变化，请重新核对后操作。')
     }
   }, [question, confirm, blocked])
@@ -72,7 +73,7 @@ export function AgentCenter({ data, send, blocked, notice, menu, chosen, choose,
       unsub.current()
       wait(false)
       if (m.error || m.lost || !m.data) {
-        if (type === 'agent-start' && current && m.error?.includes('处未提交改动')) ask({ kind: 'dirty', ...refOf(current) })
+        if (type === 'agent-start' && m.error?.includes('处未提交改动')) ask('dirty')
         return warn(m.error || '连接已断开，重开后请核对操作结果')
       }
       success(m.data)
@@ -138,7 +139,7 @@ export function AgentCenter({ data, send, blocked, notice, menu, chosen, choose,
           {current ? <Details a={current} data={data} chats={chats(current)} running={running(current)} disabled={off}
             onEdit={() => form(current, current)}
             copy={() => form({ ...current, name: current.name.slice(0, 35) + ' 副本' }, undefined, true)}
-            toggle={() => current.enabled ? ask({ kind: 'disable', ...refOf(current) }) : toggle(current)} start={() => start(current)} select={select} settings={settings} /> :
+            toggle={() => current.enabled ? ask('disable') : toggle(current)} start={() => start(current)} select={select} settings={settings} /> :
             <div className="ac-missing"><Search /><p>尝试其他名称或模型</p><button onClick={() => search('')}>清除搜索</button></div>}
         </div>
       )}
