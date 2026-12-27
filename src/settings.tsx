@@ -71,7 +71,7 @@ function CliCatalog({ data, send, error, close }: { data: Data; send: Command; e
       <div className="row"><h3>本机命令行工具</h3>
         <button className="end" onClick={() => send('settings', { action: 'detect' })}><RefreshCw />重新检测</button>
       </div>
-      <p className="small">路径留空自动查找。保存后，所有引用此工具的岗位和对话都从这里读取路径。Claude Code 目前仅用于单次任务与复核。</p>
+      <p className="small">重新检测使用已保存的路径，留空自动查找。保存后，所有引用此工具的岗位和对话都从这里读取路径。Claude Code 目前仅用于单次任务与复核。</p>
       {error && <p role="alert">{error}</p>}
       {catalog(s).map((c) => <CliRow key={c.id} entry={c} data={data} send={send} />)}
       <div className="actions"><button className="end primary" onClick={close}>完成</button></div>
@@ -82,14 +82,16 @@ function CliCatalog({ data, send, error, close }: { data: Data; send: Command; e
 function CliRow({ entry: c, data, send }: { entry: CliEntry; data: Data; send: Command }) {
   const [path, setPath] = useState(c.path ?? '')
   const [models, setModels] = useState(c.models.join('\n'))
-  const status = data.settings?.clis?.[c.id]
+  const pathChanged = (c.path ?? '') !== path.trim()
+  const status = pathChanged ? undefined : data.settings?.clis?.[c.id]
+  const label = status?.status === 'missing' && status.reason === '无法运行' ? '无法运行' : status && STATUS[status.status]
   const list = [...new Set(models.split('\n').map((m) => m.trim()).filter(Boolean))]
   const invalid = list.length > 20 || list.some((m) => m.length > 200)
-  const dirty = (c.path ?? '') !== path.trim() || JSON.stringify(list) !== JSON.stringify(c.models)
+  const dirty = pathChanged || JSON.stringify(list) !== JSON.stringify(c.models)
   return (
     <article className="cli-entry">
       <div className="row"><h3><Terminal />{cliLabel(c)}</h3>
-        <span className="end" /><Badge text={status ? STATUS[status.status] + (status.version ? ' · ' + status.version : '') : '未检测'} />
+        <span className="end" /><Badge text={pathChanged ? '路径待保存' : label ? [label, status?.version].filter(Boolean).join(' · ') : '未检测'} />
       </div>
       <label className="field">可执行文件路径<input aria-label={cliLabel(c) + ' 路径'} maxLength={1024} value={path} placeholder={status?.path || '留空自动查找'} onChange={(e) => setPath(e.target.value)} /></label>
       <label className="field">可选模型 ID<textarea aria-label={cliLabel(c) + ' 可选模型 ID'} rows={2} placeholder="每行一个；不填时使用工具默认模型" value={models} onChange={(e) => setModels(e.target.value)} /></label>

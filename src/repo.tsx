@@ -18,6 +18,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { diffLines, lineCount, openFirst, shown } from './diff'
+import { catalog } from './model-picker'
 import { hitRate, money, tokens } from './usage'
 import { reviewOf } from './panes'
 import { Badge, Modal } from './views'
@@ -117,7 +118,8 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
   const [title, setTitle] = useState('')
   const [goal, setGoal] = useState('')
   const [conditions, setConditions] = useState<string[]>([''])
-  const tools = data.tools
+  const { tools, manual } = codexCheck(data)
+  const failed = tools?.status === 'missing' && tools.reason === '无法运行'
   const opened = pick.current(sel, data.opened)
   const filled = conditions.map((c) => c.trim()).filter(Boolean)
   const ready =
@@ -143,18 +145,23 @@ export function NewTask({ data, send, close }: { data: Data; send: Command; clos
           {!tools ? (
             <Badge text="未检测" />
           ) : tools.status === 'runnable' ? (
-            <Badge text={'可运行 · ' + (tools.version ?? '')} />
+            <Badge text={tools.version ? '可运行 · ' + tools.version : '可运行'} />
           ) : tools.status === 'login-unknown' ? (
             <Badge text="已安装 · 登录未知" />
+          ) : failed ? (
+            <Badge text="Codex 无法运行" />
           ) : (
             <Badge text="未找到 Codex" />
           )}
-          <button className="end" onClick={() => send('detect')}>
-            重新检测
-          </button>
+          {manual ? (
+            <button className="end" onClick={() => send('settings', { action: 'detect' })}>检测全部本机 CLI</button>
+          ) : (
+            <button className="end" onClick={() => send('detect')}>重新检测</button>
+          )}
         </div>
-        {tools?.status === 'login-unknown' && <p className="muted">请先在终端运行 codex login。建任务不受影响，申请实施时会再检测一次。</p>}
-        {tools?.status === 'missing' && <p className="muted">没找到 Codex。安装 ChatGPT 桌面应用自带的 Codex，或设置 CORVIX_CODEX_PATH。</p>}
+        {tools?.status === 'login-unknown' && <p className="muted">{manual ? '请先确认手选路径下的 Codex 已登录。' : '请先在终端运行 codex login。'}建任务不受影响，申请实施时会再检测一次。</p>}
+        {failed && <p className="muted">已找到 Codex，但读取版本失败。请在“模型与工具”里检查可执行文件路径。</p>}
+        {tools?.status === 'missing' && !failed && <p className="muted">{manual ? '请在“模型与工具”里检查 Codex 的手选路径和执行权限。' : '没找到 Codex。安装 ChatGPT 桌面应用自带的 Codex，或设置 CORVIX_CODEX_PATH。'}</p>}
         </>
         ) : (
           <p className="muted">执行者在“设置”里选择和检测；申请实施时会再检测一次。</p>
@@ -1078,11 +1085,29 @@ export function staleBanner(t: Task | undefined, history: boolean): string {
   return `代码已变化：${pending}已有的复核属于旧版本 v1.${old.version}，只能查看。请对当前版本完成复核后再返工或验收。`
 }
 
+// 打开仓库只检测自动路径。手选路径的结果按工具编号取，旧对话按原路径匹配。
+function codexCheck(data: Data, role = data.settings?.executor) {
+  const automatic = { manual: false, tools: data.tools }
+  if (role?.kind !== 'cli' || role.tool !== 'codex') return automatic
+  if (!role.cliId && !role.path) return automatic
+  const entries = data.settings ? catalog(data.settings) : []
+  const entry = entries.find((x) => x.tool === 'codex' && (role.cliId ? x.id === role.cliId : x.path === role.path))
+  if (!entry) return { manual: !!role.path, tools: undefined }
+  if (!entry.path) return automatic
+  const found = data.settings?.clis?.[entry.id]
+  // 文件不存在时检测结果只有工具编号。版本与登录状态必须来自同一路径。
+  const matches = found?.tool === 'codex' && (found.path === entry.path || (!found.path && found.status === 'missing'))
+  return { manual: true, tools: matches ? found : undefined }
+}
+
 // 设置里当前的开发执行者（只用于说明文字；每次操作实际用的工具以操作快照为准）。
 export function executorLabel(data: Data, t?: Task): string {
   const e = t?.chat?.executor ?? data.settings?.executor
   if (e?.kind === 'invalid') return '原选择已失效，请在设置里重新选择'
-  if (!e || (e.kind === 'cli' && e.tool === 'codex')) return 'Codex' + (data.tools?.version ? ' · ' + data.tools.version : '') + (e?.model ? ' · ' + e.model : '')
+  if (!e || (e.kind === 'cli' && e.tool === 'codex')) {
+    const { tools, manual } = codexCheck(data, e)
+    return ['Codex', manual && '手选路径', tools?.version, e?.model].filter(Boolean).join(' · ')
+  }
   if (e.kind === 'cli') return 'Claude Code' + (e.model ? ' · ' + e.model : '')
   const p = data.settings?.profiles.find((x) => x.id === e.profile)
   return '内置智能体' + (p ? ' · ' + p.name + ' · ' + (e.model ?? p.model) : '')
