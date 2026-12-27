@@ -50,6 +50,7 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - Long unbroken errors in the agent editor now wrap and scroll so the form and actions remain accessible.
 - A Shift-drag on the canvas now selects cards within the rectangle at release. Pressing Escape or interrupting the drag restores the original selection.
 
+- If the scheduler disconnects while a file is loading, the file browser and preview now prompt you to reopen the app.
 - Adding an official model now names the executor, reviewer or agents still using the previous one and where to change them. The existing service and conversation history stay as they were.
 - Selecting a canvas wire clears the card selection. After Select All, Delete and Backspace act on the selected cards even if a wire was selected earlier.
 - When a message with several skills failed to send and you then selected only one of them again, its text was sent twice. The latest selection now applies. Skills you did not select again are left out, and the conversation says so.

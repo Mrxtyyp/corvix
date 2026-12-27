@@ -28,10 +28,14 @@ app.whenReady().then(async () => {
   const w = h.launch()
   let win
   const sends = []
+  let reads = 0
   const command = (event, req) => {
     if (event.sender !== win.webContents) return
     if (req.type === 'read') event.sender.send('projection', { data: w.data })
-    else if (req.type === 'files') w.child.send(req)
+    else if (req.type === 'files') {
+      reads++
+      w.child.send(req)
+    }
     else if (req.type === 'chat-send') sends.push(req.id)
   }
   try {
@@ -121,6 +125,33 @@ app.whenReady().then(async () => {
     assert.deepEqual(sends, [])
     assert.equal(w.task().operations.length, 0)
     console.log('切换文件、预览中删除、越界链接与二进制提示通过，零发送')
+
+    // 暂扣有效的预览结果，模拟读取途中断开。主进程在失联后不会再回复文件查询。
+    held.length = 0
+    holdReads = true
+    await click(node(long))
+    await until(() => held.length > 0)
+    assert.equal(held[0].files.content, '第一行\n第二行')
+    await see('document.querySelector("dialog .muted")?.textContent.includes("正在读取")')
+    const count = reads
+    win.webContents.send('projection', { lost: true })
+    await see('document.querySelector("main")?.textContent.includes("调度失联")')
+    assert.match(await js('document.querySelector("dialog").innerText'), /调度失联.*重开/)
+    for (const reply of held) win.webContents.send('projection', reply)
+    await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+    assert.doesNotMatch(await js('document.querySelector("dialog").innerText'), /正在读取|第一行|在对话里提到它|看改动/)
+    await close()
+    assert.match(await js('document.querySelector(".explorer").innerText'), /调度失联/)
+    assert.equal(await js('document.querySelectorAll(".explorer button:enabled").length'), 0)
+    for (const name of ['概况', '文件']) {
+      await click('Array.from(document.querySelectorAll(".panel nav button")).find(b => b.textContent === "' + name + '")')
+    }
+    await see('document.querySelector(".explorer")')
+    assert.doesNotMatch(await js('document.querySelector(".explorer").innerText'), /正在读取/)
+    assert.equal(reads, count)
+    assert.equal(await js(draft + '.value'), expected)
+    assert.deepEqual(sends, [])
+    console.log('失联后不采用迟到的预览，切回文件页不再请求，保留对话草稿')
   } finally {
     ipcMain.off('command', command)
     if (win && !win.isDestroyed()) win.destroy()
