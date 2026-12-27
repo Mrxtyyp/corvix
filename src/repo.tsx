@@ -419,16 +419,64 @@ function RunSummary({ t }: { t: Task }) {
 
 // ---------- 差异与复核 ----------
 
+type Expansion = { open: boolean; change: (open: boolean) => void }
+
+// 每层独立筛选和分页。只切换可见范围，复核选择仍按完整路径管理。
+const PAGE_SIZE = 250
+function ChangeRows<T extends { file: string }>({ layer, rows, selected, opened, children }: {
+  layer: string; rows: T[]; selected?: Set<string>; opened: Set<string>
+  children: (row: T, expansion: Expansion) => ReactNode
+}) {
+  const [query, search] = useState('')
+  const [page, show] = useState(0)
+  const [onlySelected, restrict] = useState(false)
+  const [expanded, remember] = useState(() => new Map<string, boolean>())
+  const large = rows.length > PAGE_SIZE
+  const checked = (row: T) => selected?.has(row.file)
+  const picked = large && selected ? rows.filter(checked) : []
+  const pool = large && selected && onlySelected ? picked : rows
+  const word = large ? query.toLowerCase() : ''
+  const matches = word ? pool.filter(row => row.file.toLowerCase().includes(word)) : pool
+  const pages = Math.ceil(matches.length / PAGE_SIZE)
+  const current = Math.max(0, Math.min(page, pages - 1))
+  const visible = matches.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE)
+  const hidden = picked.length ? picked.length - visible.filter(checked).length : 0
+  return <>
+    {large && <div className="change-range">
+      <input type="text" aria-label={'筛选' + layer + '路径'} placeholder="按路径筛选" value={query}
+        onChange={e => { search(e.target.value); show(0) }} />
+      {pages > 1 && <select aria-label={layer + '显示范围'} value={current} onChange={e => show(Number(e.target.value))}>
+        {Array.from({ length: pages }, (_, i) => <option value={i} key={i}>
+          {i * PAGE_SIZE + 1}–{Math.min(matches.length, (i + 1) * PAGE_SIZE)}
+        </option>)}
+      </select>}
+      <div className="row small">
+        <span role="status">
+          {matches.length ? '匹配 ' + matches.length + ' 个文件' : '没有匹配的路径'}
+          {hidden > 0 && ' · 已选中 ' + hidden + ' 个未显示的文件'}
+        </span>
+        {selected && <label className="end">
+          <input type="checkbox" aria-label={'只看已选' + layer} checked={onlySelected}
+            onChange={e => { restrict(e.target.checked); show(0) }} />只看已选
+        </label>}
+      </div>
+    </div>}
+    {visible.map(row => children(row, {
+      open: expanded.get(row.file) ?? opened.has(layer + row.file),
+      change: value => remember(old => new Map(old).set(row.file, value)),
+    }))}
+  </>
+}
+
 // 折叠时只保留原生摘要和复核勾选，展开后再构造逐行正文。
-function ChangeDetails({ initial, text, skipped, children }: { initial: boolean; text?: string; skipped?: string; children: ReactNode }) {
-  const [open, setOpen] = useState(initial)
+function ChangeDetails({ open, change, text, skipped, children }: Expansion & { text?: string; skipped?: string; children: ReactNode }) {
   const body = useMemo(() => {
     if (!open) return null
     if (text) return <DiffBlock text={text} />
     return <p className="muted">{skipped || '没有可显示的差异正文'}</p>
   }, [open, text, skipped])
   return (
-    <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details open={open} onToggle={(e) => { if (open !== e.currentTarget.open) change(e.currentTarget.open) }}>
       {children}
       {body}
     </details>
@@ -467,8 +515,9 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
               {layer}
               <span className="count">{rows.length}</span>
             </h3>
-            {rows.map((row) => (
-              <ChangeDetails key={layer + row.file} initial={opened.has(layer + row.file)} text={row.text}>
+            <ChangeRows key={v.hash} layer={layer} rows={rows} opened={opened}
+              selected={pick ? selected : undefined}>{(row, expansion) => (
+              <ChangeDetails key={row.file} {...expansion} text={row.text}>
                 <summary>
                   {pick && (
                     <input
@@ -483,7 +532,7 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
                   <span className="end small">{lineCount(row.text)}</span>
                 </summary>
               </ChangeDetails>
-            ))}
+            )}</ChangeRows>
           </section>
         )
       })}
@@ -494,8 +543,9 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
           <span className="count">{untracked.length}</span>
           <span className="end small">默认不纳入复核</span>
         </h3>
-        {untracked.map((u) => (
-          <ChangeDetails key={u.file} initial={opened.has('新文件' + u.file)} text={u.text}
+        <ChangeRows key={v.hash} layer="新文件" rows={untracked} opened={opened}
+          selected={pick ? selected : undefined}>{(u, expansion) => (
+          <ChangeDetails key={u.file} {...expansion} text={u.text}
             skipped={u.text ? undefined : (u.skipped || '没有可显示的差异正文') + '，不能纳入复核。'}>
             <summary>
               {pick && (
@@ -512,7 +562,7 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
               <span className="end small">{u.skipped ?? kb(u.bytes)}</span>
             </summary>
           </ChangeDetails>
-        ))}
+        )}</ChangeRows>
       </section>
       )}
       {v.truncated && <p className="muted">差异较大，这里只显示前 2 MB。版本判断按完整内容计算。</p>}
