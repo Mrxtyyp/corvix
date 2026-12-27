@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Code2, Files, GitBranch, 
 import type { AgentProfile, Command, Data, Job, Preparation, Task, TeamView } from './model'
 import { money, tokens, totalMoney } from './usage'
 import { Modal } from './views'
+import { TeamDecision } from './team-decision'
 import { HandoffButton } from './handoff'
 import { ParallelPage } from './parallel'
 import { WorkflowEditor } from './workflow-editor'
@@ -441,10 +442,10 @@ function Detail({ view, tasks, data, submit, open, off, send }: {
       <div className="actions"><button disabled={off} onClick={cancel}>取消</button>
         <button className="primary" disabled={off} onClick={confirm}>{requests.length ? '确认开发及 ' + requests.length + ' 次准备' : preview.packets.length > 1 ? '确认并行派发' : '确认派发'}</button></div>
     </Modal>}
-    {decision && <Modal title={decision === 'accept' ? '验收当前版本' : '终止任务'} close={() => decide(undefined)}>
+    {decision && <TeamDecision task={parent} view={view} off={disabled} outage={data.outage}
+      title={decision === 'accept' ? '验收当前版本' : '终止任务'} label={decision === 'accept' ? '记录验收' : '确认终止'}
+      close={() => decide(undefined)} confirm={({ teamRev }) => submit(decision, { teamRev }, reset)}>
       <p>{decision === 'accept' ? '请核实岗位报告和产物。验收只记录结论，不会提交、合并或推送代码。' : '终止后不能继续派发，工作树与历史记录会保留。'}</p>
-      <div className="actions"><button onClick={() => decide(undefined)}>取消</button>
-        <button className="primary" disabled={disabled} onClick={() => submit(decision, {}, reset)}>{decision === 'accept' ? '记录验收' : '确认终止'}</button></div>
-    </Modal>}
+    </TeamDecision>}
   </div></div>
 }
