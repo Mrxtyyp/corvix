@@ -108,6 +108,24 @@ test('一次提示全部非法名称，副本名前缀截断不留空格或半�
   assert.equal(unused(prefix + '𠮷', [blank(prefix + ' 副本')], true), prefix + ' 副本 2')
 })
 
+test('长名称只报一处长度问题，收短到 36 个 UTF-16 单元后才可保存', () => {
+  const name = '模'.repeat(34) + '𠮷'
+  const draft = blank(name + '末')
+  draft.nodes[0].title = name + '尾'
+  const { levels, issues } = analyzeDraft(draft)
+  assert.deepEqual(levels, [])
+  assert.deepEqual(issues.map(issue => issue.node), [undefined, 'start'])
+  assert.ok(issues.every(issue => issue.message.includes('36')))
+  const storage = local()
+  const library = readLibrary(storage)
+  assert.throws(() => updateLibrary(library, null, draft, storage))
+  assert.equal(storage.writes, 0)
+  draft.name = draft.nodes[0].title = name
+  assert.deepEqual(analyzeDraft(draft).issues, [])
+  updateLibrary(library, null, draft, storage)
+  assert.deepEqual(readLibrary(storage).items, [draft])
+})
+
 test('最多保存 24 个个人模板，达到上限仍可替换或删除已有项', () => {
   const storage = local()
   let state = readLibrary(storage)

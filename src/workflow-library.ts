@@ -49,11 +49,12 @@ export const withoutNode = (nodes: WorkflowNode[], id: string) =>
 
 const key = 'corvix.workflow.v1'
 const maxItems = 24
+export const labelLimit = 36
 export type Library = { items: Workflow[]; raw: string | null; error?: string }
 type StoragePort = Pick<Storage, 'getItem' | 'setItem'>
 
 // 这里仅保存短标签和结构。禁止把路径、指令正文或明显的凭据当作名称写入本地模板。
-const validLabel = (name: string) => name.length <= 36 && !!name.trim() &&
+const validLabel = (name: string) => name.length <= labelLimit && !!name.trim() &&
   /^[\p{L}\p{N} _·.（）()—、-]+$/u.test(name) &&
   !/(?:\bsk-|gh[pousr]_|github_pat_|bearer |[a-zA-Z0-9_-]{24})/i.test(name)
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
@@ -70,9 +71,11 @@ export function unused(base: string, items: Workflow[], copy = false) {
 export function analyzeDraft(draft: Workflow) {
   const result = analyze(draft)
   const hint = '请使用简短名称，不填路径、密钥或指令。'
-  if (draft.name.trim() && !validLabel(draft.name)) result.issues.push({ message: '模板名称 · ' + hint })
+  // 长度问题已由 analyze 报出，避免同一处再提示一次。
+  const illegal = (value: string) => value.length <= labelLimit && !!value.trim() && !validLabel(value)
+  if (illegal(draft.name)) result.issues.push({ message: '模板名称 · ' + hint })
   for (const node of draft.nodes) {
-    if (node.title.trim() && !validLabel(node.title)) result.issues.push({ node: node.id, message: hint })
+    if (illegal(node.title)) result.issues.push({ node: node.id, message: hint })
   }
   if (result.issues.length) result.levels = []
   return result

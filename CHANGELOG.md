@@ -104,6 +104,8 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - If adding a hosted model failed just after the device was revoked on the website, the app kept showing you as signed in. It now returns to the sign-in page and says that the sign-in is no longer valid.
 - Project conversations flag unreadable command arguments and show tool names that match built-in properties as unknown operations. Other steps and the overview remain accessible.
 
+- Workflow templates now keep the full text of long template, node and copy names so you can shorten them before saving.
+
 ### Limits
 
 Verified only on macOS (Apple silicon). The private DMG uses an ad hoc signature and has not been notarized by Apple. macOS may block launch after download. The system proxy is not used for model requests. Claude Code can be selected but has not been verified with the real tool. [Skills testing](docs/product/acceptance.en.md) covered a public GitHub repository and a read-only Codex CLI turn. Comparing a Skill against a real upstream change remains untested. See the [README](README.md#known-limitations) for the full list.
