@@ -45,6 +45,7 @@ async function check(theme) {
     agents: [{ id: 'role', name: '演示岗位'.repeat(10), executor, skills: [], directory: '',
       icon: 'bot', prompt: '核对示例', enabled: true, access: 'read' }],
   }
+  const saves = []
   const win = new BrowserWindow({ show: false, width: 720, height: 520, useContentSize: true, titleBarStyle: 'hiddenInset', webPreferences })
   const wc = win.webContents
   const decisions = []
@@ -53,7 +54,7 @@ async function check(theme) {
     if (req.type === 'select' || req.type === 'chat-send') decisions.push(req.type)
     if (req.type === 'read') wc.send('projection', { data })
     if (req.type === 'reject') wc.send('projection', { data: { ...data, serial: 2, tasks: [{ ...task, preview: null }] } })
-    if (req.type === 'agent-profile') wc.send('projection', { id: req.id, error })
+    if (req.type === 'agent-profile') saves.push(req)
   }
   ipcMain.on('command', command)
   const js = (fn, ...args) => wc.executeJavaScript('(' + fn + ')(...' + JSON.stringify(args) + ')', true)
@@ -89,6 +90,18 @@ async function check(theme) {
     fs.writeFileSync(path.join(process.env.CX_SHOTS, theme + '-' + name + '.png'), image.resize({ width: 720 }).toPNG())
   }
   try {
+    // 复制时必须保留完整字符，停用的岗位也占名。
+    const base = '甲'.repeat(34)
+    const cases = [
+      [base + '𠮷乙', base + '𠮷乙 副本'],
+      [base + '👩‍💻乙', base + ' 副本'],
+      ['QA', 'QA 副本 3'],
+      [base + '𠮷丙', base + ' 副本 2'],
+    ]
+    const taken = ['qa 副本', 'QA 副本 2', base + '𠮷丙 副本']
+    for (const name of [...cases.map(x => x[0]), ...taken]) {
+      data.agents.push({ ...data.agents[0], name, id: 'copy-' + data.agents.length, enabled: !taken.includes(name) })
+    }
     await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
     await see(t => document.documentElement.dataset.theme === t && !!document.querySelector('dialog[open]'), theme)
     assert.deepEqual(await js(() => [innerWidth, innerHeight]), [720, 520])
@@ -134,9 +147,59 @@ async function check(theme) {
     await click('.model-choice')
     await click('.model-options button:last-child')
     await see(m => document.querySelector('.model-choice')?.title.endsWith(m), model)
+    // 不能按浏览器自动截短后的岗位指令保存。缩短到各自上限后，仍需用户点击。
+    const values = {}
+    for (const [key, sel, max] of [
+      ['prompt', '.ac-editor textarea', 8000],
+      ['name', '.ac-editor input[placeholder^="例如"]', 40],
+      ['description', '.ac-editor input[placeholder^="用一句话"]', 120],
+    ]) {
+      const exact = '甲'.repeat(max - 2) + '😀'
+      const long = exact + '仅核对'
+      const fill = async value => {
+        await js(s => { const f = document.querySelector(s); f.focus(); f.select() }, sel)
+        await wc.insertText(value)
+        await js(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))))
+      }
+      await fill(long)
+      const state = await js(s => {
+        const f = document.querySelector(s)
+        const button = document.querySelector('.ac-footer .primary')
+        const hint = document.getElementById(f.getAttribute('aria-describedby'))
+        f.select()
+        const selected = f.value.slice(f.selectionStart, f.selectionEnd)
+        const off = button.disabled
+        button.click()
+        return { selected, off, invalid: f.getAttribute('aria-invalid'), warning: hint?.textContent }
+      }, sel)
+      assert.equal(state.selected.length, long.length, key + ' 末尾不能被丢弃')
+      assert.ok(state.selected === long && state.off && state.invalid === 'true' && state.warning?.includes(String(max)))
+      assert.equal(saves.length, 0)
+      await fill(exact)
+      await see(s => !document.querySelector(s).hasAttribute('aria-invalid') && !document.querySelector('.ac-footer .primary').disabled, sel)
+      values[key] = exact
+    }
     await tab('.ac-footer button', '.ac-footer .primary')
     await click('.ac-footer .primary')
+    await see(() => document.querySelector('.ac-footer .primary')?.disabled)
+    assert.equal(saves.length, 1)
+    for (const [key, value] of Object.entries(values)) assert.ok(saves[0].profile[key] === value, key + ' 保存原文')
+    // 延迟保存回执。期间的新输入不能在成功回执到达时被静默丢掉，原文仍可选中复制。
+    const draft = await js(() => {
+      const f = document.querySelector('.ac-editor textarea')
+      f.focus()
+      f.select()
+      return f.value.slice(f.selectionStart, f.selectionEnd)
+    })
+    await wc.insertText('等待中误输入')
+    assert.deepEqual(await js(() => {
+      const f = document.querySelector('.ac-editor textarea')
+      return [f.value, f.readOnly, document.querySelector('.model-choice').disabled]
+    }), [draft, true, true])
+    assert.equal(saves[0].profile.prompt, draft)
+    wc.send('projection', { id: saves[0].id, error })
     await see(() => !!document.querySelector('.ac [role=alert]'))
+    assert.ok(await js(() => !document.querySelector('.ac-editor textarea').readOnly && !document.querySelector('.model-choice').disabled))
     await shot('error')
     assert.ok(await js(() => {
       const a = document.querySelector('.ac [role=alert]')
@@ -152,6 +215,18 @@ async function check(theme) {
     await tab('.ac-footer button', '.ac-footer .primary')
     await click('.ac-footer button')
     await see(() => !!document.querySelector('.ac-actions'))
+    const names = []
+    for (const [i, [name]] of cases.entries()) {
+      await js(index => document.querySelectorAll('.ac-person')[index + 1].click(), i)
+      await see(text => document.querySelector('.ac-heading h2')?.textContent === text, name)
+      await click('.ac-actions button:nth-child(2)')
+      await see(() => !!document.querySelector('.ac-editor'))
+      names.push(await js(() => document.querySelector('.ac-editor input[placeholder^="例如"]').value))
+      await click('.ac-footer button')
+      await see(() => !!document.querySelector('.ac-actions'))
+    }
+    assert.deepEqual(names, cases.map(x => x[1]), '建议名称不截断字符，也不与现有岗位重名')
+    assert.equal(saves.length, 1, '打开副本不会自动保存')
     console.log(theme, '720×520 审批、侧栏、模型、岗位保存错误与取消通过')
 
     // 带着草稿去查技能，失联后应能仅在窗口内回到上一个对话，复制未发送的文字。
