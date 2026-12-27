@@ -64,6 +64,7 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - If the scheduler disconnects, the open canvas becomes read-only. You can switch pages and return in the same window to copy text even if the save is unconfirmed.
 
 ### Fixed
+- When a model service URL changes, the canvas updates card names and the side panel together. Links and imported images use the current model’s frame and reference options. Late replies no longer replace the current catalog.
 
 - Dragging a connection on a large canvas now reuses the valid targets for the same source, keeping highlights responsive as the pointer moves.
 - Long unbroken errors in the agent editor now wrap and scroll so the form and actions remain accessible.
