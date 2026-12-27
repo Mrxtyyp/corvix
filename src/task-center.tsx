@@ -327,6 +327,33 @@ function Detail({ view, tasks, data, submit, open, off, send }: {
     else submit(to ? 'ask' : 'prepare', { role: to, text, files: selected, prepareRoles })
   }
   const disabled = off || !!live.length
+  const tooLong = text.length > 1600
+  const [replacement, replace] = useState<{ id: string; rev: string; forward: boolean }>()
+  // 只记来源编号，填入时重新取当前展示的回复。改稿、换接收方或任务变化后取消替换。
+  const source = replacement && replacement.rev === view.rev && !disabled && !team.closed
+    ? turns.find((x) => x.id === replacement.id && x.summary) : undefined
+  const other = (role: Job) => team.people.find((p) => p.role !== role)
+  useEffect(() => { if (replacement && !source) replace(undefined) }, [replacement, source])
+  function quote(x: TeamView['turns'][number], forward: boolean, confirmed = false) {
+    if (disabled || !x.summary) return
+    if (text && !confirmed) {
+      replace({ id: x.id, rev: view.rev, forward })
+    } else {
+      const title = member(x.role).title
+      if (forward) {
+        const recipient = other(x.role)
+        if (!recipient) return
+        target(recipient.role)
+        change('来自 @' + title + ' 的回复\n' + x.summary)
+      } else {
+        const excerpt = Array.from(x.summary).slice(0, 200).join('')
+        target(x.role)
+        change('回复 @' + title + ' 关于“' + excerpt + (excerpt === x.summary ? '' : '…（节选）') + '”\n')
+      }
+      replace(undefined)
+    }
+    box.current?.focus()
+  }
   const reset = () => { change(''); target(''); decide(undefined); pick(undefined); setChosen({}) }
   const confirm = () => submit('approve', { preview: preview!.id }, reset)
   const cancel = () => !off && submit('cancel', { preview: preview!.id }, () => setChosen({}))
@@ -367,17 +394,26 @@ function Detail({ view, tasks, data, submit, open, off, send }: {
           <small>可选 · 每岗额外请求一次，仅发送需求与本次补充。不会执行测试或读取文件。</small>
         </div>}
         <div className="tc-compose">
-          <select aria-label="消息接收方" value={to} onChange={(e) => target(e.target.value as Job | '')}>
+          <select aria-label="消息接收方" value={to} onChange={(e) => { replace(undefined); target(e.target.value as Job | '') }}>
             <option value="">当前步骤</option>
             {team.people.map((p) => <option value={p.role} key={p.id}>@{p.title}</option>)}
           </select>
-          <textarea ref={box} rows={2} maxLength={1600} value={text} onChange={(e) => change(e.target.value)}
+          <textarea ref={box} rows={2} aria-invalid={tooLong || undefined} value={text}
+            onChange={(e) => { replace(undefined); change(e.target.value) }}
             placeholder={to ? '仅发送这条消息，独立只读咨询' : stage === 'reply' ? '答复开发提出的问题' : stage === 'accept' ? view.round <= team.limit ? '填写返工要求，或选择 @ 岗位单独提问' : '已到返工上限，可选择 @ 岗位单独提问' : '补充要求，或选择 @ 岗位单独提问'} />
         </div>
+        {source && replacement && <div role="alert" className="row">
+          <span className="tc-copy">{replacement.forward
+            ? '把 @' + member(source.role).title + ' 的回复转给 @' + other(source.role)?.title
+            : '回复 @' + member(source.role).title}，替换未发送的内容？</span>
+          <button onClick={() => replace(undefined)}>保留原稿</button>
+          <button onClick={() => quote(source, replacement.forward, true)}>替换原稿</button>
+        </div>}
+        {tooLong && <p role="alert" className="conflict">当前 {text.length} / 1600，请缩短内容后再预览。</p>}
         <div className="row">
           {!to && stage === 'accept' && view.round <= team.limit ?
-            <button disabled={disabled || !text.trim()} onClick={() => submit('return', { text, prepareRoles })}>预览返工要求</button> : <small>外发前可核对内容与接收方</small>}
-          <button className="end primary" disabled={disabled || (!to && !stage) || ((!!to || stage === 'reply') && !text.trim())} onClick={prepare}>
+            <button disabled={disabled || !!source || tooLong || !text.trim()} onClick={() => submit('return', { text, prepareRoles })}>预览返工要求</button> : <small>外发前可核对内容与接收方</small>}
+          <button className="end primary" disabled={disabled || !!source || tooLong || (!to && !stage) || ((!!to || stage === 'reply') && !text.trim())} onClick={prepare}>
             {stage === 'accept' && !to ? <Check /> : <Send />}{to ? '预览消息' : stages[stage] || '请选择岗位'}</button></div>
       </>}
       {team.closed && <small>{when(team.closed.at)} · v1.{team.closed.version} · {team.closed.accepted ? '人工验收，代码尚未合并' : '已终止，保留工作记录'}</small>}
@@ -404,15 +440,10 @@ function Detail({ view, tasks, data, submit, open, off, send }: {
             <details><summary>发出的内容</summary><pre>{x.text}</pre></details>
             {x.summary && <><small>模型回复 · 执行证据请查看对话</small><p className="tc-copy">{x.summary}</p></>}
             {!!op.decisions?.length && <small>操作审批 {op.decisions.length} 次 · 已批准 {op.decisions.filter((d) => d.approved).length} 次 · 收到结果 {op.decisions.filter((d) => d.results?.length).length} 次</small>}
-            {x.summary && !team.closed && !live.length && <div className="row"><button className="quiet" onClick={() => {
-              target(x.role)
-              change(('回复 @' + member(x.role).title + ' 关于“' + x.summary!.slice(0, 200) + '”\n'))
-              box.current?.focus()
-            }}>回复</button>{team.people.length > 1 && <button className="quiet" onClick={() => {
-              target(team.people.find((p) => p.role !== x.role)?.role ?? 'dev')
-              change(('来自 @' + member(x.role).title + ' 的回复\n' + x.summary).slice(0, 1600))
-              box.current?.focus()
-            }}>转发给其他岗位</button>}</div>}
+            {x.summary && !team.closed && !live.length && <div className="row">
+              <button className="quiet" disabled={disabled} onClick={() => quote(x, false)}>回复</button>
+              {team.people.length > 1 && <button className="quiet" disabled={disabled} onClick={() => quote(x, true)}>转发给其他岗位</button>}
+            </div>}
           </div>
         })}
         <div><b>创建协作计划</b> · {when(team.at)}</div>
