@@ -48,13 +48,25 @@ async function check(theme, stage) {
     await run(s => document.querySelector(s).click(), selector)
     await frame()
   }
-  async function input(selector, value) {
+  async function paste(selector, value) {
     await run(s => { const f = document.querySelector(s); f.focus(); f.select() }, selector)
     await wc.insertText(value)
+    await frame()
+  }
+  async function input(selector, value) {
+    await paste(selector, value)
     await until(() => run((s, v) => document.querySelector(s)?.value === v, selector, value))
   }
   const submit = '.service-editor .actions .primary'
-  const cli = stage === 'cli'
+  const cli = stage === 'cli' || stage === 'long-path'
+  const fields = {
+    'long-path': ['.cli-entry input', '/tmp/'.padEnd(1024, 'a')],
+    'long-base': ['.service-endpoint label:last-child input', 'https://example.invalid/'.padEnd(500, 'a')],
+    'long-name': ['.service-endpoint input', '示'.repeat(60)],
+    'long-key': ['input[type=password]', 'x'.repeat(512)],
+    'long-image': ['.service-media label:first-child input', 'i'.repeat(200)],
+    'long-video': ['.service-media label:last-child input', 'v'.repeat(200)],
+  }
   const checkOnly = stage === 'check' || stage === 'roles'
   const adding = stage === 'new' || stage === 'duplicate'
   const pending = adding || ['pending', 'stale', 'reject', 'success', 'unbound', 'wrong'].includes(stage)
@@ -80,6 +92,18 @@ async function check(theme, stage) {
       await input('.service-endpoint input', '改名草稿')
       await input('.service-chat textarea', '模型甲\n模型乙')
       await input('input[type=password]', 'synthetic-test-value')
+      if (stage === 'long-lost') await input('input[type=password]', 'x'.repeat(513))
+      if (stage === 'long-host') {
+        await input('.service-endpoint label:last-child input', 'https://' + 'a'.repeat(61) + '.invalid/v1')
+        await input('.service-endpoint input', ' ')
+        assert.ok(await run(s => !!document.querySelector(s + ':disabled') &&
+          document.querySelector('.service-endpoint input').getAttribute('aria-invalid') === 'true', submit))
+        await input('.service-endpoint input', '短名称')
+        await click(submit)
+        await until(() => requests.length === 1)
+        assert.deepEqual(requests.map(r => r.action), ['save-profile'])
+        return
+      }
       if (stage === 'catalog') await click('.service-media + p + .service-heading button')
       if (pending) {
         await click(submit)
@@ -105,6 +129,37 @@ async function check(theme, stage) {
           return
         }
       }
+    }
+    if (fields[stage]) {
+      const [field, valid] = fields[stage]
+      const full = valid + (stage === 'long-key' ? 'y' : '/other')
+      const save = cli ? '.cli-entry .primary' : submit
+      await paste(field, full)
+      const checkCatalog = stage === 'long-base' || stage === 'long-key'
+      const result = await run((s, v, b, catalog, limit) => {
+        const f = document.querySelector(s)
+        const d = f.closest('dialog')
+        const button = document.querySelector(b)
+        const buttons = [...d.querySelectorAll('.service-heading button')]
+        const blocked = !catalog || (buttons.length === 2 && buttons.every(el => el.disabled))
+        const ok = f.value === v && f.getAttribute('aria-invalid') === 'true' &&
+          d.innerText.includes(String(limit)) && !d.innerText.includes(v.slice(0, 40))
+        button.click()
+        return { ok, blocked, disabled: button.disabled }
+      }, field, full, save, checkCatalog, valid.length)
+      await frame()
+      assert.deepEqual(requests.map(r => r.action), [], stage + ' 不应保存被截短的内容')
+      assert.deepEqual(result, { ok: true, blocked: true, disabled: true })
+      await input(field, valid)
+      if (checkCatalog) {
+        await click('.service-media + p + .service-heading button')
+        assert.equal(await run(() => document.querySelectorAll('dialog[open]').length), 2)
+        await click('dialog[open] dialog[open] .actions button')
+      }
+      await click(save)
+      await until(() => requests.length === 1)
+      assert.deepEqual(requests.map(r => r.action), [cli ? 'save-cli' : 'save-profile'])
+      return
     }
     if (stage === 'catalog' || checkOnly) assert.equal(await run(() => document.querySelectorAll('dialog[open]').length), 2)
     if (stage === 'stale') send({ id: requests[0].id, data: { ...data, serial: 2 } })
@@ -133,6 +188,7 @@ async function check(theme, stage) {
     assert.equal(state.dialogs, 1)
     assert.equal(state.secret, false)
     assert.doesNotMatch(state.text, /服务已保存|正在保存|synthetic-test-value/)
+    assert.ok(!state.text.includes('x'.repeat(40)))
     assert.match(state.text, /核实/)
     assert.ok(state.overflow <= 1)
     if (!checkOnly) {
@@ -162,6 +218,7 @@ app.whenReady().then(async () => {
   const failed = []
   for (const theme of ['blade', 'ink']) for (const stage of [
     'edit', 'catalog', 'check', 'roles', 'cli', 'pending', 'stale', 'duplicate', 'wrong', 'unbound', 'reject', 'success', 'new',
+    'long-path', 'long-base', 'long-name', 'long-key', 'long-image', 'long-video', 'long-lost', 'long-host',
   ]) {
     try {
       await check(theme, stage)

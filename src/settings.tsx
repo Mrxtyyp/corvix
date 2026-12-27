@@ -91,6 +91,7 @@ function CliRow({ entry: c, data, send, readOnly }: { entry: CliEntry; data: Dat
   const [models, setModels] = useState(c.models.join('\n'))
   const status = data.settings?.clis?.[c.id]
   const list = [...new Set(models.split('\n').map((m) => m.trim()).filter(Boolean))]
+  const longPath = path.length > 1024
   const invalid = list.length > 20 || list.some((m) => m.length > 200)
   const dirty = (c.path ?? '') !== path.trim() || JSON.stringify(list) !== JSON.stringify(c.models)
   return (
@@ -98,11 +99,13 @@ function CliRow({ entry: c, data, send, readOnly }: { entry: CliEntry; data: Dat
       <div className="row"><h3><Terminal />{cliLabel(c)}</h3>
         <span className="end" /><Badge text={status ? STATUS[status.status] + (status.version ? ' · ' + status.version : '') : '未检测'} />
       </div>
-      <label className="field">可执行文件路径<input readOnly={readOnly} aria-label={cliLabel(c) + ' 路径'} maxLength={1024} value={path} placeholder={status?.path || '留空自动查找'} onChange={(e) => setPath(e.target.value)} /></label>
+      <label className="field">可执行文件路径<input readOnly={readOnly} aria-label={cliLabel(c) + ' 路径'} aria-invalid={longPath} value={path} placeholder={status?.path || '留空自动查找'} onChange={(e) => setPath(e.target.value)} />
+        {longPath && <span className="conflict" role="alert">路径不能超过 1024 个字符。</span>}
+      </label>
       <label className="field">可选模型 ID<textarea readOnly={readOnly} aria-label={cliLabel(c) + ' 可选模型 ID'} rows={2} placeholder="每行一个；不填时使用工具默认模型" value={models} onChange={(e) => setModels(e.target.value)} /></label>
       <div className="actions inline">
         <span className="small grow">{invalid ? '最多 20 个模型，每个 ID 不超过 200 字' : dirty ? '更改待保存' : '当前配置 · ' + (c.models.length ? c.models.length + ' 个模型及工具默认值' : '工具默认模型')}</span>
-        <button className="primary" disabled={readOnly || invalid || !dirty} onClick={() => send('settings', { action: 'save-cli', cliId: c.id, path: path.trim(), models: list })}>保存 {cliLabel(c)}</button>
+        <button className="primary" disabled={readOnly || longPath || invalid || !dirty} onClick={() => send('settings', { action: 'save-cli', cliId: c.id, path: path.trim(), models: list })}>保存 {cliLabel(c)}</button>
       </div>
     </article>
   )
