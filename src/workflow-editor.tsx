@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, ArrowDown, Check, ChevronRight, Copy, Eye, GitFork, ListChecks, LockKeyhole, Plus, Trash2, UserCheck } from 'lucide-react'
 import { Modal } from './views'
 import type { Role, Workflow, WorkflowNode } from './workflow-plan'
-import { analyzeDraft, blank, examples, insert, kindNames, readLibrary, roleNames, unused, updateLibrary, withoutNode } from './workflow-library'
+import { analyzeDraft, blank, examples, insert, kindNames, labelLimit, readLibrary, roleNames, unused, updateLibrary, withoutNode } from './workflow-library'
 import './workflow.css'
 
 const icons = { step: ArrowDown, parallel: GitFork, approval: UserCheck }
@@ -10,7 +10,11 @@ const roles = Object.keys(roleNames) as Role[]
 const kinds = Object.keys(kindNames) as WorkflowNode['kind'][]
 const assigned = (n: WorkflowNode) => n.kind === 'approval' ? '负责人确认' : n.roles.map((r) => roleNames[r]).join(' + ') || '未选岗位'
 const number = (i: number) => String(i + 1).padStart(2, '0')
+const lengthHint = (value: string, id = 'wf-issues') => value.length > labelLimit
+  ? { 'aria-invalid': true, 'aria-describedby': id } : {}
 export function labelOf(nodes: WorkflowNode[], n: WorkflowNode) {
+  // 超长草稿只在输入框中保留，图、依赖与错误提示用序号定位。
+  if (n.title.length > labelLimit) return number(nodes.indexOf(n)) + ' · 名称过长'
   const title = n.title.trim()
   // 同名步骤仍按唯一 id 连线，在依赖、预览和错误提示中也要能区分。
   const duplicate = !title || nodes.some((v) => v.id !== n.id && v.title.trim() === title)
@@ -83,7 +87,7 @@ function Inspector({ nodes, current, select, change, remove }: NodesProps & {
   const n = current
   return <div className="wf-inspector">
     <div className="row"><h3>节点设置</h3><button className="quiet end" aria-label="删除节点" disabled={nodes.length === 1} onClick={remove}><Trash2 /></button></div>
-    <label>节点名称<input type="text" value={n.title} maxLength={36} onChange={(e) => change({ title: e.target.value })} /></label>
+    <label>节点名称<input type="text" value={n.title} {...lengthHint(n.title)} onChange={(e) => change({ title: e.target.value })} /></label>
     <fieldset><legend>节点类型</legend>
       <div className="wf-types">{kinds.map((kind) => {
         const Icon = icons[kind]
@@ -182,7 +186,7 @@ export function WorkflowEditor({ close, setup, busy }: {
     }
   }
   function removeNode() {
-    ask({ title: '删除节点？', text: '将删除“' + current.title + '”及它的依赖连线。请重新核对前置条件。', button: '确认删除节点', run() {
+    ask({ title: '删除节点？', text: '将删除“' + labelOf(nodes, current) + '”及它的依赖连线。请重新核对前置条件。', button: '确认删除节点', run() {
       const remaining = withoutNode(nodes, id)
       update({ ...draft, nodes: remaining })
       select(remaining[0].id)
@@ -208,11 +212,12 @@ export function WorkflowEditor({ close, setup, busy }: {
       <button className="primary" onClick={() => { ask(undefined); confirm.run() }}>{confirm.button}</button></div>
   </Modal>
   if (copy !== undefined) return <Modal title="保存模板副本" close={cancelCopy}>
-    <label className="wf-copy">副本名称<input type="text" value={copy} maxLength={36} onChange={(e) => { warn(''); setCopy(e.target.value) }} /></label>
+    <label className="wf-copy">副本名称<input type="text" value={copy} {...lengthHint(copy, 'wf-copy-limit')} onChange={(e) => { warn(''); setCopy(e.target.value) }} /></label>
     <small>仅将名称、模拟岗位与依赖保存在本机。请勿填写敏感信息。</small>
+    {copy.length > labelLimit && <p role="alert" id="wf-copy-limit">副本名称最多 {labelLimit} 个字符，请缩短后再保存。</p>}
     {error && <p role="alert">{error}</p>}
     <div className="actions"><button onClick={cancelCopy}>取消</button>
-      <button className="primary" disabled={!copy.trim()} onClick={() => write(null, { ...draft, name: copy.trim() })}>确认保存副本</button></div>
+      <button className="primary" disabled={!copy.trim() || copy.length > labelLimit} onClick={() => write(null, { ...draft, name: copy.trim() })}>确认保存副本</button></div>
   </Modal>
   return <Modal title="流程模板" close={() => preview ? show(false) : leave(close)}>
     <div className="wf">
@@ -236,7 +241,7 @@ export function WorkflowEditor({ close, setup, busy }: {
         </div>
         <div className="wf-main">
           <div className="wf-bar">
-            {builtIn ? <h3>{draft.name}</h3> : <input type="text" maxLength={36} aria-label="模板名称" value={draft.name}
+            {builtIn ? <h3>{draft.name}</h3> : <input type="text" {...lengthHint(draft.name)} aria-label="模板名称" value={draft.name}
               onChange={(e) => update({ ...draft, name: e.target.value })} />}
             {dirty && <small>未保存</small>}
             <button className="end" disabled={nodes.length >= 16} onClick={add} title="在选中节点之后插入，出口确认前插入"><Plus />插入节点</button>
@@ -245,7 +250,7 @@ export function WorkflowEditor({ close, setup, busy }: {
           </div>
           <Diagram {...{ nodes, current, select }} plan={analysis} />
           {valid ? <div className="wf-status" role="status"><Check />{notice || '依赖校验通过'} · {analysis.levels.length} 个阶段 · {nodes.length} 个节点</div> :
-            <div className="wf-issues" role="alert"><b>请先修复依赖或节点设置</b>{analysis.issues.map((issue, i) => {
+            <div className="wf-issues" id="wf-issues" role="alert"><b>请检查名称、依赖和节点设置</b>{analysis.issues.map((issue, i) => {
               const node = nodes.find((v) => v.id === issue.node)
               return node ? <button key={i} onClick={() => select(node.id)}>
                 <AlertTriangle />{labelOf(nodes, node)} · {issue.message}</button> : <div key={i}>{issue.message}</div>

@@ -57,6 +57,8 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - Failed file previews now show the reason and hide the actions for mentioning the file or viewing changes. Old contents are cleared while the preview reloads.
 - If adding a hosted model failed just after the device was revoked on the website, the app kept showing you as signed in. It now returns to the sign-in page and says that the sign-in is no longer valid.
 
+- Workflow templates now keep the full text of long template, node and copy names so you can shorten them before saving.
+
 ### Limits
 
 Verified only on macOS (Apple silicon). The private DMG uses an ad hoc signature and has not been notarized by Apple. macOS may block launch after download. The system proxy is not used for model requests. Claude Code can be selected but has not been verified with the real tool. Skills have not been verified with the real Codex CLI or GitHub. See the [README](README.md#known-limitations) for the full list.
