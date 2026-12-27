@@ -202,12 +202,19 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   now.current = doc
   const edit = useCallback((next: (d: CanvasDoc) => CanvasDoc, merge = '') => {
     const was = now.current
-    if (!was) return
+    if (!was) return false
     const to = next(was)
-    if (to === was) return
+    if (to === was) return false
+    // 与 canvas-store 的数量上限一致。超限时不写入撤销记录，也不选中未添加的卡片。
+    const limit = to.cards.length > 500 ? '500 张卡片' : to.edges.length > 2000 ? '2000 条连线' : ''
+    if (limit) {
+      warn('一张画布最多容纳 ' + limit + '。请减少数量后重试。')
+      return false
+    }
     now.current = to
     setPast((p) => remember(p, was, merge))
     setDoc(to)
+    return true
   }, [])
   const travel = (back: boolean) => {
     const r = doc && step(past, doc, back)
@@ -389,8 +396,8 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
         if (no) warn(no)
         else {
           warn('')
-          edit((d) => link(d, a.from, target, knownModel(d.cards.find((c) => c.id === target))))
-          select(new Set([target]))
+          const linked = edit((d) => link(d, a.from, target, knownModel(d.cards.find((c) => c.id === target))))
+          if (linked) select(new Set([target]))
         }
       }
       setLine(null)
@@ -427,10 +434,11 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
       const base = generationDefaults(kind, profiles, like)
       const card: CanvasCard = { id, kind, x: 0, y: 0, w: size.w, ...JSON.parse(JSON.stringify(base)), ...more }
       Object.assign(card, freeSpot(d.cards, sizes, want, { w: card.w, h: roomOf(card, sizes) }))
-      edit((d) => {
+      const added = edit((d) => {
         const next = { ...d, cards: [...d.cards, card] }
         return into ? link(next, id, into.id, knownModel(into)) : from.reduce((x, c) => link(x, c.id, id, knownModel(card)), next)
       })
+      if (!added) return ''
       select(new Set([id]))
       if (kind === 'text' && !more.text) writing.current = id
       return id
@@ -485,8 +493,13 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     if (cmd && e.key === 'd' && sel.size)
       return run(() => {
         const r = duplicate(doc, sel, () => crypto.randomUUID())
-        edit(() => r.doc)
-        select(r.ids)
+        // 复制可能一次翻倍。只在这里按 UTF-8 预估大小，避免每次输入都序列化整张画布。
+        const bytes = new TextEncoder().encode(JSON.stringify({ ...r.doc, view: live.current })).byteLength
+        if (bytes > 4 * 1024 * 1024) {
+          warn('复制后画布内容将超过 4 MiB。请减少选中的卡片后重试。')
+          return
+        }
+        if (edit(() => r.doc)) select(r.ids)
       })
     if (cmd && (e.key === '=' || e.key === '+')) return run(() => zoom(1.25))
     if (cmd && e.key === '-') return run(() => zoom(0.8))
