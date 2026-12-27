@@ -107,6 +107,7 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit, acti
   const { preview, round, turns, gate, next = [], rows = [] } = view
   const [selected, select] = useState('')
   const [message, type] = useState('')
+  const longMessage = message.length > 1200
   const [reason, changeReason] = useState('')
   const [dialog, decide] = useState<'confirm-node' | 'restart-flow' | 'close'>()
   const [choice, pick] = useState<{ version: number; files: number[] }>()
@@ -161,14 +162,16 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit, acti
           change={(files) => pick({ version, files })} />}
         <details key={next.some((x) => x.retry) ? 'retry' : 'new'} open={next.some((x) => x.retry)}>
           <summary>{message ? '已填写补充说明' : '补充说明或答复（可选）'}</summary>
-          <textarea rows={2} aria-label="本批补充" placeholder="仅发送给本批岗位" maxLength={1200} value={message} onChange={(e) => type(e.target.value)} />
+          <textarea rows={2} aria-label="本批补充" placeholder="仅发送给本批岗位" readOnly={off} aria-invalid={longMessage}
+            aria-describedby={longMessage ? 'batch-limit' : undefined} value={message} onChange={(e) => type(e.target.value)} />
         </details>
+        {longMessage && <p className="conflict" role="alert" id="batch-limit">请将本批补充缩短到 1200 个字符以内再预览。</p>}
       </>}
       {!finished && !active.length && <div className="row">
         <button className="quiet" disabled={off} onClick={() => decide('close')}>终止任务</button>
         {view.back && <button className="end" disabled={off} onClick={() => decide('restart-flow')}><RotateCcw />退回返工</button>}
         {gate && <button className="primary wf-gate" disabled={off} onClick={() => decide('confirm-node')}><Check /><span>核对 · {name(gate)}</span></button>}
-        {next.length > 0 && <button className={'primary' + (view.back ? '' : ' end')} disabled={off}
+        {next.length > 0 && <button className={'primary' + (view.back ? '' : ' end')} disabled={off || longMessage}
           onClick={() => submit('prepare', { text: message, files: chosen })}><Send />预览派发 · {next.length} 岗</button>}
       </div>}
       {finished && <small>{when(finished.at)} · {finished.accepted ? '人工验收，代码尚未合并' : '已终止，保留历史记录'}</small>}

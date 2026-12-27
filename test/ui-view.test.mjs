@@ -426,6 +426,12 @@ test('调度失联后释放常规协作和工作流的派发预览，恢复后�
     assert.match(offline, /tc-detail/)
     assert.doesNotMatch(offline, /<dialog|本轮核对材料/)
     assert.equal(page(false), online)
+    if (workflow) {
+      teams[0] = { ...teams[0], preview: undefined, next: [{ node: 'qa', role: 'qa' }] }
+      const field = blocked => page(blocked).match(/<textarea[^>]*aria-label="本批补充"[^>]*>/)?.[0]
+      assert.doesNotMatch(field(false), /maxlength|readonly/i)
+      assert.match(field(true), /readonly/i)
+    }
   }
 })
 
