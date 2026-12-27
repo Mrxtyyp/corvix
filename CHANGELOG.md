@@ -45,6 +45,7 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - Earlier versions show the acceptance criteria as they were at the time. Older versions whose criteria changed before this update did not keep the original text and say so.
 - If the canvas fails to save or the scheduler disconnects before you confirm a batch, the dialog explains that the batch has yet to be submitted and lets you return to the canvas.
 - The order sample is no longer shown in the interface and remains only for automated tests.
+- If the scheduler disconnects, the open canvas becomes read-only. You can switch pages and return in the same window to copy text even if the save is unconfirmed.
 
 ### Fixed
 
