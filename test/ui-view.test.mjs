@@ -288,6 +288,22 @@ test('历史版本：页签、概况和复核页只数这个版本的；整项�
   for (const x of ['复核模型', '第一步标题', '777', 'newbase', '运行过的命令']) assert.ok(current.includes(x), x)
 })
 
+test('失联后保留整段超长草稿，提示先复制，核实恢复后也要缩短才能发', () => {
+  const id = 'offline-draft'
+  const d = data()
+  d.chat.task = id
+  for (let i = 0; i < 120; i++) ui.mentionFile(id, '文件夹/' + '甲'.repeat(170) + i + '.txt')
+  ui.mentionFile(id, '最后一个😀.txt')
+  for (const lost of [true, false]) {
+    const m = model({ id }, { lost, failure: lost ? '调度失联' : '' })
+    const html = render(ui.ChatTab, { m, data: d, error: '', mentioned: 0, configure() {} })
+    assert.ok(html.includes('最后一个😀.txt') && html.includes('分段发送'))
+    assert.equal(html.includes('关闭窗口后未发送'), lost)
+    assert.ok(!/<textarea[^>]*maxlength/i.test(html))
+    assert.ok(/<button[^>]*class="primary send"[^>]*disabled/.test(html))
+  }
+})
+
 test('停止后重开仍有占用时可手动核实，普通停止期间不提前显示核实按钮', () => {
   const op = { id: 'o', kind: 'chat', pid: 9, stopping: true, phase: '正在停止' }
   const page = (op, more = {}) => {

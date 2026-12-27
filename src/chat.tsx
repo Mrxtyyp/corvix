@@ -382,6 +382,7 @@ function Composer({ m, data, error, mentioned, granted, verifying, blocked, conf
   const [at, setAt] = useState(0)
   const link = t.chat?.agent
   const agent = link && data.agents?.find((a) => a.id === link.id)
+  const tooLong = draft.length > 20000
   const hint = m.lost ? '调度失联，请复制草稿后退出并重开'
     : m.failure ? '暂时无法发送，请查看错误提示'
     : verifying ? '请先核实进程与磁盘'
@@ -518,6 +519,7 @@ function Composer({ m, data, error, mentioned, granted, verifying, blocked, conf
       {agent && !!agent.skills.length && <SkillChips list={agent.skills.map((s) => ({ id: s.id, name: s.title }))} />}
       <SkillChips list={picks} drop={(id) => keep(picks.filter((s) => s.id !== id))} />
       {m.lost && draft && <p className="conflict" role="alert">{hint}。关闭窗口后未发送的文字可能丢失。</p>}
+      {tooLong && <p id="draft-limit" className="conflict" role="alert">草稿共 {draft.length} 字。每次最多发送 20000 字，请先复制保留全文，再分段发送。</p>}
       <textarea
         ref={box}
         role="combobox"
@@ -526,7 +528,6 @@ function Composer({ m, data, error, mentioned, granted, verifying, blocked, conf
         aria-activedescendant={menu && options.length && !full ? menuId(at) : undefined}
         aria-label="消息"
         value={draft}
-        maxLength={20000}
         placeholder={hint}
         onChange={(e) => {
           setDraft(e.target.value)
