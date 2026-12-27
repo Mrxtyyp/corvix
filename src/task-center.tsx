@@ -192,10 +192,12 @@ export function TaskCenter({ data, queue, chosen, choose, open, agents, menu, se
             <div className="ac-body">
               <div className="ac-list">{filtered.map((x) => {
                 const t = tasks.get(x.id)!
-                const label = filter === '待我处理' ? items.get(x.id)!.label : x.status
+                const action = items.get(x.id)?.label
+                const label = filter === '待我处理' ? action : x.status
+                const replying = action === '待答复' && (x.status === '失败' || x.stage === 'check')
                 return <button className="tc-item" key={x.id} aria-current={x === view || undefined} onClick={() => choose(x.id)}>
                   <span><small className={'mark ' + color(x.status)}>{label}</small><small>{when(t.team!.closed?.at ?? x.turns.at(-1)?.at ?? t.team!.at)}</small></span>
-                  <b>{t.title}</b><small>第 {x.round} 轮 · {items.get(x.id)?.label === '待答复' && x.status === '失败' ? '等待你答复' : x.label}</small>
+                  <b>{t.title}</b><small>第 {x.round} 轮 · {replying ? '等待你答复' : x.label}</small>
                 </button>
               })}</div>
               {tasks.get(view.id)?.team?.flow
@@ -407,7 +409,7 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
         <small>{p.access === 'write' ? '可写' : '只读'} · {last?.verdict ?? last?.phase ?? '等待派发'}</small></div>
     })}</div>
     <div className="tc-next">
-      <div className="row" role="status"><b>{view.label}</b><small className="end" title={v.hash}>v1.{parent.versions.length} · {v.hash.slice(0, 8)}</small></div>
+      <div className="row" role="status"><b>{replying ? '等待你答复' : view.label}</b><small className="end" title={v.hash}>v1.{parent.versions.length} · {v.hash.slice(0, 8)}</small></div>
       {parent.issue && <p>{parent.issue}</p>}
       {live.some((x) => x.phase === '等待进程组退出') && <small>回执已保存。进程全部退出后，系统会自动核对交付版本。</small>}
       {live.map((x) => <button key={x.id} disabled={off} onClick={() => open(x.task)}>{member(x.role).title} · {
@@ -472,8 +474,9 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
           return <div key={x.id}>
             <div className="row"><b>{member(x.role).title}</b><small>第 {x.round} 轮 · {x.kind === 'ask' ? '咨询' : x.verdict || x.phase}</small>
               <button className="quiet end" disabled={off} onClick={() => open(x.task)}>对话<ArrowUpRight /></button></div>
-            <small title={price?.title}>{when(x.at)} · v1.{x.version} · {op.ended ? ((op.ended - x.at) / 1000).toFixed(1) + ' 秒' : x.phase} · 输入 {tokens(op.usage?.input, op.usage?.estimated)} / 输出 {tokens(op.usage?.output, op.usage?.estimated)} tokens · {price?.text || '金额未知'}</small>
-            <details><summary>发出的内容</summary><pre>{x.text}</pre></details>
+            {x.skipped ? <small>{when(x.at)} · v1.{x.version} · 未派发</small> :
+              <small title={price?.title}>{when(x.at)} · v1.{x.version} · {op.ended ? ((op.ended - x.at) / 1000).toFixed(1) + ' 秒' : x.phase} · 输入 {tokens(op.usage?.input, op.usage?.estimated)} / 输出 {tokens(op.usage?.output, op.usage?.estimated)} tokens · {price?.text || '金额未知'}</small>}
+            <details><summary>{x.skipped ? '预览内容' : '发出的内容'}</summary><pre>{x.text}</pre></details>
             {x.summary && <><small>模型回复 · 执行证据请查看对话</small><p className="tc-copy">{x.summary}</p></>}
             {!!op.decisions?.length && <small>操作审批 {op.decisions.length} 次 · 已批准 {op.decisions.filter((d) => d.approved).length} 次 · 收到结果 {op.decisions.filter((d) => d.results?.length).length} 次</small>}
             {x.summary && !team.closed && !live.length && <div className="row">

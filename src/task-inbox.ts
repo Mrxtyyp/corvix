@@ -40,7 +40,8 @@ export function inboxItem(view: TeamView, task: Task): { label: string; priority
       if (turn.phase !== '正常退出' || turn.verdict !== '提问') return { label: '待核实', priority: 1 }
       question = true
     }
-    if (question) return { label: '待答复', priority: 2 }
+    // 混入缺失记录时不推断所有岗位都在等答复。
+    if (question) return remaining.size ? { label: '待核实', priority: 1 } : { label: '待答复', priority: 2 }
   }
 
   // 看板将有重试项的批次标为失败。逐岗区分正常提问和需要核实的失败。

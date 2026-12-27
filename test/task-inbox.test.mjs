@@ -215,6 +215,8 @@ test('普通复验按本次接收岗位区分首次派发、提问和缺失结�
   assert.deepEqual(classify({ ...checking, turns: [ask, failed] }), verify)
   assert.deepEqual(classify({ ...checking, turns: [failed, ask] }), verify)
   assert.deepEqual(classify({ ...checking, turns: [ask, { ...ask, role: 'arch' }] }), answer)
+  // 若投影缺失另一岗的结果，不能断言两岗都只需要答复。
+  assert.deepEqual(classify({ ...checking, turns: [ask] }), verify)
   assert.deepEqual(classify({ ...checking, roles: ['qa'], turns: [failed, ask], preview }), answer)
   // 另一个岗位的批准未消费时，调度器先补首次派发，不能沿用已执行岗位的状态。
   assert.deepEqual(classify({ ...checking, roles: ['arch'], turns: [ask, { ...failed, skipped: true }] }), send)
