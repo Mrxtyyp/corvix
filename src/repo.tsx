@@ -20,6 +20,7 @@ import {
 import { diffLines, lineCount, openFirst, shown } from './diff'
 import { catalog } from './model-picker'
 import { hitRate, money, tokens } from './usage'
+import { commandHeader } from './command'
 import { reviewOf } from './panes'
 import { Badge, Modal } from './views'
 import { activeApproval, time, type Command, type Data, type Finding, type Model, type ReviewRecord, type Task } from './model'
@@ -446,6 +447,70 @@ function RunSummary({ t }: { t: Task }) {
 
 // ---------- 差异与复核 ----------
 
+type Expansion = { open: boolean; change: (open: boolean) => void }
+
+// 每层独立筛选和分页。只切换可见范围，复核选择仍按完整路径管理。
+const PAGE_SIZE = 250
+function ChangeRows<T extends { file: string }>({ layer, rows, selected, opened, children }: {
+  layer: string; rows: T[]; selected?: Set<string>; opened: Set<string>
+  children: (row: T, expansion: Expansion) => ReactNode
+}) {
+  const [query, search] = useState('')
+  const [page, show] = useState(0)
+  const [onlySelected, restrict] = useState(false)
+  const [expanded, remember] = useState(() => new Map<string, boolean>())
+  const large = rows.length > PAGE_SIZE
+  const checked = (row: T) => selected?.has(row.file)
+  const picked = large && selected ? rows.filter(checked) : []
+  const pool = large && selected && onlySelected ? picked : rows
+  const word = large ? query.toLowerCase() : ''
+  const matches = word ? pool.filter(row => row.file.toLowerCase().includes(word)) : pool
+  const pages = Math.ceil(matches.length / PAGE_SIZE)
+  const current = Math.max(0, Math.min(page, pages - 1))
+  const visible = matches.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE)
+  const hidden = picked.length ? picked.length - visible.filter(checked).length : 0
+  return <>
+    {large && <div className="change-range">
+      <input type="text" aria-label={'筛选' + layer + '路径'} placeholder="按路径筛选" value={query}
+        onChange={e => { search(e.target.value); show(0) }} />
+      {pages > 1 && <select aria-label={layer + '显示范围'} value={current} onChange={e => show(Number(e.target.value))}>
+        {Array.from({ length: pages }, (_, i) => <option value={i} key={i}>
+          {i * PAGE_SIZE + 1}–{Math.min(matches.length, (i + 1) * PAGE_SIZE)}
+        </option>)}
+      </select>}
+      <div className="row small">
+        <span role="status">
+          {matches.length ? '匹配 ' + matches.length + ' 个文件' : '没有匹配的路径'}
+          {hidden > 0 && ' · 已选中 ' + hidden + ' 个未显示的文件'}
+        </span>
+        {selected && <label className="end">
+          <input type="checkbox" aria-label={'只看已选' + layer} checked={onlySelected}
+            onChange={e => { restrict(e.target.checked); show(0) }} />只看已选
+        </label>}
+      </div>
+    </div>}
+    {visible.map(row => children(row, {
+      open: expanded.get(row.file) ?? opened.has(layer + row.file),
+      change: value => remember(old => new Map(old).set(row.file, value)),
+    }))}
+  </>
+}
+
+// 折叠时只保留原生摘要和复核勾选，展开后再构造逐行正文。
+function ChangeDetails({ open, change, text, skipped, children }: Expansion & { text?: string; skipped?: string; children: ReactNode }) {
+  const body = useMemo(() => {
+    if (!open) return null
+    if (text) return <DiffBlock text={text} />
+    return <p className="muted">{skipped || '没有可显示的差异正文'}</p>
+  }, [open, text, skipped])
+  return (
+    <details open={open} onToggle={(e) => { if (open !== e.currentTarget.open) change(e.currentTarget.open) }}>
+      {children}
+      {body}
+    </details>
+  )
+}
+
 function DiffBlock({ text }: { text: string }) {
   return (
     <pre className="diff">
@@ -478,8 +543,9 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
               {layer}
               <span className="count">{rows.length}</span>
             </h3>
-            {rows.map((row) => (
-              <details key={layer + row.file} open={opened.has(layer + row.file)}>
+            <ChangeRows key={v.hash} layer={layer} rows={rows} opened={opened}
+              selected={pick ? selected : undefined}>{(row, expansion) => (
+              <ChangeDetails key={row.file} {...expansion} text={row.text}>
                 <summary>
                   {pick && (
                     <input
@@ -490,12 +556,12 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
                       onChange={() => toggle(row.file)}
                     />
                   )}
-                  <code>{row.file}</code>
+                  <code title={row.file}>{row.file}</code>
+                  {pick && row.file.length > 1024 && <span className="small conflict">路径过长</span>}
                   <span className="end small">{lineCount(row.text)}</span>
                 </summary>
-                <DiffBlock text={row.text} />
-              </details>
-            ))}
+              </ChangeDetails>
+            )}</ChangeRows>
           </section>
         )
       })}
@@ -506,8 +572,10 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
           <span className="count">{untracked.length}</span>
           <span className="end small">默认不纳入复核</span>
         </h3>
-        {untracked.map((u) => (
-          <details key={u.file} open={opened.has('新文件' + u.file)}>
+        <ChangeRows key={v.hash} layer="新文件" rows={untracked} opened={opened}
+          selected={pick ? selected : undefined}>{(u, expansion) => (
+          <ChangeDetails key={u.file} {...expansion} text={u.text}
+            skipped={u.text ? undefined : (u.skipped || '没有可显示的差异正文') + '，不能纳入复核。'}>
             <summary>
               {pick && (
                 <input
@@ -519,17 +587,24 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
                   onChange={() => toggle(u.file)}
                 />
               )}
-              <code>{u.file}</code>
+              <code title={u.file}>{u.file}</code>
+              {pick && u.file.length > 1024 && <span className="small conflict">路径过长</span>}
               <span className="end small">{u.skipped ?? kb(u.bytes)}</span>
             </summary>
-            {u.text ? <DiffBlock text={u.text} /> : <p className="muted">{u.skipped}，不能纳入复核。</p>}
-          </details>
-        ))}
+          </ChangeDetails>
+        )}</ChangeRows>
       </section>
       )}
       {v.truncated && <p className="muted">差异较大，这里只显示前 2 MB。版本判断按完整内容计算。</p>}
     </>
   )
+}
+
+// 同一文件可能同时有已暂存和未暂存等多份差异，超出正文预算的条目仍在清单里。
+function reviewScope(files: ReviewRecord['files']) {
+  const count = new Set(files.map(f => f.path)).size
+  const omitted = files.filter(f => f.omitted).length
+  return '已选 ' + count + ' 个文件 · ' + files.length + ' 份差异' + (omitted ? '，其中 ' + omitted + ' 份未纳入正文' : '')
 }
 
 function ReviewCard({ m, r, go }: { m: Model; r: ReviewRecord; go: (i: number) => void }) {
@@ -550,7 +625,7 @@ function ReviewCard({ m, r, go }: { m: Model; r: ReviewRecord; go: (i: number) =
         <Badge text={label} />
       </h3>
       <p className="muted">
-        {time(r.at)} 发往 {r.host} · {r.files.length} 个文件 · 请求 {kb(r.sentBytes)}
+        {time(r.at)} 发往 {r.host} · {reviewScope(r.files)} · 请求 {kb(r.sentBytes)}
         {r.truncated && ' · 部分内容已截断'}
         {r.usage && ` · 输入 ${tokens(r.usage.input)}，输出 ${tokens(r.usage.output)} tokens`}
         {hit && ' · 缓存命中 ' + hit} · {cost ? <span title={cost.title}>{cost.text}</span> : '金额未知'}
@@ -611,6 +686,17 @@ function ReviewCard({ m, r, go }: { m: Model; r: ReviewRecord; go: (i: number) =
 // 所看版本的基线。早先的版本没有保存；任务从没换过基线时，现在的就是当时的。
 export const baselineOf = ({ t, v, history }: Model) => (history ? v.baseline ?? (t.repo.origin ? undefined : t.repo.baseline) : t.repo.baseline)
 
+// 与 previewReview 和主进程接收上限一致。不自动删减用户选择，也不拆成多次复核。
+function reviewLimit(m: Model, selected: Set<string>) {
+  if (selected.size > 200) return '一次最多复核 200 个文件，请减少勾选。'
+  const files = [...selected]
+  if (files.some(file => file.length > 1024)) return '所选文件中有路径超过 1024 个字符，请取消勾选该文件。'
+  // 发送时的 UUID 固定为 36 个字符。引号和反斜杠要按实际转义后的长度计入。
+  const header = commandHeader(m.t, m.epoch, '0'.repeat(36), 'preview')
+  if (JSON.stringify({ ...header, item: 'review', files }).length > 8192) return '所选文件的路径合计过长，请减少勾选。'
+  return ''
+}
+
 // 右栏“变更”：看差异，选好文件申请复核。
 export function ChangesPane({ m, go }: { m: Model; go: (i: number) => void }) {
   const { t, v } = m
@@ -629,6 +715,7 @@ export function ChangesPane({ m, go }: { m: Model; go: (i: number) => void }) {
   const own = reviews.filter((r) => reviewOf(m, r))
   const ready = !!t.conditions?.length
   const canReview = !m.history && !m.locked && !m.unverified && !sending && ready
+  const limit = canReview && selected.size ? reviewLimit(m, selected) : ''
   return (
     <div className="pane-body">
       <div className="row">
@@ -656,7 +743,9 @@ export function ChangesPane({ m, go }: { m: Model; go: (i: number) => void }) {
       )}
       {canReview && (
         <div className="actions">
-          <button className="primary" disabled={!selected.size} onClick={() => m.send('preview', { item: 'review', files: [...selected] })}>
+          {limit && <p className="conflict" role="alert">{limit}</p>}
+          <button aria-label="清空复核选择" disabled={!selected.size} onClick={() => setSelected(new Set())}>清空选择</button>
+          <button className="primary" disabled={!selected.size || !!limit} onClick={() => m.send('preview', { item: 'review', files: [...selected] })}>
             <Send />
             申请独立复核（{selected.size} 个文件）
           </button>
@@ -700,30 +789,23 @@ export function ReviewsPane({ m, go }: { m: Model; go: (i: number) => void }) {
 
 // ---------- 验收 ----------
 
-export function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void }) {
+export function RepoAcceptance({ m, go, serial }: { m: Model; go: (i: number) => void; serial: number }) {
+  const [item, open] = useState<string>()
+  // 版本变化时重建验收决定，只有手写的核实依据可以留下供复制。
+  return <>
+    <AcceptanceBody key={[m.n, m.history, m.unverified].join('-')} m={m} go={go} open={open} />
+    {item && <ManualEvidence m={m} item={item} serial={serial} close={() => open(undefined)} />}
+  </>
+}
+
+function AcceptanceBody({ m, go, open }: { m: Model; go: (i: number) => void; open: (item: string) => void }) {
   const { t, n, results, send, locked, history } = m
   // 分步对话里正在做的这一步：验收后自动提交到任务分支。
   const step = t.plan?.find((s) => s.status === 'doing')
-  const [modal, set] = useState('')
-  const [note, write] = useState('')
-  const [reference, setReference] = useState('')
-  const [verdict, choose] = useState<'pass' | 'fail' | null>(null)
-  const ids = t.conditions?.map((c) => c.id) ?? []
-  const canRecord =
-    (verdict === 'pass' || verdict === 'fail') &&
-    !!reference.trim() &&
-    reference.length <= 120 &&
-    note.trim().length >= 4 &&
-    note.length <= 300
+  const [modal, set] = useState<'' | 'accept' | 'risk'>('')
   const decision = !m.unverified && t.decisions.find((d) => d.version === n)
   // 只汇总正在查看的这个版本的复核意见；历史页就是那个历史版本自己的。
   const current = (t.reviews ?? []).filter((r) => reviewOf(m, r) && r.status === 'done')
-  const open = (item: string) => {
-    write('')
-    setReference('')
-    choose(null)
-    set(item)
-  }
   return (
     <div className="pane-body">
       <div className="row">
@@ -814,7 +896,7 @@ export function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void })
       )}
       {modal && !locked && (
         <Modal
-          title={modal === 'accept' ? '确认本版验收' : modal === 'risk' ? '带风险结束' : '核实 ' + modal}
+          title={modal === 'accept' ? '确认本版验收' : '带风险结束'}
           close={() => set('')}
         >
           {modal === 'accept' ? (
@@ -835,52 +917,17 @@ export function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void })
                 </dl>
               )}
             </>
-          ) : modal === 'risk' ? (
-            <p>仍有条件没有通过。保存缺口并结束，不会标记为通过。</p>
           ) : (
-            <>
-              <p>
-                <code className="accent">{modal}</code> {conditionText(t, modal)}
-              </p>
-              <fieldset className="verdict">
-                <legend>核实结论</legend>
-                {(['pass', 'fail'] as const).map((value) => (
-                  <label key={value}>
-                    <input type="radio" name="verdict" checked={verdict === value} onChange={() => choose(value)} />
-                    {value === 'pass' ? '通过' : '不通过'}
-                  </label>
-                ))}
-              </fieldset>
-              <label className="field">
-                核对来源
-                <input
-                  type="text"
-                  value={reference}
-                  maxLength={120}
-                  placeholder="文件、命令或检查记录"
-                  onChange={(e) => setReference(e.target.value)}
-                />
-              </label>
-              <label className="field">
-                实测依据
-                <textarea
-                  value={note}
-                  maxLength={300}
-                  placeholder="写下你实际看到的结果（至少 4 字）"
-                  onChange={(e) => write(e.target.value)}
-                />
-              </label>
-            </>
+            <p>仍有条件没有通过。保存缺口并结束，不会标记为通过。</p>
           )}
           <div className="actions">
             <button onClick={() => set('')}>取消</button>
             <button
               className={'primary ' + (modal === 'accept' ? 'approve' : '')}
-              disabled={(ids.includes(modal) && !canRecord) || (modal === 'accept' && !!step && !t.chat?.author)}
+              disabled={modal === 'accept' && !!step && !t.chat?.author}
               onClick={() => {
-                if (ids.includes(modal)) send('manual', { item: modal, note, reference, verdict })
                 // 分步验收要提交代码：把弹窗里显示的提交身份一起带上，和实际不一致时调度器会拒绝。
-                else send(modal, modal === 'accept' && step ? { author: t.chat?.author } : {})
+                send(modal, modal === 'accept' && step ? { author: t.chat?.author } : {})
                 set('')
               }}
             >
@@ -890,6 +937,121 @@ export function RepoAcceptance({ m, go }: { m: Model; go: (i: number) => void })
         </Modal>
       )}
     </div>
+  )
+}
+
+function ManualEvidence({ m, item, serial, close }: { m: Model; item: string; serial: number; close: () => void }) {
+  const [basis] = useState(() => ({
+    task: m.t.id, version: m.n, hash: m.v.hash, criteria: m.v.criteria, text: conditionText(m.t, item),
+  }))
+  const [note, write] = useState('')
+  const [reference, setReference] = useState('')
+  const [verdict, choose] = useState<'pass' | 'fail' | null>(null)
+  const [state, setState] = useState<'idle' | 'pending' | 'unknown'>('idle')
+  const [error, warn] = useState('')
+  const unsubscribe = useRef<(() => void) | null>(null)
+  useEffect(() => () => unsubscribe.current?.(), [])
+
+  function matches(t: Task) {
+    const v = t.versions.at(-1)
+    return t.id === basis.task && t.versions.length === basis.version &&
+      v?.hash === basis.hash && v.criteria === basis.criteria && !!basis.text && conditionText(t, item) === basis.text
+  }
+  const stale = m.locked || m.unverified || m.history || !matches(m.t)
+  const readOnly = stale || state !== 'idle'
+  const longReference = reference.length > 120
+  const longNote = note.length > 300
+  const canRecord =
+    !readOnly && (verdict === 'pass' || verdict === 'fail') &&
+    !!reference.trim() && !longReference && note.trim().length >= 4 && !longNote
+
+  function dismiss() {
+    if (!unsubscribe.current) close()
+  }
+
+  function record() {
+    if (!canRecord || unsubscribe.current) return
+    const id = crypto.randomUUID()
+    let latest = serial
+    warn('')
+    setState('pending')
+    unsubscribe.current = window.workbench.subscribe((msg) => {
+      const d = msg.data
+      const fresh = d && d.serial > latest
+      if (fresh) latest = d.serial
+      const task = fresh && d.tasks.find((t) => t.id === basis.task)
+      const current = !msg.lost && task && !d.outage && !d.history && d.selected === basis.task &&
+        !task.locked && !task.scanError && matches(task)
+      // 无关刷新不能代替这次回执。失联或核实对象变化时，停止等待，保留原文。
+      if (msg.id !== id && !msg.lost && (!fresh || current)) return
+      unsubscribe.current?.()
+      unsubscribe.current = null
+      // 回执报错却也带来新增记录时，不能直接鼓励用户重试。
+      if (current && msg.error && task.evidence.length === m.t.evidence.length) {
+        warn(msg.error)
+        setState('idle')
+        return
+      }
+      const e = current && !msg.error && task.evidence.at(-1)
+      if (e && task.evidence.length === m.t.evidence.length + 1 &&
+          e.source === 'manual' && e.version === basis.version && e.item === item &&
+          e.reference === reference.trim() && e.note === note.trim() && e.passed === (verdict === 'pass')) {
+        close()
+      } else setState('unknown')
+    })
+    m.send('manual', { id, item, note, reference, verdict })
+  }
+
+  return (
+    <Modal title={'核实 ' + item} close={dismiss}>
+      <p>
+        <code className="accent">v1.{basis.version} · {item}</code> {basis.text}
+      </p>
+      {state === 'unknown' || stale ? (
+        <p className="conflict" role="alert">
+          {state === 'unknown' ? '本次记录结果无法确认，请先核对已保存的证据。' : '原版本或条件已变化，或当前任务只读。'}
+          可复制下方原文，关闭后请重新核实。
+        </p>
+      ) : error ? <p className="conflict" role="alert">{error}</p> : null}
+      <fieldset className="verdict" disabled={readOnly}>
+        <legend>核实结论</legend>
+        {(['pass', 'fail'] as const).map((value) => (
+          <label key={value}>
+            <input type="radio" name="verdict" checked={verdict === value} onChange={() => choose(value)} />
+            {value === 'pass' ? '通过' : '不通过'}
+          </label>
+        ))}
+      </fieldset>
+      <label className="field">
+        核对来源
+        <input
+          type="text"
+          readOnly={readOnly}
+          value={reference}
+          aria-invalid={longReference}
+          placeholder="文件、命令或检查记录"
+          onChange={(e) => setReference(e.target.value)}
+        />
+        {longReference && <span className="conflict" role="alert">核对来源不能超过 120 个字符。</span>}
+      </label>
+      <label className="field">
+        实测依据
+        <textarea
+          readOnly={readOnly}
+          value={note}
+          aria-invalid={longNote}
+          placeholder="写下你实际看到的结果（至少 4 字）"
+          onChange={(e) => write(e.target.value)}
+        />
+        {longNote && <span className="conflict" role="alert">实测依据不能超过 300 个字符。</span>}
+      </label>
+      <div className="actions">
+        <button onClick={dismiss} disabled={state === 'pending'}>{readOnly ? '关闭' : '取消'}</button>
+        <button className="primary" disabled={!canRecord} onClick={record}>
+          {state === 'pending' ? '正在记录…' : '确认记录'}
+        </button>
+      </div>
+    </Modal>
   )
 }
 
@@ -973,6 +1135,7 @@ export function RepoApproval({ m }: { m: Model }) {
           <dt>费用</dt>
           <dd>未知，按你的服务计费</dd>
         </dl>
+        {p.files && <p className="muted">{reviewScope(p.files)}</p>}
         <table className="files">
           <thead>
             <tr>

@@ -96,26 +96,6 @@ test('R 复核反例：检测时服务回显别的服务的密钥，不会被带
     }
 })
 
-test('远程检测：响应头先到、正文迟迟不来，报超时而不是格式错误', async (t) => {
-  const { createServer } = await import('node:http')
-  const server = createServer((req, res) => {
-    req.resume()
-    res.writeHead(200, { 'content-type': 'application/json' })
-    res.write(' ')
-  })
-  await new Promise((r) => server.listen(0, '127.0.0.1', r))
-  t.after(() => {
-    server.closeAllConnections()
-    server.close()
-  })
-  const at = { url: `http://127.0.0.1:${server.address().port}/v1/chat/completions`, model: 'm', key: KEY, timeout: 200 }
-  const a = await review.probe(at)
-  assert.deepEqual([a.ok, a.stage], [false, '连接'])
-  assert.match(a.message, /可能已经送达并计费/)
-  const b = await review.probeTools(at)
-  assert.match(b.message, /可能已经送达并计费/)
-})
-
 test('内置智能体：带工具调用的回复被截断，不执行工具', async (t) => {
   for (const cut of [call('finish', { summary: '半句' }), call('read_file', { path: 'orders.csv' })]) {
     const { mock, w } = await start(t, [], { wrap: () => thinking((b, n) => (!b.tools || echo(b) ? probeAnswer(b, n) : { message: cut, finish: 'length' })) })

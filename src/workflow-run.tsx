@@ -6,12 +6,13 @@ import { roleNames } from './workflow-library'
 import { Diagram, labelOf } from './workflow-editor'
 import { money, tokens, totalMoney } from './usage'
 import { Modal } from './views'
+import { TeamDecision } from './team-decision'
 import { when } from './sidebar'
 import { ReviewFiles } from './task-center-files'
-import { quickPlans, recommend, roleOrder, suggestFlow, suggestTitle, usable } from './quick-task'
+import { quickPlans, recommend, roleOrder, suggestFlow, suggestTitle, teamLimits, usable } from './quick-task'
 
-export function WorkflowSetup({ draft: template, list, off, create, cancel, notice, agents }: {
-  draft?: Workflow; list: AgentProfile[]; off: boolean; create: (fields: Record<string, unknown>) => void
+export function WorkflowSetup({ draft: template, list, off, pending, create, cancel, notice, agents }: {
+  draft?: Workflow; list: AgentProfile[]; off: boolean; pending: boolean; create: (fields: Record<string, unknown>) => void
   cancel: () => void; notice?: string; agents: () => void
 }) {
   const [choice, choose] = useState<Workflow>()
@@ -32,16 +33,17 @@ export function WorkflowSetup({ draft: template, list, off, create, cancel, noti
   const waitingForDev = roles.includes('dev') && !lead
   const mismatch = !waitingForDev && roles.some((r) => assigned(r)?.directory && lead?.directory !== assigned(r)?.directory)
   const noWriter = !template && roles.includes('dev') && assigned('dev')?.access !== 'write'
-  const ready = title.trim() && goal.trim() && !missing.length && !mismatch && !noWriter && checks.length <= 10 && checks.every((c) => c.length <= 300)
+  const lengths = teamLimits(title, goal, checks)
+  const ready = !lengths.message && title.trim() && goal.trim() && !missing.length && !mismatch && !noWriter
   function submit() {
     if (!ready || off) return
     const people = Object.fromEntries(roles.map((r) => [r, { id: assigned(r)!.id, rev: assigned(r)!.rev }]))
     create({ title, goal, people, limit, workflow: draft, withoutChanges: clean,
       conditions: checks.length ? checks : ['逐项核对任务需求，说明实际结果和未验证项'] })
   }
-  const nameInput = <label>任务名称<input type="text" value={title} maxLength={80} onChange={(e) => rename(e.target.value)} /></label>
+  const nameInput = <label>任务名称<input type="text" readOnly={off} value={title} {...lengths.field('title')} onChange={(e) => rename(e.target.value)} /></label>
   const bindings = <div className="wf-bind">{roles.map((r) => <label key={r}>{roleNames[r]}
-      <select value={assigned(r)?.id ?? ''} onChange={(e) => { pick({ ...manual, [r]: e.target.value }); useHead(false) }}>
+      <select disabled={off} value={assigned(r)?.id ?? ''} onChange={(e) => { pick({ ...manual, [r]: e.target.value }); useHead(false) }}>
         <option value="">选择智能体</option>
         {list.map((a) => <option key={a.id} value={a.id} disabled={!usable(a) || roles.some((k) => k !== r && picked[k] === a.id)}>
           {a.name}{!usable(a) ? '（不可用）' : a.directory ? ' · ' + a.directory.split('/').pop() : ''}</option>)}
@@ -56,13 +58,13 @@ export function WorkflowSetup({ draft: template, list, off, create, cancel, noti
   return <>
     {template && <small>{draft.name} · {draft.nodes.length} 个节点 · 建任务后固定本次流程，原模板不受影响。</small>}
     {template && nameInput}
-    <label>{template ? '任务需求' : '想让团队完成什么？'}<textarea aria-label="任务需求" value={goal} maxLength={2000} rows={3}
+    <label>{template ? '任务需求' : '想让团队完成什么？'}<textarea aria-label="任务需求" readOnly={off} value={goal} {...lengths.field('goal')} rows={3}
       placeholder="例如，给订单导出新增备注列，保留原列顺序" onChange={(e) => { describe(e.target.value); useHead(false) }} /></label>
     {active && <>
     {quick ? <>
       <div className="tc-suggest" aria-label="建议流程">{quickPlans.map((plan) =>
-        <button key={plan.name} aria-pressed={draft === plan} onClick={() => { choose(plan); useHead(false) }}>{plan.name}</button>)}
-        {choice && <button className="quiet" onClick={() => { choose(undefined); useHead(false) }}>自动推荐</button>}
+        <button key={plan.name} disabled={off} aria-pressed={draft === plan} onClick={() => { choose(plan); useHead(false) }}>{plan.name}</button>)}
+        {choice && <button className="quiet" disabled={off} onClick={() => { choose(undefined); useHead(false) }}>自动推荐</button>}
       </div>
       <small>{draft.nodes.map((node) => node.title).join(' → ')}</small>
       <details className="tc-adjust" open={editable || undefined}>
@@ -76,17 +78,17 @@ export function WorkflowSetup({ draft: template, list, off, create, cancel, noti
     {noWriter && !waitingForDev && <small>开发岗位需要已绑定 Git 仓库的写入权限，也可以改为只读复核。</small>}
     {project}
     <details><summary>验收条件与返工 · 默认按需求核对，可返工 {limit} 轮</summary>
-      <textarea aria-label="验收条件" value={criteria} placeholder="可选，每行一条，最多 10 条，每条 300 字" onChange={(e) => setCriteria(e.target.value)} />
-      {(checks.length > 10 || checks.some((x) => x.length > 300)) && <small>请将条件限制在 10 条以内，每条最多 300 字。</small>}
-      <select aria-label="返工上限" value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
+      <textarea aria-label="验收条件" readOnly={off} value={criteria} {...lengths.field('checks')} placeholder="可选，每行一条，最多 10 条，每条 300 字" onChange={(e) => setCriteria(e.target.value)} />
+      <select aria-label="返工上限" disabled={off} value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
         {[0, 1, 2, 3].map((n) => <option key={n} value={n}>允许返工 {n} 轮</option>)}
       </select>
     </details>
-    {lead?.directory && <label className="row"><input type="checkbox" checked={clean} onChange={(e) => useHead(e.target.checked)} />若有未提交修改，仅基于 HEAD 建工作树</label>}
+    {lead?.directory && <label className="row"><input type="checkbox" disabled={off} checked={clean} onChange={(e) => useHead(e.target.checked)} />若有未提交修改，仅基于 HEAD 建工作树</label>}
     </>}
+    {lengths.message && <p className="conflict" id="team-limit" role="alert">{lengths.message}。请缩短后再创建。</p>}
     {notice && <p role="alert">{notice}</p>}
     <div className="actions"><small>{quick ? '本机推荐，确认派发前不调用模型' : '确认派发前不调用模型'}</small>
-      <button disabled={off} onClick={cancel}>{quick ? '取消' : '返回编辑'}</button>
+      <button disabled={pending} onClick={cancel}>{quick ? '取消' : '返回编辑'}</button>
       <button disabled={off || !ready} className="primary" onClick={submit}>{quick ? '创建并预览' : '创建工作流任务'}<ChevronRight /></button></div>
   </>
 }
@@ -216,19 +218,17 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit, acti
         <button className="primary" disabled={off} onClick={() => submit('approve', { preview: preview.id }, reset)}>
           {preview.packets.length > 1 ? '确认并行派发' : '确认派发'}</button></div>
     </Modal>}
-    {dialog && <Modal title={restart ? '退回返工' : dialog === 'close' ? '终止任务？' : '人工确认 · ' + (gate ? name(gate) : '节点已变化')} close={() => decide(undefined)}>
-      {restart ? <><p>保留当前工作树和历史，所有节点从新一轮重新核实。旧批准不沿用，也不会自动派发。</p>
-        <textarea aria-label="返工要求" value={reason} onChange={(e) => changeReason(e.target.value)} placeholder="填写返工要求，下一轮各岗位都将收到" maxLength={1000} /></> :
+    {dialog && <TeamDecision task={parent} view={view} off={off || (dialog === 'confirm-node' && !gate)}
+      outage={data.outage} notice={notice} reason={restart ? { value: reason, change: changeReason } : undefined}
+      title={restart ? '退回返工' : dialog === 'close' ? '终止任务？' : '人工确认 · ' + (gate ? name(gate) : '节点已变化')}
+      label={restart ? '确认返工' : dialog === 'close' ? '确认终止' : '确认通过'} close={() => decide(undefined)}
+      confirm={(target) => submit(dialog, { ...target, confirm: true, text: restart ? reason : '' }, reset)}>
+      {restart ? <p>保留当前工作树和历史，所有节点从新一轮重新核实。旧批准不沿用，也不会自动派发。</p> :
         dialog === 'close' ? <p>停止后续步骤，保留工作树和历史记录。</p> :
-          <div className="tc-consent"><p>第 {round} 轮 · v1.{version} · {tip.hash.slice(0, 12)}。通过最后一个确认点将结束并验收本任务。</p>
+          <div className="tc-consent"><p>通过最后一个确认点将结束并验收本任务。</p>
             {turns.filter((x) => x.round === round && !x.skipped).map((x) =>
               <div key={x.id}><b>{name(x.node!)} · {member(x.role).title} · {x.verdict || x.phase}</b><p className="tc-copy">{x.summary}</p></div>)}
           </div>}
-      {notice && <div role="alert">{notice}</div>}
-      <div className="actions"><button disabled={off} onClick={() => decide(undefined)}>取消</button>
-        <button className="primary" disabled={off || (restart && !reason.trim()) || (dialog === 'confirm-node' && !gate)}
-          onClick={() => submit(dialog, { confirm: true, node: gate, text: restart ? reason : '' }, reset)}>
-          {restart ? '确认返工' : dialog === 'close' ? '确认终止' : '确认通过'}</button></div>
-    </Modal>}
+    </TeamDecision>}
   </div></div>
 }

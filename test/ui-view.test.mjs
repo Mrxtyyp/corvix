@@ -625,6 +625,21 @@ test('协作主进程已结束时不再提示停止，重启后能看见保存�
   assert.doesNotMatch(html, /重启|回执已保存/)
 })
 
+test('多层差异的行数与正文分类一致，空行、文件头和末尾换行不改变增删数', () => {
+  const lines = ['diff --git a/a b/a', '--- a/a', '+++ b/a', '@@ -1,2 +1,3 @@', '+++新增', '---删除', '', ' 上下文',
+    'diff --git a/b b/b', 'index 0000..0001', '+++ b/b', '@@ -0,0 +1 @@', '+😀', '']
+  for (const tail of ['', '\n']) {
+    const text = lines.join('\n') + tail
+    const n = lines.length - (tail ? 0 : 1)
+    assert.equal(ui.lineCount(text), '+2 −1')
+    assert.equal(ui.diffLines(text).length, n)
+    assert.deepEqual([...ui.openFirst([['a', text], ['b', ''], ['c', '+x']], n)], ['a', 'b'])
+    assert.deepEqual([...ui.openFirst([['a', text], ['b', '']], n - 1)], [])
+  }
+  assert.equal(ui.lineCount(''), '')
+  assert.equal(ui.lineCount('+a\r\n-b\r\n'), '+1 −1')
+})
+
 test('差异默认展开：累计不超过 400 行，结尾有没有换行结果一样', () => {
   const body = (n, tail) => Array.from({ length: n }, () => '+x').join('\n') + tail
   for (const tail of ['', '\n']) {
@@ -999,11 +1014,11 @@ test('待我处理与状态筛选、关键词和任务跳转共用同一份有�
   assert.equal(queue.items.get('t1').label, '待答复')
 })
 
-test('快速新建双击只创建一次，使用新任务回执预览，预览失败不重建或派发', () => {
+function quickCreation(stage) {
   const previous = globalThis.window
   let reply, phase = 0, chosen = 'old'
   const requests = []
-  const data = { tasks: [], teams: [], agents: [{ id: 'a', enabled: true }] }
+  const data = { serial: 1, tasks: [], teams: [], agents: [{ id: 'a', enabled: true }] }
   globalThis.window = { workbench: { subscribe(cb) { reply = cb; return () => { reply = undefined } } } }
   function find(node, test) {
     if (Array.isArray(node)) {
@@ -1024,10 +1039,14 @@ test('快速新建双击只创建一次，使用新任务回执预览，预览�
       create({ goal: '新增备注' })
       create({ goal: '新增备注' })
       assert.equal(requests.length, 1)
-      reply({ id: 'other', data: {} })
+      reply({ id: 'other', data: { ...data, serial: 2 } })
       assert.equal(requests.length, 1)
-      reply({ id: requests[0].id, data: { epoch: 7, selected: 'new', tasks: [{ id: 'new', team: { flow: {} } }],
-        teams: [{ id: 'new', rev: 'pinned', next: [{ node: 'n1' }] }] } })
+      if (stage === 'outage') reply({ data: { ...data, serial: 3, outage: '数据库只读' } })
+      if (stage === 'lost') reply({ lost: true })
+      const created = { serial: stage === 'stale' ? 2 : 4, epoch: 7, selected: 'new', tasks: [{ id: 'new', team: { flow: {} } }],
+        teams: [{ id: 'new', rev: 'pinned', next: [{ node: 'n1' }] }] }
+      reply?.({ id: requests[0].id, data: stage === 'unrelated' ? { ...data, serial: 4 } : created })
+      if (stage !== 'success') return tree
       assert.equal(chosen, 'new')
       assert.deepEqual(requests.map((r) => r.action), ['create', 'prepare'])
       assert.equal(requests[1].teamId, 'new')
@@ -1038,10 +1057,27 @@ test('快速新建双击只创建一次，使用新任务回执预览，预览�
     return tree
   }
   try {
-    render(Scenario)
-    assert.deepEqual(requests.map((r) => r.action), ['create', 'prepare'])
+    const html = render(Scenario)
     assert.equal(reply, undefined)
+    return { html, chosen, actions: requests.map((r) => r.action) }
   } finally { globalThis.window = previous }
+}
+
+test('快速新建双击只创建一次，使用新任务回执预览，预览失败不重建或派发', () => {
+  const { actions } = quickCreation('success')
+  assert.deepEqual(actions, ['create', 'prepare'])
+})
+
+test('新建时失联、只读、过期或没有新任务的回执不收走输入，不请求派发预览', () => {
+  for (const stage of ['outage', 'lost', 'stale', 'unrelated']) {
+    const { html, chosen, actions } = quickCreation(stage)
+    assert.deepEqual(actions, ['create'], stage)
+    assert.equal(chosen, 'old')
+    assert.match(plainText(html), /核实创建结果/)
+    assert.match(html, /<textarea[^>]*readonly/i)
+    assert.match(button(html, '创建并预览')[1], /disabled/)
+    assert.doesNotMatch(button(html, '取消')[1], /disabled/)
+  }
 })
 
 test('多个可写仓库下先提示选择开发岗位，不预选另一个项目或误报仓库冲突', () => {

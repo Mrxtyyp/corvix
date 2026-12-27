@@ -91,9 +91,9 @@
 .cli-entry { padding: 15px; }
 .cli-entry .field { margin-top: 10px; }
 .cli-entry textarea { min-height: 58px; }
-.model-catalog { display: grid; gap: 8px; }
+.model-catalog { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; }
 .model-catalog > div { max-height: 155px; overflow: auto; border: var(--line); border-radius: var(--cx-radius-sm); }
-.model-catalog button { display: block; width: 100%; background: transparent; border: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.model-catalog button[aria-pressed] { display: block; width: 100%; background: transparent; border: 0; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
 .model-catalog button[aria-pressed=true] { background: var(--cx-accent-subtle); }
 .foot .segment { flex-shrink: 1; }
 .foot .segment button { min-width: 42px; }

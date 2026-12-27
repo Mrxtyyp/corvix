@@ -7,11 +7,15 @@
 Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use the separately distributed private test DMG for Apple silicon Macs.
 
 ### Added
+- Desktop sign-in now flags a username, email or password that exceeds the limit. Shorten it before signing in so you can submit the complete value.
 
+- **Independent review** now flags oversized file selections and long paths. You can clear the selection and choose the files for this review. Previews and review history show separate counts for files, diffs and omitted diffs.
 - **Task center.** Assign existing agents, review a delivery in parallel, route feedback to the developer and record a final decision for the checked version. Each outbound round needs confirmation.
+- You can copy a team task draft while it is being submitted. If the connection drops or the result is unclear, the form keeps your text and lets you cancel or return to the template. A late reply no longer triggers a dispatch preview. If pasted requirements exceed a field limit, you can shorten the full text before proceeding. Quick setup keeps read-only instructions at the end of the draft.
 - **Desktop sign-in.** Sign in with your website username or email and password, or authorize the device in a browser. Check credits and manage device sessions. Signing in does not upload local projects or artwork.
 - The desktop account panel shows email verification status when the site reports it. Refresh the account to see changes. The email address stays off the panel.
 - **Infinite canvas.** Connect text and reference images, generate images and videos, compare versions and submit batches. Video jobs with a saved remote ID can resume polling after a restart.
+- Team and workflow confirmations now show the round and version. If the task changes, review it again before confirming. You can copy any rework notes before closing the dialog. Pasting more than 1,000 characters keeps the full rework request in the dialog and blocks confirmation until you shorten it.
 - **Agent center.** Configure each role's instructions, model, skills, working directory and permissions. Search roles, copy or disable them, and reopen their conversations.
 - Switching agents, changing the agent revision or losing the scheduler connection clears stale confirmations. The prompt about uncommitted changes names the agent that will start the chat.
 - **Shared model settings.** Register API services and local CLIs once, then choose a compatible model for each workflow. The Chinese and English READMEs include screenshots of the new tools.
@@ -21,15 +25,24 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - **Executors.** The local Codex CLI, or a model service compatible with OpenAI Chat Completions. With a service, the built-in agent reads code, proposes patches and asks to run commands, and each one needs approval.
 - Long agent names, descriptions and instructions stay intact for editing. Agent settings remain available to copy while saving. You can edit again after a refusal. Losing the connection clears the saving indicator and stops folder and skill requests. When copying an agent, the suggested name preserves whole characters and avoids names already used by active or disabled agents.
 - **Independent review.** The full request is shown before it is sent, and selected findings can go back for rework. The reviewer can be a model service or a local CLI running read-only.
+- Manual checks now close only after the new record is confirmed. You can edit a rejected entry or copy the source and notes if the version changes or the result is uncertain. The editor also keeps long pasted text intact and asks you to shorten the source or notes before recording them.
 - **Project conversations.** Multiple turns, streamed replies and messages added while the agent is running. A conversation can be split into a plan whose steps are reviewed and accepted one at a time, and each accepted step is committed to the task branch. Folders that are not Git repositories are limited to conversation.
+- If the scheduler disconnects, you can still copy your handoff or return note. Reopen the app to verify any handoff you already confirmed. If a note exceeds 1,200 characters, the editor keeps the full text and asks you to shorten it before previewing.
 - **Switching models.** Move between Codex and model services within one conversation. Earlier content is handed to the new model. One service can hold several models.
+- Remote checks now show the service name and full base URL. Select the model again if its destination, key binding status or check result changes before you confirm.
 - **Settings.** Choose the executor and reviewer, manage model services and check tool-call support remotely. API keys go to the macOS keychain.
+- If the scheduler disconnects, Settings keeps service and CLI fields available to copy and clears the API key field. An outdated save reply prompts you to verify the service. Settings flags long service names, addresses, keys, media model IDs and CLI paths before saving so that pasted values are never silently shortened.
 - **Files tab.** Browse the task directory and preview files, with additions, changes and deletions marked.
+- Replying or forwarding from the team timeline asks before replacing a draft. Long forwards and pasted text stay intact until you shorten them for preview. Quoted excerpts are labeled.
 - **Skills.** Create, edit, search, enable and disable skills, and type `/` in a conversation to use them with Codex or a model service. Install from a folder, a ZIP file or a public GitHub repository after reading the files. Updates show a diff first, and exports are checked for keys, credential files and personal paths.
 - **Skill drafts** can be copied while saving. If saving fails, you can keep editing. A late reply leaves a newer draft open. A connection loss prompts you to copy your draft before quitting. New skill fields and GitHub paths keep the full pasted text and prompt you to shorten it before saving or fetching.
 - **Usage and cost.** Each turn shows the cache hit rate and cost, and states whether the figure is a list-price equivalent or an actual charge. Anything that cannot be worked out is shown as unknown.
+- Project chat keeps the plan and goal editors open until the save is confirmed. You can revise oversized or rejected entries, or copy the original text from the open dialog if the result is uncertain.
+
+- The remote model tests now check text and tool response timeouts separately. A stalled test server closes its connections after three seconds and the test fails.
 
 ### Changed
+- Search the chat model catalog by full ID to see an exact match first. You can now page through all loaded candidates, compare long IDs and keep your selections.
 
 - Selecting a generation card on a densely connected canvas now shows available inputs faster. The panel skips this search when no model service is available.
 - Cost details now list all applicable price-check dates and explain where to verify Corvix credits. Completed chat turns with missing costs show an unknown amount.
@@ -40,6 +53,7 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - Added checks for canvas versions and media on reopen, model usage and cost sources, and review proxy selection.
 - API reviews and remote model checks in Settings support proxy environment variables. Loopback requests always connect directly. If a request requires a proxy and its address is invalid, the request stops. See the [README](README.md#known-limitations).
 
+- The Changes pane renders diff lines only while a file is expanded. Collapsed files keep their names, change counts and review selections. When a layer contains more than 250 files, filter by path, jump to a range or show selected files only. Your selections stay in place across pages.
 - **New layout.** Conversations are grouped by project on the left and stay in the middle. Overview, files, changes, reviews and acceptance are in the right panel. There are two themes, 锋刃 (Blade) and 水墨 (Ink).
 - After you press Send and switch pages, the app clears the original message once it appears in the conversation or queue. It keeps your later edits and newly selected skills.
 - Buttons, fields and switches now have rounded corners and clearer emphasis. Consecutive setting changes collapse into one line, while notices such as the worktree scope and automatic rejections stay separate.
@@ -53,7 +67,10 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - The order sample is no longer shown in the interface and remains only for automated tests.
 - If the scheduler disconnects, the open canvas becomes read-only. You can switch pages and return in the same window to copy text even if the save is unconfirmed.
 
+- The canvas gallery shows how many charges are still unknown and updates as results arrive. In an open canvas, an explicit zero from the service is distinguished from no recorded cost.
+
 ### Fixed
+- When a model service URL changes, the canvas updates card names and the side panel together. Links and imported images use the current model’s frame and reference options. Late replies no longer replace the current catalog.
 
 - Dragging a connection on a large canvas now reuses the valid targets for the same source, keeping highlights responsive as the pointer moves.
 - Long unbroken errors in the agent editor now wrap and scroll so the form and actions remain accessible.
@@ -90,6 +107,8 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - When a conversation or task needs verification after a restart, approval controls, reminders and shortcuts for the old request are hidden. New requests can still be reviewed.
 - If adding a hosted model failed just after the device was revoked on the website, the app kept showing you as signed in. It now returns to the sign-in page and says that the sign-in is no longer valid.
 - Project conversations flag unreadable command arguments and show tool names that match built-in properties as unknown operations. Other steps and the overview remain accessible.
+
+- Workflow templates now keep the full text of long template, node and copy names so you can shorten them before saving.
 
 ### Limits
 

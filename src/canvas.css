@@ -14,10 +14,12 @@
 }
 .boards li button {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
+  align-content: start;
   gap: 2px;
   width: 100%;
-  height: auto;
+  height: 100%;
   padding: 0 0 10px;
   overflow: hidden;
   border-radius: var(--cx-radius-md);
@@ -29,6 +31,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.boards li button > .cv-fee {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .center.boards {
   padding: 20px 24px;

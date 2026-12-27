@@ -898,6 +898,26 @@ ol.steps li button {
   margin: 0;
   border-top: var(--line);
 }
+.change-range {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px 8px;
+}
+.change-range > input {
+  min-width: 0;
+}
+.change-range .row {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+}
+.change-range label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
 .pane-body .layer summary {
   display: flex;
   align-items: center;
@@ -922,6 +942,10 @@ ol.steps li button {
 .pane-body .layer details > p {
   margin: 0;
   padding: 6px 12px;
+}
+.pane-body > .actions > .conflict {
+  flex-basis: 100%;
+  margin: 0;
 }
 .pane-body > .actions {
   position: sticky;

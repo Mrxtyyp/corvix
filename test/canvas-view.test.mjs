@@ -198,6 +198,10 @@ test('金额写法：范围、合计、算不准和没报的都如实写，不�
   assert.equal(v.totalText([null]), '金额未知')
   assert.equal(v.spentText([run('1', 'a'), run('2', 'a', { cost: null }), run('3', 'a', { status: 'stopped', sent: false, cost: null })]), '已花 $0.03，另有 1 次未知')
   assert.equal(v.spentText([]), '')
+  assert.equal(v.spentText([run('0', 'a', { cost: 0 })]), '已花 $0')
+  assert.equal(v.spentText([run('0', 'a', { cost: 0 }), run('1', 'b', { cost: null })]), '有 1 次未知')
+  assert.equal(v.spentText([run('0', 'a', { cost: null, sent: false, status: 'stopped' })]), '')
+  assert.equal(v.spentText([run('0', 'a', { cost: null, sent: true, status: 'working' })]), '有 1 次未知')
 })
 
 test('换模型：两边都支持的参数留着，不支持的换成稳妥的默认，清晰度不留空', () => {

@@ -15,6 +15,20 @@ export const quickPlans: Workflow[] = [
   ] },
 ]
 
+// 三个创建入口都保留原始输入。先提示超限，再由用户缩短，避免漏掉末尾的只读要求。
+export function teamLimits(title: string, goal: string, checks: string[], note = '') {
+  const issues = {
+    title: title.length > 80 && '任务名称最多 80 字',
+    goal: goal.length > 2000 && '需求最多 2000 字',
+    checks: (checks.length > 10 || checks.some(c => c.length > 300)) && '验收条件最多 10 条，每条最多 300 字',
+    note: note.length > 1000 && '约束与参考文件最多 1000 字',
+  }
+  return {
+    message: Object.values(issues).filter(Boolean).join('，'),
+    field: (key: keyof typeof issues) => issues[key] ? { 'aria-invalid': true, 'aria-describedby': 'team-limit' } : {},
+  }
+}
+
 // 只在本机建议。否定写入的要求优先；意图不明确时先只读。
 export function suggestFlow(goal: string) {
   const readOnly = /只读|(?:只|仅)(?:做|需)?(?:看|查|检查|审查|复核|分析|评估|查看|测试|调研)|(?:不|别|禁止|无需|暂缓).{0,6}(?:改|写|动|修|开发|实施|新增|添加)|read[ -]?only|(?:do not|don't|never) (?:edit|write|change|modify)/i

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { AlertTriangle, ChevronLeft, Film, Frame, ImagePlus, ImageUp, KeyRound, Minus, PanelRight, Play, Plus, Redo2, Type, Undo2 } from 'lucide-react'
 import { askCanvas, reconcile, watchRuns } from './canvas-api'
 import { Card } from './canvas-cards'
+import { ModelCatalog, modelsFor, type Catalog } from './canvas-models'
 import { createCanvasSave } from './canvas-save'
 import { CanvasOffline, useCanvasOffline } from './canvas-offline'
 import { Batch, knownModel, Panel } from './canvas-panel'
@@ -64,12 +65,44 @@ export function CanvasPage({ lost, changed, ...shared }: Shared & { lost: boolea
 }
 
 // ---------- 全部画布 ----------
+// 列表只有合计，无法区分未生成与确实报零。只有正金额或未报费次数才显示。
+function briefCost({ spent, unknown }: CanvasBrief) {
+  if (!spent) return unknown ? '费用未知 ' + unknown + ' 次' : ''
+  return '已花 ' + dollars(spent) + (unknown ? '，另有 ' + unknown + ' 次未知' : '')
+}
+
 function Gallery({ open, blocked, notice, menu, configure }: Shared & { open: (id: string) => void }) {
   const [list, set] = useState<CanvasBrief[] | null>(null)
   const [error, warn] = useState('')
+  const [listError, setListError] = useState('')
   useEffect(() => {
-    void askCanvas('list').then((r) => (r.error ? warn(r.error) : set(r.list ?? [])))
-  }, [])
+    if (blocked) return
+    let last = 0
+    let timer = 0
+    const reload = async () => {
+      timer = 0
+      const mine = ++last
+      const r = await askCanvas('list')
+      if (mine !== last) return
+      setListError(r.error ?? '')
+      if (r.list) set(r.list)
+    }
+    void reload()
+    // 只在费用或状态改变时重读本机摘要。合并同一批通知，不随每一帧进度扫描画布。
+    const seen = new Map<string, string>()
+    const off = watchRuns((canvas, run) => {
+      const key = canvas + ' ' + run.id
+      const stamp = [run.status, run.sent, run.cost].join(' ')
+      if (seen.get(key) === stamp) return
+      seen.set(key, stamp)
+      if (!timer) timer = window.setTimeout(reload, 250)
+    })
+    return () => {
+      last++
+      off()
+      clearTimeout(timer)
+    }
+  }, [blocked])
   const make = async () => {
     const r = await askCanvas('create', { title: '未命名画布' })
     if (r.canvas) open(r.canvas)
@@ -87,10 +120,10 @@ function Gallery({ open, blocked, notice, menu, configure }: Shared & { open: (i
           新建画布
         </button>
       </header>
-      {(notice || error) && (
+      {(notice || error || listError) && (
         <div role="alert">
           <AlertTriangle />
-          {notice || error}
+          {notice || error || listError}
         </div>
       )}
       <div className="center boards">
@@ -101,7 +134,8 @@ function Gallery({ open, blocked, notice, menu, configure }: Shared & { open: (i
                 <button disabled={blocked || !!c.error} onClick={() => open(c.id)}>
                   <span className="cover">{c.cover && <img src={srcOf(c.id, c.cover)} alt="" decoding="async" />}</span>
                   <b>{c.title}</b>
-                  <span className={c.error ? 'conflict' : 'small'}>{c.error ?? [c.cards + ' 张卡片', c.spent > 0 && '已花 ' + dollars(c.spent), when(c.at)].filter(Boolean).join(' · ')}</span>
+                  <span className={c.error ? 'conflict' : 'small'}>{c.error ?? [c.cards + ' 张卡片', when(c.at)].filter(Boolean).join(' · ')}</span>
+                  {!c.error && (c.spent > 0 || c.unknown > 0) && <span className="small cv-fee">{briefCost(c)}</span>}
                 </button>
               </li>
             ))}
@@ -121,6 +155,25 @@ function Gallery({ open, blocked, notice, menu, configure }: Shared & { open: (i
       </div>
     </main>
   )
+}
+
+function useCardModels(profiles: Profile[]) {
+  const [lists, setLists] = useState(() => new Map<string, Catalog>())
+  const save = useCallback((id: string, value: Catalog) => setLists(prev => new Map(prev).set(id, value)), [])
+  const active = useMemo(() => new Map(profiles.map(p => [p.id, p])), [profiles])
+  useEffect(() => {
+    setLists(prev => {
+      const next = new Map([...prev].filter(([id]) => modelsFor(prev, active.get(id))))
+      return next.size === prev.size ? prev : next
+    })
+  }, [active])
+  const lookup = useCallback((c?: CanvasCard) => {
+    if (c?.profile && c.model) return knownModel(c, modelsFor(lists, active.get(c.profile)))
+  }, [lists, active])
+  // 导入文件可能还在等待系统选择框。放下图片时使用那一刻的目录。
+  const current = useRef(lookup)
+  useLayoutEffect(() => { current.current = lookup }, [lookup])
+  return { lookup, current, catalog: { lists, save } }
 }
 
 // ---------- 一张画布 ----------
@@ -163,6 +216,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   const [sizing, setSizing] = useState<{ id: string; w: number } | null>(null)
   const [line, setLine] = useState<{ from: string; x: number; y: number; over: string } | null>(null)
   const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  const { lookup: knownModel, current: currentModel, catalog } = useCardModels(profiles)
   const [batch, setBatch] = useState(false)
   const [past, setPast] = useState<Past>(fresh)
   const [saved, setSaved] = useState<'yes' | 'no' | 'bad'>('yes')
@@ -476,14 +530,14 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
       Object.assign(card, freeSpot(d.cards, sizes, want, { w: card.w, h: roomOf(card, sizes) }))
       const added = edit((d) => {
         const next = { ...d, cards: [...d.cards, card] }
-        return into ? link(next, id, into.id, knownModel(into)) : from.reduce((x, c) => link(x, c.id, id, knownModel(card)), next)
+        return into ? link(next, id, into.id, currentModel.current(into)) : from.reduce((x, c) => link(x, c.id, id, currentModel.current(card)), next)
       })
       if (!added) return ''
       select(new Set([id]))
       if (kind === 'text' && !more.text) writing.current = id
       return id
     },
-    [edit, profiles, sel, sizes],
+    [edit, profiles, sel, sizes, currentModel],
   )
   const pickPictures = async () => {
     const r = await askCanvas('pick', { canvas: id })
@@ -784,7 +838,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
         </div>
       </main>
       {side && (
-        <Boundary>
+        <Boundary><ModelCatalog value={catalog}>
           <Panel
             key={chosen.length === 1 ? chosen[0].id : 'all'}
             id={id}
@@ -801,7 +855,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
             close={() => setSide(false)}
             used={(c) => lastUsed.set(c.kind, { profile: c.profile, model: c.model, params: c.params })}
           />
-        </Boundary>
+        </ModelCatalog></Boundary>
       )}
       {batch && <Batch id={id} doc={doc} runs={runs} cards={left} flush={flush} notice={notice} close={() => setBatch(false)} />}
     </>

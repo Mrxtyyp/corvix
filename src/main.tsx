@@ -41,6 +41,12 @@ if (window.workbench?.theme) document.documentElement.dataset.theme = window.wor
 function App() {
   const [data, update] = useState<Data>()
   const [lost, disconnect] = useState(false)
+  // 保持失联前的交接面板，迟到的投影不能在用户复制备注前卸载它。
+  const [lastHandoff, keepHandoff] = useState<Data['handoff']>()
+  useEffect(() => {
+    if (!lost) keepHandoff(data?.handoff)
+  }, [lost, data?.handoff])
+  const handoff = lost ? lastHandoff : data?.handoff
   const [error, warn] = useState('')
   const [drawer, toggle] = useState(false)
   const [side, show] = useState(window.innerWidth > NARROW)
@@ -391,7 +397,7 @@ function App() {
               <PanelRight />
             </button>
           </nav>
-          <div className="pane" key={[t?.id, at === 'info' || at === 'files' ? '' : [n, history, unverified].join('-'), at].join(' ')}>
+          <div className="pane" key={[t?.id, at === 'info' || at === 'files' || at === 'accept' ? '' : [n, history, unverified].join('-'), at].join(' ')}>
             <Boundary>
             {at === 'info' && (
               <Overview
@@ -417,12 +423,13 @@ function App() {
             )}
             {at === 'changes' && <ChangesPane m={m} go={go} />}
             {at === 'reviews' && <ReviewsPane m={m} go={go} />}
-            {at === 'accept' && <RepoAcceptance m={m} go={go} />}
+            {at === 'accept' && <RepoAcceptance m={m} go={go} serial={data.serial} />}
             </Boundary>
           </div>
         </aside>
       )}
-      {data.handoff && !lost && <HandoffCenter key={data.handoff.task} h={data.handoff} send={send} error={failure || error} blocked={!!failure} />}
+      {handoff && <HandoffCenter key={handoff.task} h={handoff} send={send} error={failure || error} blocked={!!failure}
+        dismiss={lost ? () => keepHandoff(undefined) : undefined} />}
       {creating === 'task' && (
         <NewTask {...project} />
       )}
@@ -430,7 +437,7 @@ function App() {
           {...project}
           from={from}
         />}
-      {configuring && !lost && <SettingsPage data={data} send={send} initialTab={configuring} error={error} close={() => configure(false)} />}
+      {configuring && <SettingsPage data={data} send={send} lost={lost} initialTab={configuring} error={error} close={() => configure(false)} />}
     </div>
   )
 }

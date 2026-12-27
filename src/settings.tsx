@@ -1,10 +1,11 @@
 // 设置页：开发执行者、独立复核者各自选接入方式（本机 CLI / 模型服务），以及模型服务列表。
 // API Key 只在输入框里停留到保存为止：保存后立刻清空，界面只显示“已设置 / 未设置”。
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { Bot, KeyRound, Plus, RefreshCw, Terminal, ShieldCheck, Trash2 } from 'lucide-react'
 import { catalog, cliLabel, ModelPicker, profileLabel } from './model-picker'
 import { ProfileForm } from './model-service'
 import { Badge, Modal } from './views'
+import { SettingsStatus } from './settings-status'
 import { modelsOf, time, type CliEntry, type CliTool, type Command, type Data, type Profile, type Role, type Settings } from './model'
 
 declare const __CORVIX_VERSION__: string
@@ -28,64 +29,71 @@ function sameSource(data: Data): string {
 }
 
 type SettingsTab = 'roles' | 'profiles' | 'cli'
-export function SettingsPage({ data, send, error, close, initialTab = 'roles' }: { initialTab?: SettingsTab; data: Data; send: Command; error: string; close: () => void }) {
+export function SettingsPage({ data, send, error, close, lost = false, initialTab = 'roles' }: { initialTab?: SettingsTab; data: Data; send: Command; error: string; close: () => void; lost?: boolean }) {
   const s = data.settings
   const [tab, select] = useState(initialTab)
   const [saving, setSaving] = useState(false)
+  const [unknown, setUnknown] = useState(false)
+  const readOnly = lost || unknown
   useEffect(() => {
-    if (tab === 'cli' && !s?.clis) send('settings', { action: 'detect' })
-  }, [tab])
+    if (!readOnly && tab === 'cli' && !s?.clis) send('settings', { action: 'detect' })
+  }, [tab, readOnly])
   if (!s) return null
   const warn = sameSource(data)
   return (
-    <Modal title="模型与工具" close={() => { if (!saving) close() }}>
+    <Modal title="模型与工具" close={() => { if (!saving || readOnly) close() }}>
+      {readOnly && <p role="alert">{lost ? '调度失联' : '保存结果未知'}，请先复制需要保留的设置，重开后核实。</p>}
       <div className="service-tabs" role="group" aria-label="设置分类">
-        <button disabled={saving} aria-pressed={tab === 'profiles'} onClick={() => select('profiles')}><KeyRound />模型服务</button>
-        <button disabled={saving} aria-pressed={tab === 'cli'} onClick={() => select('cli')}><Terminal />本机 CLI</button>
-        <button disabled={saving} aria-pressed={tab === 'roles'} onClick={() => select('roles')}><Bot />执行与复核</button>
+        <button disabled={saving || readOnly} aria-pressed={tab === 'profiles'} onClick={() => select('profiles')}><KeyRound />模型服务</button>
+        <button disabled={saving || readOnly} aria-pressed={tab === 'cli'} onClick={() => select('cli')}><Terminal />本机 CLI</button>
+        <button disabled={saving || readOnly} aria-pressed={tab === 'roles'} onClick={() => select('roles')}><Bot />执行与复核</button>
       </div>
-      {tab === 'cli' ? (
-        <CliCatalog data={data} send={send} error={error} close={close} />
-      ) : tab === 'profiles' ? (
-        <Profiles data={data} send={send} error={error} close={close} saving={saving} setSaving={setSaving} />
-      ) : (
-        <>
-          {error && <p role="alert">{error}</p>}
-          <RoleCard data={data} send={send} role="executor" />
-          <RoleCard data={data} send={send} role="reviewer" />
-          {warn && <p className="conflict">{warn}，复核的独立性会打折。建议复核选另一家的模型或工具。</p>}
-          <div className="actions">
-            <span className="small">Corvix {__CORVIX_VERSION__}</span>
-            <button className="end" onClick={close}>完成</button>
-          </div>
-        </>
-      )}
+      <SettingsStatus.Provider value={{ readOnly, serial: data.serial, profiles: s.profiles, uncertain: () => setUnknown(true) }}>
+        {tab === 'cli' ? (
+          <CliCatalog data={data} send={send} error={error} close={close} />
+        ) : tab === 'profiles' ? (
+          <Profiles data={data} send={send} error={error} close={close} saving={saving} setSaving={setSaving} />
+        ) : !readOnly && (
+          <>
+            {error && <p role="alert">{error}</p>}
+            <RoleCard data={data} send={send} role="executor" />
+            <RoleCard data={data} send={send} role="reviewer" />
+            {warn && <p className="conflict">{warn}，复核的独立性会打折。建议复核选另一家的模型或工具。</p>}
+            <div className="actions">
+              <span className="small">Corvix {__CORVIX_VERSION__}</span>
+              <button className="end" onClick={close}>完成</button>
+            </div>
+          </>
+        )}
+      </SettingsStatus.Provider>
     </Modal>
   )
 }
 
 function CliCatalog({ data, send, error, close }: { data: Data; send: Command; error: string; close: () => void }) {
+  const { readOnly } = useContext(SettingsStatus)
   const s = data.settings!
   return (
     <section className="form">
       <div className="row"><h3>本机命令行工具</h3>
-        <button className="end" onClick={() => send('settings', { action: 'detect' })}><RefreshCw />重新检测</button>
+        <button className="end" disabled={readOnly} onClick={() => send('settings', { action: 'detect' })}><RefreshCw />重新检测</button>
       </div>
       <p className="small">重新检测使用已保存的路径，留空自动查找。保存后，所有引用此工具的岗位和对话都从这里读取路径。Claude Code 目前仅用于单次任务与复核。</p>
       {error && <p role="alert">{error}</p>}
-      {catalog(s).map((c) => <CliRow key={c.id} entry={c} data={data} send={send} />)}
+      {catalog(s).map((c) => <CliRow key={c.id} entry={c} data={data} send={send} readOnly={readOnly} />)}
       <div className="actions"><button className="end primary" onClick={close}>完成</button></div>
     </section>
   )
 }
 
-function CliRow({ entry: c, data, send }: { entry: CliEntry; data: Data; send: Command }) {
+function CliRow({ entry: c, data, send, readOnly }: { entry: CliEntry; data: Data; send: Command; readOnly: boolean }) {
   const [path, setPath] = useState(c.path ?? '')
   const [models, setModels] = useState(c.models.join('\n'))
   const pathChanged = (c.path ?? '') !== path.trim()
   const status = pathChanged ? undefined : data.settings?.clis?.[c.id]
   const label = status?.status === 'missing' && status.reason === '无法运行' ? '无法运行' : status && STATUS[status.status]
   const list = [...new Set(models.split('\n').map((m) => m.trim()).filter(Boolean))]
+  const longPath = path.length > 1024
   const invalid = list.length > 20 || list.some((m) => m.length > 200)
   const dirty = pathChanged || JSON.stringify(list) !== JSON.stringify(c.models)
   return (
@@ -93,11 +101,13 @@ function CliRow({ entry: c, data, send }: { entry: CliEntry; data: Data; send: C
       <div className="row"><h3><Terminal />{cliLabel(c)}</h3>
         <span className="end" /><Badge text={pathChanged ? '路径待保存' : label ? [label, status?.version].filter(Boolean).join(' · ') : '未检测'} />
       </div>
-      <label className="field">可执行文件路径<input aria-label={cliLabel(c) + ' 路径'} maxLength={1024} value={path} placeholder={status?.path || '留空自动查找'} onChange={(e) => setPath(e.target.value)} /></label>
-      <label className="field">可选模型 ID<textarea aria-label={cliLabel(c) + ' 可选模型 ID'} rows={2} placeholder="每行一个；不填时使用工具默认模型" value={models} onChange={(e) => setModels(e.target.value)} /></label>
+      <label className="field">可执行文件路径<input readOnly={readOnly} aria-label={cliLabel(c) + ' 路径'} aria-invalid={longPath} value={path} placeholder={status?.path || '留空自动查找'} onChange={(e) => setPath(e.target.value)} />
+        {longPath && <span className="conflict" role="alert">路径不能超过 1024 个字符。</span>}
+      </label>
+      <label className="field">可选模型 ID<textarea readOnly={readOnly} aria-label={cliLabel(c) + ' 可选模型 ID'} rows={2} placeholder="每行一个；不填时使用工具默认模型" value={models} onChange={(e) => setModels(e.target.value)} /></label>
       <div className="actions inline">
         <span className="small grow">{invalid ? '最多 20 个模型，每个 ID 不超过 200 字' : dirty ? '更改待保存' : '当前配置 · ' + (c.models.length ? c.models.length + ' 个模型及工具默认值' : '工具默认模型')}</span>
-        <button className="primary" disabled={invalid || !dirty} onClick={() => send('settings', { action: 'save-cli', cliId: c.id, path: path.trim(), models: list })}>保存 {cliLabel(c)}</button>
+        <button className="primary" disabled={readOnly || longPath || invalid || !dirty} onClick={() => send('settings', { action: 'save-cli', cliId: c.id, path: path.trim(), models: list })}>保存 {cliLabel(c)}</button>
       </div>
     </article>
   )
@@ -150,6 +160,8 @@ function Profiles({ data, send, error, close, saving, setSaving }: {
   const [editing, edit] = useState<Partial<Profile> | null>(showList ? null : {})
   const [saved, say] = useState(false)
   const [checking, check] = useState<{ p: Profile; model: string } | null>(null)
+  const { readOnly } = useContext(SettingsStatus)
+  if (readOnly && !editing) return null
   if (editing) return <ProfileForm initial={editing} send={send} saving={saving} setSaving={setSaving}
     cancel={() => showList ? edit(null) : close()} saved={() => { edit(null); say(true) }} />
   return (
@@ -213,25 +225,40 @@ function Profiles({ data, send, error, close, saving, setSaving }: {
         </article>
       ))}
       <div className="actions"><button className="end primary" onClick={close}>完成</button></div>
-      {checking && (
-        <Modal title="远程检测" close={() => check(null)}>
-          <p>
-            会用 <code>{checking.model}</code> 向 <code>{checking.p.host}</code> 发送最多三条固定样例（一条文本回复、两条工具调用），不含任何项目内容，可能产生少量费用。每条最多等 60 秒，不会自动重试。
-          </p>
-          <div className="actions">
-            <button onClick={() => check(null)}>取消</button>
-            <button
-              className="primary"
-              onClick={() => {
-                send('settings', { action: 'check-profile', profile: checking.p.id, model: checking.model, confirm: true })
-                check(null)
-              }}
-            >
-              确认检测
-            </button>
-          </div>
-        </Modal>
-      )}
+      {checking && <RemoteCheck {...checking} profiles={profiles} send={send} close={() => check(null)} />}
     </section>
   )
+}
+
+function RemoteCheck({ p, model, profiles, close, send }: {
+  p: Profile; model: string; profiles: Profile[]; close: () => void; send: Command
+}) {
+  const current = profiles.find((item) => item.id === p.id)
+  const slot = (item: Profile) => modelsOf(item).find((m) => m.model === model)
+  const before = slot(p)?.check
+  const now = current && slot(current)
+  const changed = !current?.keySet || current.host !== p.host || current.baseUrl !== p.baseUrl ||
+    current.name !== p.name || !now || now.check?.stage === '检测中' ||
+    now.check?.at !== before?.at || now.check?.stage !== before?.stage
+  // 地址恢复成旧值时，也要从列表重新选择。其他模型的检测进度不影响本次确认。
+  const [expired, expire] = useState(false)
+  useEffect(() => {
+    if (changed) expire(true)
+  }, [changed])
+  return <Modal title="远程检测" close={close}>
+    {changed || expired ? <>
+      <p role="alert">服务、模型或检测状态已变化。本次确认已失效，请返回列表重新核对。</p>
+      <div className="actions"><button onClick={close}>返回列表</button></div>
+    </> : <>
+      <p>{p.name} · <code>{p.baseUrl}</code></p>
+      <p>会用 <code>{model}</code> 向 <code>{p.host}</code> 发送最多三条固定样例（一条文本回复、两条工具调用），不含任何项目内容，可能产生少量费用。每条最多等 60 秒，不会自动重试。</p>
+      <div className="actions">
+        <button onClick={close}>取消</button>
+        <button className="primary" onClick={() => {
+          send('settings', { action: 'check-profile', profile: p.id, model, confirm: true })
+          close()
+        }}>确认检测</button>
+      </div>
+    </>}
+  </Modal>
 }
