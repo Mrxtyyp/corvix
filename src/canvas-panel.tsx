@@ -4,7 +4,7 @@ import { AlertTriangle, Check, Download, PanelRight, Play, RefreshCw, Settings a
 import { Modal } from './views'
 import { askCanvas, batchSummary, sendAll, sendOne } from './canvas-api'
 import { Elapsed, Media } from './canvas-cards'
-import { busy, bytes, change, costText, filesOf, generationDefaults, isGen, isPicture, link, long, NAMES, nowText, paramText, quoteKey, runsOf, shownFile, sourcesOf, spentText, totalText, whyNot } from './canvas-view'
+import { busy, bytes, change, costText, filesOf, generationDefaults, isGen, isPicture, link, long, NAMES, nowText, paramText, quoteKey, runsOf, shownFile, sourcesOf, spentText, totalText } from './canvas-view'
 import { dollars } from './usage'
 import type { CanvasCard, CanvasDoc, CanvasEdge, CanvasModel, CanvasParams, CanvasQuote, CanvasRun, LinkRole, Profile } from './model'
 
@@ -197,6 +197,23 @@ function Save({ id, media, title }: { id: string; media: string; title: string }
 }
 
 // ---------- 生成 ----------
+// 右栏的目标始终是生成卡片。一次找齐它的下游，避免每个候选都重新查环。
+// 这里只筛选下拉选项，选中后仍由 link 核对连线。
+function sourceOptions(doc: CanvasDoc, target: string) {
+  const next = new Map<string, string[]>()
+  const connected = new Set<string>()
+  for (const { from, to } of doc.edges) {
+    if (to === target) connected.add(from)
+    if (!next.has(from)) next.set(from, [])
+    next.get(from)!.push(to)
+  }
+  const downstream = new Set([target])
+  for (const id of downstream) {
+    for (const to of next.get(id) ?? []) downstream.add(to)
+  }
+  return doc.cards.filter(c => c.kind !== 'gen-video' && !connected.has(c.id) && !downstream.has(c.id))
+}
+
 const ROLE: Record<LinkRole, string> = { first: '首帧', last: '尾帧', ref: '参考图' }
 function Make({ id, doc, runs, c, mine, profiles, blocked, edit, flush, remove, configure, used, past }: Props & { c: CanvasCard; mine: CanvasRun[]; past: () => void }) {
   const profile = profiles.find((p) => p.id === c.profile)
@@ -252,7 +269,6 @@ function Make({ id, doc, runs, c, mine, profiles, blocked, edit, flush, remove, 
   const from = sourcesOf(doc, c.id)
   const texts = from.filter((x) => x.card.kind === 'text')
   const pictures = from.filter((x) => isPicture(x.card))
-  const more = doc.cards.filter((x) => !whyNot(doc, x.id, c.id))
   const role = (edge: CanvasEdge, to: LinkRole) => edit((d) => ({ ...d, edges: d.edges.map((e) => (e.from === edge.from && e.to === edge.to ? { ...e, role: to } : e)) }))
   const cut = (edge: CanvasEdge) => edit((d) => ({ ...d, edges: d.edges.filter((e) => !(e.from === edge.from && e.to === edge.to)) }))
   const roles: LinkRole[] = [...(model?.frames?.includes('first_frame') ? (['first'] as const) : []), ...(model?.frames?.includes('last_frame') ? (['last'] as const) : []), ...(model?.refs.max ? (['ref'] as const) : [])]
@@ -267,6 +283,7 @@ function Make({ id, doc, runs, c, mine, profiles, blocked, edit, flush, remove, 
         </button>
       </section>
     )
+  const more = sourceOptions(doc, c.id)
   return (
     <>
       <section className="block cv-form">
