@@ -5,7 +5,7 @@ import { askCanvas, reconcile, watchRuns } from './canvas-api'
 import { Card } from './canvas-cards'
 import { createCanvasSave } from './canvas-save'
 import { Batch, knownModel, Panel } from './canvas-panel'
-import { boxOf, busy, change, depthsOf, duplicate, fit, freeSpot, fresh, generationDefaults, HEIGHT, isGen, link, notMade, overlap, remember, roomOf, spentText, srcOf, step, toBoard, WIDTH, whyNot, wire, without, zoomAt, type Past } from './canvas-view'
+import { boxOf, busy, change, depthsOf, duplicate, fit, freeSpot, fresh, generationDefaults, HEIGHT, isGen, link, linkTargets, notMade, overlap, remember, roomOf, spentText, srcOf, step, toBoard, WIDTH, whyNot, wire, without, zoomAt, type Past } from './canvas-view'
 import { Boundary } from './boundary'
 import { when } from './sidebar'
 import { dollars } from './usage'
@@ -489,6 +489,8 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   }, [runs])
 
   const depths = useMemo(() => depthsOf(doc?.edges ?? []), [doc?.edges])
+  const fromId = line?.from
+  const targets = useMemo(() => doc && fromId ? linkTargets(doc, fromId) : null, [doc?.cards, doc?.edges, fromId])
   const left = useMemo(() => doc ? notMade(doc, runs, depths) : [], [doc?.cards, runs, depths])
   if (!doc)
     return (
@@ -609,7 +611,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
                   w={p.w}
                   on={sel.has(c.id)}
                   show={!seen || overlap(seen, p)}
-                  aim={line && line.from !== c.id && isGen(c) ? (whyNot(doc, line.from, c.id) ? 'no' : line.over === c.id ? 'ok' : '') : ''}
+                  aim={line && line.from !== c.id && isGen(c) ? (!targets?.has(c.id) ? 'no' : line.over === c.id ? 'ok' : '') : ''}
                   modelName={knownModel(c)?.name ?? c.model?.split('/').at(-1) ?? ''}
                   write={write}
                 />
