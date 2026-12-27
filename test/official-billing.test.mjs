@@ -8,7 +8,10 @@ import { call, items, openChat, say } from './helpers/chat.mjs'
 import { until } from './helpers/harness.mjs'
 import { OFFER, official } from './helpers/official.mjs'
 
-const out = await build({ entryPoints: [path.resolve(import.meta.dirname, '../src/usage.ts')], bundle: true, format: 'esm', write: false, platform: 'neutral' })
+const out = await build({
+  stdin: { contents: "export * from './usage'; export { inboxItem } from './task-inbox'", resolveDir: path.resolve(import.meta.dirname, '../src') },
+  bundle: true, format: 'esm', write: false, platform: 'neutral',
+})
 const ui = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].contents).toString('base64'))
 const piece = (content, finish_reason = null, rest = {}) => 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content }, finish_reason }], ...rest }) + '\n\n'
 const plain = (content) => ({ text: reply({ content }) })
@@ -113,4 +116,85 @@ test('余额不足：拒绝的请求不算发生费用；工具调用中途不�
   assert.ok(own.mock.requests.every((r) => r.headers.authorization === 'Bearer ' + own.key))
   await until(() => !w.task().op)
   assert.ok(![...o.keys].some((k) => JSON.stringify(w.data).includes(k)))
+})
+
+// 普通协作的开发岗使用个人服务，两个只读岗位使用同一官方模型。对照真实调度器与回环账本。
+test('并行复验单岗超时，重开与取消均不重发，重复确认只受理未完成岗一次', async (t) => {
+  const own = await openChat(t, () => ({ content: '已提交核对材料\n[交付]' }), {
+    env: { CORVIX_AGENT_LIMITS: JSON.stringify({ requestMs: 800 }) },
+  })
+  const calls = []
+  const o = await official(t, { answer: (body) => {
+    const probe = probing(body)
+    if (probe) return probe
+    const role = body.messages[0].content.split('职责为').at(-1).trim()
+    calls.push(role)
+    if (role === 'qa' && calls.filter(r => r === 'qa').length === 1) return null
+    return role === 'arch' ? streamed('设计已核对\n[通过]') : plain('已补验\n[通过]')
+  } })
+  let w = own.w
+  const { account, id } = await o.add(w)
+  await own.check(id)
+  assert.deepEqual(o.count(), { sent: 3, charged: 3, credits: 85 })
+  const people = {}
+  for (const name of ['dev', 'qa', 'arch']) {
+    const executor = name === 'dev' ? { kind: 'api', profile: own.profile, model: 'chat-m' } :
+      { kind: 'api', profile: id, model: OFFER.id }
+    await w.command('agent-profile', { action: 'save', profile: {
+      name, prompt: '职责为' + name, access: 'read', executor,
+    } })
+    const agent = w.data.agents.at(-1)
+    people[name] = { id: agent.id, rev: agent.rev }
+  }
+  const board = () => w.data.teams[0]
+  const action = () => ui.inboxItem(board(), w.data.tasks.find(task => task.id === board().id))?.label
+  const team = (action, more, error) => w.command('team', { teamId: board()?.id, teamRev: board()?.rev, action, ...more }, error)
+  const approve = async () => {
+    const preview = board().preview.id
+    await team('approve', { preview })
+    await until(() => !board().turns.some(x => x.active))
+    return preview
+  }
+  await team('create', { title: '核对导出', goal: '确认订单明细', conditions: ['保留原顺序'], limit: 0, people })
+  await team('prepare')
+  await approve()
+  assert.equal(own.seen.length, 1)
+  assert.deepEqual(board().roles, ['qa', 'arch'])
+  assert.equal(action(), '待派发')
+  assert.equal(o.count().sent, 3)
+  await team('prepare')
+  await approve()
+  const failed = { sent: 5, charged: 5, credits: 75 }
+  assert.deepEqual(o.count(), failed)
+  assert.deepEqual(calls.slice().sort(), ['arch', 'qa'])
+  assert.deepEqual(o.ledger.slice(-2).map(row => row.status).sort(), ['done', 'pending'])
+  assert.equal(board().stage, 'check')
+  assert.deepEqual(board().roles, ['qa'])
+  assert.equal(action(), '待核实')
+  assert.equal(board().turns.find(x => x.role === 'arch').verdict, '通过')
+  await team('accept', {}, /尚未通过/)
+  await w.close()
+  w = own.h.launch()
+  await w.ready()
+  assert.deepEqual(board().roles, ['qa'])
+  assert.equal(action(), '待核实')
+  await team('prepare')
+  assert.deepEqual(board().preview.packets.map(p => p.role), ['qa'])
+  const canceled = board().preview.id
+  await team('cancel', { preview: canceled })
+  await team('approve', { preview: canceled }, /失效/)
+  assert.deepEqual(o.count(), failed)
+  await team('prepare')
+  const approved = await approve()
+  assert.equal(action(), '待验收')
+  await team('approve', { preview: approved }, /失效|变化/)
+  assert.equal(board().stage, 'accept')
+  assert.equal(board().round, 1)
+  assert.deepEqual(o.count(), { sent: 6, charged: 6, credits: 70 })
+  assert.equal(o.ledger.filter(row => row.status === 'pending').length, 1)
+  assert.equal(calls.filter(r => r === 'arch').length, 1)
+  assert.equal(calls.filter(r => r === 'qa').length, 2)
+  assert.equal((await account('status')).user.credits, 70)
+  assert.equal(own.seen.length, 1)
+  assert.ok(![...o.keys].some(key => JSON.stringify(w.data).includes(key)))
 })

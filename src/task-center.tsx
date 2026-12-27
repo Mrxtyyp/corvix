@@ -200,7 +200,7 @@ export function TaskCenter({ data, queue, chosen, choose, open, agents, menu, se
               })}</div>
               {tasks.get(view.id)?.team?.flow
                 ? <WorkflowRun key={view.id} view={detail} tasks={tasks} submit={submit} open={open} off={off} data={data} notice={notice} action={items.get(view.id)?.label} />
-                : <Detail key={view.id} view={detail} tasks={tasks} data={data} submit={submit} open={open} off={off} send={send} />}
+                : <Detail key={view.id} view={detail} tasks={tasks} data={data} submit={submit} open={open} off={off} send={send} action={items.get(view.id)?.label} />}
             </div>}
         </>}
   </main>
@@ -318,7 +318,8 @@ function PreparationList({ records, submit, disabled }: { records: Preparation[]
   </section>
 }
 
-function Detail({ view, tasks, data, submit, open, off, send }: {
+function Detail({ view, tasks, data, submit, open, off, send, action }: {
+  action?: string
   send: Command
   view: TeamView; tasks: Map<string, Task>; data: Data; submit: Submit; open: (id: string) => void; off: boolean
 }) {
@@ -332,6 +333,14 @@ function Detail({ view, tasks, data, submit, open, off, send }: {
   const [selection, pick] = useState<{ version: number; files: number[] }>()
   const selected = selection?.version === parent.versions.length ? selection.files : v.diff.map((_, i) => i)
   const { stage, turns, preview } = view
+  const followUp = stage === 'check' && (action === '待核实' || action === '待答复')
+  const replying = followUp && action === '待答复'
+  const needsText = !!to || stage === 'reply' || replying
+  const checkHint = followUp && Array.isArray(view.roles)
+    ? '本次复验仅发给' + view.roles.map(role => names[role]).join('、') + '。' +
+      (replying ? '有提问待答复，请在下方补充说明。' : '请先核对上次对话和账单。') + '确认后可能再次计费。'
+    : ''
+  const stepLabel = followUp ? (replying ? '预览复验答复' : '预览复验重试') : stages[stage]
   const [chosen, setChosen] = useState<Partial<Record<Job, number>>>({})
   const candidates = team.people.filter((p) => p.role !== 'dev').map((p) => ({
     role: p.role, agent: data.agents?.find((a) => a.id === p.id && a.enabled && a.version === p.version && a.executor.kind === 'api'),
@@ -384,7 +393,7 @@ function Detail({ view, tasks, data, submit, open, off, send }: {
   const confirm = () => submit('approve', { preview: preview!.id }, reset)
   const cancel = () => !off && submit('cancel', { preview: preview!.id }, () => setChosen({}))
   return <div className="ac-scroll"><div className="ac-details tc-detail">
-    <div className="row"><span className={'mark ' + color(view.status)}>{view.status}</span><small>第 {view.round} 轮 · 最多返工 {team.limit} 轮</small>
+    <div className="row"><span className={'mark ' + color(view.status)}>{followUp ? action : view.status}</span><small>第 {view.round} 轮 · 最多返工 {team.limit} 轮</small>
       <HandoffButton task={parent} send={send} disabled={off || !!preview} />
       {!team.closed && !live.length && <button className="quiet end" disabled={off} onClick={() => decide('close')}>终止任务</button>}</div>
     <h2>{parent.title}</h2>
@@ -393,7 +402,7 @@ function Detail({ view, tasks, data, submit, open, off, send }: {
     <ol>{parent.conditions?.map((c) => <li key={c.id}>{c.text}</li>)}</ol>
     <div className="tc-people">{team.people.map((p) => {
       const Icon = icons[p.role]
-      const last = [...turns].reverse().find((x) => x.role === p.role && x.kind !== 'ask' && x.round === view.round)
+      const last = [...turns].reverse().find((x) => x.role === p.role && x.kind !== 'ask' && !x.skipped && x.round === view.round)
       return <div key={p.id}><span className="row"><Icon />{names[p.role]}</span><b>{p.title}</b>
         <small>{p.access === 'write' ? '可写' : '只读'} · {last?.verdict ?? last?.phase ?? '等待派发'}</small></div>
     })}</div>
@@ -407,6 +416,7 @@ function Detail({ view, tasks, data, submit, open, off, send }: {
       }<ArrowUpRight /></button>)}
       {!live.length && !team.closed && <>
         {stage === 'retry' && <small>先查看对话，核实是否已经写入或计费。重试仍在本轮，须重新确认费用。</small>}
+        {!to && checkHint && <small>{checkHint}</small>}
         {stage === 'check' && files.length > 0 && <ReviewFiles files={files} tracked={v.diff.length} selected={selected}
           change={(files) => pick({ version: parent.versions.length, files })} />}
         {canPrepare && candidates.length > 0 && <div className="tc-prep-pick">
@@ -426,7 +436,7 @@ function Detail({ view, tasks, data, submit, open, off, send }: {
           </select>
           <textarea ref={box} rows={2} aria-invalid={tooLong || undefined} value={text}
             onChange={(e) => { replace(undefined); change(e.target.value) }}
-            placeholder={to ? '仅发送这条消息，独立只读咨询' : stage === 'reply' ? '答复开发提出的问题' : stage === 'accept' ? view.round <= team.limit ? '填写返工要求，或选择 @ 岗位单独提问' : '已到返工上限，可选择 @ 岗位单独提问' : '补充要求，或选择 @ 岗位单独提问'} />
+            placeholder={to ? '仅发送这条消息，独立只读咨询' : replying ? '填写给复验岗位的答复' : stage === 'reply' ? '答复开发提出的问题' : stage === 'accept' ? view.round <= team.limit ? '填写返工要求，或选择 @ 岗位单独提问' : '已到返工上限，可选择 @ 岗位单独提问' : '补充要求，或选择 @ 岗位单独提问'} />
         </div>
         {source && replacement && <div role="alert" className="row">
           <span className="tc-copy">{replacement.forward
@@ -439,8 +449,8 @@ function Detail({ view, tasks, data, submit, open, off, send }: {
         <div className="row">
           {!to && stage === 'accept' && view.round <= team.limit ?
             <button disabled={disabled || !!source || tooLong || !text.trim()} onClick={() => submit('return', { text, prepareRoles })}>预览返工要求</button> : <small>外发前可核对内容与接收方</small>}
-          <button className="end primary" disabled={disabled || !!source || tooLong || (!to && !stage) || ((!!to || stage === 'reply') && !text.trim())} onClick={prepare}>
-            {stage === 'accept' && !to ? <Check /> : <Send />}{to ? '预览消息' : stages[stage] || '请选择岗位'}</button></div>
+          <button className="end primary" disabled={disabled || !!source || tooLong || (!to && !stage) || (needsText && !text.trim())} onClick={prepare}>
+            {stage === 'accept' && !to ? <Check /> : <Send />}{to ? '预览消息' : stepLabel || '请选择岗位'}</button></div>
       </>}
       {team.closed && <small>{when(team.closed.at)} · v1.{team.closed.version} · {team.closed.accepted ? '人工验收，代码尚未合并' : '已终止，保留工作记录'}</small>}
     </div>
@@ -477,7 +487,8 @@ function Detail({ view, tasks, data, submit, open, off, send }: {
     </section>
     {preview && <Modal title={'核对派发 · 第 ' + preview.round + ' 轮'} close={cancel}>
       <div className="tc-consent">
-        <p>费用未知，按各自服务计费。本次授权 {preview.packets.length} 个岗位各运行一轮，每轮可能多次请求模型。
+        <p>{preview.kind === 'check' && followUp && <strong>这是本轮补验，可能再次计费。请核对上次结果和账单。</strong>}
+          费用未知，按各自服务计费。本次授权 {preview.packets.length} 个岗位各运行一轮，每轮可能多次请求模型。
           {requests.length > 0 && <strong>另有 {requests.length} 次只读准备请求，随开发启动，可能单独计费。</strong>}</p>
         {preview.packets.map((p) => {
           const a = member(p.role)
