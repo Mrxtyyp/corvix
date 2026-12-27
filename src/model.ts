@@ -418,6 +418,8 @@ export type Data = {
 }
 export type Command = (type: string, extra?: Record<string, unknown>) => void
 export type Model = {
+  serial: number
+  epoch: number
   t: Task
   v: Version
   n: number

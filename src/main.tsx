@@ -7,6 +7,7 @@ import { ChatGoal, ChatTab, mentionFile, NewChat, PlanPanel } from './chat'
 import { Files } from './files'
 import { Overview } from './overview'
 import { Boundary } from './boundary'
+import { commandHeader } from './command'
 import { paneList, type Pane } from './panes'
 import { SettingsPage } from './settings'
 import { TaskCenter, TeamNotice } from './task-center'
@@ -107,15 +108,7 @@ function App() {
     const id = typeof extra.id === 'string' ? extra.id : crypto.randomUUID()
     latest.current.request = id
     const req = {
-      id,
-      type,
-      protocol: 1,
-      task: t?.id,
-      rev: t?.rev,
-      epoch: data?.epoch,
-      version: t?.versions.length,
-      op: t?.op?.id || t?.preview?.id,
-      generation: t?.op?.generation,
+      ...commandHeader(t, data?.epoch, id, type),
       ...extra,
     }
     window.workbench.command(req)
@@ -159,7 +152,7 @@ function App() {
   const results = !history && uncertain ? (t?.conditions ?? []).map((c) => ({ item: c.id, text: c.text, status: '待核实' })) : t?.results || []
   const m: Model | undefined =
     t && v
-      ? { t, v, n, history, unverified, failure, lost, send, locked: history || t.locked || !!failure, results, state, executor }
+      ? { t, v, n, serial: data.serial, epoch: data.epoch, history, unverified, failure, lost, send, locked: history || t.locked || !!failure, results, state, executor }
       : undefined
   const banner = history
     ? `历史版本 v1.${n} 只读 · 仅回看当时的差异与记录`
