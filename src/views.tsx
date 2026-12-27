@@ -28,7 +28,7 @@ export function tone(text: string): 'red' | 'yellow' | 'green' | 'neutral' {
 export function Badge({ text }: { text: string }) {
   return <span className={'badge ' + tone(text)}>{text}</span>
 }
-export function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+export function Modal({ title, close, children }: { title: string; close: (() => void) | undefined; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     ref.current?.showModal()
@@ -39,12 +39,12 @@ export function Modal({ title, close, children }: { title: string; close: () => 
       aria-label={title}
       onCancel={(e) => {
         e.preventDefault()
-        close()
+        close?.()
       }}
     >
       <div className="row">
         <h2>{title}</h2>
-        <button className="quiet end" aria-label="关闭" onClick={close}>
+        <button className="quiet end" aria-label="关闭" disabled={!close} onClick={close}>
           <X />
         </button>
       </div>

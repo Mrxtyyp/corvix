@@ -351,6 +351,13 @@ dialog:has(.console) {
   margin-top: 14px;
   padding-top: 14px;
 }
+.executor-check {
+  min-width: 0;
+  border: 0;
+  border-top: var(--line);
+  margin-inline: 0;
+  padding: 14px 0 0;
+}
 .form .row {
   flex-wrap: wrap;
 }
