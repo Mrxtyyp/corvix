@@ -5,7 +5,7 @@ import { askCanvas, reconcile, watchRuns } from './canvas-api'
 import { Card } from './canvas-cards'
 import { createCanvasSave } from './canvas-save'
 import { Batch, knownModel, Panel } from './canvas-panel'
-import { boxOf, busy, change, depthsOf, duplicate, fit, freeSpot, fresh, generationDefaults, HEIGHT, isGen, link, notMade, overlap, remember, roomOf, spentText, srcOf, step, toBoard, WIDTH, whyNot, wire, without, zoomAt, type Past } from './canvas-view'
+import { boxOf, busy, change, depthsOf, duplicate, fit, freeSpot, fresh, generationDefaults, HEIGHT, isGen, link, linkTargets, notMade, overlap, remember, roomOf, spentText, srcOf, step, toBoard, WIDTH, whyNot, wire, without, zoomAt, type Past } from './canvas-view'
 import { Boundary } from './boundary'
 import { when } from './sidebar'
 import { dollars } from './usage'
@@ -121,13 +121,26 @@ const NO_RUNS: CanvasRun[] = []
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && !!t.closest('input, textarea, select, dialog')
 const GRID = 8
 
+// 预览和松手用相同的坐标换算。最后一次移动可能还没绘制，松手时重新计算。
+function cardShift(a: Extract<Act, { type: 'move' }>, e: Pointer, z: number) {
+  const dx = e.clientX - a.px, dy = e.clientY - a.py
+  if (!a.moved && Math.hypot(dx, dy) <= 3) return null
+  const snap = (n: number) => e.altKey ? n : Math.round(n / GRID) * GRID
+  return { ids: a.ids, dx: snap(dx / z), dy: snap(dy / z) }
+}
+function cardWidth(a: Extract<Act, { type: 'size' }>, e: Pointer, z: number) {
+  return Math.round(Math.min(1200, Math.max(160, a.w + (e.clientX - a.px) / z)))
+}
+
 function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared & { id: string; back: () => void }) {
   const [doc, setDoc] = useState<CanvasDoc | null>(null)
   const [runs, setRuns] = useState<CanvasRun[]>([])
   const [error, warn] = useState('')
   const [view, setView] = useState<CanvasView>({ x: 0, y: 0, z: 1 })
-  const [sel, select] = useState<Set<string>>(NONE)
-  const [edge, pickEdge] = useState('')
+  // 键盘操作只针对当前选区：一组卡片或一条连线。
+  const [selection, select] = useState<Set<string> | string>(NONE)
+  const sel = typeof selection === 'string' ? NONE : selection
+  const edge = typeof selection === 'string' ? selection : ''
   const [sizes, setSizes] = useState(new Map<string, number>())
   const [shift, setShift] = useState<{ ids: Set<string>; dx: number; dy: number } | null>(null)
   const [sizing, setSizing] = useState<{ id: string; w: number } | null>(null)
@@ -189,19 +202,26 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   now.current = doc
   const edit = useCallback((next: (d: CanvasDoc) => CanvasDoc, merge = '') => {
     const was = now.current
-    if (!was) return
+    if (!was) return false
     const to = next(was)
-    if (to === was) return
+    if (to === was) return false
+    // 与 canvas-store 的数量上限一致。超限时不写入撤销记录，也不选中未添加的卡片。
+    const limit = to.cards.length > 500 ? '500 张卡片' : to.edges.length > 2000 ? '2000 条连线' : ''
+    if (limit) {
+      warn('一张画布最多容纳 ' + limit + '。请减少数量后重试。')
+      return false
+    }
     now.current = to
     setPast((p) => remember(p, was, merge))
     setDoc(to)
+    return true
   }, [])
   const travel = (back: boolean) => {
     const r = doc && step(past, doc, back)
     if (!r) return
     setPast(r.past)
     setDoc(r.doc)
-    select((s) => new Set([...s].filter((x) => r.doc.cards.some((c) => c.id === x))))
+    select(new Set([...sel].filter((x) => r.doc.cards.some((c) => c.id === x))))
   }
   const write = useCallback((card: string, text: string) => edit((d) => change(d, card, { text }), 'text ' + card), [edit])
   const remove = (ids: Set<string>) => {
@@ -212,7 +232,6 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
 
   // ---------- 视图 ----------
   const paint = useCallback((v: CanvasView) => {
-    live.current = v
     if (inner.current) inner.current.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.z})`
     if (board.current) {
       const g = 24 * v.z * (v.z < 0.4 ? 4 : 1)
@@ -225,6 +244,8 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   // 视图不进撤销记录，但会随画布保存。
   const look = useCallback(
     (v: CanvasView, wait = 160) => {
+      // 平移预览只更新样式，确认后的视图才参与后续保存。
+      live.current = v
       paint(v)
       // 缩放后立即关窗也要保留当前视图，不必等渲染节流结束。
       if (now.current) save.change({ ...now.current, view: v })
@@ -236,6 +257,11 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     [paint, save],
   )
   const rect = () => board.current!.getBoundingClientRect()
+  const panView = (a: Extract<Act, { type: 'pan' }>, e: Pointer) => {
+    const dx = e.clientX - a.px, dy = e.clientY - a.py
+    if (!a.moved && Math.hypot(dx, dy) <= 3) return null
+    return { ...a.view, x: a.view.x + dx, y: a.view.y + dy }
+  }
   const at = (e: { clientX: number; clientY: number }) => {
     const r = rect()
     return toBoard(live.current, e.clientX - r.left, e.clientY - r.top)
@@ -293,10 +319,10 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
       ;(document.activeElement as HTMLElement | null)?.blur?.()
       board.current!.focus({ preventScroll: true })
     }
-    pickEdge('')
+    if (edge) select(NONE)
     if (!card) {
       const hit = t.closest<SVGElement>('[data-edge]')?.dataset.edge
-      if (hit) return pickEdge(hit)
+      if (hit) return select(hit)
       if (e.shiftKey) return start({ type: 'pick', ...at(e), had: sel })
       return start({ type: 'pan', px: e.clientX, py: e.clientY, view: live.current, moved: false })
     }
@@ -313,41 +339,54 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     start({ type: 'move', px: e.clientX, py: e.clientY, ids: next, moved: false, only: add ? '' : card })
   }
   const targetCard = (e: Pointer) => document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-card]')?.dataset.card ?? ''
+  const pickBox = (a: Extract<Act, { type: 'pick' }>, e: Pointer) => {
+    const p = at(e)
+    const b = { x: Math.min(p.x, a.x), y: Math.min(p.y, a.y), w: Math.abs(p.x - a.x), h: Math.abs(p.y - a.y) }
+    const inside = doc!.cards.filter((c) => overlap(b, { x: c.x, y: c.y, w: c.w, h: sizes.get(c.id) ?? HEIGHT[c.kind] }))
+    select(new Set([...a.had, ...inside.map((c) => c.id)]))
+    return b
+  }
   const move = (e: Pointer) => {
     const a = act.current
     if (!a) return
     const z = live.current.z
     if (a.type === 'pan') {
-      a.moved ||= Math.hypot(e.clientX - a.px, e.clientY - a.py) > 3
-      if (a.moved) paint({ ...a.view, x: a.view.x + e.clientX - a.px, y: a.view.y + e.clientY - a.py })
+      const preview = panView(a, e)
+      if (!preview) return
+      a.moved = true
+      paint(preview)
     } else if (a.type === 'move') {
-      a.moved ||= Math.hypot(e.clientX - a.px, e.clientY - a.py) > 3
-      const snap = (n: number) => (e.altKey ? n : Math.round(n / GRID) * GRID)
-      if (a.moved) setShift({ ids: a.ids, dx: snap((e.clientX - a.px) / z), dy: snap((e.clientY - a.py) / z) })
-    } else if (a.type === 'size') setSizing({ id: a.id, w: Math.round(Math.min(1200, Math.max(160, a.w + (e.clientX - a.px) / z))) })
+      const next = cardShift(a, e, z)
+      if (!next) return
+      a.moved = true
+      setShift(next)
+    } else if (a.type === 'size') setSizing({ id: a.id, w: cardWidth(a, e, z) })
     else if (a.type === 'link') {
       const over = targetCard(e)
       setLine({ from: a.from, ...at(e), over: over === a.from ? '' : over })
-    } else {
-      const p = at(e)
-      const b = { x: Math.min(p.x, a.x), y: Math.min(p.y, a.y), w: Math.abs(p.x - a.x), h: Math.abs(p.y - a.y) }
-      setBox(b)
-      select(new Set([...a.had, ...doc!.cards.filter((c) => overlap(b, { x: c.x, y: c.y, w: c.w, h: sizes.get(c.id) ?? HEIGHT[c.kind] })).map((c) => c.id)]))
-    }
+    } else setBox(pickBox(a, e))
   }
   const up = (e: Pointer, dropped = true) => {
     const a = act.current
     act.current = null
     if (!a) return
     if (a.type === 'pan') {
-      if (a.moved) look(live.current, 0)
+      if (!dropped) return paint(live.current)
+      const end = panView(a, e)
+      if (end) look(end, 0)
       else select(NONE)
     } else if (a.type === 'move') {
-      if (shift && dropped) edit((d) => ({ ...d, cards: d.cards.map((c) => (shift.ids.has(c.id) ? { ...c, x: c.x + shift.dx, y: c.y + shift.dy } : c)) }))
-      else if (!a.moved && a.only) select(new Set([a.only]))
+      if (dropped) {
+        const end = cardShift(a, e, live.current.z)
+        if (end && (end.dx || end.dy)) edit((d) => ({ ...d, cards: d.cards.map((c) => (end.ids.has(c.id) ? { ...c, x: c.x + end.dx, y: c.y + end.dy } : c)) }))
+        else if (!end && a.only) select(new Set([a.only]))
+      }
       setShift(null)
     } else if (a.type === 'size') {
-      if (sizing && dropped) edit((d) => change(d, sizing.id, { w: sizing.w }))
+      if (dropped) {
+        const w = cardWidth(a, e, live.current.z)
+        if (w !== a.w) edit((d) => change(d, a.id, { w }))
+      }
       setSizing(null)
     } else if (a.type === 'link') {
       // 快速松手时 React 可能还没有绘制最后一帧，以松手落点为准。
@@ -357,12 +396,17 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
         if (no) warn(no)
         else {
           warn('')
-          edit((d) => link(d, a.from, target, knownModel(d.cards.find((c) => c.id === target))))
-          select(new Set([target]))
+          const linked = edit((d) => link(d, a.from, target, knownModel(d.cards.find((c) => c.id === target))))
+          if (linked) select(new Set([target]))
         }
       }
       setLine(null)
-    } else setBox(null)
+    } else {
+      // 松手和最后一帧预览的范围可能不同。取消时只恢复起始选区。
+      if (dropped) pickBox(a, e)
+      else select(a.had)
+      setBox(null)
+    }
   }
 
   // ---------- 放卡片 ----------
@@ -390,10 +434,11 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
       const base = generationDefaults(kind, profiles, like)
       const card: CanvasCard = { id, kind, x: 0, y: 0, w: size.w, ...JSON.parse(JSON.stringify(base)), ...more }
       Object.assign(card, freeSpot(d.cards, sizes, want, { w: card.w, h: roomOf(card, sizes) }))
-      edit((d) => {
+      const added = edit((d) => {
         const next = { ...d, cards: [...d.cards, card] }
         return into ? link(next, id, into.id, knownModel(into)) : from.reduce((x, c) => link(x, c.id, id, knownModel(card)), next)
       })
+      if (!added) return ''
       select(new Set([id]))
       if (kind === 'text' && !more.text) writing.current = id
       return id
@@ -438,24 +483,34 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
       return
     }
     const run = (f: () => void) => (e.preventDefault(), f())
+    // 拖动尚未结束时，删除或撤销可能移除正在使用的卡片（例如连线起点）。
+    if (act.current && (cmd ? e.key.toLowerCase() === 'z' : e.key === 'Delete' || e.key === 'Backspace')) {
+      e.preventDefault()
+      return
+    }
     if (cmd && e.key.toLowerCase() === 'z') return run(() => travel(!e.shiftKey))
     if (cmd && e.key === 'a') return run(() => select(new Set(doc.cards.map((c) => c.id))))
     if (cmd && e.key === 'd' && sel.size)
       return run(() => {
         const r = duplicate(doc, sel, () => crypto.randomUUID())
-        edit(() => r.doc)
-        select(r.ids)
+        // 复制可能一次翻倍。只在这里按 UTF-8 预估大小，避免每次输入都序列化整张画布。
+        const bytes = new TextEncoder().encode(JSON.stringify({ ...r.doc, view: live.current })).byteLength
+        if (bytes > 4 * 1024 * 1024) {
+          warn('复制后画布内容将超过 4 MiB。请减少选中的卡片后重试。')
+          return
+        }
+        if (edit(() => r.doc)) select(r.ids)
       })
     if (cmd && (e.key === '=' || e.key === '+')) return run(() => zoom(1.25))
     if (cmd && e.key === '-') return run(() => zoom(0.8))
     if (cmd && e.key === '0') return run(all)
     if (cmd) return
-    if (e.key === 'Escape') return run(() => (act.current ? up(e as never, false) : (select(NONE), pickEdge(''))))
+    if (e.key === 'Escape') return run(() => (act.current ? up(e as never, false) : select(NONE)))
     if (e.key === 'Delete' || e.key === 'Backspace')
       return run(() => {
         if (!edge) return remove(sel)
         edit((d) => ({ ...d, edges: d.edges.filter((x) => x.from + ' ' + x.to !== edge) }))
-        pickEdge('')
+        select(NONE)
       })
     const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]
     if (way && sel.size)
@@ -489,6 +544,8 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   }, [runs])
 
   const depths = useMemo(() => depthsOf(doc?.edges ?? []), [doc?.edges])
+  const fromId = line?.from
+  const targets = useMemo(() => doc && fromId ? linkTargets(doc, fromId) : null, [doc?.cards, doc?.edges, fromId])
   const left = useMemo(() => doc ? notMade(doc, runs, depths) : [], [doc?.cards, runs, depths])
   if (!doc)
     return (
@@ -609,7 +666,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
                   w={p.w}
                   on={sel.has(c.id)}
                   show={!seen || overlap(seen, p)}
-                  aim={line && line.from !== c.id && isGen(c) ? (whyNot(doc, line.from, c.id) ? 'no' : line.over === c.id ? 'ok' : '') : ''}
+                  aim={line && line.from !== c.id && isGen(c) ? (!targets?.has(c.id) ? 'no' : line.over === c.id ? 'ok' : '') : ''}
                   modelName={knownModel(c)?.name ?? c.model?.split('/').at(-1) ?? ''}
                   write={write}
                 />

@@ -25,6 +25,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 
 ### Changed
 
+- Selecting a generation card on a densely connected canvas now shows available inputs faster. The panel skips this search when no model service is available.
 - Cost details now list all applicable price-check dates and explain where to verify Corvix credits. Completed chat turns with missing costs show an unknown amount.
 
 - The [install and upgrade checklist](docs/product/install-checklist.en.md) now covers stored worktree paths, moves within one volume and rollback compatibility.
@@ -39,19 +40,27 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 
 ### Fixed
 
+- Dragging a connection on a large canvas now reuses the valid targets for the same source, keeping highlights responsive as the pointer moves.
 - Long unbroken errors in the agent editor now wrap and scroll so the form and actions remain accessible.
+- A Shift-drag on the canvas now selects cards within the rectangle at release. Pressing Escape or interrupting the drag restores the original selection.
 
 - Adding an official model now names the executor, reviewer or agents still using the previous one and where to change them. The existing service and conversation history stay as they were.
+- Selecting a canvas wire clears the card selection. After Select All, Delete and Backspace act on the selected cards even if a wire was selected earlier.
 - When a message with several skills failed to send and you then selected only one of them again, its text was sent twice. The latest selection now applies. Skills you did not select again are left out, and the conversation says so.
 - Stopping a restored video job now stops local polling. A missing submission acknowledgement pauses the rest of a batch so the original request can be checked.
+- During a canvas drag, Delete, Backspace and the undo and redo shortcuts are ignored until you release the pointer or press Escape. This keeps the canvas visible when a shortcut would remove the source of a connection.
 - A Codex notification with missing fields no longer ends the whole turn. It is skipped and its type is shown. Errors from an unsupported Codex interface now name the method.
 - Switching CLI paths requires confirmation for a new recipient. Keys containing whitespace are rejected before saving or fetching chat models.
 - Existing tasks could fail to open after a restart of the computer.
+- The canvas warns before an edit would exceed 500 cards or 2,000 connections and keeps the current selection. Duplicating cards also checks the 4 MiB canvas size limit.
 - When a submitted video job has not reported its cost yet, the canvas total now says one cost is unknown instead of showing nothing spent while the job is being checked.
+- Switching from a missing canvas file to an available version now restores the preview on the card and in connected cards’ reference lists.
 - The remote check rejected models that think before answering.
 - The interface froze for several seconds when hundreds of files were added at once.
+- Moving or resizing a canvas card now uses the pointer position at release, even when the last preview frame lags behind.
 - Browser sign-in can be canceled while a check is still waiting, and the window says it was canceled. An approval that arrives later is revoked and does not affect a new sign-in.
 - A malformed command from a model could leave the interface blank.
+- Panning the canvas now stops at the release position. Pressing Escape or canceling the drag restores the previous view without saving the preview.
 - When text already used on a canvas is saved as a key, it is now removed from canvases and generation records too, including canvases that were moved away. File names containing a key are masked in the list of changes.
 - Refreshing the worktree just after a file changed could fail with a version error. It now reads the current state as expected.
 - Failed file previews now show the reason and hide the actions for mentioning the file or viewing changes. Old contents are cleared while the preview reloads.

@@ -4,19 +4,27 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
-**Alpha coverage (2026-12-22).** Automated tests use local stand-ins and loopback services. “Real tools” means the real Codex CLI or models on OpenRouter, run only in small temporary repositories.
+**Alpha coverage.** The nine first-release scenarios ran on macOS with Node.js 22 and Git on 2026-12-26 (UTC). The real tools column retains the results from 2026-12-22, when Codex CLI or models on OpenRouter ran in small temporary repositories.
 
 | Scenario | Automated | Real tools |
 | --- | --- | --- |
-| T01 Local CLI only | Full scenario | Codex completed two small tasks, reviewed by another model |
-| T02 User-configured model only | Parts covered, full scenario not run | The built-in agent completed one small task. Rejecting a patch first was not tried |
-| T03 Combined review and revision | Full scenario | Reviews found no issues, so rework was not reached |
-| T04 Existing changes and concurrent edits | Parts covered, full scenario not run | Not done |
-| T05 Interruption and restart | Parts covered, full scenario not run | Not done |
-| T06 Chat-only model | Parts covered, full scenario not run | Not done |
-| T07 Cancel sending and change hosts | Cancelling, sending one file and changing hosts checked separately | Not done |
-| T08 Stale results | Edited and added files checked. The remaining cases were not combined | Not done |
-| T09 Failed or rejected verification | Parts covered, full scenario not run | Not done |
+| T01 Local CLI only | Checked the diff and both conditions. Acceptance left the change uncommitted | Codex completed two small tasks, reviewed by another model |
+| T02 User-configured model only | Rejected the first patch, approved its replacement and ran the export checks | The built-in agent completed one small task. Rejecting a patch first was not tried |
+| T03 Combined review and revision | Sent back one selected finding and accepted only the revised version’s evidence | Reviews found no issues, so rework was not reached |
+| T04 Existing changes and concurrent edits | Preserved staged changes and external edits made after preview | Not done |
+| T05 Interruption and restart | The lock survived a scheduler restart until process exit was verified | Not done |
+| T06 Chat-only model | Review still worked after tool delivery failed. Also tested 401, 429 and timeout | Not done |
+| T07 Cancel sending and change hosts | Changed loopback ports, cancelled and authorized again. Compared the single-file request byte for byte | Not done |
+| T08 Stale results | Changed three types of files and released the reply before or after restart | Not done |
+| T09 Failed or rejected verification | Checked rejection, failure and one passing rerun. Overall acceptance stayed blocked | Not done |
+
+Run the following command at the repository root. The IDs refer to this checklist. T08 covers two event orders, bringing the total to 10 tests.
+
+```sh
+node --test --test-concurrency=2 test/acceptance*.test.mjs
+```
+
+The tests use disposable Git repositories, the project scheduler, a CLI stand-in and loopback services. T01–T03 and T09 use the bundled order checker. Tests fill in manual verification records from observed results. T05 interrupts the test scheduler after the stand-in writes a file. T06 calls the probe directly with a shorter timeout. In T08, restarting during a request breaks the old connection and the result must remain unknown. These checks cover task records and acceptance state. They do not exercise desktop windows, the system keychain or external services.
 
 Project conversations were added later and are not part of these nine scenarios. Their plans, reviews, rework, acceptance and commits have been run end to end once with a Codex stand-in and once with a loopback model service. A real model service completed step 1 through to the automatic commit. The real Codex CLI has only handled short conversations.
 

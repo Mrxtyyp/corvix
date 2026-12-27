@@ -55,6 +55,34 @@ test('新卡片不压住别的；还没出图的生成卡片按画幅先留好�
   for (const a of cards) for (const b of cards) if (a !== b) assert.ok(!v.overlap({ ...a, h: 110 }, { ...b, h: 110 }))
 })
 
+test('拖线预览与松手时逐张校验一致，区分上游、重复连线和可复用的下游', () => {
+  const cards = [card('t', 'text'), card('i', 'image'), card('v', 'gen-video'),
+    ...['a', 'b', 'c', 'd', 'e'].map(id => card(id, 'gen-image'))]
+  const edges = [['t', 'a'], ['i', 'b'], ['a', 'b'], ['a', 'c'], ['b', 'd'], ['c', 'd'], ['d', 'e'], ['d', 'v']]
+    .map(([from, to]) => ({ from, to }))
+  for (const d of [doc(cards, edges), doc(cards, edges.slice(3)), doc(cards)]) {
+    for (const from of [...cards.map(c => c.id), 'removed']) {
+      const allowed = v.linkTargets(d, from)
+      for (const c of cards) assert.equal(allowed.has(c.id), !v.whyNot(d, from, c.id), from + ' → ' + c.id)
+    }
+  }
+})
+
+test('拖线预览只扫描一遍连线，不为每个候选重建索引', () => {
+  const cards = Array.from({ length: 100 }, (_, i) => card('c' + i, 'gen-image'))
+  let reads = 0
+  const edges = cards.slice(1).map((c, i) => ({
+    get from() {
+      reads++
+      return cards[i].id
+    },
+    to: c.id,
+  }))
+  const allowed = v.linkTargets(doc(cards, edges), 'c50')
+  assert.deepEqual([...allowed], cards.slice(52).map(c => c.id))
+  assert.equal(reads, edges.length)
+})
+
 test('能不能连：界面和后台的判断一致，包括重复、绕圈、连到自己', () => {
   const kinds = ['text', 'image', 'gen-image', 'gen-video']
   const cards = kinds.flatMap((k) => [card(k + '1', k), card(k + '2', k)])
@@ -71,6 +99,39 @@ test('能不能连：界面和后台的判断一致，包括重复、绕圈、�
       assert.equal(ui, back, a.id + ' → ' + b.id)
     }
   assert.match(v.whyNot(doc(cards, had), 'gen-image2', 'gen-image1'), /绕成一圈/)
+})
+
+test('右栏素材选项与逐张连线判断一致，保留顺序，断开后重算', () => {
+  const cards = [card('a', 'gen-image'), card('t', 'text'), card('b', 'gen-image'), card('v', 'gen-video'),
+    card('c', 'gen-image'), card('i', 'image'), card('d', 'gen-image'), card('e', 'gen-image')]
+  const edges = [['t', 'a'], ['a', 'b'], ['a', 'c'], ['b', 'd'], ['c', 'd'], ['d', 'v']].map(([from, to]) => ({ from, to }))
+  for (const d of [doc(cards, edges), doc(cards, edges.slice(2)), doc(cards)]) {
+    for (const c of cards.filter(v.isGen)) {
+      const profiles = [{ id: 'p', name: '样例', keySet: true }]
+      const html = v.renderToStaticMarkup(v.createElement(v.Panel, { doc: d, profiles, runs: [], chosen: [c] }))
+      const select = html.match(/<select class="cv-add"[^>]*>(.*?)<\/select>/s)?.[1] ?? ''
+      const ids = [...select.matchAll(/<option[^>]* value="([^"]+)"/g)].map(m => m[1])
+      assert.deepEqual(ids, cards.filter(x => !v.whyNot(d, x.id, c.id)).map(x => x.id), c.id)
+    }
+  }
+})
+
+test('右栏列出候选素材时，遍历连线的次数不随候选数增长', () => {
+  const cards = Array.from({ length: 100 }, (_, i) => card('c' + i, 'gen-image'))
+  let reads = 0
+  // 首卡无上游，报价和已连素材只需看终点。用起点读取数检查候选筛选，不限机器耗时。
+  const edges = cards.slice(1).map((c, i) => ({
+    get from() {
+      reads++
+      return cards[i].id
+    },
+    to: c.id,
+  }))
+  for (const profiles of [[], [{ id: 'p', name: '样例', keySet: true }]]) {
+    reads = 0
+    v.renderToStaticMarkup(v.createElement(v.Panel, { doc: doc(cards, edges), profiles, runs: [], chosen: [cards[0]] }))
+    assert.ok(reads <= (profiles.length ? edges.length : 0), '读取连线起点 ' + reads + ' 次')
+  }
 })
 
 test('图片连到视频：依次当首帧、尾帧；已经用参考图、或模型只收参考图时跟着当参考图', () => {
