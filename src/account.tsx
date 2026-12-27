@@ -4,7 +4,7 @@ import { Modal } from './views'
 import './account.css'
 
 type Offer = { id: string; points: number }
-type User = { id: number; name: string; credits: number; models: Offer[] }
+type User = { id: number; name: string; credits: number; models: Offer[]; emailVerified?: boolean }
 export type AccountReply = { site?: string; error?: string; code?: string; until?: number; user?: User; installed?: boolean; signedOut?: boolean; revoked?: boolean; expired?: boolean; canceled?: boolean; busy?: boolean; providers?: { google: boolean; github: boolean } }
 
 export function AccountEntry() {
@@ -69,7 +69,9 @@ export function AccountEntry() {
         {site && <small>官网 · {site}</small>}
         {(error || result.error) && <p role="alert">{error || result.error}</p>}
         {user ? <>
-          <div className="row"><strong>{user.name}</strong><span className="end">{user.credits} 积分</span>
+          <div className="row"><strong>{user.name}</strong>
+            {typeof user.emailVerified === 'boolean' && <small>{user.emailVerified ? '邮箱已验证' : '邮箱未验证'}</small>}
+            <span className="end">{user.credits} 积分</span>
             <button className="quiet" disabled={loading} aria-label="刷新账号" onClick={() => void call('status')}><RefreshCw /></button></div>
           <p>登录有效期为 30 天。账户不会同步你的项目、画布、对话或自备模型密钥。</p>
           <h3>官方对话模型</h3>
