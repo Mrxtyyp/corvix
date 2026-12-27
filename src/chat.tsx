@@ -1,5 +1,6 @@
 // 项目对话的界面：打开项目 → 同意接收方 → 多轮对话。改代码时的补丁和命令仍在这里逐次批准，
 // 改完去“变更与复核”，条件写好后去“验收”，流程和单个任务相同。
+import { commandHeader } from './command'
 import { commandText, field, foldNotes, pairResults } from './runs'
 import { hitRate, money, tokens, totalMoney } from './usage'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -177,7 +178,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
       ) : t.team || t.parentTeam ? (
         <div className="tc-back">{op && !unknown && <RunActions m={m} />}<span>协作对话 · 请在任务中心派发或回复</span></div>
       ) : (
-        <Composer key={t.id + ':' + (target?.ok ? target.bind : '')} m={m} data={data} error={error} mentioned={mentioned} granted={granted} blocked={!!failure || unknown || t.readOnly === true} configure={configure} skills={skills} manage={manage} />
+        <Composer key={t.id + ':' + (target?.ok ? target.bind : '')} m={m} data={data} error={error} mentioned={mentioned} granted={granted} verifying={unknown} blocked={!!failure || unknown || t.readOnly === true} configure={configure} skills={skills} manage={manage} />
       )}
     </>
   )
@@ -363,7 +364,7 @@ function Switcher({ m, data, disabled }: { m: Model; data: Data; disabled: boole
     value={now.kind === 'invalid' ? undefined : now} change={(value) => m.send('chat-executor', { value })} />
 }
 
-function Composer({ m, data, error, mentioned, granted, blocked, configure, skills, manage }: { m: Model; data: Data; error: string; mentioned: number; granted: boolean; blocked: boolean; configure: () => void; skills: Library; manage: () => void }) {
+function Composer({ m, data, error, mentioned, granted, verifying, blocked, configure, skills, manage }: { m: Model; data: Data; error: string; mentioned: number; granted: boolean; verifying: boolean; blocked: boolean; configure: () => void; skills: Library; manage: () => void }) {
   const { t, send } = m
   const target = data.chatTarget
   const op = t.op
@@ -386,6 +387,13 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
   const [at, setAt] = useState(0)
   const link = t.chat?.agent
   const agent = link && data.agents?.find((a) => a.id === link.id)
+  const tooLong = draft.length > 20000
+  const hint = m.lost ? '调度失联，请复制草稿后退出并重开'
+    : m.failure ? '暂时无法发送，请查看错误提示'
+    : verifying ? '请先核实进程与磁盘'
+    : op?.stopping ? '正在停止，暂时无法发送'
+    : op ? '它正在工作，可以随时补充或纠正'
+    : agent ? '发消息给' + agent.name : '说说想做什么，或者先问问代码。输入 / 选用技能'
   const usable = skills.list.filter((s) => s.enabled && !s.error && !picks.some((p) => p.id === s.id))
   const options = slash ? matchSkills(usable, slash.query) : []
   const full = picks.length >= 3
@@ -503,10 +511,14 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
       </div>
     )
   const access = t.chat?.access ?? 'read'
-  // 多条退回的插话会拼到现有草稿前面，可能超过单次输入的上限。
-  const tooLong = draft.length > 20000
-  const can = !blocked && !sent && !!draft.trim() && !tooLong && !op?.stopping && !(op && picks.length)
-  const sendTitle = blocked || op?.stopping ? '暂时无法发送' : op ? '插话：在它做下一步之前告诉它（回车）' : '发送（回车）'
+  // 主进程忽略超过上限的命令。按实际发送的字段核对，先用与 UUID 等长的占位符。
+  const header = commandHeader(t, data.epoch, '0'.repeat(36), 'chat-send')
+  const tooLarge = !tooLong && JSON.stringify({
+    ...header, bind, text: draft.trim(), skills: picks.length ? picks.map(s => s.id) : undefined,
+  }).length > 65536
+  const limit = tooLong || tooLarge
+  const can = !blocked && !sent && !limit && !!draft.trim() && !op?.stopping && !(op && picks.length)
+  const sendTitle = limit ? '请先分段发送' : blocked || op?.stopping ? '暂时无法发送' : op ? '插话：在它做下一步之前告诉它（回车）' : '发送（回车）'
   const submit = () => {
     if (!can) return
     const id = crypto.randomUUID()
@@ -518,6 +530,8 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
       {menu && <SkillMenu list={options} at={at} move={setAt} pick={add} full={full} empty={!usable.length} manage={manage} />}
       {agent && !!agent.skills.length && <SkillChips list={agent.skills.map((s) => ({ id: s.id, name: s.title }))} />}
       <SkillChips list={picks} drop={(id) => keep(picks.filter((s) => s.id !== id))} />
+      {m.lost && draft && <p className="conflict" role="alert">{hint}。关闭窗口后未发送的文字可能丢失。</p>}
+      {tooLong && <p id="draft-limit" className="conflict" role="alert">草稿共 {draft.length} 字。每次最多发送 20000 字，请先复制保留全文，再分段发送。</p>}
       <textarea
         ref={box}
         role="combobox"
@@ -525,11 +539,10 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
         aria-controls="skill-options"
         aria-activedescendant={menu && options.length && !full ? menuId(at) : undefined}
         aria-label="消息"
-        aria-invalid={tooLong || undefined}
-        aria-describedby={tooLong ? 'draft-limit' : undefined}
+        aria-invalid={limit || undefined}
+        aria-describedby={limit ? 'draft-limit' : undefined}
         value={draft}
-        maxLength={20000}
-        placeholder={op ? '它正在工作，可以随时补充或纠正' : agent ? '发消息给' + agent.name : '说说想做什么，或者先问问代码。输入 / 选用技能'}
+        placeholder={hint}
         onChange={(e) => {
           setDraft(e.target.value)
           follow(e.target)
@@ -561,9 +574,9 @@ function Composer({ m, data, error, mentioned, granted, blocked, configure, skil
           submit()
         }}
       />
-      {tooLong ? (
-        <p id="draft-limit" className="conflict" role="alert">草稿共 {draft.length} 字。每次最多发送 20000 字，请先复制保留全文，再分段发送。</p>
-      ) : unsent?.text && draft.startsWith(unsent.text) ? (
+      {tooLarge ? (
+        <p id="draft-limit" className="conflict" role="alert">消息过大，可能含有较多特殊字符。请先复制保留全文，再分段发送。</p>
+      ) : !tooLong && unsent?.text && draft.startsWith(unsent.text) ? (
         <p className="small" role="status">上一轮的补充消息已退回草稿，发送前请核对。</p>
       ) : null}
       <div className="row">
