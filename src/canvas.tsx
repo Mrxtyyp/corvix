@@ -774,7 +774,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
           />
         </Boundary>
       )}
-      {batch && <Batch id={id} doc={doc} runs={runs} cards={left} flush={flush} close={() => setBatch(false)} />}
+      {batch && <Batch id={id} doc={doc} runs={runs} cards={left} flush={flush} notice={notice} close={() => setBatch(false)} />}
     </>
   )
 }
