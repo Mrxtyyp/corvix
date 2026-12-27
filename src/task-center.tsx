@@ -7,6 +7,7 @@ import { HandoffButton } from './handoff'
 import { ParallelPage } from './parallel'
 import { WorkflowEditor } from './workflow-editor'
 import { WorkflowRun, WorkflowSetup } from './workflow-run'
+import { teamLimits } from './quick-task'
 import { taskQueue } from './task-queue'
 import { ReviewFiles } from './task-center-files'
 import { when } from './sidebar'
@@ -214,8 +215,10 @@ function Plan({ list, off, pending, hint, submit, created, cancel }: {
   const [picked, set] = useState(() => suggest(list))
   const dev = list.find((a) => a.id === picked.dev)
   const conditions = checks.split('\n').map((s) => s.trim()).filter(Boolean)
-  const valid = dev && title.trim() && goal.trim() && conditions.length && conditions.length <= 10 && conditions.every((x) => x.length <= 300)
+  const lengths = teamLimits(title, goal, conditions, note)
+  const valid = dev && !lengths.message && title.trim() && goal.trim() && conditions.length
   const create = () => {
+    if (off || !valid) return
     const people = Object.fromEntries(jobs.flatMap((role) => {
       const a = list.find((p) => p.id === picked[role])
       return a ? [[role, { id: a.id, rev: a.rev }]] : []
@@ -225,11 +228,12 @@ function Plan({ list, off, pending, hint, submit, created, cancel }: {
   return <>
     <div className="ac-scroll"><div className="ac-editor tc-plan">
       <section>
-        <label>任务名称<input readOnly={off} value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} placeholder="例如，订单明细导出" /></label>
-        <label>需求<textarea readOnly={off} rows={3} value={goal} maxLength={2000} onChange={(e) => setGoal(e.target.value)} placeholder="让团队完成什么工作，交付哪些文件？" /></label>
+        <label>任务名称<input readOnly={off} value={title} {...lengths.field('title')} onChange={(e) => setTitle(e.target.value)} placeholder="例如，订单明细导出" /></label>
+        <label>需求<textarea readOnly={off} rows={3} value={goal} {...lengths.field('goal')} onChange={(e) => setGoal(e.target.value)} placeholder="让团队完成什么工作，交付哪些文件？" /></label>
         <label>验收条件<span className="muted">每行一条，最多 10 条，每条 300 字</span>
-          <textarea readOnly={off} value={checks} rows={3} maxLength={3010} onChange={(e) => setChecks(e.target.value)} placeholder={'按筛选条件导出 CSV\n空订单也能导出表头'} /></label>
-        <label>约束与参考文件（可选）<textarea readOnly={off} rows={2} value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} placeholder="可写项目内相对路径、兼容要求及禁止事项" /></label>
+          <textarea readOnly={off} value={checks} rows={3} {...lengths.field('checks')} onChange={(e) => setChecks(e.target.value)} placeholder={'按筛选条件导出 CSV\n空订单也能导出表头'} /></label>
+        <label>约束与参考文件（可选）<textarea readOnly={off} rows={2} value={note} {...lengths.field('note')} onChange={(e) => setNote(e.target.value)} placeholder="可写项目内相对路径、兼容要求及禁止事项" /></label>
+        {lengths.message && <p className="conflict" id="team-limit" role="alert">{lengths.message}。请缩短后再创建。</p>}
       </section>
       <section>
         <div className="row"><h3>分配岗位</h3><button className="quiet end" disabled={off} onClick={() => set(suggest(list))}>重新推荐</button></div>

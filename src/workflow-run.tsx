@@ -8,7 +8,7 @@ import { money, tokens, totalMoney } from './usage'
 import { Modal } from './views'
 import { when } from './sidebar'
 import { ReviewFiles } from './task-center-files'
-import { quickPlans, recommend, roleOrder, suggestFlow, suggestTitle, usable } from './quick-task'
+import { quickPlans, recommend, roleOrder, suggestFlow, suggestTitle, teamLimits, usable } from './quick-task'
 
 export function WorkflowSetup({ draft: template, list, off, pending, create, cancel, notice, agents }: {
   draft?: Workflow; list: AgentProfile[]; off: boolean; pending: boolean; create: (fields: Record<string, unknown>) => void
@@ -32,14 +32,15 @@ export function WorkflowSetup({ draft: template, list, off, pending, create, can
   const waitingForDev = roles.includes('dev') && !lead
   const mismatch = !waitingForDev && roles.some((r) => assigned(r)?.directory && lead?.directory !== assigned(r)?.directory)
   const noWriter = !template && roles.includes('dev') && assigned('dev')?.access !== 'write'
-  const ready = title.trim() && goal.trim() && !missing.length && !mismatch && !noWriter && checks.length <= 10 && checks.every((c) => c.length <= 300)
+  const lengths = teamLimits(title, goal, checks)
+  const ready = !lengths.message && title.trim() && goal.trim() && !missing.length && !mismatch && !noWriter
   function submit() {
     if (!ready || off) return
     const people = Object.fromEntries(roles.map((r) => [r, { id: assigned(r)!.id, rev: assigned(r)!.rev }]))
     create({ title, goal, people, limit, workflow: draft, withoutChanges: clean,
       conditions: checks.length ? checks : ['逐项核对任务需求，说明实际结果和未验证项'] })
   }
-  const nameInput = <label>任务名称<input type="text" readOnly={off} value={title} maxLength={80} onChange={(e) => rename(e.target.value)} /></label>
+  const nameInput = <label>任务名称<input type="text" readOnly={off} value={title} {...lengths.field('title')} onChange={(e) => rename(e.target.value)} /></label>
   const bindings = <div className="wf-bind">{roles.map((r) => <label key={r}>{roleNames[r]}
       <select disabled={off} value={assigned(r)?.id ?? ''} onChange={(e) => { pick({ ...manual, [r]: e.target.value }); useHead(false) }}>
         <option value="">选择智能体</option>
@@ -56,7 +57,7 @@ export function WorkflowSetup({ draft: template, list, off, pending, create, can
   return <>
     {template && <small>{draft.name} · {draft.nodes.length} 个节点 · 建任务后固定本次流程，原模板不受影响。</small>}
     {template && nameInput}
-    <label>{template ? '任务需求' : '想让团队完成什么？'}<textarea aria-label="任务需求" readOnly={off} value={goal} maxLength={2000} rows={3}
+    <label>{template ? '任务需求' : '想让团队完成什么？'}<textarea aria-label="任务需求" readOnly={off} value={goal} {...lengths.field('goal')} rows={3}
       placeholder="例如，给订单导出新增备注列，保留原列顺序" onChange={(e) => { describe(e.target.value); useHead(false) }} /></label>
     {active && <>
     {quick ? <>
@@ -76,14 +77,14 @@ export function WorkflowSetup({ draft: template, list, off, pending, create, can
     {noWriter && !waitingForDev && <small>开发岗位需要已绑定 Git 仓库的写入权限，也可以改为只读复核。</small>}
     {project}
     <details><summary>验收条件与返工 · 默认按需求核对，可返工 {limit} 轮</summary>
-      <textarea aria-label="验收条件" readOnly={off} value={criteria} placeholder="可选，每行一条，最多 10 条，每条 300 字" onChange={(e) => setCriteria(e.target.value)} />
-      {(checks.length > 10 || checks.some((x) => x.length > 300)) && <small>请将条件限制在 10 条以内，每条最多 300 字。</small>}
+      <textarea aria-label="验收条件" readOnly={off} value={criteria} {...lengths.field('checks')} placeholder="可选，每行一条，最多 10 条，每条 300 字" onChange={(e) => setCriteria(e.target.value)} />
       <select aria-label="返工上限" disabled={off} value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
         {[0, 1, 2, 3].map((n) => <option key={n} value={n}>允许返工 {n} 轮</option>)}
       </select>
     </details>
     {lead?.directory && <label className="row"><input type="checkbox" disabled={off} checked={clean} onChange={(e) => useHead(e.target.checked)} />若有未提交修改，仅基于 HEAD 建工作树</label>}
     </>}
+    {lengths.message && <p className="conflict" id="team-limit" role="alert">{lengths.message}。请缩短后再创建。</p>}
     {notice && <p role="alert">{notice}</p>}
     <div className="actions"><small>{quick ? '本机推荐，确认派发前不调用模型' : '确认派发前不调用模型'}</small>
       <button disabled={pending} onClick={cancel}>{quick ? '取消' : '返回编辑'}</button>
