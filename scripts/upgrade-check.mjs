@@ -17,8 +17,8 @@ const root = path.resolve(import.meta.dirname, '..')
 // #43 正文中的早期构建，以及维护者随后交给第二台 Mac 验收的构建。
 const sources = ['7ae87b12d928827c8e6f321852d4b49655c1f870', '4d6132968679bc67c77a23bbda00e1cc1dd4d569']
 
-function scenario(name, check) {
-  for (const source of sources) {
+function scenario(name, check, versions = sources) {
+  for (const source of versions) {
     test(source.slice(0, 7) + ' → 当前源码：' + name, async (t) => check(t, await legacy(t, source)))
   }
 }
@@ -180,6 +180,124 @@ scenario('同一项目的两条只读对话按原会话接续，选择和重开�
   assert.deepEqual(rpc('turn/start').map((p) => p.input[0].text), ['记住青柠', '记住海棠', '暗号是什么', '暗号是什么'])
   assert.equal(git(repo, 'status', '--porcelain'), '')
 })
+
+scenario('常规协作并行复验中断，升级后只补验缺少结论的岗位', (t, old) => interruptedReview(t, old, false))
+// 7ae87b1 还没有工作流，不能把该版本的普通协作当作工作流升级证据。
+scenario('工作流并行复验中断，升级后只补验缺少结论的岗位', (t, old) => interruptedReview(t, old, true), [sources[1]])
+
+async function interruptedReview(t, old, flow) {
+  // 两种任务各换一个中断的岗位，不依赖两个请求到达的先后顺序。
+  const missing = flow ? 'qa' : 'arch'
+  const late = Promise.withResolvers()
+  const roles = []
+  const { w, h, repo, profile, seen } = await old.openChat(t, b => {
+    const role = b.messages[0].content.split('职责为').at(-1).trim()
+    roles.push(role)
+    if (role === 'dev') return { content: '已交付样例\n[交付]' }
+    if (role === missing && roles.filter(r => r === missing).length === 1) return late.promise
+    return { content: '已核对样例\n[通过]' }
+  })
+  const board = worker => worker.data.teams[0]
+  const team = (worker, action, extra, error) => worker.command('team', {
+    teamId: board(worker)?.id, teamRev: board(worker)?.rev, action, ...extra,
+  }, error)
+  const approve = worker => team(worker, 'approve', { preview: board(worker).preview.id })
+  const people = {}
+  for (const name of ['dev', 'qa', 'arch']) {
+    await w.command('agent-profile', { action: 'save', profile: {
+      name, prompt: '职责为' + name, access: name === 'dev' ? 'write' : 'read', directory: repo,
+      executor: { kind: 'api', profile, model: 'chat-m' },
+    } })
+    const { id, rev } = w.data.agents.at(-1)
+    people[name] = { id, rev }
+  }
+  const workflow = flow ? { version: 1, name: '升级检查', nodes: [
+    { id: 'build', title: '提交材料', kind: 'step', needs: [], roles: ['dev'] },
+    { id: 'check', title: '并行检查', kind: 'parallel', needs: ['build'], roles: ['qa', 'arch'] },
+    { id: 'final', title: '人工确认', kind: 'approval', needs: ['check'], roles: [] },
+  ] } : undefined
+  await team(w, 'create', { title: '协作升级', goal: '核对样例', conditions: ['保留原文件'], limit: 1, people, workflow })
+  assert.equal(Array.isArray(board(w).rows), flow)
+  await team(w, 'prepare')
+  await approve(w)
+  await until(() => board(w).turns[0]?.verdict === '交付')
+  const pin = board(w).turns[0].delivered
+  const workspace = w.task().repo.workspace
+  await team(w, 'prepare')
+  await approve(w)
+  try {
+    await until(() => roles.length === 3 && board(w).turns.some(x => x.verdict === '通过'))
+    const active = board(w).turns.find(x => x.active)
+    assert.equal(active.role, missing)
+    assert.deepEqual([...roles].sort(), ['arch', 'dev', 'qa'])
+    await w.command('select', { task: active.task, history: 0 })
+    const { id, pid, generation } = w.task().op
+    const held = { generation, owner: id }
+    assert.deepEqual(lease(h, active.task), held)
+    await w.close()
+    await exited(pid)
+    late.resolve({ content: '迟到的旧结论\n[通过]' })
+    upgrade(h)
+    const reopen = async () => {
+      const next = h.launch()
+      await next.ready()
+      await next.command('select', { task: active.task, history: 0 })
+      assert.equal(seen.length, 3)
+      assert.equal(Array.isArray(board(next).rows), flow)
+      assert.deepEqual(board(next).turns[0].delivered, pin)
+      assert.equal(board(next).turns.filter(x => x.verdict === '通过').length, 1)
+      return next
+    }
+    const prepareRetry = async next => {
+      assert.deepEqual(lease(h, active.task), { generation, owner: null })
+      assert.equal(next.task().op, undefined)
+      assert.equal(next.task().operations.at(-1).phase, '已核实退出 · 原结果未知')
+      assert.equal(board(next).turns.find(x => x.id === id).verdict, undefined)
+      if (flow) {
+        assert.equal(board(next).gate, undefined)
+        await team(next, 'confirm-node', { node: board(next).rows.at(-1).id, confirm: true }, /未到/)
+      } else await team(next, 'accept', {}, /尚未/)
+      await team(next, 'prepare')
+      const { packets } = board(next).preview
+      assert.deepEqual(packets.map(x => [x.role, x.access]), [[missing, 'read']])
+      assert.equal(seen.length, 3)
+    }
+
+    // 升级后先人工核实，第一次预览不批准。
+    const first = await reopen()
+    assert.deepEqual(lease(h, active.task), held)
+    assert.equal(first.task().op.id, id)
+    assert.equal(board(first).label, '执行结果待核实')
+    await team(first, 'prepare', {}, /任务状态/)
+    await first.command('verify', { generation: generation + 1 }, /占用已改变/)
+    assert.deepEqual(lease(h, active.task), held)
+    await first.command('verify')
+    await prepareRetry(first)
+    const previous = board(first).preview.id
+    await first.close()
+
+    // 再次启动必须重新确认，保留同轮已通过的记录。
+    const next = await reopen()
+    assert.equal(board(next).preview, undefined)
+    await team(next, 'approve', { preview: previous }, /失效/)
+    await prepareRetry(next)
+    await approve(next)
+    await until(() => board(next).turns.length === 4 && board(next).turns.every(x => !x.active))
+    const retry = board(next).turns.at(-1)
+    assert.deepEqual([retry.role, retry.hash, retry.verdict], [missing, pin.hash, '通过'])
+    assert.equal(board(next).round, 1)
+    assert.equal(roles[3], missing)
+    assert.ok(!JSON.stringify(seen[3]).includes('迟到的旧结论'))
+    for (const b of seen.slice(1)) assert.deepEqual(b.tools.map(tool => tool.function.name).sort(), ['list_dir', 'read_file', 'search'])
+    if (flow) await team(next, 'confirm-node', { node: board(next).gate, confirm: true })
+    else await team(next, 'accept')
+    assert.equal(board(next).status, '已完成')
+    await next.close()
+    assert.equal(seen.length, 4)
+    assert.equal(git(workspace, 'status', '--porcelain'), '')
+    assert.equal(git(repo, 'status', '--porcelain'), '')
+  } finally { late.resolve({ content: '结束模拟' }) }
+}
 
 function canvas(w, kind, extra) {
   const id = randomUUID()
