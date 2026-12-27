@@ -923,6 +923,10 @@ ol.steps li button {
   margin: 0;
   padding: 6px 12px;
 }
+.pane-body > .actions > .conflict {
+  flex-basis: 100%;
+  margin: 0;
+}
 .pane-body > .actions {
   position: sticky;
   bottom: 0;
