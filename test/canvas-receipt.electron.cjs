@@ -50,10 +50,13 @@ async function check(mode) {
     }
     assert.fail('等待界面超时 ' + expression)
   }
-  async function open() {
+  async function open(first = false) {
     worker = h.launch()
     await worker.ready()
-    if (!held) {
+    if (first && mode === '视图恢复') {
+      const cards = ['A', 'B', 'C'].map((id, i) => ({ id, kind: 'text', text: id, x: 80 + i * 270, y: 120, w: 225 }))
+      data.save(canvas, 1, { title: '视图恢复', cards, edges: [] })
+    } else if (first) {
       await worker.command('settings', { action: 'save-profile', profile: { name: '回环测试', baseUrl: service.base, model: 'x' }, key: randomUUID() })
       const profile = worker.data.settings.profiles[0].id
       const cards = ['A', 'B', 'C'].map((id, i) => ({ id, kind: 'gen-image', text: id, profile, model: 'acme/paint', x: i * 270, y: 80, w: 225 }))
@@ -74,10 +77,64 @@ async function check(mode) {
     await js('document.querySelector(".boards li button").click()')
     await visible('document.querySelectorAll("[data-card]").length === 3')
   }
+  async function restart() {
+    win.close()
+    await until(() => win.isDestroyed())
+    await worker.close()
+    await open()
+  }
+  async function checkView() {
+    const view = () => js(`(() => {
+      const m = new DOMMatrix(document.querySelector('.board-in').style.transform)
+      // 存储坐标保留两位小数，DOMMatrix 的缩放读数有单精度误差。
+      return { x: Math.round(m.e * 100) / 100, y: Math.round(m.f * 100) / 100, z: Number(m.a.toFixed(6)) }
+    })()`)
+    const verify = async (expected, rev) => {
+      await restart()
+      const saved = data.doc(canvas)
+      assert.equal(saved.rev, rev)
+      assert.deepEqual(saved.view, expected)
+      assert.deepEqual(await view(), expected)
+    }
+    const pan = async cancel => {
+      const start = await js(`(() => {
+        const r = document.querySelector('.board').getBoundingClientRect()
+        return { x: Math.round(r.left + 24), y: Math.round(r.top + 24) }
+      })()`)
+      const mouse = (type, dx, dy) => win.webContents.sendInputEvent({
+        type, x: start.x + dx, y: start.y + dy, button: 'left', clickCount: 1,
+        modifiers: type === 'mouseUp' ? [] : ['leftButtonDown'],
+      })
+      const original = await view()
+      mouse('mouseDown', 0, 0)
+      mouse('mouseMove', 12, 10)
+      await visible(`Math.abs(new DOMMatrix(document.querySelector('.board-in').style.transform).e - ${original.x + 12}) < 0.01`)
+      if (cancel) {
+        for (const type of ['keyDown', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: 'Escape' })
+      }
+      mouse('mouseUp', 52, 36)
+      await js('new Promise(resolve => requestAnimationFrame(() => resolve(true)))')
+    }
+    const rev = data.doc(canvas).rev
+    await pan(false)
+    await verify({ x: 52, y: 36, z: 1 }, rev + 1)
+    // 不等自动保存定时器，关窗时必须把缩放和偏移一起写入。
+    await js('document.querySelector("[aria-label=缩小]").click()')
+    const zoomed = await view()
+    assert.equal(zoomed.z, 0.8)
+    await verify(zoomed, rev + 2)
+    await pan(true)
+    assert.deepEqual(await view(), zoomed)
+    await verify(zoomed, rev + 2)
+    assert.equal(calls.length, 0)
+    assert.equal(service.posts().length, 0)
+    console.log('视图恢复通过，三次重启，平移、缩放各保存一次，取消不增加修订号，零提交')
+  }
   ipcMain.on('command', command)
   protocol.handle(media.SCHEME, (req) => media.serve(data.base, req))
   try {
-    await open()
+    await open(true)
+    if (mode === '视图恢复') return await checkView()
     await js('Array.from(document.querySelectorAll("main>header button")).find(b => b.textContent.includes("运行没生成")).click()')
     await visible('!!document.querySelector("dialog[open] button.primary:enabled")')
     await js('document.querySelector("dialog button.primary").click()')
@@ -95,10 +152,7 @@ async function check(mode) {
       send(held)
       await wait(250)
     }
-    win.close()
-    await until(() => win.isDestroyed())
-    await worker.close()
-    await open()
+    await restart()
     await visible('!!document.querySelector("[role=alert]")')
     const notice = await js('document.querySelector("[role=alert]").innerText')
     assert.ok(notice.includes(calls[0].slice(0, 8)))
@@ -118,6 +172,7 @@ async function check(mode) {
 app.whenReady().then(async () => {
   session.defaultSession.enableNetworkEmulation({ offline: true })
   session.defaultSession.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !['file:', 'data:', media.SCHEME + ':'].includes(new URL(d.url).protocol) }))
+  if (process.argv.includes('--view-restart')) return check('视图恢复')
   for (const mode of ['调度失联', '超时前关窗', '静默丢回执', '停止后面的']) await check(mode)
 }).then(() => app.exit(0), (e) => {
   console.error(e)
