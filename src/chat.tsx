@@ -1,5 +1,6 @@
 // 项目对话的界面：打开项目 → 同意接收方 → 多轮对话。改代码时的补丁和命令仍在这里逐次批准，
 // 改完去“变更与复核”，条件写好后去“验收”，流程和单个任务相同。
+import { commandHeader } from './command'
 import { commandText, field, foldNotes, pairResults } from './runs'
 import { hitRate, money, tokens, totalMoney, totalTokens } from './usage'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -111,6 +112,10 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
   const lastPlan = items.filter((x) => x.plan).at(-1)?.id
   // 工具结果按位置配给前面那条回复：不同模型可能用同一个编号。
   const results = useMemo(() => pairResults(items), [items])
+  const queueHint = failure || m.lost ? '未确认是否送达，请重开后核对'
+    : unknown ? '未确认是否送达，请核实后查看草稿'
+    : op?.stopping ? '正在停止，请在结束后核对草稿'
+    : '排队中，会在下一步之前告诉它'
   return (
     <>
       <div
@@ -147,7 +152,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
         {op?.queued?.map((q) => (
           <div className="bubble mine waiting" key={q.id}>
             <p>{q.text}</p>
-            <span className="small">排队中，会在下一步之前告诉它</span>
+            <span className="small">{queueHint}</span>
           </div>
         ))}
         {typing?.text && (
@@ -518,7 +523,14 @@ function Composer({ m, data, error, mentioned, granted, verifying, blocked, conf
       </div>
     )
   const access = t.chat?.access ?? 'read'
-  const can = !blocked && !sent && !!draft.trim() && draft.length <= 20000 && !op?.stopping && !(op && picks.length)
+  // 主进程忽略超过上限的命令。按实际发送的字段核对，先用与 UUID 等长的占位符。
+  const header = commandHeader(t, data.epoch, '0'.repeat(36), 'chat-send')
+  const tooLarge = !tooLong && JSON.stringify({
+    ...header, bind, text: draft.trim(), skills: picks.length ? picks.map(s => s.id) : undefined,
+  }).length > 65536
+  const limit = tooLong || tooLarge
+  const can = !blocked && !sent && !limit && !!draft.trim() && !op?.stopping && !(op && picks.length)
+  const sendTitle = limit ? '请先分段发送' : blocked || op?.stopping ? '暂时无法发送' : op ? '插话：在它做下一步之前告诉它（回车）' : '发送（回车）'
   const submit = () => {
     if (!can) return
     const id = crypto.randomUUID()
@@ -539,6 +551,8 @@ function Composer({ m, data, error, mentioned, granted, verifying, blocked, conf
         aria-controls="skill-options"
         aria-activedescendant={menu && options.length && !full ? menuId(at) : undefined}
         aria-label="消息"
+        aria-invalid={limit || undefined}
+        aria-describedby={limit ? 'draft-limit' : undefined}
         value={draft}
         placeholder={hint}
         onChange={(e) => {
@@ -572,6 +586,11 @@ function Composer({ m, data, error, mentioned, granted, verifying, blocked, conf
           submit()
         }}
       />
+      {tooLarge ? (
+        <p id="draft-limit" className="conflict" role="alert">消息过大，可能含有较多特殊字符。请先复制保留全文，再分段发送。</p>
+      ) : !tooLong && unsent?.text && draft.startsWith(unsent.text) ? (
+        <p className="small" role="status">上一轮的补充消息已退回草稿，发送前请核对。</p>
+      ) : null}
       <div className="row">
         {!t.repo.plain && (!agent || agent.access === 'write') && <div className="segment" role="group" aria-label="权限">
           {(['read', 'write'] as const).map((k) => (
@@ -591,7 +610,7 @@ function Composer({ m, data, error, mentioned, granted, verifying, blocked, conf
             停止
           </button>
         )}
-        <button className="primary send" disabled={!can} aria-label="发送" title={op ? '插话：在它做下一步之前告诉它（回车）' : '发送（回车）'} onClick={submit}>
+        <button className="primary send" disabled={!can} aria-label="发送" title={sendTitle} onClick={submit}>
           <ArrowUp />
         </button>
       </div>

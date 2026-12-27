@@ -38,6 +38,7 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - Buttons, fields and switches now have rounded corners and clearer emphasis. Consecutive setting changes collapse into one line, while notices such as the worktree scope and automatic rejections stay separate.
 - The task center now prompts you to verify interrupted work after a restart. A pending approval for another role still takes priority.
 - Switching models mid-conversation no longer hands over command output or old summaries, and recognized local paths become relative. In very long conversations, the earlier part keeps only what you said.
+- After an interruption, queued messages now prompt you to check their status. Pasted and returned drafts keep their full text. If a message exceeds 20,000 characters or special characters make it too large to send, the app asks you to split it into parts.
 - The full version number has moved from the footer to the bottom of the settings window.
 - Earlier versions show the acceptance criteria as they were at the time. Older versions whose criteria changed before this update did not keep the original text and say so.
 - The order sample is no longer shown in the interface and remains only for automated tests.
