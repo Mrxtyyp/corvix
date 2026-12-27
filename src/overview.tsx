@@ -4,7 +4,7 @@ import { lineCount } from './diff'
 import { reviewOf } from './panes'
 import { baselineOf, executorLabel, LOST, NO_TEXT } from './repo'
 import { chatRuns, finished, unwrap } from './runs'
-import { hitRate, tokens, totalMoney } from './usage'
+import { hitRate, tokens, totalMoney, totalTokens } from './usage'
 import { tone } from './views'
 import { type Data, type Model, type Version } from './model'
 
@@ -48,10 +48,9 @@ export function Overview({ m, data, reviewer, go, plan, goal }: { m: Model; data
   const commits = history ? [] : (t.plan ?? []).filter((s) => s.commit)
   const baseline = baselineOf(m)
   const spent = [...t.operations, t.op]
-  const rough = spent.some((o) => o?.usage?.estimated)
+  const used = totalTokens(spent)
   const hit = hitRate(spent.map((o) => o?.usage))
   const cost = totalMoney(spent)
-  const used = [...t.operations, ...(t.op ? [t.op] : [])].reduce((a, o) => [a[0] + (o.usage?.input ?? 0), a[1] + (o.usage?.output ?? 0)], [0, 0])
   const repo = t.repo
   return (
     <div className="overview">
@@ -111,7 +110,7 @@ export function Overview({ m, data, reviewer, go, plan, goal }: { m: Model; data
           <>
             <Row name="实施" value={executorLabel(data, t)} title={executorLabel(data, t)} />
             <Row name="复核" value={reviewer} />
-            {used[0] + used[1] > 0 && <Row name="累计用量" value={'输入 ' + tokens(used[0], rough) + '，输出 ' + tokens(used[1], rough)} />}
+            {used && <Row name="累计用量" value={'输入 ' + tokens(used.input, used.estimated) + '，输出 ' + tokens(used.output, used.estimated)} />}
             {hit && <Row name="缓存命中" value={hit} title="累计输入里命中缓存的比例，不含没报缓存的轮次" />}
             {cost && <Row name="金额" value={cost.text.replace(/^金额/, '')} title={cost.title} />}
           </>

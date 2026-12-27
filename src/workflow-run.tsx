@@ -188,7 +188,7 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit, acti
           return <div className="wf-attempt" key={x.id}>
             <b>第 {x.round} 轮 · {member(x.role).title} · {x.verdict || x.phase}</b>
             <small>{when(x.at)} · {x.skipped ? '未派发' : run?.ended ? ((run.ended - (run.consumed ?? x.at)) / 1000).toFixed(1) + ' 秒' : x.phase}</small>
-            {!x.skipped && <small title={price?.title}>输入 {tokens(run?.usage?.input, run?.usage?.estimated)} / 输出 {tokens(run?.usage?.output)} tokens · {price?.text ?? '金额未知'}</small>}
+            {!x.skipped && <small title={price?.title}>输入 {tokens(run?.usage?.input, run?.usage?.estimated)} / 输出 {tokens(run?.usage?.output, run?.usage?.estimated)} tokens · {price?.text ?? '金额未知'}</small>}
             {x.summary && <p className="tc-copy">{x.summary}</p>}
             <button disabled={off} onClick={() => open(x.task)}>查看对话<ArrowUpRight /></button>
           </div>

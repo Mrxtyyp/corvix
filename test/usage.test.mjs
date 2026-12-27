@@ -131,6 +131,20 @@ test('显示：命中率和金额的写法', () => {
   assert.match(byok.title, /以那边的账单为准/)
 })
 
+test('合计用量按输入和输出分别判断，每一轮都有数才能相加', () => {
+  const done = { consumed: 1, ended: 2 }
+  const run = (input, output, more) => ({ ...done, usage: { input, output, ...more } })
+  const skip = [null, undefined, {}, { consumed: 1 }, { ended: 2 }, run(0, 0, { requests: 0 })]
+  assert.equal(ui.totalTokens(skip), null)
+  assert.deepEqual(ui.totalTokens([...skip, run(0, 0)]), { input: 0, output: 0, estimated: false })
+  assert.deepEqual(ui.totalTokens([run(null, 4), run(3, 0)]), { input: null, output: 4, estimated: false })
+  assert.deepEqual(ui.totalTokens([run(5, 7), run(3, null)]), { input: 8, output: null, estimated: false })
+  assert.deepEqual(ui.totalTokens([run(5, 7), done]), { input: null, output: null, estimated: false })
+  // 旧记录没有派发时间，在途记录已有用量，两者的已报数字都保留。
+  assert.deepEqual(ui.totalTokens([{ usage: { input: 3, output: 1 } }, { consumed: 1, usage: { input: 2, output: 4, estimated: true } }]),
+    { input: 5, output: 5, estimated: true })
+})
+
 test('合计：已知金额不看 token 数；发出去过却算不出的单独说明，没发出去的不算', () => {
   const done = { consumed: 1, ended: 2 }
   const paid = (usd, more = {}) => ({ ...done, usage: { input: null, output: null, usd, priced: 'billed', ...more } })

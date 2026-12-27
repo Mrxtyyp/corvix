@@ -57,6 +57,48 @@ const calls = (...list) => list.flatMap(([args, result], i) => [
   ...(result === undefined ? [] : [{ id: 'r' + i, kind: 'tool', at: 1, call: 'call_0', text: result }]),
 ])
 
+test('对话单轮、输入框和概况区分已报零、缺失和估算，历史版不显示累计', () => {
+  const page = (list, history = false) => {
+    const operations = list.map((usage, i) => ({ id: 'op' + i, kind: 'chat', phase: '正常退出', consumed: 1, ended: 2, usage }))
+    const items = operations.map((o) => ({ id: 'a' + o.id, op: o.id, kind: 'assistant', at: 2, text: '收到' }))
+    const props = { m: model({ operations }, { history }), data: data(items) }
+    return [plainText(render(ui.ChatTab, { ...props, error: '', mentioned: 0, configure() {} })), plainText(render(ui.Overview, props))]
+  }
+  const half = { input: null, output: 7, usd: 0, priced: 'billed' }
+  const [chat, overview] = page([half])
+  assert.match(chat, /输入 未知 输出 7 扣费 \$0.*已用 未知 \/ 7 tokens/)
+  assert.match(overview, /累计用量 输入 未知，输出 7.*金额 扣费 \$0/)
+  const complete = { input: 10, cached: 5, output: 0 }
+  const [mixed, total] = page([complete, half])
+  assert.match(mixed, /输入 10 缓存命中 50% 输出 0.*已用 未知 \/ 7 tokens/)
+  assert.match(total, /累计用量 输入 未知，输出 7.*缓存命中 50%/)
+  const [estimated, approximate] = page([{ input: 5, output: null, estimated: true }])
+  assert.match(estimated, /输入 约 5 输出 未知.*已用 约 5 \/ 未知 tokens/)
+  assert.match(approximate, /累计用量 输入 约 5，输出 未知/)
+  assert.match(page([{ input: 0, output: 0 }])[0], /输入 0 输出 0.*已用 0 \/ 0 tokens/)
+  assert.match(page([complete, undefined])[1], /累计用量 输入 未知，输出 未知/)
+  assert.doesNotMatch(page([{ input: 0, output: 0, requests: 0 }]).join(' '), /累计用量|已用|输入 0|输出 0/)
+  assert.doesNotMatch(page([complete], true).join(' '), /累计用量|已用/)
+})
+
+test('协作记录和工作流节点同时标出估算的输入和输出', () => {
+  const role = { id: 'q', role: 'qa', title: '测试员', access: 'read' }
+  const op = { id: 'op', consumed: 1, ended: 2, usage: { input: 12, output: 3, estimated: true } }
+  const turn = { id: op.id, task: 'part', role: role.role, round: 1, phase: '正常退出', at: 1, version: 1, text: '核对' }
+  const flow = { title: '测试', version: 1, approvals: [], resets: [], nodes: [
+    { id: 'n1', title: '核对', kind: 'step', roles: ['qa'], needs: [] },
+    { id: 'n2', title: '人工确认', kind: 'approval', roles: [], needs: ['n1'] },
+  ] }
+  for (const workflow of [false, true]) {
+    const team = { at: 1, limit: 1, people: [role], flow: workflow ? flow : undefined }
+    const tasks = [model({ team }).t, model({ id: 'part', parentTeam: 't1', operations: [op] }).t]
+    const teams = [{ id: 't1', status: '待验收', stage: 'accept', round: 1, turns: [workflow ? { ...turn, node: 'n1' } : turn],
+      rows: workflow ? [{ id: 'n1', status: 'rework' }, { id: 'n2', status: 'blocked' }] : undefined }]
+    const html = render(ui.TaskCenter, { data: { tasks, teams }, chosen: 't1', send: assert.fail })
+    assert.match(plainText(html), /输入 约 12 \/ 输出 约 3 tokens/)
+  }
+})
+
 test('同仓并行在没有协作任务时仍有入口，目录异常和只读空状态不提供回收动作', () => {
   const page = (report) => render(ui.TaskCenter, { data: { tasks: [], teams: [], parallel: report }, chosen: '', send() {} })
   assert.ok(button(page(), '同仓并行'))
