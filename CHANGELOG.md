@@ -23,6 +23,8 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - **Skills.** Create, edit, search, enable and disable skills, and type `/` in a conversation to use them with Codex or a model service. Install from a folder, a ZIP file or a public GitHub repository after reading the files. Updates show a diff first, and exports are checked for keys, credential files and personal paths.
 - **Usage and cost.** Each turn shows the cache hit rate and cost, and states whether the figure is a list-price equivalent or an actual charge. Anything that cannot be worked out is shown as unknown.
 
+- The remote model tests now check text and tool response timeouts separately. A stalled test server closes its connections after three seconds and the test fails.
+
 ### Changed
 
 - Cost details now list all applicable price-check dates and explain where to verify Corvix credits. Completed chat turns with missing costs show an unknown amount.
