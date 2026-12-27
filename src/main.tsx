@@ -41,6 +41,12 @@ if (window.workbench?.theme) document.documentElement.dataset.theme = window.wor
 function App() {
   const [data, update] = useState<Data>()
   const [lost, disconnect] = useState(false)
+  // 保持失联前的交接面板，迟到的投影不能在用户复制备注前卸载它。
+  const [lastHandoff, keepHandoff] = useState<Data['handoff']>()
+  useEffect(() => {
+    if (!lost) keepHandoff(data?.handoff)
+  }, [lost, data?.handoff])
+  const handoff = lost ? lastHandoff : data?.handoff
   const [error, warn] = useState('')
   const [drawer, toggle] = useState(false)
   const [side, show] = useState(window.innerWidth > NARROW)
@@ -422,7 +428,8 @@ function App() {
           </div>
         </aside>
       )}
-      {data.handoff && !lost && <HandoffCenter key={data.handoff.task} h={data.handoff} send={send} error={failure || error} blocked={!!failure} />}
+      {handoff && <HandoffCenter key={handoff.task} h={handoff} send={send} error={failure || error} blocked={!!failure}
+        dismiss={lost ? () => keepHandoff(undefined) : undefined} />}
       {creating === 'task' && (
         <NewTask {...project} />
       )}
