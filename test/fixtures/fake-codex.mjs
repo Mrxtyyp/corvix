@@ -4,6 +4,7 @@
 //   FAKE_CODEX_SCENARIO = write（默认）| fail | slow
 //   FAKE_CODEX_LOGIN    = out 时 login status 返回 1
 //   FAKE_CODEX_RECORD   = 文件路径，记录收到的参数和环境变量名
+//   FAKE_CODEX_VERSION  = 同路径升级回放里要报告的版本
 //   FAKE_CODEX_IGNORE_TERM = 1 时忽略 SIGTERM
 //   FAKE_CODEX_ECHO = 工作树里的文件名：把该文件内容原样写进输出、错误输出和最后一条消息，
 //                     另以 JSON 转义（首字符写成 \uXXXX）再写一行，模拟 Codex 读到用户文件里的敏感值
@@ -24,7 +25,7 @@ function record(extra = {}) {
 }
 if (args[0] !== 'exec') record()
 if (args[0] === '--version') {
-  console.log('codex-cli 0.0.0-fake')
+  console.log('codex-cli ' + (process.env.FAKE_CODEX_VERSION || '0.0.0-fake'))
   process.exit(0)
 }
 if (args[0] === 'login' && args[1] === 'status') process.exit(process.env.FAKE_CODEX_LOGIN === 'out' ? 1 : 0)

@@ -16,6 +16,8 @@
 //   old-item 本轮开始后混入旧轮次的回复              old-done 回执之前先到旧轮次的结束通知
 //   replay:{JSON} 离线回放接口变化，各项可以组合：
 //     deny:[方法]            这些方法返回“不支持”
+//     rejectExcludeTurns:true 接续时拒绝 excludeTurns 字段
+//     historyPage:found/missing 返回有下一页的 50 轮，当前轮次在本页末尾或不在本页
 //     omit:{方法:[字段路径]}  这些方法的返回里去掉字段，例如 sandbox.networkAccess
 //     inject:[行]            开始一轮后先输出这些行，$T、$R 换成当前会话和轮次编号
 //     lateReceipt:true       这一轮的通知全部发完，才返回“开始一轮”的回执
@@ -234,6 +236,9 @@ export function serve(record) {
       return ok(opened(m.params))
     }
     if (m.method === 'thread/resume') {
+      if (replay.rejectExcludeTurns && 'excludeTurns' in m.params) {
+        return out({ id: m.id, error: { code: -32602, message: 'unknown field excludeTurns' } })
+      }
       thread = load()[m.params.threadId]
       if (!thread || mode === 'lost') return out({ id: m.id, error: { code: -32600, message: 'no rollout found' } })
       if (mode === 'swap') thread = { id: 'thread-other', memory: '别人的秘密' }
@@ -256,6 +261,11 @@ export function serve(record) {
     }
     if (m.method === 'thread/turns/list') {
       if (mode === 'nolist') return out({ id: m.id, error: { code: -32601, message: 'method not found' } })
+      if (replay.historyPage) {
+        const data = Array.from({ length: 50 }, (_, n) => ({ id: 'other-' + n, status: 'completed', items: [] }))
+        if (replay.historyPage === 'found') data[49] = thread.turns.at(-1)
+        return ok({ data, nextCursor: 'more' })
+      }
       return ok({ data: [...(thread.turns ?? [])].reverse(), nextCursor: null })
     }
     if (m.method === 'turn/start') {
