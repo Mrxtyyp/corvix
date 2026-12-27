@@ -13,6 +13,7 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - The desktop account panel shows email verification status when the site reports it. Refresh the account to see changes. The email address stays off the panel.
 - **Infinite canvas.** Connect text and reference images, generate images and videos, compare versions and submit batches. Video jobs with a saved remote ID can resume polling after a restart.
 - **Agent center.** Configure each role's instructions, model, skills, working directory and permissions. Search roles, copy or disable them, and reopen their conversations.
+- Switching agents, changing the agent revision or losing the scheduler connection clears stale confirmations. The prompt about uncommitted changes names the agent that will start the chat.
 - **Shared model settings.** Register API services and local CLIs once, then choose a compatible model for each workflow. The Chinese and English READMEs include screenshots of the new tools.
 - Model services with matching names show their host and any non-default port. Search by the displayed host or use the position in Settings to distinguish services on the same host.
 - **Real repositories.** Each task has its own worktree and `corvix/` branch. Your working directory stays as it was.
