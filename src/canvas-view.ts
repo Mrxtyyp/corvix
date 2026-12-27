@@ -208,9 +208,11 @@ export function totalText(list: (Estimate | undefined)[]): string {
 }
 export function spentText(runs: CanvasRun[]): string {
   const sum = runs.reduce((n, r) => n + (r.cost ?? 0), 0)
-  // 有任务编号就说明服务已经收下。续取期间费用还没回来，也不能退回成“还没有”。
-  const lost = runs.filter((r) => r.sent && r.cost == null && (!busy(r) || r.job)).length
-  return !sum && !lost ? '' : (sum ? '已花 ' + dollars(sum) : '') + (lost ? (sum ? '，另有 ' : '有 ') + lost + ' 次未知' : '')
+  // 与画布列表一致，已发出但尚未报费的记录都单列。只有明细能证明服务确实报了零。
+  const lost = runs.filter(r => r.sent && r.cost == null).length
+  if (!sum && lost) return '有 ' + lost + ' 次未知'
+  if (!sum && !runs.some(r => r.cost === 0 && r.sent !== false)) return ''
+  return '已花 ' + dollars(sum) + (lost ? '，另有 ' + lost + ' 次未知' : '')
 }
 const NOW: Record<string, string> = { submitting: '正在提交', pending: '服务排队中', in_progress: '生成中', working: '生成中', downloading: '正在下载', completed: '正在下载', checking: '正在核对上次的结果', saving: '正在保存' }
 export const nowText = (r: CanvasRun) => (r.status === 'queued' ? '排队中' : r.status === 'working' ? (NOW[r.now ?? ''] ?? '生成中') : r.status === 'done' ? '已完成' : r.status === 'stopped' ? '已停止' : '没有成功')

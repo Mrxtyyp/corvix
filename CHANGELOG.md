@@ -63,6 +63,8 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - The order sample is no longer shown in the interface and remains only for automated tests.
 - If the scheduler disconnects, the open canvas becomes read-only. You can switch pages and return in the same window to copy text even if the save is unconfirmed.
 
+- The canvas gallery shows how many charges are still unknown and updates as results arrive. In an open canvas, an explicit zero from the service is distinguished from no recorded cost.
+
 ### Fixed
 - When a model service URL changes, the canvas updates card names and the side panel together. Links and imported images use the current model’s frame and reference options. Late replies no longer replace the current catalog.
 

@@ -65,12 +65,44 @@ export function CanvasPage({ lost, changed, ...shared }: Shared & { lost: boolea
 }
 
 // ---------- 全部画布 ----------
+// 列表只有合计，无法区分未生成与确实报零。只有正金额或未报费次数才显示。
+function briefCost({ spent, unknown }: CanvasBrief) {
+  if (!spent) return unknown ? '费用未知 ' + unknown + ' 次' : ''
+  return '已花 ' + dollars(spent) + (unknown ? '，另有 ' + unknown + ' 次未知' : '')
+}
+
 function Gallery({ open, blocked, notice, menu, configure }: Shared & { open: (id: string) => void }) {
   const [list, set] = useState<CanvasBrief[] | null>(null)
   const [error, warn] = useState('')
+  const [listError, setListError] = useState('')
   useEffect(() => {
-    void askCanvas('list').then((r) => (r.error ? warn(r.error) : set(r.list ?? [])))
-  }, [])
+    if (blocked) return
+    let last = 0
+    let timer = 0
+    const reload = async () => {
+      timer = 0
+      const mine = ++last
+      const r = await askCanvas('list')
+      if (mine !== last) return
+      setListError(r.error ?? '')
+      if (r.list) set(r.list)
+    }
+    void reload()
+    // 只在费用或状态改变时重读本机摘要。合并同一批通知，不随每一帧进度扫描画布。
+    const seen = new Map<string, string>()
+    const off = watchRuns((canvas, run) => {
+      const key = canvas + ' ' + run.id
+      const stamp = [run.status, run.sent, run.cost].join(' ')
+      if (seen.get(key) === stamp) return
+      seen.set(key, stamp)
+      if (!timer) timer = window.setTimeout(reload, 250)
+    })
+    return () => {
+      last++
+      off()
+      clearTimeout(timer)
+    }
+  }, [blocked])
   const make = async () => {
     const r = await askCanvas('create', { title: '未命名画布' })
     if (r.canvas) open(r.canvas)
@@ -88,10 +120,10 @@ function Gallery({ open, blocked, notice, menu, configure }: Shared & { open: (i
           新建画布
         </button>
       </header>
-      {(notice || error) && (
+      {(notice || error || listError) && (
         <div role="alert">
           <AlertTriangle />
-          {notice || error}
+          {notice || error || listError}
         </div>
       )}
       <div className="center boards">
@@ -102,7 +134,8 @@ function Gallery({ open, blocked, notice, menu, configure }: Shared & { open: (i
                 <button disabled={blocked || !!c.error} onClick={() => open(c.id)}>
                   <span className="cover">{c.cover && <img src={srcOf(c.id, c.cover)} alt="" decoding="async" />}</span>
                   <b>{c.title}</b>
-                  <span className={c.error ? 'conflict' : 'small'}>{c.error ?? [c.cards + ' 张卡片', c.spent > 0 && '已花 ' + dollars(c.spent), when(c.at)].filter(Boolean).join(' · ')}</span>
+                  <span className={c.error ? 'conflict' : 'small'}>{c.error ?? [c.cards + ' 张卡片', when(c.at)].filter(Boolean).join(' · ')}</span>
+                  {!c.error && (c.spent > 0 || c.unknown > 0) && <span className="small cv-fee">{briefCost(c)}</span>}
                 </button>
               </li>
             ))}
