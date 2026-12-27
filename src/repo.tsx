@@ -318,6 +318,15 @@ function lastRun(t: Task) {
   return [...t.operations].reverse().find((o) => (o.kind === 'implement' || o.kind === 'rework') && o.ended)
 }
 
+// 刚请求停止时仍由调度器收尾。重开或人工核实后留下观察记录，不能只等自动退出。
+// 如果来不及收到撤回通知，旧审批也已失效。只调整窗口使用的副本，保留核实所需的编号。
+export function taskForDisplay(t: Task): Task {
+  const op = t.op
+  if (op?.phase !== '正在停止') return t
+  const phase = op.observation ? '停止后待核实' : op.phase
+  return { ...t, state: phase, op: { ...op, phase, pending: undefined } }
+}
+
 export function RunActions({ m }: { m: Model }) {
   const { t, history, locked, send, failure } = m
   if (history || m.lost) return null

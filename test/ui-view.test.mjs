@@ -10,6 +10,7 @@ const out = await build({
   stdin: {
     contents: `export * from './diff'
 export * from './runs'
+export { taskForDisplay } from './repo'
 export * from './panes'
 export { Overview } from './overview'
 export { AgentPending, ChangesPane, RepoAcceptance, RepoApproval, ReviewsPane, RunActions } from './repo'
@@ -422,6 +423,67 @@ test('历史版本：页签、概况和复核页只数这个版本的；整项�
   assert.match(plainText(render(ui.ChangesPane, { m: kept })), /oldbase →/)
   const current = plainText(render(ui.Overview, { m: model(task), data: data(run) }))
   for (const x of ['复核模型', '第一步标题', '777', 'newbase', '运行过的命令']) assert.ok(current.includes(x), x)
+})
+
+test('失联后保留整段超长草稿，提示先复制，核实恢复后也要缩短才能发', () => {
+  const id = 'offline-draft'
+  const d = data()
+  d.chat.task = id
+  for (let i = 0; i < 120; i++) ui.mentionFile(id, '文件夹/' + '甲'.repeat(170) + i + '.txt')
+  ui.mentionFile(id, '最后一个😀.txt')
+  for (const lost of [true, false]) {
+    const m = model({ id }, { lost, failure: lost ? '调度失联' : '' })
+    const html = render(ui.ChatTab, { m, data: d, error: '', mentioned: 0, configure() {} })
+    assert.ok(html.includes('最后一个😀.txt') && html.includes('分段发送'))
+    assert.equal(html.includes('关闭窗口后未发送'), lost)
+    assert.ok(!/<textarea[^>]*maxlength/i.test(html))
+    assert.ok(/<button[^>]*class="primary send"[^>]*disabled/.test(html))
+  }
+})
+
+test('停止后重开仍有占用时可手动核实，普通停止期间不提前显示核实按钮', () => {
+  const op = { id: 'o', kind: 'chat', pid: 9, stopping: true, phase: '正在停止' }
+  const page = (op, more = {}) => {
+    const t = ui.taskForDisplay({ op, state: op.phase })
+    const m = model(t, { locked: true, ...more })
+    return render(ui.ChatTab, { m, data: data(), error: '', mentioned: 0, configure() {} })
+  }
+  assert.equal(button(page(op), '核实进程与磁盘'), undefined)
+  for (const observation of [{ leader: false, group: false, child: false }, { leader: true, group: true, child: null }]) {
+    const recovered = { ...op, observation }
+    const html = page(recovered)
+    assert.ok(button(html, '核实进程与磁盘'))
+    assert.match(html, /停止后待核实/)
+    assert.doesNotMatch(html, /正在工作，可以随时补充|重试这一轮/)
+    assert.equal(button(html, '停止'), undefined)
+    assert.equal(button(html, '请求停止'), undefined)
+    const pending = { id: 'old', kind: 'patch', files: [], at: 1, summary: '旧请求' }
+    const withPending = { ...recovered, pending }
+    const display = ui.taskForDisplay({ op: withPending, state: op.phase })
+    assert.equal(display.state, '停止后待核实')
+    assert.equal(display.op.id, op.id)
+    assert.equal(display.op.pending, undefined)
+    const interrupted = page(withPending)
+    assert.ok(button(interrupted, '核实进程与磁盘'))
+    assert.equal(button(interrupted, '仅批准这一次'), undefined)
+    assert.equal(button(interrupted, '拒绝'), undefined)
+    assert.equal(withPending.pending.id, 'old', '不能改写原投影')
+    assert.equal(button(page(recovered, { history: true }), '核实进程与磁盘'), undefined)
+    assert.equal(button(page(recovered, { lost: true, failure: '调度失联' }), '核实进程与磁盘'), undefined)
+  }
+  const lost = { id: 'o', kind: 'chat', pid: 9, phase: '失联 · 只读' }
+  const active = { ...lost, phase: '执行中' }
+  assert.match(page(active), /可以随时补充/)
+  const offline = page(active, { lost: true, failure: '调度失联' })
+  assert.doesNotMatch(offline, /可以随时补充/)
+  assert.match(offline, /复制草稿/)
+  assert.doesNotMatch(page(active, { failure: '数据库错误' }), /可以随时补充/)
+  for (const running of [true, false]) {
+    const html = page({ ...lost, observation: { leader: running, group: running, child: false } })
+    assert.equal(!!button(html, '请求停止'), running)
+    assert.equal(button(html, '停止'), undefined)
+    assert.ok(button(html, '核实进程与磁盘'))
+  }
 })
 
 test('失联：批准、拒绝、停止、重试都不能点；数据库故障但调度在线时仍能停止', () => {
