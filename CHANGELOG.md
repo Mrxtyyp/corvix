@@ -75,6 +75,7 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - When text already used on a canvas is saved as a key, it is now removed from canvases and generation records too, including canvases that were moved away. File names containing a key are masked in the list of changes.
 - After you remove the last model service, you can still retry deleting leftover keys from the model services page.
 - Refreshing the worktree just after a file changed could fail with a version error. It now reads the current state as expected.
+- Dropping or pasting several images on the canvas now skips unreadable files and explains what went wrong. If pasted text exceeds the limit for one card, the app asks you to paste it in parts. When you edit a title, card or prompt, an oversized paste leaves the original text and selection in place.
 - Failed file previews now show the reason and hide the actions for mentioning the file or viewing changes. Old contents are cleared while the preview reloads.
 - When a conversation or task needs verification after a restart, approval controls, reminders and shortcuts for the old request are hidden. New requests can still be reviewed.
 - If adding a hosted model failed just after the device was revoked on the website, the app kept showing you as signed in. It now returns to the sign-in page and says that the sign-in is no longer valid.
