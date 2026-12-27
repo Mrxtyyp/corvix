@@ -7,6 +7,7 @@
 Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use the separately distributed private test DMG for Apple silicon Macs.
 
 ### Added
+- Desktop sign-in now flags a username, email or password that exceeds the limit. Shorten it before signing in so you can submit the complete value.
 
 - **Independent review** now flags oversized file selections and long paths. You can clear the selection and choose the files for this review. Previews and review history show separate counts for files, diffs and omitted diffs.
 - **Task center.** Assign existing agents, review a delivery in parallel, route feedback to the developer and record a final decision for the checked version. Each outbound round needs confirmation.
