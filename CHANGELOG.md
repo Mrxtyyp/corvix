@@ -4,7 +4,7 @@
 
 ## Alpha · Unreleased
 
-Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use the separately distributed private test DMG for Apple silicon Macs.
+Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use the separately distributed private test DMG for Apple silicon Macs.
 
 ### Added
 
@@ -31,7 +31,8 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - Chat and Overview now distinguish zero from missing token counts. An incomplete input or output total is marked unknown. Team and workflow records also flag estimated output counts.
 
 - The [install and upgrade checklist](docs/product/install-checklist.en.md) now covers stored worktree paths, moves within one volume and rollback compatibility.
-- Added checks for canvas versions and media on reopen, model usage and cost sources, and review proxy selection. Requests do not use the new proxy rules yet.
+- Added checks for canvas versions and media on reopen, model usage and cost sources, and review proxy selection.
+- API reviews and remote model checks in Settings support proxy environment variables. Loopback requests always connect directly. If a request requires a proxy and its address is invalid, the request stops. See the [README](README.md#known-limitations).
 
 - **New layout.** Conversations are grouped by project on the left and stay in the middle. Overview, files, changes, reviews and acceptance are in the right panel. There are two themes, 锋刃 (Blade) and 水墨 (Ink).
 - Buttons, fields and switches now have rounded corners and clearer emphasis. Consecutive setting changes collapse into one line, while notices such as the worktree scope and automatic rejections stay separate.
