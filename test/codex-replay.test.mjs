@@ -192,6 +192,75 @@ for (const reason of ['不接受 excludeTurns', '不支持查询历史轮次'])
     for (const p of turns) assert.deepEqual(p.sandboxPolicy, { type: 'readOnly', networkAccess: false })
   })
 
+// 界面只显示最近一部分记录。这里直接核对替身收到的重建背景和当前消息。
+for (const [size, mode] of [
+  [60000, { rejectExcludeTurns: true }],
+  [60001, { deny: ['thread/turns/list'] }],
+  [78000, { historyPage: 'missing' }],
+  [78000, { historyPage: 'found' }],
+]) {
+  const found = mode.historyPage === 'found'
+  test('回放 · 长历史 ' + size + '，' + (found ? '首页已确认存盘就只发新问题' : '重启重建后只保留最近背景'), async t => {
+    const { h, w, rpc, replay } = await open(t)
+    const broken = '记住青柠'
+    const prompt = '用户这次的问题😀'.padEnd(19996, '答') + '本轮结束'
+    assert.equal(prompt.length, 20000)
+    const history = rows => [...rows.map(s => '【用户】' + s + '\n\n【助手】好了'), '【用户】' + broken + '\n\n【助手】已经记下了'].join('\n\n')
+    const rows = ['最早一段', '第二段😀', '第三段', '第四段']
+    const width = Math.floor((size - history(rows).length) / rows.length)
+    for (let n = 0; n < rows.length; n++) rows[n] += '甲乙丙丁'[n].repeat(width)
+    rows[3] += '末'.repeat(size - history(rows).length)
+    assert.equal(history(rows).length, size)
+    for (const text of rows) await say(w, text)
+    fs.writeFileSync(path.join(h.dir, 'app-mode'), 'crash-saved')
+    await say(w, broken)
+    assert.equal(last(w), '已经记下了')
+    assert.equal(w.data.chat.retry, true)
+    await w.close()
+
+    replay(mode)
+    const next = h.launch()
+    await next.ready()
+    assert.equal(rpc('turn/start').length, 5)
+    const previous = rpc('turn/start').at(-1).threadId
+    await say(next, prompt)
+    assert.equal(last(next), '好了')
+    const turns = rpc('turn/start')
+    assert.equal(turns.length, 6)
+    const current = turns.at(-1)
+    assert.deepEqual(rpc('thread/turns/list'), mode.rejectExcludeTurns ? [] : [{ threadId: previous, limit: 50 }])
+    assert.equal(current.threadId === previous, found)
+    const text = current.input[0].text
+    const [background, request] = found ? ['', text] : text.split('\n\n以上是背景。用户现在说：\n\n')
+    assert.equal(current.input.length, 1)
+    assert.ok(request?.startsWith(prompt + '\n\n（上一轮中途断开了'))
+    assert.equal(text.split(prompt).length, 2)
+    if (found) {
+      assert.doesNotMatch(text, /青柠|已经记下了|更早的部分已省略/)
+    } else {
+      const marker = '（更早的部分已省略）…'
+      const intro = '下面是这个对话里你还没看到的部分，供你了解背景：\n\n'
+      assert.ok(background.startsWith(intro))
+      const body = background.slice(intro.length)
+      assert.equal(body.startsWith(marker), size > 60000)
+      const tail = body.slice(size > 60000 ? marker.length : 0)
+      assert.equal(tail.length, 60000)
+      assert.ok(tail === history(rows).slice(size - 60000))
+      for (const once of ['记住青柠', '已经记下了']) assert.equal(text.split(once).length, 2)
+      if (mode.historyPage) assert.match(notes(next), /没法确认上一条消息.*已新开会话/)
+    }
+    replay()
+    await say(next, '后续一句')
+    assert.equal(rpc('thread/start').length, found ? 1 : 2)
+    const final = rpc('turn/start')
+    assert.equal(final.length, 7)
+    assert.equal(final.at(-1).threadId, current.threadId)
+    assert.equal(final.at(-1).input[0].text, '后续一句')
+    assert.equal(items(next, 'user').filter(row => row.text === prompt).length, 1)
+    for (const p of final) assert.deepEqual(p.sandboxPolicy, { type: 'readOnly', networkAccess: false })
+  })
+}
+
 test('回放 · 截断的 JSON 和普通文本混入迟到回执，只交付有效回复一次', async t => {
   const { w, rpc, replay } = await open(t)
   replay({ lateReceipt: true, inject: ['{"method":"item/completed","params":', '工具启动提示'] })
