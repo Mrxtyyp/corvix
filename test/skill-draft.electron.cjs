@@ -84,7 +84,49 @@ async function check(theme, action) {
     await until(() => run(() => !!document.querySelector('.skill-text')))
     const draft = '草稿 · ' + theme
     const details = { remove: '移走', update: '检查更新', export: '分享', enable: '看过再启用' }
-    if (action === 'github' || action === 'local' || details[action] || action === 'new') {
+    if (action === 'paste-new' || action === 'paste-source') {
+      const github = action === 'paste-source'
+      if (github) await click('main header button', '从 GitHub 安装')
+      else await write(draft)
+      const short = 'https://github.com/example/demo/tree/main/'
+      const fields = github ? [
+        ['source', 'dialog input', short.padEnd(500, 'x')],
+      ] : [
+        ['body', 'dialog textarea', '甲'.repeat(39998) + '😀'],
+        ['description', 'dialog input:not(.mono)', '乙'.repeat(1022) + '😀'],
+        ['name', 'dialog input.mono', 'demo'.repeat(16)],
+      ]
+      const kind = github ? 'github' : 'create'
+      for (const [key, selector, exact] of fields) {
+        const long = exact + (github ? '/other' : key === 'name' ? 'x' : '保留末尾')
+        await run(s => { const f = document.querySelector(s); f.focus(); f.select() }, selector)
+        await wc.insertText(long)
+        await frame()
+        const state = await run(s => {
+          const f = document.querySelector(s)
+          const b = document.querySelector('dialog .actions .primary')
+          const hint = document.getElementById(f.getAttribute('aria-describedby'))
+          f.select()
+          const value = f.value.slice(f.selectionStart, f.selectionEnd)
+          const disabled = b.disabled
+          b.click()
+          document.querySelector('dialog form')?.requestSubmit()
+          return { value, disabled, invalid: f.getAttribute('aria-invalid'), alert: hint?.innerText }
+        }, selector)
+        await frame()
+        assert.equal(requests.filter(r => r.kind === kind).length, 0, key + ' 超限时不得发送截短的请求')
+        assert.ok(state.value === long && state.disabled && state.invalid === 'true')
+        assert.ok(state.alert?.includes(String(exact.length)), key + ' 需说明上限')
+        await type(selector, exact)
+        await until(() => run(() => !document.querySelector('dialog [aria-invalid=true]') && !document.querySelector('dialog .actions .primary').disabled))
+      }
+      if (github) await run(() => document.querySelector('dialog form').requestSubmit())
+      else await click('dialog .actions .primary')
+      await until(() => requests.some(r => r.kind === kind))
+      const saved = requests.filter(r => r.kind === kind)
+      assert.equal(saved.length, 1)
+      for (const [key, , exact] of fields) assert.ok(saved[0][key] === exact, key + ' 缩短后应完整保留')
+    } else if (action === 'github' || action === 'local' || details[action] || action === 'new') {
       const github = action === 'github'
       if (details[action]) await click('[aria-label=技能详情] button', details[action])
       else if (action === 'local') await click('main header button', '导入')
@@ -198,7 +240,7 @@ app.whenReady().then(async () => {
   session.defaultSession.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !['file:', 'data:'].includes(new URL(d.url).protocol) }))
   ipcMain.handle('account', () => ({}))
   const errors = []
-  for (const theme of ['blade', 'ink']) for (const action of ['late', 'reject', 'lost', 'github', 'local', 'update', 'export', 'remove', 'enable', 'new', 'long']) {
+  for (const theme of ['blade', 'ink']) for (const action of ['late', 'reject', 'lost', 'github', 'local', 'update', 'export', 'remove', 'enable', 'new', 'long', 'paste-new', 'paste-source']) {
     try { await check(theme, action) } catch (error) { errors.push(error) }
   }
   if (errors.length) throw new AggregateError(errors, '技能草稿检查未通过')

@@ -424,8 +424,15 @@ function Write({ task, close, done, unavailable }: Part) {
   const locked = busy || !!unavailable
   const dirty = !!(name || description || body)
   const dismiss = () => dirty && !leaving ? leave(true) : close()
-  const bad = !!name && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)
+  const nameLong = name.length > 64
+  const descriptionLong = description.length > 1024
+  const bodyLong = body.length > 40000
+  const limit = [nameLong && '名称最多 64 个字符', descriptionLong && '用途说明最多 1024 字',
+    bodyLong && '正文最多 40000 字'].filter(Boolean).join('，')
+  const invalid = (bad: boolean) => bad ? { 'aria-invalid': true, 'aria-describedby': 'skill-limit' } : {}
+  const bad = !!name && !nameLong && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)
   const save = async () => {
+    if (locked || limit) return
     work(true)
     const r = await askSkills('create', task, { name, description, body })
     if (!r.error) return done(name + ' 已保存。在对话里输入 / 就能选用。' + (r.note ?? ''), r.made)
@@ -437,25 +444,26 @@ function Write({ task, close, done, unavailable }: Part) {
       <section className="form" onChange={() => leave(false)}>
         <label className="field">
           名称
-          <input type="text" className="mono" autoFocus readOnly={locked} value={name} maxLength={64} placeholder="review-checklist" onChange={(e) => setName(e.target.value)} />
+          <input type="text" className="mono" autoFocus readOnly={locked} value={name} {...invalid(nameLong)} placeholder="review-checklist" onChange={(e) => setName(e.target.value)} />
           <span className={bad ? 'conflict' : 'small'}>小写字母、数字和短横线。别的工具也按这个规则，所以不能用中文</span>
         </label>
         <label className="field">
           什么时候用
-          <input type="text" readOnly={locked} value={description} maxLength={1024} placeholder="提交前按清单逐项检查。用户说“提交前看看”时使用。" onChange={(e) => setUse(e.target.value)} />
+          <input type="text" readOnly={locked} value={description} {...invalid(descriptionLong)} placeholder="提交前按清单逐项检查。用户说“提交前看看”时使用。" onChange={(e) => setUse(e.target.value)} />
           <span className="small">写一行。Codex 会靠它判断要不要用这个技能</span>
         </label>
         <label className="field">
           做法
-          <textarea className="mono tall" readOnly={locked} value={body} maxLength={40000} placeholder={'# 提交前检查\n\n1. 改动是否只涉及这次的需求\n2. 新增的分支有没有测试\n3. 有没有留下调试代码'} onChange={(e) => setBody(e.target.value)} />
+          <textarea className="mono tall" readOnly={locked} value={body} {...invalid(bodyLong)} placeholder={'# 提交前检查\n\n1. 改动是否只涉及这次的需求\n2. 新增的分支有没有测试\n3. 有没有留下调试代码'} onChange={(e) => setBody(e.target.value)} />
           <span className="small">选用时整段发给模型。不要写密钥</span>
         </label>
+        {limit && <p className="conflict" id="skill-limit" role="alert">{limit}。请缩短后再保存。</p>}
       </section>
       <SaveStatus unavailable={unavailable} error={error} busy={busy} />
       {leaving && dirty && <p className="warn">再关一次会放弃当前草稿。</p>}
       <div className="actions">
         <button onClick={dismiss}>{busy ? '关闭' : '取消'}</button>
-        <button className="primary" disabled={locked || !name || bad || !description.trim() || !body.trim()} onClick={save}>
+        <button className="primary" disabled={locked || !!limit || !name || bad || !description.trim() || !body.trim()} onClick={save}>
           <Check />
           保存
         </button>
@@ -520,7 +528,11 @@ function Install({ task, from, close, done, unavailable }: Part & { from: 'local
   const [busy, work] = useState('')
   const [error, warn] = useState('')
   const live = useRef(true)
+  // 截短后的路径可能仍有效，却指向另一个目录。按钮和表单回车使用相同判断。
+  const tooLong = source.length > 500
+  const blocked = !!unavailable || !!busy || (from === 'github' && (tooLong || !source.trim()))
   const look = async () => {
+    if (blocked) return
     work(from === 'github' ? '正在从 GitHub 读取…' : '正在选择…')
     warn('')
     const r = await askSkills(from === 'github' ? 'github' : 'pick', task, from === 'github' ? { source: source.trim() } : {})
@@ -559,12 +571,15 @@ function Install({ task, from, close, done, unavailable }: Part & { from: 'local
           className="form"
           onSubmit={(e) => {
             e.preventDefault()
-            if (source.trim() && !busy && !unavailable) void look()
+            if (!blocked) void look()
           }}
         >
           <label className="field">
             仓库
-            <input type="text" className="mono" autoFocus readOnly={!!unavailable || !!busy} value={source} maxLength={500} placeholder="owner/repo，或 GitHub 上某个文件夹的网址" onChange={(e) => setSource(e.target.value)} />
+            <input type="text" className="mono" autoFocus readOnly={!!unavailable || !!busy} value={source}
+              aria-invalid={tooLong || undefined} aria-describedby={tooLong ? 'skill-source-limit' : undefined}
+              placeholder="owner/repo，或 GitHub 上某个文件夹的网址" onChange={(e) => setSource(e.target.value)} />
+            {tooLong && <span className="conflict" id="skill-source-limit" role="alert">仓库地址最多 500 个字符，请缩短后再读取。</span>}
             <span className="small">只支持公开仓库。会访问 api.github.com 和 codeload.github.com 下载内容，不带你的账号信息。先给你看，不会直接装。</span>
           </label>
         </form>
@@ -614,7 +629,7 @@ function Install({ task, from, close, done, unavailable }: Part & { from: 'local
             安装{picks.size > 1 ? ' ' + picks.size + ' 个' : ''}
           </button>
         ) : (
-          <button className="primary" disabled={!!unavailable || !!busy || (from === 'github' && !source.trim())} onClick={look}>
+          <button className="primary" disabled={blocked} onClick={look}>
             {from === 'github' ? <Search /> : <FolderInput />}
             {from === 'github' ? '看看有什么' : '重新选择'}
           </button>
