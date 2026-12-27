@@ -216,7 +216,7 @@ function App() {
   return (
     <div className={'shell ' + (page === 'canvas' || page === 'teams' || page === 'agents' ? '' : skilling ? (library.list.some((s) => s.id === skill) ? 'aside' : '') : t && side ? (['changes', 'reviews', 'accept'].includes(at) ? 'wide' : 'aside') : '')}>
       {drawer && <button className="shade" aria-label="关闭任务导航" onClick={() => toggle(false)} />}
-      <TeamNotice data={data} show={toTeams} visible={page !== 'teams' && !failure && !drawer && !configuring} />
+      <TeamNotice data={{ ...data, teams: queue?.teams }} show={toTeams} visible={page !== 'teams' && !failure && !drawer && !configuring} />
       <Sidebar tasks={tasks} chosen={t} state={state} lost={lost} failure={failure} theme={theme} opened={drawer} teams={{ count: queue?.items.size ?? 0, on: page === 'teams', show: () => toTeams() }} agents={{ count: data.agents?.length ?? 0, on: page === 'agents', show: toAgents }} skills={{ count: library.list.length, on: skilling, show: toSkills }} boards={{ count: boards.count, active: boards.active, on: page === 'canvas', show: toCanvas }} select={(id) => select(id)} open={open} configure={() => configure('profiles')} send={send} />
       {page === 'teams' ? (
         <Boundary>

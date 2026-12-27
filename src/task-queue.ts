@@ -1,6 +1,18 @@
-import type { Data, Job } from './model'
+import type { Data, Job, Task, TeamView, Turn } from './model'
 import { analyze } from './workflow-plan'
 import { inboxItem } from './task-inbox'
+
+// 中断时请求仍在原记录里。逐岗核对，保留其他在途岗位真正待批的操作。
+function displayTeam(view: TeamView, tasks: Map<string, Task>): TeamView {
+  // 停止请求刚发出时没有观察记录。重开或核实后仍有占用，需要人工继续核实。
+  const stopped = (x: Turn) => x.phase === '正在停止' && tasks.get(x.task)?.op?.observation
+  const stale = (x: Turn) => x.active && (stopped(x) || (x.pending && /未知|核实|失联/.test(x.phase)))
+  if (!view.turns.some(stale)) return view
+  const turns = view.turns.map((x) => stale(x) ? { ...x, pending: false, phase: stopped(x) ? '停止后待核实' : x.phase } : x)
+  if (turns.some((x) => x.active && x.pending)) return { ...view, turns }
+  // 与其他待核实操作一样，沿用看板的“待审批”分类。
+  return { ...view, turns, status: '待审批', label: '执行结果待核实' }
+}
 
 // 侧栏、搜索结果和待办列表共用同一份已核对的任务，不把残缺的审批计入数量。
 export function taskQueue(data: Pick<Data, 'teams' | 'tasks'>) {
@@ -36,7 +48,7 @@ export function taskQueue(data: Pick<Data, 'teams' | 'tasks'>) {
       if (!history.has(source.id)) history.set(source.id, new Set(source.operations.map((op) => op?.id)))
       return history.get(source.id)!.has(turn.id)
     })
-  }).sort((a, b) => tasks.get(b.id)!.team!.at - tasks.get(a.id)!.team!.at)
+  }).map((view) => displayTeam(view, tasks)).sort((a, b) => tasks.get(b.id)!.team!.at - tasks.get(a.id)!.team!.at)
   const items = new Map<string, NonNullable<ReturnType<typeof inboxItem>>>()
   for (const view of teams) {
     const action = inboxItem(view, tasks.get(view.id)!)
