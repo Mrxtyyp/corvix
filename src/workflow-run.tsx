@@ -6,6 +6,7 @@ import { roleNames } from './workflow-library'
 import { Diagram, labelOf } from './workflow-editor'
 import { money, tokens, totalMoney } from './usage'
 import { Modal } from './views'
+import { TeamDecision } from './team-decision'
 import { when } from './sidebar'
 import { ReviewFiles } from './task-center-files'
 import { quickPlans, recommend, roleOrder, suggestFlow, suggestTitle, teamLimits, usable } from './quick-task'
@@ -217,19 +218,17 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit, acti
         <button className="primary" disabled={off} onClick={() => submit('approve', { preview: preview.id }, reset)}>
           {preview.packets.length > 1 ? '确认并行派发' : '确认派发'}</button></div>
     </Modal>}
-    {dialog && <Modal title={restart ? '退回返工' : dialog === 'close' ? '终止任务？' : '人工确认 · ' + (gate ? name(gate) : '节点已变化')} close={() => decide(undefined)}>
-      {restart ? <><p>保留当前工作树和历史，所有节点从新一轮重新核实。旧批准不沿用，也不会自动派发。</p>
-        <textarea aria-label="返工要求" value={reason} onChange={(e) => changeReason(e.target.value)} placeholder="填写返工要求，下一轮各岗位都将收到" maxLength={1000} /></> :
+    {dialog && <TeamDecision task={parent} view={view} off={off || (dialog === 'confirm-node' && !gate)}
+      outage={data.outage} notice={notice} reason={restart ? { value: reason, change: changeReason } : undefined}
+      title={restart ? '退回返工' : dialog === 'close' ? '终止任务？' : '人工确认 · ' + (gate ? name(gate) : '节点已变化')}
+      label={restart ? '确认返工' : dialog === 'close' ? '确认终止' : '确认通过'} close={() => decide(undefined)}
+      confirm={(target) => submit(dialog, { ...target, confirm: true, text: restart ? reason : '' }, reset)}>
+      {restart ? <p>保留当前工作树和历史，所有节点从新一轮重新核实。旧批准不沿用，也不会自动派发。</p> :
         dialog === 'close' ? <p>停止后续步骤，保留工作树和历史记录。</p> :
-          <div className="tc-consent"><p>第 {round} 轮 · v1.{version} · {tip.hash.slice(0, 12)}。通过最后一个确认点将结束并验收本任务。</p>
+          <div className="tc-consent"><p>通过最后一个确认点将结束并验收本任务。</p>
             {turns.filter((x) => x.round === round && !x.skipped).map((x) =>
               <div key={x.id}><b>{name(x.node!)} · {member(x.role).title} · {x.verdict || x.phase}</b><p className="tc-copy">{x.summary}</p></div>)}
           </div>}
-      {notice && <div role="alert">{notice}</div>}
-      <div className="actions"><button disabled={off} onClick={() => decide(undefined)}>取消</button>
-        <button className="primary" disabled={off || (restart && !reason.trim()) || (dialog === 'confirm-node' && !gate)}
-          onClick={() => submit(dialog, { confirm: true, node: gate, text: restart ? reason : '' }, reset)}>
-          {restart ? '确认返工' : dialog === 'close' ? '确认终止' : '确认通过'}</button></div>
-    </Modal>}
+    </TeamDecision>}
   </div></div>
 }
