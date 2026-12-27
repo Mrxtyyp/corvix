@@ -239,6 +239,30 @@ test('写坏的命令参数：概况和对话照常显示，只列真正运行�
   assert.equal(ui.commandText('{"cmd":"node","args":["-e","' + 'x'.repeat(300)), 'node …')
 })
 
+test('对话里有无法转成文字的命令参数时，仍可打开对话和概况，保留其余命令', () => {
+  const list = calls(
+    ['{"cmd":"echo","args":[{"toString":"bad"}]}', '{"code":0}'],
+    ['{"cmd":"echo","args":[[{"toString":null}]]}', undefined],
+    ['{"cmd":"node","args":["--version"]}', '{"code":0}'],
+  )
+  const chat = plainText(render(ui.ChatTab, { m: model(), data: data(list), error: '', mentioned: 0, configure() {} }))
+  assert.equal(chat.match(/参数无效的命令/g)?.length, 2)
+  assert.match(chat, /node --version/)
+  assert.deepEqual(ui.chatRuns(list), [{ text: 'node --version', result: '正常', ok: true }])
+  const overview = plainText(render(ui.Overview, { m: model(), data: data(list) }))
+  assert.match(overview, /运行过的命令 1 次 node --version/)
+  assert.doesNotMatch(overview, /echo/)
+})
+
+test('工具名与对象自带属性重名时按未知操作显示，后面的正常步骤仍可见', () => {
+  const names = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'other_tool']
+  const list = calls(...names.map(() => ['{}', '{"error":"未知工具"}']), ['{"cmd":"pwd"}', '{"code":0}'])
+  names.forEach((name, i) => { list[i * 2].calls[0].name = name })
+  const chat = plainText(render(ui.ChatTab, { m: model(), data: data(list), error: '', mentioned: 0, configure() {} }))
+  for (const name of names) assert.ok(chat.includes('操作 ' + name + ' 未知工具'), name)
+  assert.match(chat, /运行 pwd 退出码 0/)
+})
+
 test('历史验收：显示当时的条件原文；原文没有保存时不配现在的文字', () => {
   const now = [{ id: 'C1', text: '检查退款列' }]
   const evidence = [{ item: 'C1', version: 1, hash: 'hash-1', criteria: 1, source: 'manual', passed: true, at: 1, note: '订单列已通过', reference: 'a' }]

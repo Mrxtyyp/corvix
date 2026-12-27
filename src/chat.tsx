@@ -301,7 +301,7 @@ function Reads({ list, results, owner }: { list: Call[]; results: Map<string, st
 }
 function Step({ name, args, result, live }: { name: string; args: string; result?: string; live: boolean }) {
   const [text, tone] = outcome(name, result, live)
-  const [kind, what] = STEP[name]?.(args) ?? ['操作', name]
+  const [kind, what] = Object.hasOwn(STEP, name) ? STEP[name](args) : ['操作', name]
   return (
     <details className="step">
       <summary>
