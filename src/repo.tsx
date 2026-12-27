@@ -21,7 +21,7 @@ import { diffLines, lineCount, openFirst, shown } from './diff'
 import { hitRate, money, tokens } from './usage'
 import { reviewOf } from './panes'
 import { Badge, Modal } from './views'
-import { time, type Command, type Data, type Finding, type Model, type ReviewRecord, type Task } from './model'
+import { activeApproval, time, type Command, type Data, type Finding, type Model, type ReviewRecord, type Task } from './model'
 import * as pick from './open-request'
 
 const SEVERITY: Record<Finding['severity'], string> = { blocker: '阻断', major: '主要', minor: '建议' }
@@ -1082,7 +1082,7 @@ export function executorLabel(data: Data, t?: Task): string {
 // 内置智能体提出的补丁或命令：逐次批准，批准只对这一个请求有效。
 const ACTION: Record<string, string> = { create: '新增', modify: '修改', delete: '删除' }
 export function AgentPending({ m }: { m: Model }) {
-  const p = m.t.op?.pending
+  const p = activeApproval(m.t.op)
   if (!p || m.history) return null
   const decide = (decision: 'approve' | 'reject') => m.send('agent-decide', { pending: p.id, decision })
   const title = {
