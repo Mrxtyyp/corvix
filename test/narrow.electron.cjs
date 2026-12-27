@@ -84,6 +84,18 @@ async function check(theme) {
     fs.writeFileSync(path.join(process.env.CX_SHOTS, theme + '-' + name + '.png'), image.resize({ width: 720 }).toPNG())
   }
   try {
+    // 复制时必须保留完整字符，停用的岗位也占名。
+    const base = '甲'.repeat(34)
+    const cases = [
+      [base + '𠮷乙', base + '𠮷乙 副本'],
+      [base + '👩‍💻乙', base + ' 副本'],
+      ['QA', 'QA 副本 3'],
+      [base + '𠮷丙', base + ' 副本 2'],
+    ]
+    const taken = ['qa 副本', 'QA 副本 2', base + '𠮷丙 副本']
+    for (const name of [...cases.map(x => x[0]), ...taken]) {
+      data.agents.push({ ...data.agents[0], name, id: 'copy-' + data.agents.length, enabled: !taken.includes(name) })
+    }
     await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
     await see(t => document.documentElement.dataset.theme === t && !!document.querySelector('dialog[open]'), theme)
     assert.deepEqual(await js(() => [innerWidth, innerHeight]), [720, 520])
@@ -176,6 +188,18 @@ async function check(theme) {
     await tab('.ac-footer button', '.ac-footer .primary')
     await click('.ac-footer button')
     await see(() => !!document.querySelector('.ac-actions'))
+    const names = []
+    for (const [i, [name]] of cases.entries()) {
+      await js(index => document.querySelectorAll('.ac-person')[index + 1].click(), i)
+      await see(text => document.querySelector('.ac-heading h2')?.textContent === text, name)
+      await click('.ac-actions button:nth-child(2)')
+      await see(() => !!document.querySelector('.ac-editor'))
+      names.push(await js(() => document.querySelector('.ac-editor input[placeholder^="例如"]').value))
+      await click('.ac-footer button')
+      await see(() => !!document.querySelector('.ac-actions'))
+    }
+    assert.deepEqual(names, cases.map(x => x[1]), '建议名称不截断字符，也不与现有岗位重名')
+    assert.equal(saves.length, 1, '打开副本不会自动保存')
     console.log(theme, '720×520 审批、侧栏、模型、岗位保存错误与取消通过')
   } finally {
     ipcMain.off('command', command)

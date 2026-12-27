@@ -33,6 +33,18 @@ function Face({ icon }: { icon: string }) {
   return <span className={'ac-face ac-' + icon}><Glyph /></span>
 }
 
+// 复制只预填名称。按完整字符给后缀留位置，同名判断也包括已停用的岗位。
+function copyName(source: string, list: AgentProfile[]) {
+  const names = new Set(list.map(a => a.name.toLowerCase()))
+  const chars = Array.from(new Intl.Segmenter().segment(source), part => part.segment)
+  for (let i = 1; ; i++) {
+    const suffix = i === 1 ? ' 副本' : ' 副本 ' + i
+    while (chars.length && chars.join('').length + suffix.length > 40) chars.pop()
+    const name = (chars.join('').trimEnd() || '智能体') + suffix
+    if (!names.has(name.toLowerCase())) return name
+  }
+}
+
 type Props = { data: Data; send: Command; blocked: boolean; notice?: string; menu: ReactNode; chosen: string; choose: (id: string) => void; select: (task: string) => void; started: () => void; settings: () => void }
 type Editing = { draft: Draft; original?: AgentProfile; copying?: boolean }
 
@@ -129,7 +141,7 @@ export function AgentCenter({ data, send, blocked, notice, menu, chosen, choose,
           </div>
           {current ? <Details a={current} data={data} chats={chats(current)} running={running(current)} disabled={off}
             onEdit={() => form(current, current)}
-            copy={() => form({ ...current, name: current.name.slice(0, 35) + ' 副本' }, undefined, true)}
+            copy={() => form({ ...current, name: copyName(current.name, list) }, undefined, true)}
             toggle={() => current.enabled ? ask('disable') : toggle(current)} start={() => start(current)} select={select} settings={settings} /> :
             <div className="ac-missing"><Search /><p>尝试其他名称或模型</p><button onClick={() => search('')}>清除搜索</button></div>}
         </div>
