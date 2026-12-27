@@ -45,7 +45,8 @@ async function check(theme, stage) {
     rows: [{ id: 'row', group: returning ? 'reply' : 'goal', text: '核对步骤' }] }
   const data = { serial: 1, epoch: 1, tasks: [], settings: { theme, profiles: [] }, handoff }
   const preview = { id: 'demo', bytes: 9, text: '预览稿', ...(returning ? {} : { target, body: '不应留在失联页面的请求' }) }
-  const note = returning ? '交回备注\n待核实' : '补充说明\n请复查'
+  const paste = stage.endsWith('paste')
+  const note = paste ? '核对说明\n'.padEnd(1198, '甲') + '🔎' : returning ? '交回备注\n待核实' : '补充说明\n请复查'
   const commands = []
   const post = message => wc.send('projection', message)
   const command = (event, req) => {
@@ -70,8 +71,27 @@ async function check(theme, stage) {
     await click('.ho-grid input[type=checkbox]')
     if (!returning) await click('.ho-grid input[type=radio]')
     await run(() => document.querySelector('#ho-note').focus())
+    if (paste) {
+      const full = note + '，不要执行'
+      await wc.insertText(full)
+      await frame()
+      await run(s => document.querySelector(s).click(), primary)
+      await frame()
+      assert.equal(commands.length, 0, '不应使用截短的备注预览')
+      assert.deepEqual(await fields(), { copy: true, locked: false, value: full, changed: true })
+      assert.ok(await run(() => document.querySelector('#ho-note').getAttribute('aria-invalid') === 'true' &&
+        document.querySelector('.ho-grid [role=alert]')?.innerText.includes('1200') &&
+        document.querySelector('.ho-footer .primary').disabled))
+    }
     await wc.insertText(note)
     await until(() => run(text => document.querySelector('#ho-note').value === text, note))
+    if (paste) {
+      await click(primary)
+      await until(() => commands.length === 1)
+      assert.equal(commands[0].action, 'prepare')
+      assert.ok(commands[0].note)
+      return
+    }
     const expected = []
     if (stage === 'back-history') await click('.ho-toolbar button')
     if (['pending', 'preview', 'back-preview', 'approve', 'reject', 'cancel', 'back-approve', 'outage-pending'].includes(stage)) {
@@ -158,6 +178,7 @@ app.whenReady().then(async () => {
   const failed = []
   for (const theme of ['blade', 'ink']) for (const stage of [
     'edit', 'back', 'back-history', 'pending', 'preview', 'back-preview', 'approve', 'back-approve', 'outage', 'outage-pending', 'reject', 'cancel',
+    'paste', 'back-paste',
   ]) {
     try {
       await check(theme, stage)

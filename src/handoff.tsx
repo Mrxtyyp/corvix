@@ -106,7 +106,8 @@ function Workspace({ h, submit, off, blocked }: { h: Exchange; submit: Submit; o
   </>
   const toggle = (id: string) => select((old) => old.includes(id) ? old.filter((x) => x !== id) : [...old, id])
   const incoming = item?.status === 'sending' || item?.status === 'unknown'
-  const valid = back ? !!ids.length : !!target && (!!ids.length || !!note.trim())
+  const longNote = note.length > 1200
+  const valid = !longNote && (back ? !!ids.length : !!target && (!!ids.length || !!note.trim()))
   const records = <Records items={h.records} total={h.total} more={() => submit('more')} off={off} />
   if (h.closed) return <><p>协作已结束，只能查看交接记录。</p>{records}</>
   const prepare = () => submit('prepare', {
@@ -165,7 +166,9 @@ function Workspace({ h, submit, off, blocked }: { h: Exchange; submit: Submit; o
             {!h.targets.length && <p className="conflict">没有可用的 API 岗位。请先在模型与工具中检测对话模型，再到智能体中心绑定并启用岗位。</p>}
             <p>只使用岗位提示词和所选材料。不会带入聊天历史、文件正文或技能。CLI 岗位暂不可接手。</p></>}
           <h3><label htmlFor="ho-note">{back ? '交回备注' : '补充说明'}</label><small>{note.length} / 1200</small></h3>
-          <textarea id="ho-note" value={note} readOnly={off} maxLength={1200} placeholder={back ? '可选，写下你的核对意见' : '例如，请核对历史订单为空时的处理方式'} onChange={(e) => write(e.target.value)} />
+          <textarea id="ho-note" value={note} readOnly={off} aria-invalid={longNote} aria-describedby={longNote ? 'ho-note-limit' : undefined}
+            placeholder={back ? '可选，写下你的核对意见' : '例如，请核对历史订单为空时的处理方式'} onChange={(e) => write(e.target.value)} />
+          {longNote && <p id="ho-note-limit" className="conflict" role="alert">请将{back ? '交回备注' : '补充说明'}缩短到 1200 个字符以内再预览。</p>}
         </section>
       </div>}
       {archive && <p className="conflict">结束后保留记录，不会自动交回或重试。</p>}
