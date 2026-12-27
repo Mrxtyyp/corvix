@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import { setTimeout as sleep } from 'node:timers/promises'
+import { until as poll } from './helpers/until.mjs'
 import { base, addition } from '../runtime/orders.cjs'
 import { identity, sha } from '../runtime/repository.cjs'
 
@@ -18,13 +18,7 @@ function rows(root, name = 'audit') {
   return fs.existsSync(file) ? read(file).trim().split('\n').filter(Boolean).map(JSON.parse) : []
 }
 
-async function until(check, ms = 10000) {
-  const end = Date.now() + ms
-  while (!check()) {
-    assert.ok(Date.now() < end, '超时 ' + check)
-    await sleep(10)
-  }
-}
+const until = (check, ms = 10000) => poll(check, ms, 10)
 
 function alive(pid) {
   assert.ok(Number.isSafeInteger(pid) && Math.abs(pid) > 1)
