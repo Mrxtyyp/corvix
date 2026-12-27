@@ -85,6 +85,29 @@ async function check(theme, action, stage) {
     await until(() => run(() => !!document.querySelector('dialog[open]')))
     if (action === 'restart-flow') {
       await run(() => document.querySelector('dialog textarea').focus())
+      if (stage === 'paste') {
+        const limit = reason.padEnd(998, '甲') + '🔎'
+        const full = limit + '，只读复核'
+        await wc.insertText(full)
+        await frame()
+        await run(() => document.querySelector('dialog .primary').click())
+        await frame()
+        assert.equal(requests.length, 0, '不应提交截短的返工要求')
+        assert.ok(await run(value => {
+          const d = document.querySelector('dialog')
+          const field = d.querySelector('textarea')
+          field.focus()
+          field.select()
+          return field.value === value && field.getAttribute('aria-invalid') === 'true' &&
+            d.querySelector('.primary').disabled && d.querySelector('[role=alert]')?.innerText.includes('1000') &&
+            d.scrollWidth <= d.clientWidth + 1
+        }, full))
+        await wc.insertText(limit)
+        await click('dialog .primary', '')
+        await until(() => requests.length > 0)
+        assert.deepEqual(requests.map(r => [r.action, r.teamRev, r.text]), [[action, 'first', limit]])
+        return
+      }
       await wc.insertText(reason)
     }
     await until(() => run(() => !!document.querySelector('dialog .primary:enabled')))
@@ -173,7 +196,7 @@ app.whenReady().then(async () => {
     const stages = ['rev', 'version', 'hash', 'round', 'restore', 'refresh', 'lost', 'outage', 'closed']
     if (action === 'accept') stages.push('stage')
     if (action === 'confirm-node') stages.push('node')
-    if (action === 'restart-flow') stages.push('node', 'back')
+    if (action === 'restart-flow') stages.push('node', 'back', 'paste')
     for (const stage of stages) {
       try {
         await check(theme, action, stage)
