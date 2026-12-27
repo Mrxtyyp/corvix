@@ -38,6 +38,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - The order sample is no longer shown in the interface and remains only for automated tests.
 
 ### Fixed
+- When a model service URL changes, the canvas updates card names and the side panel together. Links and imported images use the current model’s frame and reference options. Late replies no longer replace the current catalog.
 
 - Long unbroken errors in the agent editor now wrap and scroll so the form and actions remain accessible.
 

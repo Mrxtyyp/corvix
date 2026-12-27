@@ -1,5 +1,6 @@
 // 画布右栏：选模型和参数、看清要发什么和大概多少钱、生成、挑版本。
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ModelCatalog, modelsFor } from './canvas-models'
 import { AlertTriangle, Check, Download, PanelRight, Play, RefreshCw, Settings as Gear, Square, Trash2, X } from 'lucide-react'
 import { Modal } from './views'
 import { askCanvas, batchSummary, sendAll, sendOne } from './canvas-api'
@@ -9,26 +10,33 @@ import { dollars } from './usage'
 import type { CanvasCard, CanvasDoc, CanvasEdge, CanvasModel, CanvasParams, CanvasQuote, CanvasRun, LinkRole, Profile } from './model'
 
 // ---------- 模型列表 ----------
-// 选中生成卡片时才去读服务公开的列表，不带 Key。同一个服务只读一次。
-const lists = new Map<string, CanvasModel[]>()
-const keyOf = (p?: Profile) => (p ? p.id + ' ' + p.baseUrl : '')
-export const knownModel = (c?: CanvasCard) => (c?.profile && c.model ? [...lists].find(([k]) => k.startsWith(c.profile + ' '))?.[1].find((m) => m.id === c.model && m.kind === (c.kind === 'gen-image' ? 'image' : 'video')) : undefined)
+export function knownModel(c: CanvasCard, list?: CanvasModel[]) {
+  return list?.find(m => m.id === c.model && m.kind === (c.kind === 'gen-image' ? 'image' : 'video'))
+}
+
+// 选中生成卡片才读取公开目录。换卡、换地址或停用后，原请求的结果和错误都作废。
 function useModels(p?: Profile) {
-  const key = keyOf(p)
-  const [got, set] = useState<{ key: string; error: string }>({ key: '', error: '' })
-  const load = useCallback(
-    async (again = false) => {
-      if (!p?.keySet) return
-      if (!again && lists.has(key)) return set({ key, error: '' })
-      set({ key: '', error: '' })
-      const r = await askCanvas('models', { profile: p.id, fresh: again })
-      if (r.models) lists.set(key, r.models)
-      set({ key, error: r.error ?? '' })
-    },
-    [key, p?.keySet],
-  )
-  useEffect(() => void load(), [load])
-  return { list: lists.get(key) ?? [], error: got.key === key ? got.error : '', loading: !!p?.keySet && got.key !== key, reload: () => void load(true) }
+  const { lists, save } = useContext(ModelCatalog)
+  const list = modelsFor(lists, p)
+  const profile = p?.keySet ? p.id : ''
+  const url = p?.baseUrl ?? ''
+  const [failed, setFailed] = useState<{ profile: string; url: string; error: string }>()
+  const turn = useRef(0)
+  const load = useCallback(async (fresh = false) => {
+    const mine = ++turn.current
+    setFailed(undefined)
+    if (!profile || list) return
+    const r = await askCanvas('models', { profile, fresh })
+    if (mine !== turn.current) return
+    if (r.models) save(profile, { url, models: r.models })
+    else setFailed({ profile, url, error: r.error || '没有读到模型列表' })
+  }, [profile, url, list, save])
+  useLayoutEffect(() => {
+    void load()
+    return () => { turn.current++ }
+  }, [load])
+  const error = failed?.profile === profile && failed.url === url ? failed.error : ''
+  return { list: list ?? [], error, loading: !!profile && !list && !error, reload: () => void load(true) }
 }
 // 换模型时，新模型也支持的参数留着，其余给一个稳妥的默认：清晰度不留空，免得服务按更贵的一档算。
 export function suited(m: CanvasModel, had: CanvasParams = {}): CanvasParams {
@@ -203,7 +211,7 @@ function Make({ id, doc, runs, c, mine, profiles, blocked, edit, flush, remove, 
   const { list, error: listError, loading, reload } = useModels(profile)
   const kind = c.kind === 'gen-image' ? 'image' : 'video'
   const options = list.filter((m) => m.kind === kind)
-  const model = options.find((m) => m.id === c.model)
+  const model = knownModel(c, options)
   const [got, setQuote] = useState<{ key: string; quote: CanvasQuote } | null>(null)
   const [error, warn] = useState('')
   const [sending, send] = useState(false)
@@ -300,7 +308,7 @@ function Make({ id, doc, runs, c, mine, profiles, blocked, edit, flush, remove, 
               if (m) set({ model: m.id, params: suited(m, c.params) })
             }}
           >
-            {!model && <option value="">{loading ? '正在读取模型列表…' : !profile ? '请先选择服务' : c.model ? '模型不在目录中，请重新选' : !options.length ? '服务未提供这类模型' : `请选择，共 ${options.length} 个`}</option>}
+            {!model && <option value="">{loading ? '正在读取模型列表…' : !profile ? '请先选择服务' : !profile.keySet ? '当前服务没有 Key，请更换服务' : c.model ? '模型不在目录中，请重新选' : !options.length ? '服务未提供这类模型' : `请选择，共 ${options.length} 个`}</option>}
             {options.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.name}

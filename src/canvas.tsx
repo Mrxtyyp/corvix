@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { AlertTriangle, ChevronLeft, Film, Frame, ImagePlus, ImageUp, KeyRound, Minus, PanelRight, Play, Plus, Redo2, Type, Undo2 } from 'lucide-react'
 import { askCanvas, reconcile, watchRuns } from './canvas-api'
 import { Card } from './canvas-cards'
+import { ModelCatalog, modelsFor, type Catalog } from './canvas-models'
 import { createCanvasSave } from './canvas-save'
 import { Batch, knownModel, Panel } from './canvas-panel'
 import { boxOf, busy, change, depthsOf, duplicate, fit, freeSpot, fresh, generationDefaults, HEIGHT, isGen, link, notMade, overlap, remember, roomOf, spentText, srcOf, step, toBoard, WIDTH, whyNot, wire, without, zoomAt, type Past } from './canvas-view'
@@ -109,6 +110,25 @@ function Gallery({ open, blocked, notice, menu, configure }: Shared & { open: (i
   )
 }
 
+function useCardModels(profiles: Profile[]) {
+  const [lists, setLists] = useState(() => new Map<string, Catalog>())
+  const save = useCallback((id: string, value: Catalog) => setLists(prev => new Map(prev).set(id, value)), [])
+  const active = useMemo(() => new Map(profiles.map(p => [p.id, p])), [profiles])
+  useEffect(() => {
+    setLists(prev => {
+      const next = new Map([...prev].filter(([id]) => modelsFor(prev, active.get(id))))
+      return next.size === prev.size ? prev : next
+    })
+  }, [active])
+  const lookup = useCallback((c?: CanvasCard) => {
+    if (c?.profile && c.model) return knownModel(c, modelsFor(lists, active.get(c.profile)))
+  }, [lists, active])
+  // 导入文件可能还在等待系统选择框。放下图片时使用那一刻的目录。
+  const current = useRef(lookup)
+  useLayoutEffect(() => { current.current = lookup }, [lookup])
+  return { lookup, current, catalog: { lists, save } }
+}
+
 // ---------- 一张画布 ----------
 type Act =
   | { type: 'pan'; px: number; py: number; view: CanvasView; moved: boolean }
@@ -133,6 +153,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   const [sizing, setSizing] = useState<{ id: string; w: number } | null>(null)
   const [line, setLine] = useState<{ from: string; x: number; y: number; over: string } | null>(null)
   const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  const { lookup: knownModel, current: currentModel, catalog } = useCardModels(profiles)
   const [batch, setBatch] = useState(false)
   const [past, setPast] = useState<Past>(fresh)
   const [saved, setSaved] = useState<'yes' | 'no' | 'bad'>('yes')
@@ -392,13 +413,13 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
       Object.assign(card, freeSpot(d.cards, sizes, want, { w: card.w, h: roomOf(card, sizes) }))
       edit((d) => {
         const next = { ...d, cards: [...d.cards, card] }
-        return into ? link(next, id, into.id, knownModel(into)) : from.reduce((x, c) => link(x, c.id, id, knownModel(card)), next)
+        return into ? link(next, id, into.id, currentModel.current(into)) : from.reduce((x, c) => link(x, c.id, id, currentModel.current(card)), next)
       })
       select(new Set([id]))
       if (kind === 'text' && !more.text) writing.current = id
       return id
     },
-    [edit, profiles, sel, sizes],
+    [edit, profiles, sel, sizes, currentModel],
   )
   const addPictures = useCallback(
     (r: Awaited<ReturnType<typeof askCanvas>>, spot?: { x: number; y: number }) => {
@@ -673,7 +694,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
         </div>
       </main>
       {side && (
-        <Boundary>
+        <Boundary><ModelCatalog value={catalog}>
           <Panel
             key={chosen.length === 1 ? chosen[0].id : 'all'}
             id={id}
@@ -690,7 +711,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
             close={() => setSide(false)}
             used={(c) => lastUsed.set(c.kind, { profile: c.profile, model: c.model, params: c.params })}
           />
-        </Boundary>
+        </ModelCatalog></Boundary>
       )}
       {batch && <Batch id={id} doc={doc} runs={runs} cards={left} flush={flush} close={() => setBatch(false)} />}
     </>
