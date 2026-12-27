@@ -48,8 +48,9 @@ async function check(theme, stage) {
     await wc.insertText(value)
     await until(() => run((s, v) => document.querySelector(s)?.value === v, selector, value))
   }
-  const source = '本机核对'
-  const note = '新增备注文件内容一致'
+  const paste = stage.startsWith('paste-')
+  const source = paste ? '临时记录'.padEnd(118, '甲') + '🔎' : '本机核对'
+  const note = paste ? '核对结果'.padEnd(298, '乙') + '📄' : '新增备注文件内容一致'
   const submit = 'dialog .actions .primary'
   const close = 'dialog [aria-label=关闭]'
   const requests = []
@@ -112,6 +113,21 @@ async function check(theme, stage) {
     await click(fail ? 'dialog fieldset label:last-child input' : 'dialog input[type=radio]')
     await input('dialog input[type=text]', source)
     await input('dialog textarea', note)
+    if (paste) {
+      const [selector, value] = stage === 'paste-source' ? ['dialog input[type=text]', source] : ['dialog textarea', note]
+      const full = value + '，仅核对样例'
+      await run(s => { const f = document.querySelector(s); f.focus(); f.select() }, selector)
+      await wc.insertText(full)
+      await frame()
+      await run(s => document.querySelector(s).click(), submit)
+      await frame()
+      assert.equal(requests.length, 0, selector + ' 不应提交截短的记录')
+      const draft = await fields()
+      assert.ok(!draft.submit && draft.values.includes(full) && draft.alert.includes(String(value.length)))
+      assert.ok(draft.overflow <= 1)
+      assert.ok(await run(s => document.querySelector(s).getAttribute('aria-invalid') === 'true', selector))
+      await input(selector, value)
+    }
     if (stage === 'cancel' || stage === 'switch') {
       if (stage === 'cancel') {
         await run(() => document.querySelector('dialog').dispatchEvent(new Event('cancel', { cancelable: true })))
@@ -142,7 +158,7 @@ async function check(theme, stage) {
       else w.child.send(req)
       await until(() => w.task().versions.length > version)
       assert.equal(w.task().evidence.length, 0)
-    } else if (['success', 'fail', 'repeat'].includes(stage)) {
+    } else if (paste || ['success', 'fail', 'repeat'].includes(stage)) {
       await w.command('read')
       await frame()
       const waiting = await fields()
@@ -159,6 +175,7 @@ async function check(theme, stage) {
       await until(() => w.task().evidence.length === task.evidence.length + 1)
       await until(() => run(() => !document.querySelector('dialog') && !!document.querySelector('.pane .evidence')))
       assert.equal(w.task().evidence.at(-1).note, note)
+      assert.equal(w.task().evidence.at(-1).reference, source)
       assert.equal(w.task().evidence.at(-1).passed, !fail)
       assert.equal(requests.length, 1)
       assert.ok(waiting, '成功回执前不能关闭')
@@ -240,7 +257,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('account', () => ({}))
   const failures = []
   for (const theme of ['blade', 'ink']) for (const stage of [
-    'changed', 'refresh', 'edit', 'pending', 'outage', 'stale', 'missing', 'reject', 'success', 'risk',
+    'paste-source', 'paste-note', 'changed', 'refresh', 'edit', 'pending', 'outage', 'stale', 'missing', 'reject', 'success', 'risk',
     'fail', 'repeat', 'different', 'ambiguous', 'no-data', 'conditions', 'hash', 'history', 'cancel', 'switch', 'accept',
   ]) {
     try {

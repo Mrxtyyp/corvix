@@ -16,7 +16,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - **Real repositories.** Each task has its own worktree and `corvix/` branch. Your working directory stays as it was.
 - **Executors.** The local Codex CLI, or a model service compatible with OpenAI Chat Completions. With a service, the built-in agent reads code, proposes patches and asks to run commands, and each one needs approval.
 - **Independent review.** The full request is shown before it is sent, and selected findings can go back for rework. The reviewer can be a model service or a local CLI running read-only.
-- Manual checks now close only after the new record is confirmed. You can edit a rejected entry or copy the source and notes if the version changes or the result is uncertain.
+- Manual checks now close only after the new record is confirmed. You can edit a rejected entry or copy the source and notes if the version changes or the result is uncertain. The editor also keeps long pasted text intact and asks you to shorten the source or notes before recording them.
 - **Project conversations.** Multiple turns, streamed replies and messages added while the agent is running. A conversation can be split into a plan whose steps are reviewed and accepted one at a time, and each accepted step is committed to the task branch. Folders that are not Git repositories are limited to conversation.
 - **Switching models.** Move between Codex and model services within one conversation. Earlier content is handed to the new model. One service can hold several models.
 - **Settings.** Choose the executor and reviewer, manage model services and check tool-call support remotely. API keys go to the macOS keychain.

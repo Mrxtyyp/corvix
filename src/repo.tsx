@@ -843,9 +843,11 @@ function ManualEvidence({ m, item, serial, close }: { m: Model; item: string; se
   }
   const stale = m.locked || m.unverified || m.history || !matches(m.t)
   const readOnly = stale || state !== 'idle'
+  const longReference = reference.length > 120
+  const longNote = note.length > 300
   const canRecord =
     !readOnly && (verdict === 'pass' || verdict === 'fail') &&
-    !!reference.trim() && reference.length <= 120 && note.trim().length >= 4 && note.length <= 300
+    !!reference.trim() && !longReference && note.trim().length >= 4 && !longNote
 
   function dismiss() {
     if (!unsubscribe.current) close()
@@ -910,20 +912,22 @@ function ManualEvidence({ m, item, serial, close }: { m: Model; item: string; se
           type="text"
           readOnly={readOnly}
           value={reference}
-          maxLength={120}
+          aria-invalid={longReference}
           placeholder="文件、命令或检查记录"
           onChange={(e) => setReference(e.target.value)}
         />
+        {longReference && <span className="conflict" role="alert">核对来源不能超过 120 个字符。</span>}
       </label>
       <label className="field">
         实测依据
         <textarea
           readOnly={readOnly}
           value={note}
-          maxLength={300}
+          aria-invalid={longNote}
           placeholder="写下你实际看到的结果（至少 4 字）"
           onChange={(e) => write(e.target.value)}
         />
+        {longNote && <span className="conflict" role="alert">实测依据不能超过 300 个字符。</span>}
       </label>
       <div className="actions">
         <button onClick={dismiss} disabled={state === 'pending'}>{readOnly ? '关闭' : '取消'}</button>
