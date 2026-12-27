@@ -121,9 +121,15 @@ export function NewTask({ data, send, close, pending, blocked, notice }: pick.Pr
   const tools = data.tools
   const opened = pick.current(sel, data.opened)
   const filled = conditions.map((c) => c.trim()).filter(Boolean)
-  const ready =
-    pick.canCreate(sel, data.opened) && !!title.trim() && title.length <= 80 && !!goal.trim() && goal.length <= 2000 &&
-    filled.length >= 1 && filled.length <= 10 && conditions.every((c) => c.length <= 300)
+  // 保留粘贴的尾部约束，不能把截短后的目标或验收条件交给执行者。
+  const titleLong = title.length > 80
+  const goalLong = goal.length > 2000
+  const over = conditions.flatMap((c, i) => c.length > 300 ? ['C' + (i + 1)] : [])
+  const limits = [titleLong && '标题最多 80 字', goalLong && '目标最多 2000 字',
+    over.length > 0 && '验收条件 ' + over.join('、') + ' 每条最多 300 字'].filter(Boolean)
+  const invalid = (bad: boolean) => bad ? { 'aria-invalid': true, 'aria-describedby': 'new-task-limit' } : {}
+  const ready = !limits.length && pick.canCreate(sel, data.opened) && !!title.trim() && !!goal.trim() &&
+    filled.length >= 1 && filled.length <= 10
   return (
     <Modal title="新建任务" close={close}>
       <PickRepo data={data} send={send} sel={sel} setSel={setSel} blocked={blocked} title="1 · 选择本地 Git 仓库">
@@ -168,14 +174,14 @@ export function NewTask({ data, send, close, pending, blocked, notice }: pick.Pr
         </h3>
         <label className="field">
           标题
-          <input readOnly={blocked} value={title} maxLength={80} placeholder="一句话说明要做什么" onChange={(e) => setTitle(e.target.value)} />
+          <input readOnly={blocked} value={title} {...invalid(titleLong)} placeholder="一句话说明要做什么" onChange={(e) => setTitle(e.target.value)} />
         </label>
         <label className="field">
           目标
           <textarea
             value={goal}
             readOnly={blocked}
-            maxLength={2000}
+            {...invalid(goalLong)}
             placeholder="写清需求和约束，执行者会原样收到"
             onChange={(e) => setGoal(e.target.value)}
           />
@@ -190,7 +196,7 @@ export function NewTask({ data, send, close, pending, blocked, notice }: pick.Pr
                 aria-label={'验收条件 C' + (i + 1)}
                 readOnly={blocked}
                 value={c}
-                maxLength={300}
+                {...invalid(c.length > 300)}
                 onChange={(e) => setConditions(conditions.map((x, k) => (k === i ? e.target.value : x)))}
               />
               <button
@@ -209,6 +215,7 @@ export function NewTask({ data, send, close, pending, blocked, notice }: pick.Pr
           </button>
         </fieldset>
       </section>
+      {limits.length > 0 && <p className="conflict" id="new-task-limit" role="alert">{limits.join('，')}。请缩短后再创建。</p>}
       {notice && <p role="alert">{notice}</p>}
       <div className="actions">
         <button disabled={pending} onClick={close}>取消</button>

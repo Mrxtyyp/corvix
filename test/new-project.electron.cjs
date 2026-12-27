@@ -86,6 +86,48 @@ async function check(theme, item, stage) {
     await until(() => run(s => !!document.querySelector(s + ':enabled'), submit))
     const original = await draft()
     assert.deepEqual(original, chat ? [repo] : [repo, '任务标题', '核对订单', '保留表头'])
+    if (stage === 'paste') {
+      const values = []
+      for (const [selector, name, cap] of [
+        ['dialog .field input', '标题', 80],
+        ['dialog textarea', '目标', 2000],
+        ['dialog .conditions input', 'C1', 300],
+      ]) {
+        const exact = '甲'.repeat(cap - 2) + '😀'
+        const long = exact + '保留末尾'
+        await run(s => document.querySelector(s).select(), selector)
+        await wc.insertText(long)
+        await frame()
+        const shown = await run(s => {
+          const field = document.querySelector(s)
+          const button = document.querySelector('dialog .actions .primary')
+          const warning = document.querySelector('dialog [role=alert]')
+          field.select()
+          button.click()
+          return { value: field.value, copied: field.selectionEnd - field.selectionStart, invalid: field.getAttribute('aria-invalid'),
+            disabled: button.disabled, warning: warning?.textContent || '', linked: warning?.id === field.getAttribute('aria-describedby'),
+            overflow: document.querySelector('dialog').scrollWidth - document.querySelector('dialog').clientWidth }
+        }, selector)
+        await frame()
+        assert.equal(created().length, 0, name + '超限不能按截短后的内容创建任务')
+        assert.equal(shown.value.length, long.length)
+        assert.ok(shown.value === long && shown.copied === long.length && shown.disabled && shown.linked && shown.overflow <= 1)
+        assert.equal(shown.invalid, 'true')
+        assert.ok(shown.warning.includes(name) && shown.warning.includes(String(cap)))
+        await input(selector, exact)
+        await frame()
+        assert.ok(await run(() => !!document.querySelector('dialog .actions .primary:enabled') && !document.querySelector('dialog [aria-invalid=true], dialog [role=alert]')))
+        values.push(exact)
+      }
+      await click(submit)
+      await until(() => created().length === 1)
+      const [req] = created()
+      assert.deepEqual([req.title, req.goal, ...req.conditions], values)
+      w.child.send(req)
+      await until(() => !!w.task() && run(() => !document.querySelector('dialog')))
+      assert.deepEqual([w.task().title, w.task().goal, w.task().conditions[0].text], values)
+      return
+    }
     if (stage === 'long') {
       // 单个字段均不超限，转义后的整条消息超过主进程的长度上限。
       await input('dialog textarea', '\\'.repeat(2000))
@@ -200,8 +242,8 @@ app.whenReady().then(async () => {
   session.defaultSession.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !['file:', 'data:'].includes(new URL(d.url).protocol) }))
   ipcMain.handle('account', () => ({}))
   const failures = []
-  for (const theme of ['blade', 'ink']) for (const item of ['repo', 'chat']) for (const stage of ['long', 'lost', 'outage', 'pending', 'stale', 'existing', 'retry']) {
-    if (stage === 'long' && item === 'chat') continue
+  for (const theme of ['blade', 'ink']) for (const item of ['repo', 'chat']) for (const stage of ['paste', 'long', 'lost', 'outage', 'pending', 'stale', 'existing', 'retry']) {
+    if (['long', 'paste'].includes(stage) && item === 'chat') continue
     try {
       await check(theme, item, stage)
       console.log(theme, item, stage, '通过')
