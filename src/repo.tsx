@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { diffLines, lineCount, openFirst, shown } from './diff'
 import { hitRate, money, tokens } from './usage'
+import { commandHeader } from './command'
 import { reviewOf } from './panes'
 import { Badge, Modal } from './views'
 import { time, type Command, type Data, type Finding, type Model, type ReviewRecord, type Task } from './model'
@@ -463,7 +464,8 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
                       onChange={() => toggle(row.file)}
                     />
                   )}
-                  <code>{row.file}</code>
+                  <code title={row.file}>{row.file}</code>
+                  {pick && row.file.length > 1024 && <span className="small conflict">路径过长</span>}
                   <span className="end small">{lineCount(row.text)}</span>
                 </summary>
                 <DiffBlock text={row.text} />
@@ -492,7 +494,8 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
                   onChange={() => toggle(u.file)}
                 />
               )}
-              <code>{u.file}</code>
+              <code title={u.file}>{u.file}</code>
+              {pick && u.file.length > 1024 && <span className="small conflict">路径过长</span>}
               <span className="end small">{u.skipped ?? kb(u.bytes)}</span>
             </summary>
             {u.text ? <DiffBlock text={u.text} /> : <p className="muted">{u.skipped}，不能纳入复核。</p>}
@@ -503,6 +506,13 @@ function Changes({ m, selected, toggle }: { m: Model; selected: Set<string>; tog
       {v.truncated && <p className="muted">差异较大，这里只显示前 2 MB。版本判断按完整内容计算。</p>}
     </>
   )
+}
+
+// 同一文件可能同时有已暂存和未暂存等多份差异，超出正文预算的条目仍在清单里。
+function reviewScope(files: ReviewRecord['files']) {
+  const count = new Set(files.map(f => f.path)).size
+  const omitted = files.filter(f => f.omitted).length
+  return '已选 ' + count + ' 个文件 · ' + files.length + ' 份差异' + (omitted ? '，其中 ' + omitted + ' 份未纳入正文' : '')
 }
 
 function ReviewCard({ m, r, go }: { m: Model; r: ReviewRecord; go: (i: number) => void }) {
@@ -523,7 +533,7 @@ function ReviewCard({ m, r, go }: { m: Model; r: ReviewRecord; go: (i: number) =
         <Badge text={label} />
       </h3>
       <p className="muted">
-        {time(r.at)} 发往 {r.host} · {r.files.length} 个文件 · 请求 {kb(r.sentBytes)}
+        {time(r.at)} 发往 {r.host} · {reviewScope(r.files)} · 请求 {kb(r.sentBytes)}
         {r.truncated && ' · 部分内容已截断'}
         {r.usage && ` · 输入 ${tokens(r.usage.input)}，输出 ${tokens(r.usage.output)} tokens`}
         {hit && ' · 缓存命中 ' + hit} · {cost ? <span title={cost.title}>{cost.text}</span> : '金额未知'}
@@ -584,6 +594,17 @@ function ReviewCard({ m, r, go }: { m: Model; r: ReviewRecord; go: (i: number) =
 // 所看版本的基线。早先的版本没有保存；任务从没换过基线时，现在的就是当时的。
 export const baselineOf = ({ t, v, history }: Model) => (history ? v.baseline ?? (t.repo.origin ? undefined : t.repo.baseline) : t.repo.baseline)
 
+// 与 previewReview 和主进程接收上限一致。不自动删减用户选择，也不拆成多次复核。
+function reviewLimit(m: Model, selected: Set<string>) {
+  if (selected.size > 200) return '一次最多复核 200 个文件，请减少勾选。'
+  const files = [...selected]
+  if (files.some(file => file.length > 1024)) return '所选文件中有路径超过 1024 个字符，请取消勾选该文件。'
+  // 发送时的 UUID 固定为 36 个字符。引号和反斜杠要按实际转义后的长度计入。
+  const header = commandHeader(m.t, m.epoch, '0'.repeat(36), 'preview')
+  if (JSON.stringify({ ...header, item: 'review', files }).length > 8192) return '所选文件的路径合计过长，请减少勾选。'
+  return ''
+}
+
 // 右栏“变更”：看差异，选好文件申请复核。
 export function ChangesPane({ m, go }: { m: Model; go: (i: number) => void }) {
   const { t, v } = m
@@ -602,6 +623,7 @@ export function ChangesPane({ m, go }: { m: Model; go: (i: number) => void }) {
   const own = reviews.filter((r) => reviewOf(m, r))
   const ready = !!t.conditions?.length
   const canReview = !m.history && !m.locked && !m.unverified && !sending && ready
+  const limit = canReview && selected.size ? reviewLimit(m, selected) : ''
   return (
     <div className="pane-body">
       <div className="row">
@@ -629,7 +651,9 @@ export function ChangesPane({ m, go }: { m: Model; go: (i: number) => void }) {
       )}
       {canReview && (
         <div className="actions">
-          <button className="primary" disabled={!selected.size} onClick={() => m.send('preview', { item: 'review', files: [...selected] })}>
+          {limit && <p className="conflict" role="alert">{limit}</p>}
+          <button aria-label="清空复核选择" disabled={!selected.size} onClick={() => setSelected(new Set())}>清空选择</button>
+          <button className="primary" disabled={!selected.size || !!limit} onClick={() => m.send('preview', { item: 'review', files: [...selected] })}>
             <Send />
             申请独立复核（{selected.size} 个文件）
           </button>
@@ -946,6 +970,7 @@ export function RepoApproval({ m }: { m: Model }) {
           <dt>费用</dt>
           <dd>未知，按你的服务计费</dd>
         </dl>
+        {p.files && <p className="muted">{reviewScope(p.files)}</p>}
         <table className="files">
           <thead>
             <tr>
