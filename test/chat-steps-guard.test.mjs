@@ -97,7 +97,8 @@ test('R 复核反例：链接换了目标就是新版本；子模块有改动时
   const { w, wt, change } = await stepOne(t)
   await change(() => fs.symlinkSync('alpha', path.join(wt, 'link')))
   const n = w.task().versions.length
-  fs.rmSync(path.join(wt, 'link'))
+  // 链接目标故意不存在。直接删除链接本身，避免部分 Node 版本的 rmSync 留下悬空链接。
+  fs.unlinkSync(path.join(wt, 'link'))
   fs.symlinkSync('bravo', path.join(wt, 'link'))
   await until(() => w.task().versions.length > n)
   await accept(w, /验收条件/)
@@ -151,7 +152,7 @@ for (const staged of [false, true])
     // 换成同样长度的普通目标：是新版本，核实后可以提交。
     const plain = 'docs/' + 'x'.repeat(key.length)
     await change(() => {
-      fs.rmSync(link)
+      fs.unlinkSync(link)
       fs.symlinkSync(plain, link)
       if (staged) git(wt, 'add', 'ref-link')
     })
@@ -173,7 +174,7 @@ test('R 复核反例：链接先建好、密钥后保存：历史里的目标一
   assert.equal(w.task().versions.length, n, '清理不产生新版本')
   await accept(w, /符号链接的目标里出现了已保存的密钥/)
   await change(() => {
-    fs.rmSync(path.join(wt, 'ref-link'))
+    fs.unlinkSync(path.join(wt, 'ref-link'))
     fs.writeFileSync(path.join(wt, 'n-' + key + '.txt'), 'a\n')
   })
   await accept(w, /文件名里出现了已保存的密钥/)
