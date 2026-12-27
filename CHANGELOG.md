@@ -24,6 +24,7 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - **Usage and cost.** Each turn shows the cache hit rate and cost, and states whether the figure is a list-price equivalent or an actual charge. Anything that cannot be worked out is shown as unknown.
 
 ### Changed
+- Search the chat model catalog by full ID to see an exact match first. You can now page through all loaded candidates, compare long IDs and keep your selections.
 
 - Cost details now list all applicable price-check dates and explain where to verify Corvix credits. Completed chat turns with missing costs show an unknown amount.
 
