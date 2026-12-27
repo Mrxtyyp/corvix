@@ -110,6 +110,64 @@ async function measure(layers, rows, edges, mediaWidth) {
     await frame(() => !!document.querySelector('.boards li button'))
     await js(() => document.querySelector('.boards li button').click())
     await frame(() => document.querySelector('[data-card=c0-0] img')?.naturalWidth === 32)
+    if (process.argv.includes('--box-select')) {
+      const selected = () => js(() => [...document.querySelectorAll('.cv-card.on')].map(c => c.dataset.card))
+      const start = await js(() => {
+        const r = document.querySelector('.board').getBoundingClientRect()
+        return { x: Math.round(r.left + 30), y: Math.round(r.top + 30) }
+      })
+      const near = await point('[data-card=c0-0] header')
+      const far = await point('[data-card=c1-0] header')
+      const begin = () => wc.sendInputEvent({ type: 'mouseDown', ...start, button: 'left', clickCount: 1, modifiers: ['shift', 'leftButtonDown'] })
+      const expand = async () => {
+        begin()
+        mouse('mouseMove', far)
+        await frame(() => document.querySelector('.cv-box') && document.querySelectorAll('.cv-card.on').length === 3)
+      }
+      click(await point('[data-card=c1-1] header'))
+      await frame(() => !!document.querySelector('[data-card=c1-1].on'))
+      for (const cancel of ['Escape', 'pointercancel']) {
+        await expand()
+        if (cancel === 'Escape') await js(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
+        else await js(() => document.querySelector('.board').dispatchEvent(new PointerEvent('pointercancel', { bubbles: true })))
+        await frame(() => !document.querySelector('.cv-box'))
+        mouse('mouseUp', far)
+        await frame(() => true)
+        assert.deepEqual(await selected(), ['c1-1'], cancel + ' 后应保留框选前的卡片')
+      }
+      // 松手时框选区域可能比上一帧更小或更大。两次都从同一张选中卡片开始。
+      await expand()
+      mouse('mouseUp', near)
+      await frame(() => !document.querySelector('.cv-box'))
+      assert.deepEqual(await selected(), ['c0-0', 'c1-1'], '收回选框时应排除松手范围外的卡片')
+      click(await point('[data-card=c1-1] header'))
+      await frame(() => document.querySelectorAll('.cv-card.on').length === 1)
+      begin()
+      mouse('mouseMove', near)
+      await frame(() => document.querySelectorAll('.cv-card.on').length === 2)
+      mouse('mouseUp', far)
+      await frame(() => !document.querySelector('.cv-box'))
+      assert.deepEqual(await selected(), ['c0-0', 'c1-0', 'c1-1'], '放大选框时应包含松手范围内的卡片')
+      click(await point('[data-card=c1-1] header'))
+      await frame(() => document.querySelectorAll('.cv-card.on').length === 1)
+      const times = []
+      begin()
+      for (let i = -4; i < 20; i++) {
+        const t = performance.now()
+        mouse('mouseMove', i % 2 ? far : near)
+        await frame(i % 2
+          ? () => document.querySelectorAll('.cv-card.on').length === 3
+          : () => document.querySelectorAll('.cv-card.on').length === 2)
+        if (i >= 0) times.push(performance.now() - t)
+      }
+      mouse('mouseUp', far)
+      await frame(() => !document.querySelector('.cv-box'))
+      assert.deepEqual(await selected(), ['c0-0', 'c1-0', 'c1-1'])
+      assert.deepEqual(unexpected, [])
+      times.sort((a, b) => a - b)
+      console.log('box-select', doc.cards.length, 'cards, p50/p95 ms', times[9].toFixed(1), times[18].toFixed(1))
+      return
+    }
     assert.deepEqual(await js(() => ['[data-card]', '[data-edge]'].map(s => document.querySelectorAll(s).length)), [doc.cards.length, doc.edges.length])
     if (process.argv.includes('--drag-link')) {
       // 从第二层拉线，在可连的同层卡和会形成环的上游卡之间移动。

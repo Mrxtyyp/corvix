@@ -313,6 +313,13 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     start({ type: 'move', px: e.clientX, py: e.clientY, ids: next, moved: false, only: add ? '' : card })
   }
   const targetCard = (e: Pointer) => document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-card]')?.dataset.card ?? ''
+  const pickBox = (a: Extract<Act, { type: 'pick' }>, e: Pointer) => {
+    const p = at(e)
+    const b = { x: Math.min(p.x, a.x), y: Math.min(p.y, a.y), w: Math.abs(p.x - a.x), h: Math.abs(p.y - a.y) }
+    const inside = doc!.cards.filter((c) => overlap(b, { x: c.x, y: c.y, w: c.w, h: sizes.get(c.id) ?? HEIGHT[c.kind] }))
+    select(new Set([...a.had, ...inside.map((c) => c.id)]))
+    return b
+  }
   const move = (e: Pointer) => {
     const a = act.current
     if (!a) return
@@ -328,12 +335,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     else if (a.type === 'link') {
       const over = targetCard(e)
       setLine({ from: a.from, ...at(e), over: over === a.from ? '' : over })
-    } else {
-      const p = at(e)
-      const b = { x: Math.min(p.x, a.x), y: Math.min(p.y, a.y), w: Math.abs(p.x - a.x), h: Math.abs(p.y - a.y) }
-      setBox(b)
-      select(new Set([...a.had, ...doc!.cards.filter((c) => overlap(b, { x: c.x, y: c.y, w: c.w, h: sizes.get(c.id) ?? HEIGHT[c.kind] })).map((c) => c.id)]))
-    }
+    } else setBox(pickBox(a, e))
   }
   const up = (e: Pointer, dropped = true) => {
     const a = act.current
@@ -362,7 +364,12 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
         }
       }
       setLine(null)
-    } else setBox(null)
+    } else {
+      // 松手和最后一帧预览的范围可能不同。取消时只恢复起始选区。
+      if (dropped) pickBox(a, e)
+      else select(a.had)
+      setBox(null)
+    }
   }
 
   // ---------- 放卡片 ----------
