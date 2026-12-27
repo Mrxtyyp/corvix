@@ -430,7 +430,7 @@ function App() {
           {...project}
           from={from}
         />}
-      {configuring && !lost && <SettingsPage data={data} send={send} initialTab={configuring} error={error} close={() => configure(false)} />}
+      {configuring && <SettingsPage data={data} send={send} lost={lost} initialTab={configuring} error={error} close={() => configure(false)} />}
     </div>
   )
 }
