@@ -37,6 +37,8 @@ Updated 2026-12-23. The app version remains `0.1.4-rc.5`. Run from source or use
 - Earlier versions show the acceptance criteria as they were at the time. Older versions whose criteria changed before this update did not keep the original text and say so.
 - The order sample is no longer shown in the interface and remains only for automated tests.
 
+- The canvas gallery shows how many charges are still unknown and updates as results arrive. In an open canvas, an explicit zero from the service is distinguished from no recorded cost.
+
 ### Fixed
 
 - Long unbroken errors in the agent editor now wrap and scroll so the form and actions remain accessible.
