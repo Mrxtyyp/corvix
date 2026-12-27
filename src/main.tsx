@@ -16,6 +16,7 @@ import { taskQueue } from './task-queue'
 import { HandoffButton, HandoffCenter } from './handoff'
 import { AgentCenter } from './agent-center'
 import { mark, Sidebar } from './sidebar'
+import { settleDraft } from './chat-drafts'
 import { applyPendingPick, pickSkill, SkillsPage, useLibrary, type PendingPick, type Pick } from './skills'
 import { CanvasPage, useBoards } from './canvas'
 import { activeApproval, type Data, type Live, type Model, type Command } from './model'
@@ -45,6 +46,8 @@ function App() {
   const [side, show] = useState(window.innerWidth > NARROW)
   const [pane, setPane] = useState<Pane>('info')
   const [creating, create] = useState<'' | 'task' | 'chat'>('')
+  const [creation, setCreation] = useState<'' | 'pending' | 'unknown'>('')
+  const creatingProject = useRef<{ id: string; previous: Set<string>; chat: boolean } | null>(null)
   // 从某个项目的分组里点“新对话”时，先填好它的路径
   const [from, setFrom] = useState('')
   const [configuring, configure] = useState<false | 'roles' | 'profiles'>(false)
@@ -58,7 +61,7 @@ function App() {
   const showSkills = (on: boolean) => turn(on ? 'skills' : '')
   const [skill, chooseSkill] = useState('')
   const [carry, setCarry] = useState<PendingPick>()
-  const library = useLibrary(data?.selected ?? null, !!data)
+  const library = useLibrary(data?.selected ?? null, !!data && !lost)
   const boards = useBoards(!!data)
   const latest = useRef({ serial: 0, epoch: 0, request: '' })
   // 只消费本次创建命令的成功回执，其他任务的切换和刷新不能接走技能。
@@ -85,35 +88,65 @@ function App() {
       if (msg.lost) {
         stream.update()
         creatingWith.current = null
+        creatingProject.current = null
+        setCreation((state) => state === 'pending' ? 'unknown' : state)
         disconnect(true)
         return
       }
       if (msg.live) return stream.receive(msg.live)
       const d = msg.data
       const pending = creatingWith.current
-      if (pending && pending.id === msg.id) creatingWith.current = null
+      const request = creatingProject.current
+      const reply = request?.id === msg.id ? request : null
+      const current = d && d.serial > latest.current.serial && !d.outage
+      // 刷新、切换任务或迟到的回执都不能收走草稿。结果不明时只允许复制和关闭。
+      const created = reply && current && !msg.error && d.selected && !reply.previous.has(d.selected) &&
+        d.tasks.some((task) => task.id === d.selected && task.type === 'repo' && !task.team &&
+          (reply.chat ? task.mode === 'chat' && d.chat?.task === task.id : !task.mode))
+      if (reply || (request && d?.outage)) {
+        creatingProject.current = null
+        creatingWith.current = null
+        setCreation(created || (current && msg.error) ? '' : 'unknown')
+        if (created) {
+          create('')
+          turn('')
+          setCarry(undefined)
+        }
+      }
       if (!d || d.serial <= latest.current.serial) return
+      if (msg.id) settleDraft(d, msg.id, msg.error)
       if (latest.current.epoch !== d.epoch || !msg.id) warn('')
       latest.current.serial = d.serial
       latest.current.epoch = d.epoch
       stream.update(d)
       update(d)
-      if (pending && pending.id === msg.id && !msg.error && d.selected && d.chat?.task === d.selected) {
+      if (created && pending && pending.id === msg.id && d.selected) {
         if (!applyPendingPick(d.selected, pending.pick, d.chatTarget?.ok ? d.chatTarget.bind : '')) warn('对话接收方已变化或尚未确定，请重新选用技能')
         else bump((n) => n + 1)
       }
-      if (msg.error && msg.id === latest.current.request) warn(msg.error)
+      if (msg.error && (reply || msg.id === latest.current.request)) warn(msg.error)
     })
     window.workbench.command({ type: 'read', protocol: 1, id: crypto.randomUUID() })
     return unbind
   }, [])
   const send: Command = (type, extra = {}) => {
+    if (type === 'new' && (creatingProject.current || lost || data?.outage || data?.history)) return
     warn('')
     const id = typeof extra.id === 'string' ? extra.id : crypto.randomUUID()
     latest.current.request = id
     const req = {
       ...commandHeader(t, data?.epoch, id, type),
       ...extra,
+    }
+    // 主进程会直接忽略超过上限的普通命令。按实际序列化的消息判断，保留输入供修改。
+    if ((type === 'new' || type === 'open-repo') && JSON.stringify(req).length > 8192) {
+      return warn(type === 'new' ? '创建内容太长，请缩短目标、验收条件或路径后重试。' : '项目路径太长，请缩短后重新打开。')
+    }
+    if (type === 'new') {
+      const chat = extra.item === 'chat'
+      creatingProject.current = { id, previous: new Set(data?.tasks.map((task) => task.id)), chat }
+      if (chat && carry) creatingWith.current = { id, pick: carry }
+      setCreation('pending')
     }
     window.workbench.command(req)
   }
@@ -132,14 +165,31 @@ function App() {
   const failure = lost ? '调度失联 · 当前仅显示已保存状态，请退出并重开核实。' : data.outage
   const open = (kind: 'task' | 'chat', path = '') => {
     toggle(false)
+    warn('')
+    setCreation('')
     setFrom(path)
     create(kind)
   }
+  const pending = creation === 'pending' && !failure
+  const project = {
+    data, send, pending, blocked: !!failure || !!creation || history,
+    notice: creation === 'unknown' ? (failure || '') + ' 创建结果未知，请先复制输入，重开核实后再决定是否重试。'
+      : failure ? failure + ' 请在关闭前复制输入。'
+      : history ? '历史版本只读。请返回当前版本后再创建。' : error,
+    close: pending ? undefined : () => {
+      create('')
+      setCarry(undefined)
+      warn('')
+    },
+  }
   const chat = t?.mode === 'chat'
   const select = (task: string, h = 0) => {
+    // 失联后只能返回窗口里已打开的任务，不能再请求切换或重读。
+    if (lost && task !== t?.id) return
     toggle(false)
     showSkills(false)
     setCarry(undefined)
+    if (lost) return go(0)
     send('select', { task, history: h })
   }
   const n = (history ? data.history : 0) || t?.versions.length || 0
@@ -228,7 +278,7 @@ function App() {
         </Boundary>
       ) : page === 'canvas' ? (
         <Boundary>
-          <CanvasPage profiles={data.settings?.profiles ?? []} blocked={!!failure} notice={failure || undefined} menu={drawerButton} configure={() => configure('profiles')} changed={() => void boards.reload()} />
+          <CanvasPage profiles={data.settings?.profiles ?? []} blocked={!!failure} lost={lost} notice={failure || undefined} menu={drawerButton} configure={() => configure('profiles')} changed={() => void boards.reload()} />
         </Boundary>
       ) : skilling ? (
         <SkillsPage library={library} task={data.selected ?? null} blocked={!!failure} notice={failure || undefined} chosen={skill} choose={chooseSkill} use={useSkill} menu={drawerButton} />
@@ -374,35 +424,11 @@ function App() {
       )}
       {data.handoff && !lost && <HandoffCenter key={data.handoff.task} h={data.handoff} send={send} error={failure || error} blocked={!!failure} />}
       {creating === 'task' && (
-        <NewTask
-          data={data}
-          send={(type, extra) => {
-            if (type === 'new') turn('')
-            send(type, extra)
-          }}
-          close={() => create('')}
-        />
+        <NewTask {...project} />
       )}
       {creating === 'chat' && <NewChat
-          data={data}
+          {...project}
           from={from}
-          send={(type, extra) => {
-            // 真的开始了新对话才离开 Skills 页面
-            if (type === 'new') {
-              turn('')
-              setCarry(undefined)
-              if (carry) {
-                const id = crypto.randomUUID()
-                creatingWith.current = { id, pick: carry }
-                return send(type, { ...extra, id })
-              }
-            }
-            send(type, extra)
-          }}
-          close={(started) => {
-            create('')
-            if (!started) setCarry(undefined)
-          }}
         />}
       {configuring && !lost && <SettingsPage data={data} send={send} initialTab={configuring} error={error} close={() => configure(false)} />}
     </div>

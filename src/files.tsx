@@ -10,7 +10,7 @@ const join = (dir: string, name: string) => (dir ? dir + '/' + name : name)
 const opened = new Map<string, Set<string>>()
 
 export function Files({ m, masks, mention, go }: { m: Model; masks?: number; mention: (path: string) => void; go: (i: number) => void }) {
-  const { t, history } = m
+  const { t, history, lost } = m
   const [open, setOpen] = useState(() => opened.get(t.id) ?? new Set(['']))
   const [dirs, setDirs] = useState(new Map<string, FileReply>())
   const [file, setFile] = useState<FileReply | null>(null)
@@ -19,6 +19,7 @@ export function Files({ m, masks, mention, go }: { m: Model; masks?: number; men
   const listing = useRef(new Map<string, string>())
   const reading = useRef('')
   const ask = (kind: 'list' | 'read', path: string) => {
+    if (lost) return
     const id = crypto.randomUUID()
     if (kind === 'read') reading.current = id
     else {
@@ -29,7 +30,7 @@ export function Files({ m, masks, mention, go }: { m: Model; masks?: number; men
   }
   useEffect(
     () =>
-      window.workbench.subscribe(({ files }) => {
+      lost ? undefined : window.workbench.subscribe(({ files }) => {
         if (!files) return
         if (files.kind === 'read') return files.id === reading.current ? setFile(files) : undefined
         const path = listing.current.get(files.id)
@@ -37,7 +38,7 @@ export function Files({ m, masks, mention, go }: { m: Model; masks?: number; men
         listing.current.delete(files.id)
         setDirs((d) => new Map(d).set(path, files))
       }),
-    [],
+    [lost],
   )
   const close = () => {
     reading.current = ''
@@ -76,6 +77,17 @@ export function Files({ m, masks, mention, go }: { m: Model; masks?: number; men
     setFile(null)
     view({ path, mark })
     ask('read', path)
+  }
+
+  // 失联后文件查询没有回执。弹窗会挡住主界面的提示，也要能单独说明原因。
+  if (lost) {
+    const reason = '调度失联，无法核对当前文件。请退出并重开。'
+    return (
+      <section className="explorer">
+        <p className="conflict">{reason}</p>
+        {viewing && <Modal title={viewing.path} close={close}><p role="alert">{reason}</p></Modal>}
+      </section>
+    )
   }
 
   const branch = (dir: string, depth: number) => {

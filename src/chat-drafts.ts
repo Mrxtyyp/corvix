@@ -1,0 +1,25 @@
+// 只在当前窗口按对话保存。切到别的页面后输入框会卸载，回执仍由窗口接收。
+import type { Data } from './model'
+import { draftSkills, saveDraftSkills, type Pick } from './skills'
+
+// 重新输入同一段文字或重新选入同名技能，也属于新草稿。
+type Draft = { text: string }
+type Sending = { id: string; bind: string; draft?: Draft; picks: Pick[] }
+export const drafts = new Map<string, Draft>()
+export const sending = new Map<string, Sending>()
+
+export function settleDraft(data: Data, id: string, error?: string) {
+  for (const [task, sent] of sending) {
+    if (sent.id !== id) continue
+    sending.delete(task)
+    if (error) return
+    const recorded = data.chat?.task === task && data.chat.items.some(x => x.id === id)
+    const queued = data.tasks.find(t => t.id === task)?.op?.queued?.some(q => q.id === id)
+    if (!recorded && !queued) return
+    if (drafts.get(task) === sent.draft) drafts.delete(task)
+    const picks = draftSkills(task, sent.bind)
+    const kept = picks.filter(s => !sent.picks.includes(s))
+    if (kept.length !== picks.length) saveDraftSkills(task, sent.bind, kept)
+    return
+  }
+}

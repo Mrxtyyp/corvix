@@ -4,9 +4,11 @@ import { AlertTriangle, ChevronLeft, Film, Frame, ImagePlus, ImageUp, KeyRound, 
 import { askCanvas, reconcile, watchRuns } from './canvas-api'
 import { Card } from './canvas-cards'
 import { createCanvasSave } from './canvas-save'
+import { CanvasOffline, useCanvasOffline } from './canvas-offline'
 import { Batch, knownModel, Panel } from './canvas-panel'
 import { boxOf, busy, change, depthsOf, duplicate, fit, freeSpot, fresh, generationDefaults, HEIGHT, isGen, link, linkTargets, notMade, overlap, remember, roomOf, spentText, srcOf, step, toBoard, WIDTH, whyNot, wire, without, zoomAt, type Past } from './canvas-view'
 import { Boundary } from './boundary'
+import { useCanvasPasteLimit } from './canvas-paste'
 import { when } from './sidebar'
 import { dollars } from './usage'
 import type { CanvasBrief, CanvasCard, CanvasDoc, CanvasRun, CanvasView, CardKind, Profile } from './model'
@@ -14,7 +16,19 @@ import type { CanvasBrief, CanvasCard, CanvasDoc, CanvasRun, CanvasView, CardKin
 type Shared = { profiles: Profile[]; blocked: boolean; notice?: string; menu: ReactNode; configure: () => void }
 // 上次开着哪张画布，切走再回来接着看。
 let opened = ''
+// 失联后不能重读。只在本窗口保留当时打开的画布，切页回来仍能复制文字。
+let offline: { id: string; doc: CanvasDoc; runs: CanvasRun[]; saved: boolean } | undefined
 const lastUsed = new Map<CardKind, Pick<CanvasCard, 'profile' | 'model' | 'params'>>()
+
+// 只传图片内容。读取中止、失败或空文件都跳过，不暴露系统错误中的路径。
+function readPicture(file: File) {
+  return new Promise<string>((done) => {
+    const reader = new FileReader()
+    reader.onload = () => done(String(reader.result).split(',')[1] ?? '')
+    reader.onerror = reader.onabort = () => done('')
+    reader.readAsDataURL(file)
+  }).catch(() => '')
+}
 
 // 左栏要显示的：有几张画布，有没有正在生成的。
 export function useBoards(ready: boolean) {
@@ -39,14 +53,14 @@ export function useBoards(ready: boolean) {
   return { count, active: active.size, reload }
 }
 
-export function CanvasPage({ changed, ...shared }: Shared & { changed: () => void }) {
+export function CanvasPage({ lost, changed, ...shared }: Shared & { lost: boolean; changed: () => void }) {
   const [id, show] = useState(opened)
   const open = (next: string) => {
     opened = next
     show(next)
     changed()
   }
-  return id ? <Board key={id} id={id} back={() => open('')} {...shared} /> : <Gallery open={open} {...shared} />
+  return id ? <CanvasOffline value={lost}><Board key={id} id={id} back={() => open('')} {...shared} /></CanvasOffline> : <Gallery open={open} {...shared} />
 }
 
 // ---------- 全部画布 ----------
@@ -133,9 +147,12 @@ function cardWidth(a: Extract<Act, { type: 'size' }>, e: Pointer, z: number) {
 }
 
 function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared & { id: string; back: () => void }) {
+  const lost = useCanvasOffline()
   const [doc, setDoc] = useState<CanvasDoc | null>(null)
   const [runs, setRuns] = useState<CanvasRun[]>([])
   const [error, warn] = useState('')
+  const [importError, reportImport] = useState('')
+  const pasteLimit = useCanvasPasteLimit()
   const [view, setView] = useState<CanvasView>({ x: 0, y: 0, z: 1 })
   // 键盘操作只针对当前选区：一组卡片或一条连线。
   const [selection, select] = useState<Set<string> | string>(NONE)
@@ -166,6 +183,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   ), [id])
   const { flush } = save
   useEffect(() => {
+    if (lost) return () => clearTimeout(settle.current)
     let on = true
     void askCanvas('open', { canvas: id }).then((r) => {
       if (!on) return
@@ -192,14 +210,27 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
       clearTimeout(settle.current)
       void flush()
     }
-  }, [id, flush, save])
+  }, [id, flush, save, lost])
   useLayoutEffect(() => {
-    if (doc) save.change(doc.view === live.current ? doc : { ...doc, view: live.current })
-  }, [doc, save])
+    if (doc && !lost) save.change(doc.view === live.current ? doc : { ...doc, view: live.current })
+  }, [doc, save, lost])
+  useLayoutEffect(() => {
+    if (!lost) return
+    if (doc) {
+      offline = { id, doc: { ...doc, view: live.current }, runs, saved: saved === 'yes' }
+    } else if (offline?.id === id) {
+      setDoc(offline.doc)
+      setRuns(offline.runs)
+      setSaved(offline.saved ? 'yes' : 'bad')
+      live.current = offline.doc.view
+      setView(offline.doc.view)
+    }
+  }, [lost, doc, runs, saved, id])
 
   // ---------- 改动 ----------
   const now = useRef(doc)
-  now.current = doc
+  // 平移和缩放仍可用，但不再把视图或迟到的导入写进画布。
+  now.current = lost ? null : doc
   const edit = useCallback((next: (d: CanvasDoc) => CanvasDoc, merge = '') => {
     const was = now.current
     if (!was) return false
@@ -240,6 +271,15 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     }
   }, [])
   useLayoutEffect(() => paint(view), [view, paint, !doc])
+  useLayoutEffect(() => {
+    if (!lost || !act.current) return
+    act.current = null
+    setShift(null)
+    setSizing(null)
+    setLine(null)
+    setBox(null)
+    paint(view)
+  }, [lost, paint, view])
   const settle = useRef(0)
   // 视图不进撤销记录，但会随画布保存。
   const look = useCallback(
@@ -335,7 +375,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     const next = add ? new Set(sel.has(card) ? [...sel].filter((x) => x !== card) : [...sel, card]) : sel.has(card) ? sel : new Set([card])
     select(next)
     if (!add && !side && window.innerWidth > 940) setSide(true)
-    if (t.closest('textarea, video, button')) return
+    if (lost || t.closest('textarea, video, button')) return
     start({ type: 'move', px: e.clientX, py: e.clientY, ids: next, moved: false, only: add ? '' : card })
   }
   const targetCard = (e: Pointer) => document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-card]')?.dataset.card ?? ''
@@ -445,32 +485,41 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     },
     [edit, profiles, sel, sizes],
   )
-  const addPictures = useCallback(
-    (r: Awaited<ReturnType<typeof askCanvas>>, spot?: { x: number; y: number }) => {
-      if (r.canceled) return
-      warn(r.error ?? r.bad?.join('；') ?? '')
-      r.pictures?.forEach((p, i) => place('image', { media: p.media, ...(p.name ? { name: p.name } : {}) }, spot && { x: spot.x + i * 30, y: spot.y + i * 30 }))
-    },
-    [place],
-  )
-  // 粘贴和拖进来的图片：直接交内容，页面拿不到也不需要文件路径。
+  const pickPictures = async () => {
+    const r = await askCanvas('pick', { canvas: id })
+    if (!board.current || r.canceled) return
+    reportImport(r.error ?? r.bad?.join('；') ?? '')
+    for (const p of r.pictures ?? []) {
+      if (!place('image', { media: p.media, name: p.name })) break
+    }
+  }
+  // 逐张读取，后面的成功不会抹掉同批失败的原因。离开画布后不再处理迟到的结果。
   const takeFiles = useCallback(
     async (files: File[], spot?: { x: number; y: number }) => {
+      if (!board.current) return
+      reportImport('')
+      const failed: string[] = []
       for (const f of files) {
-        if (f.size > 25 * 1024 * 1024) {
-          warn('图片超过 25 MB')
-          continue
+        if (!f.type.startsWith('image/')) failed.push('只能放 PNG、JPEG 和 WebP 图片')
+        else if (f.size > 25 * 1024 * 1024) failed.push('图片超过 25 MB')
+        else {
+          const data = await readPicture(f)
+          if (!board.current) return
+          if (!data) {
+            failed.push('无法读取图片')
+            continue
+          }
+          const r = await askCanvas('paste', { canvas: id, data })
+          if (!board.current) return
+          if (r.lost) return reportImport(r.error ?? '调度失联，已停止导入')
+          const picture = r.pictures?.[0]
+          if (!picture) failed.push(r.error ?? '没有导入图片')
+          else if (!place('image', { media: picture.media, name: f.name }, spot)) break
         }
-        const data = await new Promise<string>((ok) => {
-          const r = new FileReader()
-          r.onload = () => ok(String(r.result).split(',')[1] ?? '')
-          r.readAsDataURL(f)
-        })
-        const r = await askCanvas('paste', { canvas: id, data })
-        addPictures({ ...r, pictures: r.pictures?.map((p) => ({ ...p, name: f.name })) }, spot)
       }
+      if (failed.length) reportImport(failed.length + ' 个文件未导入。' + [...new Set(failed)].join('；'))
     },
-    [id, addPictures],
+    [id, place],
   )
 
   // ---------- 键盘 ----------
@@ -482,6 +531,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
       if (e.key === 'Escape') (e.target as HTMLElement).blur()
       return
     }
+    if (lost && (cmd ? ['d', 'z'].includes(e.key.toLowerCase()) : ['Backspace', 'Delete'].includes(e.key) || e.key.startsWith('Arrow'))) return e.preventDefault()
     const run = (f: () => void) => (e.preventDefault(), f())
     // 拖动尚未结束时，删除或撤销可能移除正在使用的卡片（例如连线起点）。
     if (act.current && (cmd ? e.key.toLowerCase() === 'z' : e.key === 'Delete' || e.key === 'Backspace')) {
@@ -524,18 +574,22 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
     const paste = (e: ClipboardEvent) => {
       // 弹窗中粘贴的密钥或地址不能变成文字卡片。
       if (document.querySelector('dialog[open]')) return
-      const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'))
-      if (files.length) return e.preventDefault(), void takeFiles(files)
+      const files = [...(e.clipboardData?.files ?? [])]
+      if (files.some((f) => f.type.startsWith('image/'))) return e.preventDefault(), void takeFiles(files)
       const text = e.clipboardData?.getData('text/plain').trim()
-      if (text && !typing(e.target)) return e.preventDefault(), void place('text', { text: text.slice(0, 20000) })
+      if (!text || typing(e.target)) return
+      e.preventDefault()
+      if (text.length > 20000) return reportImport('一张卡片最多写 20000 字。请分段粘贴。')
+      reportImport('')
+      place('text', { text })
     }
     window.addEventListener('keydown', key)
-    window.addEventListener('paste', paste)
+    if (!lost) window.addEventListener('paste', paste)
     return () => {
       window.removeEventListener('keydown', key)
       window.removeEventListener('paste', paste)
     }
-  }, [takeFiles, place])
+  }, [takeFiles, place, lost])
 
   const grouped = useMemo(() => {
     const m = new Map<string, CanvasRun[]>()
@@ -581,27 +635,28 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   })
   const start = line && pos(by.get(line.from)!)
   const spent = spentText(runs)
+  if (lost) notice = '调度失联 · 画布只读。请先复制需要的文字，再退出并重开核实。'
   return (
     <>
-      <main>
+      <main onPaste={pasteLimit.onPaste} onInput={pasteLimit.clear}>
         <header>
           {menu}
-          <button className="quiet" aria-label="全部画布" title="全部画布" onClick={async () => { if (await flush()) back() }}>
+          <button className="quiet" aria-label="全部画布" title="全部画布" disabled={lost} onClick={async () => { if (await flush()) back() }}>
             <ChevronLeft />
           </button>
-          <input type="text" className="cv-title" aria-label="画布名称" value={doc.title} maxLength={80} onChange={(e) => edit((d) => ({ ...d, title: e.target.value }), 'title')} />
+          <input type="text" className="cv-title" aria-label="画布名称" readOnly={lost} value={doc.title} maxLength={80} onChange={(e) => edit((d) => ({ ...d, title: e.target.value }), 'title')} />
           <span className={'small ' + (saved === 'bad' ? 'conflict' : '')} role="status">
-            {doc.cards.length} 张卡片 · {saved === 'yes' ? '已保存' : saved === 'no' ? '正在保存' : '没有保存'}
+            {doc.cards.length} 张卡片 · {saved === 'yes' ? '已保存' : lost ? '保存待核实' : saved === 'no' ? '正在保存' : '没有保存'}
           </span>
           <span className="end" />
           {spent && <span className="small cv-spent">这张画布{spent}</span>}
           <button className="quiet cv-service" title="配置模型服务、Base URL 和 API Key" aria-label="模型服务" disabled={blocked} onClick={configure}>
             <KeyRound /><span>模型服务</span>
           </button>
-          <button className="quiet" aria-label="撤销" title="撤销（⌘Z）" disabled={!past.undo.length} onClick={() => travel(true)}>
+          <button className="quiet" aria-label="撤销" title="撤销（⌘Z）" disabled={lost || !past.undo.length} onClick={() => travel(true)}>
             <Undo2 />
           </button>
-          <button className="quiet" aria-label="重做" title="重做（⇧⌘Z）" disabled={!past.redo.length} onClick={() => travel(false)}>
+          <button className="quiet" aria-label="重做" title="重做（⇧⌘Z）" disabled={lost || !past.redo.length} onClick={() => travel(false)}>
             <Redo2 />
           </button>
           {left.length > 0 && (
@@ -614,12 +669,13 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
             <PanelRight />
           </button>
         </header>
-        {(notice || error) && (
+        {pasteLimit.notice && <div role="alert">{pasteLimit.notice}<button className="end" onClick={pasteLimit.clear}>关闭</button></div>}
+        {(notice || error || importError) && (
           <div role="alert">
             <AlertTriangle />
-            {notice || error}
+            {notice || error || importError}
             {!notice && (
-              <button className="end" onClick={() => (warn(''), saved === 'bad' && void flush())}>
+              <button className="end" onClick={() => (error ? warn('') : reportImport(''), saved === 'bad' && void flush())}>
                 {saved === 'bad' ? '再存一次' : '关闭'}
               </button>
             )}
@@ -630,17 +686,15 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
           className={'board' + (line ? ' linking' : '')}
           tabIndex={0}
           role="application"
-          aria-label="画布。方向键移动选中的卡片，删除键删除，Command 加 0 看全部"
+          aria-label={lost ? '只读画布。Command 加 0 看全部' : '画布。方向键移动选中的卡片，删除键删除，Command 加 0 看全部'}
           onPointerDown={down}
           onPointerMove={move}
           onPointerUp={up}
           onPointerCancel={(e) => up(e, false)}
           onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
+          onDrop={lost ? (e) => e.preventDefault() : (e) => {
             e.preventDefault()
-            const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/'))
-            if (files.length) void takeFiles(files, at(e))
-            else if (e.dataTransfer.files.length) warn('只能放 PNG、JPEG 和 WebP 图片')
+            if (e.dataTransfer.files.length) void takeFiles([...e.dataTransfer.files], at(e))
           }}
         >
           <div className="board-in" ref={inner}>
@@ -714,7 +768,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
               <Type />
               文字
             </button>
-            <button disabled={blocked} onClick={() => void askCanvas('pick', { canvas: id }).then(addPictures)}>
+            <button disabled={blocked} onClick={() => void pickPictures()}>
               <ImageUp />
               导入图片
             </button>
@@ -749,7 +803,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
           />
         </Boundary>
       )}
-      {batch && <Batch id={id} doc={doc} runs={runs} cards={left} flush={flush} close={() => setBatch(false)} />}
+      {batch && <Batch id={id} doc={doc} runs={runs} cards={left} flush={flush} notice={notice} close={() => setBatch(false)} />}
     </>
   )
 }

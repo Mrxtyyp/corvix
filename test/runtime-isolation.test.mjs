@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto'
 import { fork, spawnSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { until as poll } from './helpers/until.mjs'
 
 const fixture = path.join(import.meta.dirname, 'order-fixture.cjs')
 const require = createRequire(import.meta.url)
@@ -238,13 +239,7 @@ test('官方模型被明确拒绝时带回原因；保存后才出错的不算�
   await run()
 })
 
-async function until(predicate, ms = 9000) {
-  const deadline = Date.now() + ms
-  while (!predicate()) {
-    assert.ok(Date.now() < deadline, '超时 ' + predicate)
-    await sleep(30)
-  }
-}
+const until = (check, ms = 9000) => poll(check, ms, 30)
 
 async function scheduler({ runtime, cleanup }, cwd, args) {
   const child = fork(path.join(runtime, 'scheduler.cjs'), args, {

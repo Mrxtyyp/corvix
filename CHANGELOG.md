@@ -13,15 +13,20 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - The desktop account panel shows email verification status when the site reports it. Refresh the account to see changes. The email address stays off the panel.
 - **Infinite canvas.** Connect text and reference images, generate images and videos, compare versions and submit batches. Video jobs with a saved remote ID can resume polling after a restart.
 - **Agent center.** Configure each role's instructions, model, skills, working directory and permissions. Search roles, copy or disable them, and reopen their conversations.
+- Switching agents, changing the agent revision or losing the scheduler connection clears stale confirmations. The prompt about uncommitted changes names the agent that will start the chat.
 - **Shared model settings.** Register API services and local CLIs once, then choose a compatible model for each workflow. The Chinese and English READMEs include screenshots of the new tools.
+- Model services with matching names show their host and any non-default port. Search by the displayed host or use the position in Settings to distinguish services on the same host.
 - **Real repositories.** Each task has its own worktree and `corvix/` branch. Your working directory stays as it was.
+- New task and project chat dialogs stay open until creation succeeds. Edit and retry after a refusal, or copy your input before closing if the scheduler disconnects. Long titles, goals and acceptance criteria stay intact so you can shorten them before creating a task.
 - **Executors.** The local Codex CLI, or a model service compatible with OpenAI Chat Completions. With a service, the built-in agent reads code, proposes patches and asks to run commands, and each one needs approval.
+- Long agent names, descriptions and instructions stay intact for editing. Agent settings remain available to copy while saving. You can edit again after a refusal. Losing the connection clears the saving indicator and stops folder and skill requests. When copying an agent, the suggested name preserves whole characters and avoids names already used by active or disabled agents.
 - **Independent review.** The full request is shown before it is sent, and selected findings can go back for rework. The reviewer can be a model service or a local CLI running read-only.
 - **Project conversations.** Multiple turns, streamed replies and messages added while the agent is running. A conversation can be split into a plan whose steps are reviewed and accepted one at a time, and each accepted step is committed to the task branch. Folders that are not Git repositories are limited to conversation.
 - **Switching models.** Move between Codex and model services within one conversation. Earlier content is handed to the new model. One service can hold several models.
 - **Settings.** Choose the executor and reviewer, manage model services and check tool-call support remotely. API keys go to the macOS keychain.
 - **Files tab.** Browse the task directory and preview files, with additions, changes and deletions marked.
 - **Skills.** Create, edit, search, enable and disable skills, and type `/` in a conversation to use them with Codex or a model service. Install from a folder, a ZIP file or a public GitHub repository after reading the files. Updates show a diff first, and exports are checked for keys, credential files and personal paths.
+- **Skill drafts** can be copied while saving. If saving fails, you can keep editing. A late reply leaves a newer draft open. A connection loss prompts you to copy your draft before quitting. New skill fields and GitHub paths keep the full pasted text and prompt you to shorten it before saving or fetching.
 - **Usage and cost.** Each turn shows the cache hit rate and cost, and states whether the figure is a list-price equivalent or an actual charge. Anything that cannot be worked out is shown as unknown.
 
 ### Changed
@@ -30,18 +35,23 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - Cost details now list all applicable price-check dates and explain where to verify Corvix credits. Completed chat turns with missing costs show an unknown amount.
 - Chat and Overview now distinguish zero from missing token counts. An incomplete input or output total is marked unknown. Team and workflow records also flag estimated output counts.
 
+- Task Center now dismisses dispatch previews when it loses its connection or becomes read-only. Your notes stay on the page. If you already confirmed, check the outcome before trying again. Workflow previews also keep long batch notes intact and ask you to shorten them before sending.
 - The [install and upgrade checklist](docs/product/install-checklist.en.md) now covers stored worktree paths, moves within one volume and rollback compatibility.
 - Added checks for canvas versions and media on reopen, model usage and cost sources, and review proxy selection.
 - API reviews and remote model checks in Settings support proxy environment variables. Loopback requests always connect directly. If a request requires a proxy and its address is invalid, the request stops. See the [README](README.md#known-limitations).
 
 - **New layout.** Conversations are grouped by project on the left and stay in the middle. Overview, files, changes, reviews and acceptance are in the right panel. There are two themes, 锋刃 (Blade) and 水墨 (Ink).
+- After you press Send and switch pages, the app clears the original message once it appears in the conversation or queue. It keeps your later edits and newly selected skills.
 - Buttons, fields and switches now have rounded corners and clearer emphasis. Consecutive setting changes collapse into one line, while notices such as the worktree scope and automatic rejections stay separate.
 - The task center now prompts you to verify interrupted work after a restart. A pending approval for another role still takes priority.
 - Switching models mid-conversation no longer hands over command output or old summaries, and recognized local paths become relative. In very long conversations, the earlier part keeps only what you said.
 - After an interruption, queued messages now prompt you to check their status. Pasted and returned drafts keep their full text. If a message exceeds 20,000 characters or special characters make it too large to send, the app asks you to split it into parts.
 - The full version number has moved from the footer to the bottom of the settings window.
+- If the scheduler disconnects while you are on another page, the sidebar lets you return to the current conversation to copy a draft or view the current task.
 - Earlier versions show the acceptance criteria as they were at the time. Older versions whose criteria changed before this update did not keep the original text and say so.
+- If the canvas fails to save or the scheduler disconnects before you confirm a batch, the dialog explains that the batch has yet to be submitted and lets you return to the canvas.
 - The order sample is no longer shown in the interface and remains only for automated tests.
+- If the scheduler disconnects, the open canvas becomes read-only. You can switch pages and return in the same window to copy text even if the save is unconfirmed.
 
 ### Fixed
 
@@ -49,6 +59,7 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - Long unbroken errors in the agent editor now wrap and scroll so the form and actions remain accessible.
 - A Shift-drag on the canvas now selects cards within the rectangle at release. Pressing Escape or interrupting the drag restores the original selection.
 
+- If the scheduler disconnects while a file is loading, the file browser and preview now prompt you to reopen the app.
 - Adding an official model now names the executor, reviewer or agents still using the previous one and where to change them. The existing service and conversation history stay as they were.
 - Selecting a canvas wire clears the card selection. After Select All, Delete and Backspace act on the selected cards even if a wire was selected earlier.
 - When a message with several skills failed to send and you then selected only one of them again, its text was sent twice. The latest selection now applies. Skills you did not select again are left out, and the conversation says so.
@@ -74,6 +85,7 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - When text already used on a canvas is saved as a key, it is now removed from canvases and generation records too, including canvases that were moved away. File names containing a key are masked in the list of changes.
 - After you remove the last model service, you can still retry deleting leftover keys from the model services page.
 - Refreshing the worktree just after a file changed could fail with a version error. It now reads the current state as expected.
+- Dropping or pasting several images on the canvas now skips unreadable files and explains what went wrong. If pasted text exceeds the limit for one card, the app asks you to paste it in parts. When you edit a title, card or prompt, an oversized paste leaves the original text and selection in place.
 - Failed file previews now show the reason and hide the actions for mentioning the file or viewing changes. Old contents are cleared while the preview reloads.
 - When a conversation or task needs verification after a restart, approval controls, reminders and shortcuts for the old request are hidden. New requests can still be reviewed.
 - If adding a hosted model failed just after the device was revoked on the website, the app kept showing you as signed in. It now returns to the sign-in page and says that the sign-in is no longer valid.

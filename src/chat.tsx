@@ -10,41 +10,42 @@ import { AgentPending, PickRepo, RunActions } from './repo'
 import { ModelPicker } from './model-picker'
 import { activeApproval, time, type ChatItem, type Command, type Data, type Live, type Model, type Op, type PlanStep, type Task } from './model'
 import * as pick from './open-request'
+import { drafts, sending } from './chat-drafts'
 import { draftSkills, menuId, saveDraftSkills, SkillChips, SkillMenu, type Library } from './skills'
 import { cutSlash, matchSkills, slashAt } from './skill-view'
 import { agentCommand, codexCommand } from './command-status'
 
 // ---------- 打开项目 ----------
 
-export function NewChat({ data, from, send, close }: { data: Data; from?: string; send: Command; close: (started?: boolean) => void }) {
+export function NewChat({ data, from, send, close, pending, blocked, notice }: pick.ProjectProps & { from?: string }) {
   const [sel, setSel] = useState(() => pick.initial(from || (data.opened?.path ?? '')))
   const [ack, setAck] = useState<string | null>(null)
   const opened = pick.current(sel, data.opened)
   const ready = pick.canChat(sel, data.opened, ack)
   return (
-    <Modal title="打开项目，开始对话" close={() => close()}>
+    <Modal title="打开项目，开始对话" close={close}>
       <p className="muted">适合较大或还没想清楚的任务：先一起看代码、理清需求、定下步骤，再动手。目标和验收条件可以在对话中补写。</p>
-      <PickRepo data={data} send={send} sel={sel} setSel={setSel} title="选择项目文件夹" plain>
+      <PickRepo data={data} send={send} sel={sel} setSel={setSel} title="选择项目文件夹" plain blocked={blocked}>
         {opened?.plain && <p className="conflict">{opened.plain}：可以对话，不能改代码。要改代码，先建仓库并提交一次，再重新打开。</p>}
         {opened?.dirty && (
           <label className="radio">
-            <input type="checkbox" checked={ack === opened.req} onChange={(e) => setAck(e.target.checked ? (opened.req ?? null) : null)} />
+            <input type="checkbox" disabled={blocked} checked={ack === opened.req} onChange={(e) => setAck(e.target.checked ? (opened.req ?? null) : null)} />
             有 {opened.dirtyCount} 处未提交改动。我知道对话只基于已提交的代码，不包含这些改动
           </label>
         )}
       </PickRepo>
+      {notice && <p role="alert">{notice}</p>}
       <div className="actions">
-        <button onClick={() => close()}>取消</button>
+        <button disabled={pending} onClick={close}>取消</button>
         <button
           className="primary"
-          disabled={!ready}
+          disabled={blocked || !ready}
           onClick={() => {
             send('new', { item: 'chat', path: opened!.path, openReq: opened!.req, withoutChanges: opened!.dirty })
-            close(true)
           }}
         >
           <MessageSquare />
-          开始对话
+          {pending ? '正在创建…' : '开始对话'}
         </button>
       </div>
       {!opened?.plain && <p className="muted">会在仓库里登记一个 corvix/ 开头的分支和一个独立工作树，不改动你工作区里的任何文件。</p>}
@@ -54,12 +55,10 @@ export function NewChat({ data, from, send, close }: { data: Data; from?: string
 
 // ---------- 对话 ----------
 
-// 没发出去的草稿按对话保存，切换任务或页签不丢。
-const drafts = new Map<string, string>()
 // 从文件树里提到一个文件：接在草稿后面。
 export function mentionFile(task: string, path: string) {
-  const now = drafts.get(task) ?? ''
-  drafts.set(task, now + (now && !/\s$/.test(now) ? ' ' : '') + '`' + path + '` ')
+  const now = drafts.get(task)?.text ?? ''
+  drafts.set(task, { text: now + (now && !/\s$/.test(now) ? ' ' : '') + '`' + path + '` ' })
 }
 const returned = new Map<string, string>()
 
@@ -379,11 +378,13 @@ function Composer({ m, data, error, mentioned, granted, verifying, blocked, conf
   const { t, send } = m
   const target = data.chatTarget
   const op = t.op
-  const [draft, setText] = useState(() => drafts.get(t.id) ?? '')
-  const [sent, setSent] = useState('')
-  const setDraft = (s: string) => {
-    drafts.set(t.id, s)
-    setText(s)
+  const [currentDraft, setText] = useState(() => drafts.get(t.id))
+  const draft = currentDraft?.text ?? ''
+  const [sent, setSent] = useState(() => sending.has(t.id))
+  const setDraft = (text: string) => {
+    const next = { text }
+    drafts.set(t.id, next)
+    setText(next)
   }
   const box = useRef<HTMLTextAreaElement>(null)
   // 选用的技能。“/”菜单按光标位置打开；at 是菜单里选中的第几个。
@@ -433,7 +434,7 @@ function Composer({ m, data, error, mentioned, granted, verifying, blocked, conf
   useEffect(() => {
     if (seen.current === mentioned) return
     seen.current = mentioned
-    setText(drafts.get(t.id) ?? '')
+    setText(drafts.get(t.id))
     setPicks(draftSkills(t.id, bind))
     box.current?.focus()
   }, [mentioned])
@@ -441,23 +442,20 @@ function Composer({ m, data, error, mentioned, granted, verifying, blocked, conf
   useEffect(() => {
     if (picks.length) box.current?.focus()
   }, [granted])
-  // 消息真正进了对话（或排上队）才清空输入框；没发成功就留着。
-  const landed = !!sent && (data.chat?.items.some((x) => x.id === sent) || op?.queued?.some((q) => q.id === sent))
-  useEffect(() => {
-    if (!landed) return
-    setDraft('')
-    keep([])
-    setSent('')
-  }, [landed])
-  useEffect(() => {
-    if (error) setSent('')
-  }, [error])
+  // 只有本次发送的回执能解除等待。其他操作的错误不应提前解锁发送按钮。
+  useLayoutEffect(() => {
+    if (!sent || sending.has(t.id)) return
+    setText(drafts.get(t.id))
+    setPicks(draftSkills(t.id, bind))
+    setSent(false)
+  }, [sent, data, error])
   // 上一轮结束时没来得及用上的插话，放回输入框。
   const unsent = t.chat?.unsent
   useEffect(() => {
     if (!unsent || returned.get(t.id) === unsent.id) return
     returned.set(t.id, unsent.id)
-    setDraft(draft ? unsent.text + '\n\n' + draft : unsent.text)
+    const current = drafts.get(t.id)?.text
+    setDraft(current ? unsent.text + '\n\n' + current : unsent.text)
   }, [unsent?.id])
   const spent = [...t.operations, op]
   const used = totalTokens(spent)
@@ -532,9 +530,10 @@ function Composer({ m, data, error, mentioned, granted, verifying, blocked, conf
   const can = !blocked && !sent && !limit && !!draft.trim() && !op?.stopping && !(op && picks.length)
   const sendTitle = limit ? '请先分段发送' : blocked || op?.stopping ? '暂时无法发送' : op ? '插话：在它做下一步之前告诉它（回车）' : '发送（回车）'
   const submit = () => {
-    if (!can) return
+    if (!can || sending.has(t.id)) return
     const id = crypto.randomUUID()
-    setSent(id)
+    sending.set(t.id, { id, bind, draft: currentDraft, picks })
+    setSent(true)
     send('chat-send', { id, bind: target.bind, text: draft.trim(), ...(picks.length ? { skills: picks.map((s) => s.id) } : {}) })
   }
   return (

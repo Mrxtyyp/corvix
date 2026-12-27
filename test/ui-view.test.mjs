@@ -21,6 +21,9 @@ export { mark } from './sidebar'
 export { taskQueue } from './task-queue'
 export { ReviewFiles } from './task-center-files'
 export { WorkflowEditor } from './workflow-editor'
+export { choices, ModelPicker } from './model-picker'
+export { SettingsPage as ServiceSettings } from './settings'
+export { executorLabel as serviceExecutorLabel } from './repo'
 export { WorkflowSetup } from './workflow-run'
 export { ParallelPage } from './parallel'
 export { HandoffButton, HandoffCenter } from './handoff'
@@ -696,6 +699,40 @@ test('只有连着三条以上的设置变更才合成一行；提醒、报错�
   for (const x of ['提示a', '提示b', '你好']) assert.ok(text.includes(x), x)
 })
 
+test('同名模型服务显示主机和端口，四个入口仍按服务编号选择，工具限制不变', () => {
+  const service = (id, host, name = '演示站') => ({
+    id, name, host, baseUrl: 'https://' + host + '/private-route', model: 'demo', keySet: true, check: { ok: true, tools: false },
+  })
+  const profiles = [service('one', 'old.example'), service('two', 'new.example:8080'), service('three', 'new.example:8090'), service('four', 'other.example', '单独服务')]
+  const value = { kind: 'api', profile: 'two', model: 'demo' }
+  const settings = { ...data().settings, profiles, executor: value }
+  for (const usage of ['chat', 'agent', 'executor', 'reviewer']) {
+    const groups = ui.choices(settings, usage)
+    assert.equal(groups[0].label, 'Codex')
+    assert.deepEqual(groups.slice(-4).map((g) => g.label), ['演示站 · old.example', '演示站 · new.example:8080', '演示站 · new.example:8090', '单独服务'])
+    const option = groups.find((g) => g.id === 'two').choices[0]
+    assert.deepEqual(option.value, value)
+    assert.equal(option.reason, usage === 'reviewer' ? '' : '不支持工具调用')
+    const html = render(ui.ModelPicker, { settings: { ...settings, profiles: [...profiles].reverse() }, usage, label: '模型', value })
+    assert.match(html, /title="演示站 · new.example:8080 · demo"/)
+    assert.doesNotMatch(html, /private-route|old\.example|8090/)
+  }
+  assert.equal(ui.serviceExecutorLabel({ settings }), '内置智能体 · 演示站 · new.example:8080 · demo')
+})
+
+test('同名同主机的服务按设置列表位置区分，选项、设置和删除按钮可以核对', () => {
+  const base = { name: '同名', host: 'same.example', model: 'demo', keySet: true }
+  const profiles = ['one', 'two', 'three'].map((id) => ({ ...base, id, baseUrl: 'https://same.example/' + id }))
+  profiles[0].model = ''
+  const settings = { ...data().settings, profiles, executor: { kind: 'api', profile: 'two', model: 'demo' } }
+  const groups = ui.choices(settings, 'chat')
+  assert.deepEqual(groups.slice(-2).map((g) => g.label), ['同名 · same.example · 第 2 项', '同名 · same.example · 第 3 项'])
+  const page = (initialTab) => render(ui.ServiceSettings, { data: { settings }, initialTab, error: '' })
+  assert.match(page('profiles'), /<strong>同名 · same.example · 第 2 项<\/strong>/)
+  assert.match(page('profiles'), /aria-label="删除 同名 · same.example · 第 3 项"/)
+  assert.match(page('roles'), /模型服务 · 同名 · same.example · 第 2 项 · demo/)
+})
+
 test('差异不重复显示文件头，但新增、删除、改名、改权限要看得到', () => {
   const show = (t) => ui.shown(ui.diffLines(t)).map(([line]) => line)
   assert.deepEqual(show('diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- 正文\n+++ 正文\n'), ['@@ -1 +1 @@', '--- 正文', '+++ 正文'])
@@ -721,6 +758,34 @@ test('Skills 页面：内容只当文字显示；坏的说明原因且不能启�
   assert.match(toggle(page({ blocked: true }), 'good'), /disabled/)
   assert.match(button(page({ blocked: true }), '新建技能')[1], /disabled/)
   assert.match(plainText(page({}, { list: [], ready: true })), /把常用的做法写成技能/)
+})
+
+test('调度失联后释放常规协作和工作流的派发预览，恢复后仍以当前投影为准', () => {
+  const flow = { title: '验收流程', version: 1, approvals: [], resets: [], nodes: [
+    { id: 'qa', title: '验证', kind: 'step', roles: ['qa'], needs: [] },
+    { id: 'ok', title: '核对', kind: 'approval', roles: [], needs: ['qa'] },
+  ] }
+  for (const workflow of [undefined, flow]) {
+    const team = { at: 1, limit: 1, people: [{ id: 'q', role: 'qa', title: '测试员' }], flow: workflow }
+    const tasks = [model({ team }).t]
+    const preview = { id: 'p', kind: 'check', round: 1, packets: [{ node: 'qa', role: 'qa', text: '本轮核对材料', bytes: 18 }] }
+    const teams = [{ id: 't1', status: '待开始', stage: 'check', round: 1, turns: [], rows: [], preview }]
+    const page = blocked => render(ui.TaskCenter, { data: { tasks, teams }, chosen: 't1', blocked, notice: blocked ? '调度失联' : '', send: assert.fail })
+    const online = page(false)
+    assert.match(online, /<dialog[^>]*核对.*派发/)
+    assert.match(online, /本轮核对材料/)
+    const offline = page(true)
+    assert.match(offline, /调度失联.*核实派发结果/)
+    assert.match(offline, /tc-detail/)
+    assert.doesNotMatch(offline, /<dialog|本轮核对材料/)
+    assert.equal(page(false), online)
+    if (workflow) {
+      teams[0] = { ...teams[0], preview: undefined, next: [{ node: 'qa', role: 'qa' }] }
+      const field = blocked => page(blocked).match(/<textarea[^>]*aria-label="本批补充"[^>]*>/)?.[0]
+      assert.doesNotMatch(field(false), /maxlength|readonly/i)
+      assert.match(field(true), /readonly/i)
+    }
+  }
 })
 
 test('准备只能勾选启用的原 API 岗位，过期未知项可单独归档，建议不会产生验收入口', () => {
