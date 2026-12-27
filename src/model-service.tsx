@@ -45,6 +45,19 @@ export function catalogAuthorization(initial: Partial<Profile>, baseUrl: string,
   return { profile: initial.id }
 }
 
+const pageSize = 100
+
+// 完整 ID 可能排在大量带前缀的相似名称后，先找原样匹配，再找忽略大小写的匹配。
+function matchingModels(ids: string[], query: string) {
+  if (!query) return ids
+  const term = query.toLowerCase()
+  const matches = ids.filter(id => id.toLowerCase().includes(term))
+  const exact = matches.indexOf(query)
+  const first = exact >= 0 ? exact : matches.findIndex(id => id.toLowerCase() === term)
+  if (first > 0) matches.unshift(...matches.splice(first, 1))
+  return matches
+}
+
 export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }: Props) {
   const { readOnly, serial: currentSerial, profiles, uncertain } = useContext(SettingsStatus)
   const [name, setName] = useState(initial.name ?? '')
@@ -58,6 +71,7 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
   const [asking, ask] = useState(false)
   const [ids, setIds] = useState<string[]>([])
   const [filter, search] = useState('')
+  const [start, setStart] = useState(0)
   const [chatNotice, report] = useState('')
   const [catalog, show] = useState<CanvasModel[]>([])
   const [notice, note] = useState('')
@@ -92,7 +106,8 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
   const authorization = catalogAuthorization(initial, baseUrl, key)
   const needsKey = !initial.keySet || changedHost
   const chat = [...new Set(models.split('\n').map((s) => s.trim()).filter(Boolean))]
-  const results = ids.filter((id) => id.toLowerCase().includes(filter.trim().toLowerCase())).slice(0, 100)
+  const matches = matchingModels(ids, filter.trim())
+  const results = matches.slice(start, start + pageSize)
   const address = (value: string) => {
     lookup.current++
     setBase(value)
@@ -124,6 +139,8 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
       if (request !== lookup.current) return
       load(false)
       setIds(r.ids ?? [])
+      search('')
+      setStart(0)
       report(r.error ? r.error + '。也可手动填写。' : '共 ' + r.ids?.length + ' 个候选，点击添加或移除，再保存服务。')
       return
     }
@@ -210,15 +227,21 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
         {!authorization && !invalidKey && <p className="conflict">服务地址已改变。读取目录前请重新输入该地址的 API Key。</p>}
         {chatNotice && <p className="small" role="status">{chatNotice}</p>}
         {!!ids.length && <div className="model-catalog">
-          <input aria-label="搜索对话模型" placeholder="按厂商或模型 ID 搜索" value={filter} onChange={(e) => search(e.target.value)} />
-          {!results.length && <small>没有匹配的模型，请更换关键词。</small>}
-          <div>{results.map((id) => {
+          <input aria-label="搜索对话模型" placeholder="按厂商或模型 ID 搜索" value={filter} onChange={(e) => { search(e.target.value); setStart(0) }} />
+          <nav className="row" aria-label="对话模型分页">
+            <small role="status">已选 {chat.length}/20{matches.length > 0 && <> · {start + 1}–{start + results.length} / {matches.length}</>}</small>
+            {matches.length > pageSize && <>
+              <button className="end" disabled={!start} onClick={() => setStart(start - pageSize)}>上一页</button>
+              <button disabled={start + pageSize >= matches.length} onClick={() => setStart(start + pageSize)}>下一页</button>
+            </>}
+          </nav>
+          {!results.length && <small role="status">没有匹配的模型，请更换关键词。</small>}
+          {!!results.length && <div key={start + ':' + filter}>{results.map((id) => {
             const on = chat.includes(id)
             return <button key={id} aria-pressed={on} disabled={!on && chat.length >= 20} onClick={() => setModels((on ? chat.filter((x) => x !== id) : [...chat, id]).join('\n'))}>
               {on ? '✓ ' : '+ '}{id}
             </button>
-          })}</div>
-          <small>已选 {chat.length}/20 · 每次显示前 100 项，可搜索其余模型</small>
+          })}</div>}
         </div>}
         <label className="field service-chat">对话模型 ID
           <textarea rows={2} spellCheck={false} value={models} placeholder="每行一个，首行为默认模型。仅使用画布可留空。" onChange={(e) => setModels(e.target.value)} />

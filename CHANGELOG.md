@@ -42,6 +42,7 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - The remote model tests now check text and tool response timeouts separately. A stalled test server closes its connections after three seconds and the test fails.
 
 ### Changed
+- Search the chat model catalog by full ID to see an exact match first. You can now page through all loaded candidates, compare long IDs and keep your selections.
 
 - Selecting a generation card on a densely connected canvas now shows available inputs faster. The panel skips this search when no model service is available.
 - Cost details now list all applicable price-check dates and explain where to verify Corvix credits. Completed chat turns with missing costs show an unknown amount.
