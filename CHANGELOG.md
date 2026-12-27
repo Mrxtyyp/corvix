@@ -25,6 +25,7 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - **Project conversations.** Multiple turns, streamed replies and messages added while the agent is running. A conversation can be split into a plan whose steps are reviewed and accepted one at a time, and each accepted step is committed to the task branch. Folders that are not Git repositories are limited to conversation.
 - If the scheduler disconnects, you can still copy your handoff or return note. Reopen the app to verify any handoff you already confirmed. If a note exceeds 1,200 characters, the editor keeps the full text and asks you to shorten it before previewing.
 - **Switching models.** Move between Codex and model services within one conversation. Earlier content is handed to the new model. One service can hold several models.
+- Remote checks now show the service name and full base URL. Select the model again if its destination, key binding status or check result changes before you confirm.
 - **Settings.** Choose the executor and reviewer, manage model services and check tool-call support remotely. API keys go to the macOS keychain.
 - If the scheduler disconnects, Settings keeps service and CLI fields available to copy and clears the API key field. An outdated save reply prompts you to verify the service. Settings flags long service names, addresses, keys, media model IDs and CLI paths before saving so that pasted values are never silently shortened.
 - **Files tab.** Browse the task directory and preview files, with additions, changes and deletions marked.
