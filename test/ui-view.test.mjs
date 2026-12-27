@@ -625,6 +625,21 @@ test('协作主进程已结束时不再提示停止，重启后能看见保存�
   assert.doesNotMatch(html, /重启|回执已保存/)
 })
 
+test('多层差异的行数与正文分类一致，空行、文件头和末尾换行不改变增删数', () => {
+  const lines = ['diff --git a/a b/a', '--- a/a', '+++ b/a', '@@ -1,2 +1,3 @@', '+++新增', '---删除', '', ' 上下文',
+    'diff --git a/b b/b', 'index 0000..0001', '+++ b/b', '@@ -0,0 +1 @@', '+😀', '']
+  for (const tail of ['', '\n']) {
+    const text = lines.join('\n') + tail
+    const n = lines.length - (tail ? 0 : 1)
+    assert.equal(ui.lineCount(text), '+2 −1')
+    assert.equal(ui.diffLines(text).length, n)
+    assert.deepEqual([...ui.openFirst([['a', text], ['b', ''], ['c', '+x']], n)], ['a', 'b'])
+    assert.deepEqual([...ui.openFirst([['a', text], ['b', '']], n - 1)], [])
+  }
+  assert.equal(ui.lineCount(''), '')
+  assert.equal(ui.lineCount('+a\r\n-b\r\n'), '+1 −1')
+})
+
 test('差异默认展开：累计不超过 400 行，结尾有没有换行结果一样', () => {
   const body = (n, tail) => Array.from({ length: n }, () => '+x').join('\n') + tail
   for (const tail of ['', '\n']) {

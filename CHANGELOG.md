@@ -49,6 +49,7 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - Added checks for canvas versions and media on reopen, model usage and cost sources, and review proxy selection.
 - API reviews and remote model checks in Settings support proxy environment variables. Loopback requests always connect directly. If a request requires a proxy and its address is invalid, the request stops. See the [README](README.md#known-limitations).
 
+- The Changes pane renders diff lines only while a file is expanded. Collapsed files keep their names, change counts and review selections. When a layer contains more than 250 files, filter by path, jump to a range or show selected files only. Your selections stay in place across pages.
 - **New layout.** Conversations are grouped by project on the left and stay in the middle. Overview, files, changes, reviews and acceptance are in the right panel. There are two themes, 锋刃 (Blade) and 水墨 (Ink).
 - After you press Send and switch pages, the app clears the original message once it appears in the conversation or queue. It keeps your later edits and newly selected skills.
 - Buttons, fields and switches now have rounded corners and clearer emphasis. Consecutive setting changes collapse into one line, while notices such as the worktree scope and automatic rejections stay separate.
