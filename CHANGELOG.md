@@ -35,6 +35,7 @@ Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use
 - API reviews and remote model checks in Settings support proxy environment variables. Loopback requests always connect directly. If a request requires a proxy and its address is invalid, the request stops. See the [README](README.md#known-limitations).
 
 - **New layout.** Conversations are grouped by project on the left and stay in the middle. Overview, files, changes, reviews and acceptance are in the right panel. There are two themes, 锋刃 (Blade) and 水墨 (Ink).
+- After you press Send and switch pages, the app clears the original message once it appears in the conversation or queue. It keeps your later edits and newly selected skills.
 - Buttons, fields and switches now have rounded corners and clearer emphasis. Consecutive setting changes collapse into one line, while notices such as the worktree scope and automatic rejections stay separate.
 - The task center now prompts you to verify interrupted work after a restart. A pending approval for another role still takes priority.
 - Switching models mid-conversation no longer hands over command output or old summaries, and recognized local paths become relative. In very long conversations, the earlier part keeps only what you said.
