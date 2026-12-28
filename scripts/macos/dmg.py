@@ -201,7 +201,8 @@ def main():
             'files': [str(bundle), str(marker)], 'symlinks': {'Applications': '/Applications'},
             # 隐藏扩展名会通过 SetFile 给已签名的应用写入 FinderInfo，导致严格验签失败。
             'format': 'UDZO', 'background': str(temp / 'install.png'),
-            'window_rect': ((180, 140), (640, 348)), 'icon_locations': POSITIONS,
+            # 访达窗口尺寸包括标题栏，用户还可能打开底部状态栏。为内容留足 348 点。
+            'window_rect': ((180, 140), (640, 412)), 'icon_locations': POSITIONS,
             'icon_size': 110, 'text_size': 14,
         })
         verify_dmg(dmg, temp, expected)
