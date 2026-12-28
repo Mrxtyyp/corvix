@@ -128,6 +128,31 @@ class NotaryTests(unittest.TestCase):
         self.assertEqual(final.with_suffix('.dmg.sha256').read_text().split()[0], notarize.digest(final))
         self.assertTrue(self.verify.call_args.kwargs['assess'])
 
+    def test_repeat_finish_preserves_receipt_and_never_contacts_apple(self):
+        self.sent()
+        self.call.side_effect = [self.info, self.report]
+        self.finish()
+        before = self.receipt.read_bytes()
+        self.call.reset_mock()
+        self.run.reset_mock()
+        self.finish()
+        final = next(self.image.parent.glob('*-notarized.dmg'))
+        final.write_bytes(b'changed')
+        self.assertRaises(ValueError, self.finish)
+        self.assertEqual(self.receipt.read_bytes(), before)
+        self.call.assert_not_called()
+        self.run.assert_not_called()
+
+    def test_busy_finish_does_not_change_state(self):
+        import fcntl
+        self.sent()
+        before = self.receipt.read_bytes()
+        with self.image.open('rb') as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            self.assertRaises(BlockingIOError, self.finish)
+        self.assertEqual(before, self.receipt.read_bytes())
+        self.call.assert_not_called()
+
     def test_wait_timeout_resumes_original_job(self):
         self.sent()
         self.call.side_effect = [{**self.info, 'status': 'In Progress'}, RuntimeError('timeout')]

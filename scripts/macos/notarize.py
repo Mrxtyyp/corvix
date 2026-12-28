@@ -1,5 +1,6 @@
 """手动批准后仅提交一次。等待、恢复、装订均沿用原提交，凭据由 notarytool 从钥匙串读取。"""
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -59,8 +60,27 @@ def validate_result(job, report, sha):
 
 
 def finish(image, profile, record, request, recover_id=None):
+    # 回执会通过 rename 更新，锁候选包本身，避免并发收尾时仍持有旧回执的锁。
+    with image.open('rb') as source:
+        fcntl.flock(source, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finish_locked(image, profile, record, request, recover_id)
+
+
+def finish_locked(image, profile, record, request, recover_id):
     data = json.loads(record.read_bytes())
     check(all(data.get(k) == v for k, v in request.items()), '回执与本次构建不符')
+    final = image.with_name(image.name.removesuffix('-signed.dmg') + '-notarized.dmg')
+    checksum = final.with_suffix('.dmg.sha256')
+    # 已通过的回执不能被退回 Accepted。重复操作只核对已交付文件，不再联系 Apple。
+    if 'stapledSHA256' in data:
+        value = data['stapledSHA256']
+        check(not recover_id and data.get('gatekeeper') == 'accepted' and data.get('status') == 'Accepted'
+              and final.is_file() and not final.is_symlink() and digest(final) == value
+              and checksum.is_file() and not checksum.is_symlink()
+              and checksum.read_text() == value + '  ' + final.name + '\n', '已完成的产物或摘要不符，保留回执')
+        print('已完成，最终摘要复核一致。', final.name)
+        return
+    check(not os.path.lexists(final) and not os.path.lexists(checksum), '目标文件已存在，请先核对，不覆盖')
     if recover_id:
         check('id' not in data and data['status'] == 'unconfirmed', '已有提交编号，不允许改绑')
         job = str(UUID(recover_id))
@@ -82,9 +102,6 @@ def finish(image, profile, record, request, recover_id=None):
     check(digest(image) == request['sha256'], '等待期间候选包发生了变化')
     data = {**request, 'id': job, 'status': 'Accepted', 'issueCount': len(report.get('issues') or [])}
     store(record, data)
-    final = image.with_name(image.name.removesuffix('-signed.dmg') + '-notarized.dmg')
-    checksum = final.with_suffix('.dmg.sha256')
-    check(not final.exists() and not checksum.exists(), '目标文件已存在，请先核对，不覆盖')
     # 始终保留 Apple 实际收到的候选包。装订和策略检查都在独立副本上执行。
     with tempfile.TemporaryDirectory(dir=image.parent, prefix='.ticket-') as folder:
         temp = Path(folder)
