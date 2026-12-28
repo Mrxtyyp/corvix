@@ -3,7 +3,16 @@ import { AlertTriangle, ArrowDown, Check, ChevronRight, Copy, Eye, GitFork, List
 import { Modal } from './views'
 import type { Role, Workflow, WorkflowNode } from './workflow-plan'
 import { analyzeDraft, blank, examples, insert, kindNames, labelLimit, readLibrary, roleNames, unused, updateLibrary, withoutNode } from './workflow-library'
+import type { PlanDraft } from './plan-advice'
 import './workflow.css'
+
+// 只在当前窗口、当前这次模板编辑中保留。补岗回来仍基于原模板库快照校验保存冲突。
+export type TemplateSession = {
+  editor?: { library: ReturnType<typeof readLibrary>; source: Workflow | null; draft: Workflow; id: string }
+  form?: PlanDraft
+  previous?: Workflow
+}
+
 
 const icons = { step: ArrowDown, parallel: GitFork, approval: UserCheck }
 const roles = Object.keys(roleNames) as Role[]
@@ -137,14 +146,16 @@ function Preview({ draft, levels }: { draft: Workflow; levels: string[][] }) {
 
 type Confirmation = { title: string; text: string; button: string; run: () => void }
 
-export function WorkflowEditor({ close, setup, busy, blocked, onBack }: {
-  close: () => void; busy?: boolean; blocked?: boolean; onBack?: () => void; setup?: (draft: Workflow, back: () => void) => ReactNode
+export function WorkflowEditor({ close, setup, busy, blocked, onBack, session = {} }: {
+  session?: TemplateSession
+  close: () => void; busy?: boolean; blocked?: boolean; onBack?: () => void; setup?: (draft: Workflow, back: () => void, suspend: () => void) => ReactNode
 }) {
-  const [configuring, configure] = useState(false)
-  const [library, setLibrary] = useState(() => readLibrary())
-  const [source, setSource] = useState<Workflow | null>(examples[0])
-  const [draft, setDraft] = useState(examples[0])
-  const [id, select] = useState(draft.nodes[0].id)
+  const saved = session.editor
+  const [configuring, configure] = useState(!!saved)
+  const [library, setLibrary] = useState(() => saved?.library ?? readLibrary())
+  const [source, setSource] = useState<Workflow | null>(saved ? saved.source : examples[0])
+  const [draft, setDraft] = useState(saved?.draft ?? examples[0])
+  const [id, select] = useState(saved?.id ?? draft.nodes[0].id)
   const [preview, show] = useState(false)
   const [copy, setCopy] = useState<string>()
   const [confirm, ask] = useState<Confirmation>()
@@ -157,7 +168,12 @@ export function WorkflowEditor({ close, setup, busy, blocked, onBack }: {
   const analysis = analyzeDraft(draft)
   const valid = !analysis.issues.length
   const editable = !library.error && valid
-  function load(next: Workflow, fresh = false) {
+  function load(next: Workflow, fresh = false, keepForm = false) {
+    // 保存当前模板或副本后仍是同一份任务，只有主动切换或删除才清理表单。
+    if (!keepForm) {
+      session.form = undefined
+      session.previous = undefined
+    }
     setSource(fresh ? null : next)
     setDraft(next)
     select(next.nodes[0].id)
@@ -171,14 +187,15 @@ export function WorkflowEditor({ close, setup, busy, blocked, onBack }: {
     notify('')
   }
   function leave(run: () => void) {
-    if (!dirty) return run()
+    const form = session.form
+    if (!dirty && !form?.goal && !form?.criteria && !form?.edited && !Object.keys(form?.manual ?? {}).length && (form?.limit ?? 1) === 1) return run()
     ask({ title: '放弃未保存的更改？', text: '此操作会丢弃当前草稿，已保存的模板不受影响。', button: '放弃更改', run })
   }
   function write(original: string | null, next: Workflow | null) {
     try {
       const result = updateLibrary(library, original, next)
       setLibrary(result)
-      load(next ?? examples[0])
+      load(next ?? examples[0], false, !!next)
       setCopy(undefined)
       notify(next ? '已保存在本机' : '已删除个人模板')
     } catch (e) {
@@ -206,10 +223,11 @@ export function WorkflowEditor({ close, setup, busy, blocked, onBack }: {
   if (configuring && setup) {
     const back = () => {
       if (busy) return
+      session.editor = undefined
       configure(false)
       onBack?.()
     }
-    return <Modal title="用模板创建任务" close={back}><div className="wf-setup">{setup(draft, back)}</div></Modal>
+    return <Modal title="用模板创建任务" close={back}><div className="wf-setup">{setup(draft, back, () => { session.editor = { source, draft, id, library } })}</div></Modal>
   }
   if (confirm) return <Modal title={confirm.title} close={() => ask(undefined)}>
     <p>{confirm.text}</p><div className="actions"><button onClick={() => ask(undefined)}>取消</button>

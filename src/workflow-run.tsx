@@ -13,15 +13,26 @@ import { when } from './sidebar'
 import { ReviewFiles } from './task-center-files'
 import { quickPlans, recommend, roleOrder, suggestFlow, suggestTitle, teamLimits, usable } from './quick-task'
 
-export function WorkflowSetup({ initialGoal = '', saved, remember, assistance, draft: template, list, off, pending, create, cancel, notice, agents }: {
-  saved?: PlanDraft; remember?: (state: PlanDraft) => void; assistance?: { data: Data; send: import('./model').Command; source?: string; previous?: PlanDraft['receipt'] }
+export function WorkflowSetup({ initialGoal = '', changed, saved, remember, assistance, draft: template, list, off, pending, create, cancel, notice, agents }: {
+  changed?: boolean; saved?: PlanDraft; remember?: (state: PlanDraft) => void; assistance?: { data: Data; send: import('./model').Command; source?: string; previous?: PlanDraft['receipt'] }
   initialGoal?: string; draft?: Workflow; list: AgentProfile[]; off: boolean; pending: boolean; create: (fields: Record<string, unknown>) => void
   cancel: () => void; notice?: string; agents: () => void
 }) {
   const [choice, choose] = useState<Workflow | undefined>(() => quickPlans.find(p => p.name === saved?.choice))
   const [goal, describe] = useState(saved?.goal ?? initialGoal)
   const [edited, rename] = useState<string | undefined>(saved?.edited)
-  const [manual, pick] = useState<Partial<Record<Job, string>>>(saved?.manual ?? {})
+  const [manual, pick] = useState<Partial<Record<Job, string>>>(() => {
+    if (!template) return saved?.manual ?? {}
+    const kept: Partial<Record<Job, string>> = {}
+    for (const role of roleOrder) {
+      const id = saved?.manual[role]
+      if (id === undefined || !template.nodes.some(n => n.roles.includes(role))) continue
+      // 已明确选择的岗位若更换了版本或不再可用，留空供核对，不暗中替换为其他人。
+      kept[role] = list.some(a => a.id === id && usable(a) && a.rev === saved?.revisions?.[role]) ? id : ''
+    }
+    return kept
+  })
+  const [recheck] = useState(() => changed || roleOrder.some(r => saved?.manual[r] && !manual[r]))
   const draft = template ?? choice ?? suggestFlow(goal)
   const title = edited ?? template?.name ?? suggestTitle(goal)
   const roles = roleOrder.filter((r) => draft.nodes.some((n) => n.roles.includes(r)))
@@ -33,7 +44,8 @@ export function WorkflowSetup({ initialGoal = '', saved, remember, assistance, d
   const [limit, setLimit] = useState(saved?.limit ?? 1)
   useEffect(() => {
     // 只保留已提交请求的关联信息。一次性预览、批准和忽略未提交修改的勾选都不恢复。
-    remember?.({ goal, original: initialGoal, choice: choice?.name, edited, criteria, manual, limit, receipt })
+    const revisions = template ? Object.fromEntries(roles.map(r => [r, list.find(a => a.id === manual[r])?.rev])) : undefined
+    remember?.({ goal, original: initialGoal, choice: choice?.name, edited, criteria, manual, limit, receipt, revisions })
   }, [goal, initialGoal, choice, edited, criteria, manual, limit, receipt])
   const assigned = (r: Job) => list.find((a) => a.id === picked[r] && usable(a))
   const lead = roles.includes('dev') ? assigned('dev') : roles.map(assigned).find((a) => a?.directory)
@@ -67,6 +79,7 @@ export function WorkflowSetup({ initialGoal = '', saved, remember, assistance, d
     <small><GitBranch /> {lead?.directory || '独立对话空间'} · {lead?.access === 'write' && draft.nodes.some((n) => n.kind === 'step' && n.roles[0] === 'dev') ? '仅单独开发步骤可写，其他只读' : '仅只读'}</small>
   return <>
     {template && <small>{draft.name} · {draft.nodes.length} 个节点 · 建任务后固定本次流程，原模板不受影响。</small>}
+    {template && recheck && <p role="status">流程或岗位有变化，已保留文字。请核对节点和接收岗位。</p>}
     {template && nameInput}
     <label>{template ? '任务需求' : '想让团队完成什么？'}<textarea aria-label="任务需求" readOnly={off} value={goal} {...lengths.field('goal')} rows={3}
       placeholder="例如，给订单导出新增备注列，保留原列顺序" onChange={(e) => { describe(e.target.value); useHead(false) }} /></label>

@@ -36,6 +36,12 @@ async function check(theme, stage) {
     '稿'.repeat(1600 - prefix.length) : ['long', 'replace-long'].includes(stage) ? long : '核对后再交付'
   const view = { id: task.id, rev: 'one', stage: 'accept', round: 1, status: '待审批', label: '待验收',
     turns: [{ id: 'a', task: task.id, role: 'dev', at: 1, round: 1, version: 1, verdict: '交付', summary }] }
+  if (stage === 'draft') {
+    view.stage = 'check'
+    view.turns[0] = { ...view.turns[0], role: 'qa', kind: 'check', phase: '正常退出', verdict: '提问', hash: '11112222' }
+    view.roles = ['qa']
+    view.label = '复验缺少结论'
+  }
   const project = (update = {}) => wc.send('projection', { data: { serial: ++serial, epoch: 1, tasks: [task],
     teams: [{ ...view, ...update }], settings: { theme, executor, profiles: [] } } })
   const command = (e, req) => {
@@ -77,6 +83,20 @@ async function check(theme, stage) {
       }
     })
     const forward = !['reply', 'excerpt', 'cancel-reply', 'replace-reply'].includes(stage)
+    if (stage === 'draft') {
+      const draft = '  保留原文\n空备注按空白展示  '
+      await edit(draft)
+      if (small) await click('.mobile', '')
+      await click('[data-section=agents]', '成员')
+      if (small) await click('.mobile', '')
+      await click('[data-section=teams]', '任务')
+      assert.equal((await read()).text, draft)
+      project({ round: 2, rev: 'changed' })
+      await frame()
+      assert.equal((await read()).text, '', '不能把上一轮的答复带到下一轮')
+      assert.equal(requests.length, 0)
+      return
+    }
     if (stage === 'paste') {
       await edit(long + '测试长文本')
       const draft = await read()
@@ -171,7 +191,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('account', () => ({}))
   const failures = []
   for (const theme of ['blade', 'ink']) for (const stage of [
-    'cancel-reply', 'cancel-forward', 'replace-reply', 'replace-forward', 'replace-long',
+    'draft', 'cancel-reply', 'cancel-forward', 'replace-reply', 'replace-forward', 'replace-long',
     'edit', 'receiver', 'stale', 'remove', 'lost', 'long', 'paste', 'boundary', 'excerpt', 'reply', 'forward',
   ]) {
     try {

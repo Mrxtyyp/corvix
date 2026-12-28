@@ -11,6 +11,7 @@ export type PlanDraft = {
   criteria: string
   limit: number
   manual: Partial<Record<Job, string>>
+  revisions?: Partial<Record<Job, number>>
   receipt?: Receipt
 }
 type Mode = 'discuss' | 'suggest'

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Code2, Files, GitBranch, GitCompare, Layers, ListChecks, Plus, Search, Send, ShieldCheck, Workflow as WorkflowIcon, X } from 'lucide-react'
 import type { AgentProfile, Command, Data, Job, Preparation, Task, TeamView } from './model'
 import { money, tokens, totalMoney } from './usage'
@@ -7,12 +7,13 @@ import { clearDeliveryDraft, Delivery } from './delivery'
 import { TeamDecision } from './team-decision'
 import { HandoffButton } from './handoff'
 import { ParallelPage } from './parallel'
-import { WorkflowEditor } from './workflow-editor'
+import { WorkflowEditor, type TemplateSession } from './workflow-editor'
 import type { PlanDraft } from './plan-advice'
 import { WorkflowRun, WorkflowSetup } from './workflow-run'
 import { teamLimits } from './quick-task'
 import { taskQueue } from './task-queue'
 import { inboxDescription } from './task-inbox'
+import { clearCompletedReplies, partialReply, trackApprovedReply, readReply, replyKey, writeReply } from './reply-draft'
 import { ReviewFiles } from './task-center-files'
 import { when } from './sidebar'
 
@@ -52,13 +53,14 @@ export function TeamNotice({ queue, show, visible }: { queue: ReturnType<typeof 
 type Props = {
   launch?: { mode: 'templates' | 'quick'; goal?: string; source?: string }
   drafts?: Map<string, PlanDraft>
+  templateSession: TemplateSession
   canceled?: (key: string, goal: string) => void
   consumed?: () => void; goalCreated?: () => void
   queue?: ReturnType<typeof taskQueue>
   data: Data; chosen: string; blocked: boolean; notice?: string; menu: ReactNode; send: Command
   choose: (id: string) => void; open: (id: string, destination?: 'chat') => void; agents: () => void
 }
-type Submit = (action: string, fields?: Record<string, unknown>, after?: (d: Data) => void) => void
+type Submit = (action: string, fields?: Record<string, unknown>, after?: (d: Data) => void, receipt?: (d: Data) => void) => void
 
 // 只按本机岗位资料给出建议，用户可以更换人选或取消某一项复验。
 function suggest(list: AgentProfile[]) {
@@ -72,7 +74,7 @@ function suggest(list: AgentProfile[]) {
   return { dev: lead?.id ?? '', qa: fits(qa), arch: qa === arch ? '' : fits(arch) }
 }
 
-export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, data, queue, chosen, choose, open, agents, menu, send, blocked, notice }: Props) {
+export function TaskCenter({ templateSession, launch, consumed, goalCreated, drafts, canceled, data, queue, chosen, choose, open, agents, menu, send, blocked, notice }: Props) {
   const [filter, setFilter] = useState('全部')
   const [query, setQuery] = useState('')
   const [editing, edit] = useState(false)
@@ -128,7 +130,7 @@ export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, da
   const creation = { off: off || uncertain, pending: busy }
   const hint = uncertain ? '请先复制输入，返回任务中心核实创建结果，避免重复创建。' : blocked ? '请先复制输入，重开后再创建。' : ''
   const creationNotice = blocked && notice ? notice + ' ' + hint : hint || notice
-  const submit: Submit = (action, fields, after) => {
+  const submit: Submit = (action, fields, after, receipt) => {
     if (off || sending.current || (action === 'create' && uncertain)) return
     sending.current = true
     const id = crypto.randomUUID()
@@ -161,6 +163,15 @@ export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, da
         after?.(d)
       }
     })
+    // 订阅这条命令自己的回执，不依赖详情页继续挂载。仅更新窗口草稿标识，不执行派发。
+    if (receipt) {
+      const stop = window.workbench.subscribe(msg => {
+        if (msg.id !== id && !msg.lost && !msg.data?.outage) return
+        stop()
+        if (msg.id === id && !msg.lost && !msg.error && msg.data && !msg.data.outage && msg.data.serial > data.serial)
+          receipt(msg.data)
+      })
+    }
     send('team', { id, action, teamId: view?.id, teamRev: view?.rev, ...fields })
   }
   function createQuick(fields: Record<string, unknown>) {
@@ -179,6 +190,12 @@ export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, da
         submit('prepare', { epoch: d.epoch, teamId: item.id, teamRev: item.rev, task: item.id })
       }
     })
+  }
+  const finishTemplate = () => {
+    templateSession.editor = undefined
+    templateSession.previous = undefined
+    templateSession.form = undefined
+    openTemplates(false)
   }
   const start = () => {
     if (!list.length) return agents()
@@ -203,9 +220,12 @@ export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, da
         list={list} cancel={cancelQuick} {...creation}
         agents={agents} notice={creationNotice} create={createQuick} /></div>
     </Modal>}
-    {templates && <WorkflowEditor close={() => openTemplates(false)} busy={busy} blocked={blocked} onBack={() => setUncertain(false)} setup={(draft, back) =>
-      <WorkflowSetup draft={draft} list={list} cancel={back} {...creation} notice={creationNotice} agents={agents}
-        create={(fields) => submit('create', fields, (d) => { openTemplates(false); showAll(); choose(d.selected!) })} />
+    {templates && <WorkflowEditor session={templateSession} close={finishTemplate} busy={busy} blocked={blocked} onBack={() => setUncertain(false)} setup={(draft, back, suspend) =>
+      <WorkflowSetup draft={draft} list={list} cancel={back} {...creation} notice={creationNotice}
+        saved={templateSession.form} changed={!!templateSession.previous && templateSession.previous !== draft}
+        remember={form => { templateSession.form = form; templateSession.previous = draft }}
+        agents={() => { suspend(); agents() }}
+        create={(fields) => submit('create', fields, (d) => { finishTemplate(); showAll(); choose(d.selected!) })} />
     } />}
     {notice && <div role="alert">{notice}{blocked && view?.preview && ' 派发预览已收起。如已确认，请先核实派发结果。'}</div>}
     {incomplete && <div role="alert">部分协作任务信息不完整，已暂时隐藏。请重新打开任务中心核对。</div>}
@@ -374,13 +394,28 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
   const v = parent.versions.at(-1)!
   const files = [...v.diff, ...(v.untracked ?? []).map((x) => ({ ...x, layer: '新文件' }))]
   const [to, target] = useState<Job | ''>('')
-  const [text, change] = useState('')
+  const [localText, changeLocal] = useState('')
   const [decision, decide] = useState<'accept' | 'close'>()
   const [selection, pick] = useState<{ version: number; files: number[] }>()
   const selected = selection?.version === parent.versions.length ? selection.files : v.diff.map((_, i) => i)
   const { stage, turns, preview } = view
   const followUp = stage === 'check' && (action === '待核实' || action === '待答复')
   const replying = followUp && action === '待答复'
+  const keyFor = (role: Job | '') => replyKey(parent, view, role)
+  const partial = !to && partialReply(parent, view)
+  const key = keyFor(to)
+  const draft = key ? readReply(key) : undefined
+  const text = key ? draft?.text ?? '' : localText
+  const [, redraw] = useReducer((n: number) => n + 1, 0)
+  useEffect(() => {
+    if (!data.outage && clearCompletedReplies(view, tasks)) redraw()
+  }, [view, tasks, data.outage])
+  function change(value: string, role = to) {
+    const destination = keyFor(role)
+    if (!destination) return changeLocal(value)
+    writeReply(destination, value)
+    redraw()
+  }
   const needsText = !!to || stage === 'reply' || replying
   const checkHint = followUp && Array.isArray(view.roles)
     ? '本次复验仅发给' + view.roles.map(role => names[role]).join('、') + '。' +
@@ -405,7 +440,8 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
   const box = useRef<HTMLTextAreaElement>(null)
   const prepare = () => {
     if (!to && stage === 'accept') decide('accept')
-    else submit(to ? 'ask' : 'prepare', { role: to, text, files: selected, prepareRoles })
+    else submit(to ? 'ask' : 'prepare', { role: to, text, files: selected, prepareRoles }, undefined,
+      draft ? d => { draft.previewId = d.teams?.find(t => t.id === view.id)?.preview?.id } : undefined)
   }
   const disabled = off || !!live.length
   const tooLong = text.length > 1600
@@ -417,7 +453,8 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
   useEffect(() => { if (replacement && !source) replace(undefined) }, [replacement, source])
   function quote(x: TeamView['turns'][number], forward: boolean, confirmed = false) {
     if (disabled || !x.summary) return
-    if (text && !confirmed) {
+    const destination = keyFor(forward ? other(x.role)?.role ?? to : x.role)
+    if (!confirmed && (text || (destination && readReply(destination)))) {
       replace({ id: x.id, rev: view.rev, forward })
     } else {
       const title = member(x.role).title
@@ -425,18 +462,25 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
         const recipient = other(x.role)
         if (!recipient) return
         target(recipient.role)
-        change('来自 @' + title + ' 的回复\n' + x.summary)
+        change('来自 @' + title + ' 的回复\n' + x.summary, recipient.role)
       } else {
         const excerpt = Array.from(x.summary).slice(0, 200).join('')
         target(x.role)
-        change('回复 @' + title + ' 关于“' + excerpt + (excerpt === x.summary ? '' : '…（节选）') + '”\n')
+        change('回复 @' + title + ' 关于“' + excerpt + (excerpt === x.summary ? '' : '…（节选）') + '”\n', x.role)
       }
       replace(undefined)
     }
     box.current?.focus()
   }
-  const reset = () => { change(''); target(''); decide(undefined); pick(undefined); setChosen({}) }
-  const confirm = () => submit('approve', { preview: preview!.id }, reset)
+  const reset = () => { changeLocal(''); target(''); decide(undefined); pick(undefined); setChosen({}) }
+  const confirm = () => {
+    // 切页后只认调度器当前预览。草稿中的编号仅用于关联文字，不能用来发起批准。
+    const recipient = preview!.kind === 'ask' ? preview!.packets[0].role : ''
+    const origin = keyFor(recipient)
+    const saved = origin && readReply(origin)
+    submit('approve', { preview: preview!.id }, reset, saved && saved.previewId === preview!.id ?
+      d => trackApprovedReply(parent, view, recipient, saved, d.teams?.find(t => t.id === view.id)) : undefined)
+  }
   const cancel = () => !off && submit('cancel', { preview: preview!.id }, () => setChosen({}))
   return <div className="ac-scroll"><div className="ac-details tc-detail">
     <div className="row"><span className={'mark ' + color(view.status)}>{followUp ? action : view.status}</span><small>第 {view.round} 轮 · 最多返工 {team.limit} 轮</small>
@@ -477,6 +521,7 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
           </div>
           <small>可选 · 每岗额外请求一次，仅发送需求与本次补充。不会执行测试或读取文件。</small>
         </div>}
+        {partial && <details><summary>查看上次双岗答复（仅供复制）</summary><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{partial}</p></details>}
         <div className="tc-compose">
           <select aria-label="消息接收方" value={to} onChange={(e) => { replace(undefined); target(e.target.value as Job | '') }}>
             <option value="">当前步骤</option>

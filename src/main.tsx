@@ -11,6 +11,7 @@ import { Boundary } from './boundary'
 import { commandHeader } from './command'
 import { paneList, type Pane } from './panes'
 import { SettingsPage } from './settings'
+import type { TemplateSession } from './workflow-editor'
 import type { PlanDraft } from './plan-advice'
 import { TaskCenter, TeamNotice } from './task-center'
 import { inboxTarget, matchesInbox, taskQueue, type InboxTarget } from './task-queue'
@@ -64,6 +65,7 @@ function App() {
   const [launch, prepare] = useState<Launch>()
   const [goal, describe] = useState('')
   const planPage = useRef<Page>('')
+  const templateSession = useRef<TemplateSession>({}).current
   const plans = useRef(new Map<string, PlanDraft>())
   const [workPane, inspectFile] = useState<Pane>('changes')
   const [narrow, resize] = useState(window.innerWidth <= NARROW)
@@ -440,7 +442,7 @@ function App() {
           select={(id, history) => { inspectFile('changes'); select(id, history, 'workspace') }} />
       ) : page === 'teams' ? (
         <Boundary>
-          <TaskCenter key={landing} launch={launch} drafts={plans.current} canceled={(source, goal) => {
+          <TaskCenter templateSession={templateSession} key={landing} launch={launch} drafts={plans.current} canceled={(source, goal) => {
               if (source === 'home') { describe(goal); turn('home') }
               else if (source === t?.id) turn(planPage.current)
             }} consumed={() => prepare(undefined)} goalCreated={() => describe('')} data={data} queue={queue} send={send} blocked={!!failure || switching} notice={failure || error} menu={drawerButton}
@@ -457,7 +459,7 @@ function App() {
         </Boundary>
       ) : page === 'agents' ? (
         <Boundary>
-          <AgentCenter data={data} send={send} blocked={!!failure} notice={failure || error} menu={drawerButton}
+          <AgentCenter resume={templateSession.editor ? () => visit('templates') : undefined} data={data} send={send} blocked={!!failure} notice={failure || error} menu={drawerButton}
             chosen={agentId} choose={(id) => { warn(''); chooseAgent(id) }} select={select} started={() => { turn(''); show(false) }}
             settings={() => configure('profiles')} />
         </Boundary>

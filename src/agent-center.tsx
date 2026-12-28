@@ -50,10 +50,10 @@ function copyName(source: string, list: AgentProfile[]) {
   }
 }
 
-type Props = { data: Data; send: Command; blocked: boolean; notice?: string; menu: ReactNode; chosen: string; choose: (id: string) => void; select: (task: string) => void; started: () => void; settings: () => void }
+type Props = { resume?: () => void; data: Data; send: Command; blocked: boolean; notice?: string; menu: ReactNode; chosen: string; choose: (id: string) => void; select: (task: string) => void; started: () => void; settings: () => void }
 type Editing = { draft: Draft; original?: AgentProfile; copying?: boolean }
 
-export function AgentCenter({ data, send, blocked, notice, menu, chosen, choose, select, started, settings }: Props) {
+export function AgentCenter({ resume, data, send, blocked, notice, menu, chosen, choose, select, started, settings }: Props) {
   const list = data.agents ?? []
   const [query, search] = useState('')
   const [editor, edit] = useState<Editing>()
@@ -123,6 +123,7 @@ export function AgentCenter({ data, send, blocked, notice, menu, chosen, choose,
     <main className="ac">
       <header>
         {menu}
+        {!editor && resume && <button className="quiet" disabled={pending} onClick={resume}><ArrowLeft />返回计划</button>}
         {editor && <button className="quiet" aria-label="返回智能体列表" disabled={pending} onClick={() => { edit(undefined); warn('') }}><ArrowLeft /></button>}
         <h1>{editor ? editor.original ? '编辑智能体' : editor.copying ? '复制智能体' : '创建智能体' : '成员'}</h1>
         {!editor && <button className="primary end" disabled={off} onClick={() => form()}><Plus />创建智能体</button>}
