@@ -22,7 +22,7 @@ export { memberActivity, operationState, consultationState, askProgress } from '
 export { TaskCenter } from './task-center'
 export { deliveryOf, fragments, reworkText } from './delivery'
 export { NextTurns } from './next-turn'
-export { mark, sections } from './sidebar'
+export { mark, sections, Sidebar } from './sidebar'
 export { Assistant, DeliveryLibrary, InboxPanel, UsagePanel } from './desk'
 export { taskQueue, inboxTarget, matchesInbox } from './task-queue'
 export { ReviewFiles } from './task-center-files'
@@ -593,6 +593,28 @@ test('失联：批准、拒绝、停止、重试都不能点；数据库故障�
   const single = (more) => render(ui.RunActions, { m: model({ mode: 'task', op }, more) })
   assert.ok(button(single({ failure: '数据库写入失败' }), '请求停止'))
   assert.equal(single({ failure: '调度失联 · 只读', lost: true }), '')
+})
+
+test('侧栏按会话显示下一轮待发，保留审批、执行和失联标识', (t) => {
+  const previous = globalThis.window
+  globalThis.window = { workbench: {} }
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window
+    else globalThis.window = previous
+  })
+  const op = { id: 'o', kind: 'chat', phase: '执行中', pid: 10 }
+  const normal = model({ title: '普通', nextCount: 2, op: { ...op, pending: { id: 'p', kind: 'patch', at: 1 } } }).t
+  const role = model({ id: 'role', title: '岗位', chat: { agent: { id: 'dev', title: '开发' } }, nextCount: 1, op }).t
+  const tasks = [normal, role, model({ id: 'zero', title: '空队列', nextCount: 0 }).t, model({ id: 'old', title: '旧会话' }).t]
+  const sidebar = (chosen, failure = '') => render(ui.Sidebar, { page: '', tasks, agents: [], chosen, state: '执行中', lost: !!failure, failure })
+  for (const chosen of [normal, role]) {
+    const html = sidebar(chosen)
+    assert.ok(button(html, '普通 待发 2 等你批准'))
+    assert.ok(button(html, '岗位 待发 1 执行中'))
+    assert.ok(button(html, '空队列'))
+    assert.ok(button(html, '旧会话'))
+  }
+  assert.ok(button(sidebar(role, '调度失联'), '普通 待发 2 失联'))
 })
 
 test('重启或停止后，留在记录里的旧请求不再提示批准，只有新请求可处理', () => {

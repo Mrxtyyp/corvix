@@ -135,7 +135,9 @@ export function Sidebar({ page, opened, tasks, agents, chosen, state, lost, fail
             const on = chosen?.id === t.id && page !== 'home'
             const m = failure ? { text: '失联', tone: 'red' } : mark(t, on ? state : t.state)
             return <button key={t.id} className="item" aria-current={on || undefined} disabled={lost} title={t.title + ' · ' + (on ? state : t.state)} onClick={() => select(t.id)}>
-              <span className="name">{t.title}</span><span className={'mark ' + m.tone}>{m.text}</span>
+              <span className="name">{t.title}</span>
+              {t.nextCount != null && t.nextCount > 0 && <span className="mark" title="下一轮待发（仅本机）">待发 {t.nextCount}</span>}
+              <span className={'mark ' + m.tone}>{m.text}</span>
             </button>
           })}
         </section>)}

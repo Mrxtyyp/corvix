@@ -242,6 +242,28 @@ async function check() {
     await click('.desk-inbox section button')
     await see('.tc-item')
     await shot('teams')
+    const currentTeam = data
+    const delivery = { ...parent, conditions: [{id:'C1',text:'保留原列顺序'},{id:'C2',text:'空备注导出为空白'}] }
+    const currentView = { ...view, stage: 'repair', status: '待审批', label: '有问题待返工', roles: ['dev'], turns:view.turns.map((t,i) => ({ ...t, kind:i ? 'check':'dev',
+      hash: version.hash, ...(i === 1 ? { verdict: '返工', summary:'空备注导出后应保持空白，不能显示 null。' } : {}), delivered:i ? undefined : {hash:version.hash,version:1}, text:'请核对备注列与旧模板兼容性。' })) }
+    data = { ...data, tasks: [task,delivery], teams:[currentView] }
+    update()
+    await frame()
+    await click('.tc-detail .review-delivery')
+    await see('.delivery')
+    await click('.delivery-turn .add-feedback')
+    await click('.delivery-grid section:last-child .add-feedback')
+    await js(() => document.querySelector('.feedback label:last-of-type textarea').focus())
+    await wc.insertText('请在导出时保留旧列顺序，并验证空备注。')
+    await frame()
+    assert.ok(await js(() => document.querySelectorAll('.delivery .feedback label').length === 2))
+    await click('.feedback summary')
+    await js(() => { document.querySelector('dialog:has(.delivery)').scrollTop = 0 })
+    await shot('delivery-feedback')
+    await close()
+    data = currentTeam
+    update()
+    await frame()
     // 同一份调度投影在答复与超时之间切换，不让收件箱沿用上一次的副标题。
     for (const question of [true, false]) {
       const turns = view.turns.map(t => t.role === 'qa' ? { ...t, kind: 'check', summary: '',
@@ -303,6 +325,40 @@ async function check() {
     assert.ok(await js(() => document.querySelector('.composer').innerText.includes('OpenAI')))
     await shot('chat')
     const previousChat = data
+    const nextMessages = [{id:'queued-1', text:'补一条空备注的导出测试。'},{id:'queued-2',text:'复核旧模板的列顺序，列出兼容风险。'}]
+    data = { ...data, tasks: data.tasks.map(t => t.id === task.id ? { ...t, nextMessages, nextCount:2, queueRev:2 } : t) }
+    update()
+    await frame()
+    await click('.next-turns summary')
+    await see('.next-list p')
+    await shot('next-turn')
+    const withQueue = data
+    data = { ...data, tasks: [...data.tasks, { ...task, id:'approval-counter', title:'等待补丁的长会话标题'.repeat(5), nextCount:10,
+      op: { id:'held-patch', kind:'chat', phase:'执行中', pending:{id:'sample-patch',kind:'patch',at:now} } }] }
+    update()
+    win.setContentSize(720,520)
+    await wait(100)
+    await frame()
+    await click('.mobile')
+    await see('.sidebar.opened .item')
+    assert.deepEqual(await js(() => {
+      const item = [...document.querySelectorAll('.sidebar.opened .item')].find(b => b.innerText.includes('等待补丁'))
+      item.scrollIntoView({ block:'center' })
+      const rect=item.getBoundingClientRect()
+      if (!item.contains(document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2))) return []
+      return [...item.querySelectorAll('.mark')].map(x => [x.textContent,x.clientWidth >= x.scrollWidth && x.clientWidth > 0])
+    }), [['待发 10',true], ['等你批准',true]])
+    await shot('next-turn-narrow')
+    await click('.shade')
+    win.setContentSize(1536,960)
+    await wait(100)
+    data = withQueue
+    update()
+    await frame()
+    assert.ok(await js(() => document.querySelectorAll('.next-list p').length === 2))
+    data = previousChat
+    update()
+    await frame()
     const service = { id:'local', name:'本机演示', model:'studio-chat', host:'example.invalid', keySet:true, check:{ ok:true, tools:true } }
     data = { ...data, settings: { ...settings, profiles:[service] },
       agents: agents.map(a => ({ ...a, executor: { kind: 'api', model:'studio-chat', profile:'local' } })) }
