@@ -4,6 +4,20 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="a20-plan-inbox"></a>
+
+## 2026-12-28 · 协作计划与收件箱回跳
+
+[A20](https://github.com/iquhe/corvix/issues/212) 第一阶段覆盖 [#213](https://github.com/iquhe/corvix/issues/213) 和 [#215](https://github.com/iquhe/corvix/issues/215)。共同基线 `f879f26`，代码版本 `fffcc4e`。首次架构复核发现无关刷新、历史视图核实与在途弹窗恢复问题。修复后测试岗与架构岗分别复验通过。
+
+**Computer Use 真机操作。** Apple 芯片 Mac 上的独立 Electron 窗口使用真实调度器、临时 Git 项目和本机回环服务。输入订单导出需求，检查[步骤、岗位、权限和依赖](../assets/desk-plan-draft.png)。预览后取消，助手请求数为 0。再次[核对发送内容](../assets/desk-advice-preview.png)并确认一次，替身仅接收 1 笔建议请求。手动加入两条验收条件，创建本地任务，核对一个派发包后取消，岗位执行次数为 0。待办显示开发岗、第 1 轮和 v1.1，打开后计数仍为 1。[返回原对话](../assets/desk-inbox-focus.png)后输入框保留全文。另一次复验将回环回复延迟 10.5 秒，期间两次关闭弹窗。重开后分别看到等待状态和已返回的两条建议及费用提示，建议请求仍只有 1 笔。
+
+**自动化与边界。** 窗口测试用 65 条演示消息验证阅读位置恢复，在 720 × 520 窗口验证通知避让、无关回执及轮次变化。独立调度器用例让回环替身提出补丁，切换会话前后审批编号相同、待办仍在，目标文件未落盘。关闭编辑器、重复确认、岗位变化、敏感内容、工具回复和在途重启分别检查。重启后先核实账单，不自动重发。
+
+**回归。** Node.js 22.14.0 全量 1046 项通过，零跳过。升级与恢复 11 项、Electron 45.8.1 窗口 29 组和附加场景 10 组单独计数。类型检查和构建通过，主脚本超过 500 kB 的构建提示仍在。窗口日志的 Electron Helper 资源目录沙箱警告未导致用例失败。
+
+**复跑重点。** 执行 `npm run build`、`node --test test/plan-advice.test.mjs test/task-inbox.test.mjs test/quick-task.test.mjs test/ui-view.test.mjs` 和 `node scripts/start.cjs test/workbench.electron.cjs`。截图来自隔离演示数据。助手梳理只使用文字 API 岗位。未调用线上模型、未核验真实计费或积分，未计入真实项目反馈。
+
 <a id="web-39-42"></a>
 
 ## 2026-12-28 · 官网迁移与协作复验

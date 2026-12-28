@@ -4,6 +4,20 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a20-plan-inbox"></a>
+
+## 2026-12-28 · Collaboration planning and inbox navigation
+
+The first part of [A20](https://github.com/iquhe/corvix/issues/212) covers [#213](https://github.com/iquhe/corvix/issues/213) and [#215](https://github.com/iquhe/corvix/issues/215). Baseline `f879f26`, code `fffcc4e`. The initial review identified problems with unrelated refreshes, billing checks in history and restoring in-flight requests. Both independent reviewers passed the corrected build.
+
+**Computer Use on macOS.** An isolated Electron window on Apple silicon ran the scheduler with a temporary Git project and a loopback service. We entered an export request, checked [steps and permissions](../assets/desk-plan-draft.png) and canceled the [advice preview](../assets/desk-advice-preview.png). The service received zero advice requests. One subsequent confirmation produced one request. We added two suggested checks manually, created the local task, inspected one dispatch packet and canceled it. No roles ran. The inbox showed the developer, round 1 and v1.1. Opening the item kept the count at one. [Returning to chat](../assets/desk-inbox-focus.png) restored the complete draft. A separate run delayed the loopback reply by 10.5 seconds. Closing and reopening the dialog twice showed the pending request and then two checks with the cost notice. The request count stayed at one.
+
+**Additional checks.** A 65-message fixture verified reading position. A 720 × 520 window covered notifications, unrelated receipts and a changed round. A separate scheduler check used a simulated patch request. Switching chats kept the same pending approval and left the file unwritten. Checks also covered closing the editor, duplicate approval, changed agents, sensitive input, tool replies and restart during a request. An unresolved request requires a manual billing check and never resends automatically.
+
+**Regression.** All 1,046 tests passed on Node.js 22.14.0 with none skipped. Separate runs passed 11 upgrade checks, 29 Electron 45.8.1 window suites and 10 additional scenarios. Type checking and build passed. The bundle warning above 500 kB and the Electron Helper resource sandbox warning remain.
+
+**Reproduce the focused checks.** Run `npm run build`, `node --test test/plan-advice.test.mjs test/task-inbox.test.mjs test/quick-task.test.mjs test/ui-view.test.mjs` and `node scripts/start.cjs test/workbench.electron.cjs`. Screenshots use isolated demo data. Optional advice supports text API profiles. Live inference, real billing, credit changes and field feedback are outside this trial.
+
 <a id="web-39-42"></a>
 
 ## 2026-12-28 · Website migration and review retries

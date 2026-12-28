@@ -21,7 +21,7 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 
 **Light workbench.** The source build now uses a single light interface, including for existing profiles. Your projects and model settings carry over. Earlier installers keep their original interface.
 
-- Enter a goal in 对话 (Chats) to preview a plan, or select 项目对话 to open a local project. Preview is local. Dispatch requires confirmation.
+- Enter a goal in 对话 (Chats) to preview a plan, or select 项目对话 to open a local project. Local planning runs offline. Optional advice and dispatch each require confirmation.
 - Press **⌘K** and start typing. Use ↑ or ↓ to select a task, conversation, member, Skill or changed file name. Press Return to open it or Esc to cancel. [See search in action](docs/assets/desk-search.png). Use **⌘B** to toggle the list or use the menu at the top left in a narrow window.
 - Browse runs by project in 会话 (Sessions). Inspect files and changes in 工作区 (Workspace), look up versions in 资料库 (Library) and edit templates in 自动化 (Automation).
 - The inbox separates pending, running, failed and unresolved work. The latest delivery shows formal results. Open the task center to read replies to separate questions.
@@ -152,9 +152,17 @@ A collaboration chat opens with the goal, acceptance criteria, round, version an
 
 [See the 720 × 520 window](docs/assets/desk-team-chat-narrow.png)
 
-**Start with one sentence.** Open 一句话新建 in the task center and describe the job. Corvix suggests a title, a workflow and existing agents locally. Check the project and switch roles or workflows as needed. 创建并预览 creates one local task and opens the first dispatch preview. Canceling keeps the task. Only explicit approval sends work to a model. Use 新建协作 or 流程模板 for more control.
+**Start in a project chat.** Write a goal and select 协作计划. Only the draft text carries over. The original stays in the chat. You can also use 一句话新建 in the task center. Local suggestions show the project, step dependencies, roles and permissions. Change the assignments, checks or rework limit before creating a task.
 
-<img src="docs/assets/corvix-alpha-quick-task.png" alt="A single sentence proposes a workflow and three existing roles." width="510" />
+![A sample export plan with role permissions and two editable checks](docs/assets/desk-plan-draft.png)
+
+**Optional planning help.** Pick an enabled text API agent and choose 只讨论 for clarification or 建议验收条件 for suggested checks. [Inspect the destination, model, billing source and text](docs/assets/desk-advice-preview.png) before selecting 确认发送一次. One request can use your provider balance or Corvix credits. Add suggested checks explicitly.
+
+After closing the plan dialog, reopen it from the same place in the current window to check the latest reply and cost. Editing the goal leaves the old reply available for reference only. If the outcome is unknown, check your provider bill or credit history before selecting 已核实上次请求，不重发. Restarting the app will never resend the request automatically.
+
+**Dispatch separately.** 创建并预览 saves the task locally and opens a preview of the first batch. Cancel to keep the task without sending work. Each batch needs its own approval.
+
+**Return from the inbox.** Open an item by role, round and version. Reading leaves the item pending. Select [返回原对话](docs/assets/desk-inbox-focus.png) to resume at your reading position with your draft intact in the same window. [A20 first-stage verification](docs/product/acceptance.en.md#a20-plan-inbox)
 
 **Find what needs you.** 待我处理 groups requests for permission, uncertain results, questions, rework, human decisions and dispatches. Search narrows the list. The sidebar shows the total across tasks. New files stay unselected until you explicitly choose them. [Workflow instructions and the acceptance trial](docs/product/workflow-templates.md).
 
