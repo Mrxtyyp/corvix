@@ -224,6 +224,20 @@ async function check() {
     data = previous
     update()
     await see('.desk-greeting')
+    data.advice = { id: 'unknown-advice', status: 'unknown', error: '上一次建议请求的结果未知，可能已计费。' }
+    update()
+    await see('.desk-home .advice-notice')
+    await click('[aria-label=用量与费用]')
+    await see('.desk-usage .advice-notice')
+    await click('.desk-usage .advice-notice')
+    await see('dialog .advice-review')
+    assert.match(await js(() => document.querySelector('.advice-review').innerText), /结果未知.*可能已计费/)
+    assert.equal(plans.length, 0)
+    await close()
+    await rail('home')
+    data.advice = undefined
+    update()
+    await see('.desk-greeting')
     const proposal = '新增订单导出备注'
     await click('.desk-compose textarea')
     await wc.insertText(proposal)

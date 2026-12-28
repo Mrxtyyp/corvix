@@ -10,6 +10,32 @@ function lastWasQuestion(view: TeamView, node: string, role: Turn['role']) {
   return false
 }
 
+// 仅供 inboxItem 已判为待答复的详情使用，按派发目标的顺序保留原记录。
+export function pendingQuestions(view: TeamView): Turn[] {
+  const questions: Turn[] = []
+  function collect(role: Turn['role'], node?: string, kind?: Turn['kind']) {
+    for (let i = view.turns.length - 1; i >= 0; i--) {
+      const turn = view.turns[i]
+      if (turn.skipped || turn.kind === 'ask' || turn.round !== view.round || turn.role !== role) continue
+      if (turn.node !== node || (kind && turn.kind !== kind)) continue
+      if (!turn.active && turn.phase === '正常退出' && turn.verdict === '提问') questions.push(turn)
+      // 最新正式记录即使没有有效结论，也已覆盖之前的提问。
+      break
+    }
+  }
+
+  if (view.next) {
+    for (const target of view.next) {
+      if (target.retry) collect(target.role, target.node)
+    }
+  } else if (view.stage === 'reply') {
+    collect('dev', undefined, 'dev')
+  } else if (view.stage === 'check') {
+    for (const role of view.roles ?? []) collect(role, undefined, 'check')
+  }
+  return questions
+}
+
 function isFinalGate(view: TeamView, task: Task) {
   const done = new Set<string>()
   for (const row of view.rows ?? []) {

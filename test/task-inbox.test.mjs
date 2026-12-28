@@ -4,7 +4,7 @@ import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
 
 const source = await readFile(new URL('../src/task-inbox.ts', import.meta.url), 'utf8')
-const { inboxItem } = await import(`data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(source))}`)
+const { inboxItem, pendingQuestions } = await import(`data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(source))}`)
 
 const task = { id: 'parent', team: {} }
 const view = { id: task.id, status: '待审批', label: '', stage: '', round: 2, turns: [] }
@@ -234,4 +234,43 @@ test('普通复验只认同轮最后一次已消费复验，忽略咨询、旧�
   assert.equal(current([{ ...ask, active: true, pending: true }]).label, '待批准')
   assert.equal(current([{ ...ask, active: true }]), null)
   assert.equal(classify({ ...checking, stage: 'accept', turns: [noResult] }).label, '待验收')
+})
+
+test('普通续答保留本轮最新开发提问原记录，缺摘要仍可跳转', () => {
+  const dev = Object.freeze({ ...question, node: undefined, kind: 'dev', id: 'current' })
+  const turns = Object.freeze([
+    { ...dev, id: 'previous' }, dev, { ...dev, kind: 'ask' }, { ...dev, skipped: true },
+    { ...dev, round: 1 }, { ...dev, node: 'build' }, { ...dev, role: 'qa' }, { ...dev, kind: 'check' },
+  ])
+  const result = pendingQuestions({ ...view, stage: 'reply', turns })
+  assert.equal(result.length, 1)
+  assert.equal(result[0], dev)
+})
+
+test('普通复验按本批岗位顺序提取，忽略未选岗位、咨询和节点记录', () => {
+  const qa = { ...check, verdict: '提问' }
+  const arch = { ...qa, role: 'arch' }
+  const turns = [arch, qa, { ...qa, role: 'dev' }, { ...qa, kind: 'ask' }, { ...arch, node: 'audit' }]
+  assert.deepEqual(pendingQuestions({ ...view, ...checking, turns }), [qa, arch])
+  assert.deepEqual(pendingQuestions({ ...view, ...checking, roles: ['arch'], turns }), [arch])
+})
+
+test('工作流只按重试目标顺序提取同节点同岗的正式提问', () => {
+  const build = { ...question, kind: 'dev' }
+  const audit = { ...question, node: 'audit', role: 'qa', kind: 'check' }
+  const next = [retry, { ...retry, node: 'audit', role: 'qa' }, { ...retry, node: 'other', retry: false }]
+  const turns = [
+    audit, build, { ...build, node: 'other' }, { ...audit, role: 'arch' },
+    { ...build, kind: 'ask' }, { ...audit, skipped: true }, { ...build, round: 1 },
+  ]
+  assert.deepEqual(pendingQuestions({ ...view, next, turns }), [build, audit])
+})
+
+test('最新正式记录仍活动、异常退出或不再提问时，不回退到旧提问', () => {
+  const dev = { ...question, node: undefined, kind: 'dev' }
+  const build = { ...question, kind: 'dev' }
+  for (const change of [{ active: true }, { phase: '异常退出' }, { verdict: '交付' }, { verdict: undefined }]) {
+    assert.deepEqual(pendingQuestions({ ...view, stage: 'reply', turns: [dev, { ...dev, ...change }] }), [])
+    assert.deepEqual(pendingQuestions({ ...view, next: [retry], turns: [build, { ...build, ...change }] }), [])
+  }
 })

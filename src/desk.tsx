@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUp, ArrowUpRight, ChartNoAxesColumn, ChevronRight, CircleCheck, CodeXml, FileCheck2, Files, FolderGit2, FolderSearch, GitBranch, Inbox, ListChecks, Monitor, PanelLeft, PanelRight, PlusCircle, Search, ShieldCheck, Sparkles, SquareTerminal, Users, X } from 'lucide-react'
 import type { Data, Skill, Task, Turn } from './model'
 import type { Pane } from './panes'
@@ -117,7 +117,8 @@ function progress(turn: Turn | undefined) {
   return turn.pending ? '待批准' : '进行中'
 }
 
-export function Assistant({ queue, team, value, change, plan, open, visit, blocked, setup }: TeamActions & {
+export function Assistant({ queue, team, value, change, plan, open, visit, blocked, setup, notice }: TeamActions & {
+  notice?: ReactNode
   setup?: { hint: string; service: () => void; cli: () => void }
   value: string; change: (s: string) => void; plan: () => void; open: (kind: 'task' | 'chat') => void; visit: Visit; blocked: boolean
 }) {
@@ -150,6 +151,7 @@ export function Assistant({ queue, team, value, change, plan, open, visit, block
         <button className="link" disabled={blocked} onClick={setup.cli}>检查本机 CLI</button>
       </div>}
     </div>}
+    {notice}
     <div className="desk-compose">
       <textarea ref={input} aria-label="协作需求" readOnly={blocked} value={value} aria-invalid={tooLong}
         placeholder={task ? '描述下一项协作需求…' : '例如，给订单导出增加可选备注列，再请测试和架构独立复验。'}
@@ -177,7 +179,7 @@ export function Assistant({ queue, team, value, change, plan, open, visit, block
 }
 
 
-export function InboxPanel({ queue, team, close, blocked }: TeamActions & { close: () => void; blocked: boolean }) {
+export function InboxPanel({ queue, team, close, blocked, notice }: TeamActions & { notice?: ReactNode; close: () => void; blocked: boolean }) {
   const [todo, filter] = useState(false)
   const rows = queue.teams
   const rest = rows.filter(t => !queue.items.has(t.id))
@@ -195,6 +197,8 @@ export function InboxPanel({ queue, team, close, blocked }: TeamActions & { clos
     <nav><button className={todo ? '' : 'active'} onClick={() => filter(false)}>全部</button>
       <button className={todo ? 'active' : ''} onClick={() => filter(true)}>待我处理 {queue.items.size}</button></nav>
     <div className="desk-scroll">
+      <small className="inbox-scope">这里只列协作任务。普通对话的审批和待核实项请到对应会话查看。</small>
+      {notice}
       {blocked && <p role="alert">当前仅显示已保存状态，运行结果请重新核实。</p>}
       {queue.incomplete && <p role="alert">部分协作记录不完整，请到任务中心核实。</p>}
       {groups.slice(0, todo ? 1 : groups.length).map(group => group.list.length > 0 && <section key={group.title}>
@@ -253,7 +257,7 @@ function usageRows(t: Task): UsageRow[] {
   return runs
 }
 
-export function UsagePanel({ tasks, close }: { tasks: Task[]; close: () => void }) {
+export function UsagePanel({ tasks, close, notice }: { notice?: ReactNode; tasks: Task[]; close: () => void }) {
   const runs = tasks.flatMap(usageRows).sort((a, b) => (b.consumed ?? 0) - (a.consumed ?? 0))
   // 服务明确拒绝或已手工核实的未知回复没有可累计的用量，保留明细，不按零计费。
   const included = runs.filter(r => !r.consult)
@@ -264,13 +268,14 @@ export function UsagePanel({ tasks, close }: { tasks: Task[]; close: () => void 
   return <aside className="panel desk-usage" aria-label="用量与费用">
     <div className="desk-heading"><ChartNoAxesColumn /><h1>用量与费用</h1><button className="quiet end" aria-label="关闭用量" onClick={close}><X /></button></div>
     <div className="desk-scroll">
-      <p>统计本机已记录的任务、岗位咨询、提前准备和独立复核，不含画布生成与官方积分。订阅折算与实际扣费请对照服务账单。</p>
+      {notice}
+      <p>统计本机任务、岗位咨询、提前准备和独立复核。不含助手梳理、远程检测、画布生成和官方积分流水。实际扣费以服务账单为准。</p>
       {total && <div className="desk-totals"><span>输入<b>{tokens(total.input, total.estimated)}</b></span><span>输出<b>{tokens(total.output, total.estimated)}</b></span></div>}
-      {cost && <p title={cost.title}>{cost.text}</p>}
+      {cost && <p className="usage-total" title={cost.title}>{cost.text}{cost.text === '金额未知' && '，请核对账单。'}</p>}
       {!!unresolved && <p>另有 {unresolved} 项在途或待核实，金额未知，未计入合计。</p>}
       {!!unreported && <p>另有 {unreported} 项咨询被拒绝或已核实但无用量，未计入合计。</p>}
-      <h3>最近运行{runs.length > 80 ? ' · 显示最近 80 项' : ''}</h3>
-      {!runs.length && <p>还没有用量记录</p>}
+      {!runs.length ? <p>还没有用量记录</p> : <details className="usage-runs">
+      <summary>最近运行 · {runs.length} 项{runs.length > 80 ? '（显示最近 80 项）' : ''}</summary>
       {runs.slice(0, 80).map(op => {
         const fee = money(op.usage)
         return <div className="desk-run" key={op.id}>
@@ -278,6 +283,7 @@ export function UsagePanel({ tasks, close }: { tasks: Task[]; close: () => void 
           <span title={fee?.title}>{fee?.text || '金额未知'}</span>
         </div>
       })}
+      </details>}
     </div>
   </aside>
 }

@@ -61,6 +61,7 @@ function App() {
   const positions = useRef(new Map<string, ReadingPosition>())
   const [origin, remember] = useState<{ task: string; history: number; page: Page }>()
   const [landing, land] = useState('')
+  const [inboxTask, focusInbox] = useState('')
   const [switching, switchTask] = useState(false)
   const [launch, prepare] = useState<Launch>()
   const [goal, describe] = useState('')
@@ -153,6 +154,7 @@ function App() {
           if (pick.target) {
             chooseTeam(pick.target.id)
             land(pick.id)
+            focusInbox(pick.target.direct ? '' : pick.target.id)
           }
           if (pick.returning) remember(undefined)
           turn(pick.dest)
@@ -294,6 +296,7 @@ function App() {
     void library.reload()
   }
   const toTeams = (id?: string) => {
+    focusInbox('')
     inspect(undefined)
     toggle(false)
     warn('')
@@ -379,6 +382,15 @@ function App() {
   const startIssue = cliProblem(data)
   const apiReady = data.settings?.profiles.some(p => !p.legacyOfficial && p.keySet && modelsOf(p).some(x => x.check?.ok && x.check.tools))
   const showSetup = !apiReady && (startIssue || (!data.tools && !data.settings?.clis && !tasks.length))
+  // 重启时只剩上次请求的编号。仅打开本机核实入口，不猜测原需求，也不重发。
+  const advice = data.advice
+  const adviceNotice = (advice?.status === 'unknown' || advice?.status === 'blocked') &&
+    <button className="advice-notice" disabled={!!failure || switching} onClick={() => {
+      if (data.parallel) send('parallel', { action: 'close' })
+      const prior = advice.scope && [...plans.current].find(([, draft]) => draft.receipt?.scope === advice.scope)
+      prepare({ mode: 'quick', source: prior ? prior[0] : 'center', goal: prior ? prior[1].goal : '' })
+      toTeams()
+    }}>{advice.status === 'unknown' ? '助手梳理结果未知，可能已计费 · 前往核实' : '助手梳理记录异常 · 查看处理说明'}</button>
   const configureModels = () => {
     toggle(false)
     if (page === 'canvas') configure({ tab: 'profiles', mediaFirst: true })
@@ -455,11 +467,11 @@ function App() {
           select={(id, history) => { inspectFile('changes'); select(id, history, 'workspace') }} />
       ) : page === 'teams' ? (
         <Boundary>
-          <TaskCenter key={landing} launch={launch} drafts={plans.current} canceled={(source, goal) => {
+          <TaskCenter key={landing} inboxTask={inboxTask} launch={launch} drafts={plans.current} canceled={(source, goal) => {
               if (source === 'home') { describe(goal); turn('home') }
               else if (source === t?.id) turn(planPage.current)
             }} consumed={() => prepare(undefined)} goalCreated={() => describe('')} data={data} queue={queue} send={send} blocked={!!failure || switching} notice={failure || error} menu={drawerButton}
-            chosen={teamId} choose={(id) => { warn(''); chooseTeam(id) }} open={(id, destination) => {
+            chosen={teamId} choose={(id) => { warn(''); focusInbox(''); chooseTeam(id) }} open={(id, destination) => {
               // 开发岗复用交付主任务。查看审批、对话走会话页，只有工作区入口才切换到差异。
               const item = queue.tasks.get(id)
               const workspace = destination !== 'chat' && !!item?.team
@@ -492,7 +504,7 @@ function App() {
             <button className="quiet end" aria-label="查看协作记录" onClick={() => toTeams()}>任务记录</button>
           </header>
           {(failure || error) && <div role="alert">{failure || error}</div>}
-          <Assistant setup={showSetup ? {
+          <Assistant notice={!inspector && adviceNotice} setup={showSetup ? {
             hint: startIssue || '首次使用，在这里选一种方式配置即可。',
             cli: () => configure({ tab: 'cli', cliId: data.settings?.executor.kind === 'cli' ? data.settings.executor.cliId : undefined }), service: () => configure({ tab: 'profiles' }),
           } : undefined} value={goal} change={describe} queue={queue} team={toTeams} visit={visit} open={open}
@@ -600,8 +612,8 @@ function App() {
       </main>
       )}
       {hasPanel && panel}
-      {inspector === 'inbox' && <InboxPanel queue={queue} team={openInbox} close={() => inspect(undefined)} blocked={!!failure} />}
-      {inspector === 'usage' && <UsagePanel tasks={tasks} close={() => inspect(undefined)} />}
+      {inspector === 'inbox' && <InboxPanel notice={adviceNotice} queue={queue} team={openInbox} close={() => inspect(undefined)} blocked={!!failure} />}
+      {inspector === 'usage' && <UsagePanel notice={adviceNotice} tasks={tasks} close={() => inspect(undefined)} />}
       <Tools current={inspector} toggle={openInspector} visit={visit} count={queue.items.size}
         panes={standard ? panes : []} pane={hasPanel || workspace ? at : undefined}
         display={key => {

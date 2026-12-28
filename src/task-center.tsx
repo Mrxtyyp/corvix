@@ -16,6 +16,7 @@ import { taskQueue } from './task-queue'
 import { inboxDescription } from './task-inbox'
 import { partialReply } from './reply-draft'
 import { useReplyDraft, type Submit } from './use-reply-draft'
+import { ReplyQuestions } from './reply-questions'
 import { ReviewFiles } from './task-center-files'
 import { when } from './sidebar'
 
@@ -53,6 +54,7 @@ export function TeamNotice({ queue, show, visible }: { queue: ReturnType<typeof 
   </button>
 }
 type Props = {
+  inboxTask?: string
   launch?: import('./sidebar').Launch
   drafts?: Map<string, PlanDraft>
   canceled?: (key: string, goal: string) => void
@@ -73,7 +75,7 @@ function suggest(list: AgentProfile[]) {
   return { dev: lead?.id ?? '', qa: fits(qa), arch: qa === arch ? '' : fits(arch) }
 }
 
-export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, data, queue, chosen, choose, open, agents, menu, send, blocked, notice }: Props) {
+export function TaskCenter({ inboxTask, launch, consumed, goalCreated, drafts, canceled, data, queue, chosen, choose, open, agents, menu, send, blocked, notice }: Props) {
   const [filter, setFilter] = useState('全部')
   const [query, setQuery] = useState('')
   const [editing, edit] = useState(false)
@@ -125,6 +127,7 @@ export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, da
   const filtered = filter === '待我处理' ? inbox : filter === '全部' ? matches : matches.filter((x) => x.status === filter)
   const view = filtered.find((x) => x.id === chosen) ?? filtered[0]
   // 预览只能向调度器请求取消。只读时收起弹窗，保留详情中的输入，不推断派发结果。
+  const focus = !!view && inboxTask === view.id && items.get(view.id)?.label === '待答复'
   const detail = blocked && view?.preview ? { ...view, preview: undefined } : view
   const showAll = () => { setQuery(''); setFilter('全部') }
   const off = blocked || busy
@@ -264,8 +267,8 @@ export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, da
                 </button>
               })}</div>
               {tasks.get(view.id)?.team?.flow
-                ? <WorkflowRun key={view.id} view={detail} tasks={tasks} submit={submit} open={open} off={off} data={data} notice={notice} action={items.get(view.id)?.label} />
-                : <Detail key={view.id} view={detail} tasks={tasks} data={data} submit={submit} open={open} off={off} send={send} action={items.get(view.id)?.label} />}
+                ? <WorkflowRun focus={focus} key={view.id} view={detail} tasks={tasks} submit={submit} open={open} off={off} data={data} notice={notice} action={items.get(view.id)?.label} />
+                : <Detail focus={focus} key={view.id} view={detail} tasks={tasks} data={data} submit={submit} open={open} off={off} send={send} action={items.get(view.id)?.label} />}
             </div>}
         </>}
   </main>
@@ -387,7 +390,8 @@ function PreparationList({ records, submit, disabled }: { records: Preparation[]
   </section>
 }
 
-function Detail({ view, tasks, data, submit, open, off, send, action }: {
+function Detail({ focus, view, tasks, data, submit, open, off, send, action }: {
+  focus?: boolean
   action?: string
   send: Command
   view: TeamView; tasks: Map<string, Task>; data: Data; submit: Submit; open: (id: string, destination?: 'chat') => void; off: boolean
@@ -464,7 +468,7 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
   const reset = () => { target(''); decide(undefined); pick(undefined); setChosen({}) }
   const confirm = () => reply.approve(reset)
   const cancel = () => !off && submit('cancel', { preview: preview!.id }, () => setChosen({}))
-  return <div className="ac-scroll"><div className="ac-details tc-detail">
+  const background = <>
     <div className="row"><span className={'mark ' + color(view.status)}>{followUp ? action : view.status}</span><small>第 {view.round} 轮 · 最多返工 {team.limit} 轮</small>
       <Delivery task={parent} view={view} disabled={off} sendBack={(body, teamRev) =>
         submit(stage === 'accept' ? 'return' : 'prepare', { text: body, teamRev, feedback: { version: parent.versions.length, hash: v.hash, round: view.round } })} />
@@ -480,8 +484,15 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
       return <div key={p.id}><span className="row"><Icon />{names[p.role]}</span><b>{p.title}</b>
         <small>{p.access === 'write' ? '可写' : '只读'} · {last?.verdict ?? last?.phase ?? '等待派发'}</small></div>
     })}</div>
+  </>
+  return <div className="ac-scroll"><div className={'ac-details tc-detail' + (focus ? ' answer-focus' : '')}>
+    {!focus && background}
     <div className="tc-next">
-      <div className="row" role="status"><b>{inboxDescription(view, action)}</b><small className="end" title={v.hash}>v1.{parent.versions.length} · {v.hash.slice(0, 8)}</small></div>
+      <div className="row" role="status">
+        {focus ? <b className="focus-name" title={parent.title}>{parent.title}</b> : <b>{inboxDescription(view, action)}</b>}
+        <small className="end" title={v.hash}>{focus && '待答复 · 第 ' + view.round + ' 轮 · '}v1.{parent.versions.length} · {v.hash.slice(0, 8)}</small>
+      </div>
+      {focus && <ReplyQuestions task={parent} view={view} open={open} disabled={disabled || !!preview} />}
       {parent.issue && <p>{parent.issue}</p>}
       {live.some((x) => x.phase === '等待进程组退出') && <small>回执已保存。进程全部退出后，系统会自动核对交付版本。</small>}
       {live.map((x) => <button key={x.id} disabled={off} onClick={() => open(x.task, 'chat')}>{member(x.role).title} · {
@@ -529,6 +540,7 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
       </>}
       {team.closed && <small>{when(team.closed.at)} · v1.{team.closed.version} · {team.closed.accepted ? '人工验收，代码尚未合并' : '已终止，保留工作记录'}</small>}
     </div>
+    {focus && <details className="answer-background"><summary>任务背景、验收条件与岗位</summary>{background}</details>}
     <PreparationList records={records} submit={submit} disabled={disabled || !!preview} />
     <section>
       <div className="row"><h3>交付文件</h3><button className="quiet end" onClick={() => open(parent.id)} disabled={off}>打开工作区<ArrowUpRight /></button></div>

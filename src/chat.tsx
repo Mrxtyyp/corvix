@@ -195,7 +195,14 @@ export function ChatTab({ m, data, plan, positions, live, error, mentioned, conf
       >
         {!!chat?.earlier && <p className="muted middle">更早的 {chat.earlier} 条记录没有显示，全文保存在本机</p>}
         {!items.length && <Welcome t={t} />}
-        {foldNotes(items, (x) => ends.has(x.id)).map((group) =>
+        {groupLimits(foldNotes(items, (x) => ends.has(x.id))).map((group) =>
+          rateLimited(group[0]) ? <details className="rate-limit" key={group[0].id} data-message={group[0].id}>
+            <summary>服务限流（HTTP 429）· {group.filter(rateLimited).length} 次。请稍后手动重试，或检查服务额度。</summary>
+            {group.map(x => <Fragment key={x.id}>
+              <p className="note error">{time(x.at)} · {x.text}</p>
+              {ends.has(x.id) && <Usage op={ends.get(x.id)!} />}
+            </Fragment>)}
+          </details> :
           group[0].consult ? <ConsultResult key={group[0].id} m={m} batch={group[0].consult} agents={data.agents} /> :
           group.length > 1 ? (
             <details className="notes" key={group[0].id}>
@@ -268,6 +275,25 @@ function Welcome({ t }: { t: Task }) {
   )
 }
 
+function rateLimited(item: ChatItem) {
+  return item.kind === 'note' && item.tone === 'error' && /^模型服务返回 HTTP 429\b/.test(item.text)
+}
+
+// 只收起连续限流及同一轮紧随其后的退出说明，其他错误和用户消息仍留在原处。
+function groupLimits(groups: ChatItem[][]) {
+  const out: ChatItem[][] = []
+  for (const group of groups) {
+    const current = group[0]
+    const last = out.at(-1)
+    const previous = last?.at(-1)
+    const exit = current.op && current.op === previous?.op && current.kind === 'note' &&
+      current.tone === 'error' && current.text === '这一轮没有正常结束 · 非零退出'
+    if (last && rateLimited(last[0]) && group.length === 1 && (rateLimited(current) || exit)) last.push(current)
+    else out.push(group)
+  }
+  return out
+}
+
 function Usage({ op }: { op: Op }) {
   // Codex 会报实际用的模型；旧记录没有，就写设置里指定的。
   const model = op.usage?.models?.join(' → ') || op.usage?.model || op.tool?.model
@@ -283,7 +309,7 @@ function Usage({ op }: { op: Op }) {
       {used && <span>输入 {tokens(used.input, used.estimated)}</span>}
       {hit && <span title="这一轮的输入里，命中缓存的比例">缓存命中 {hit}</span>}
       {used && <span>输出 {tokens(used.output, used.estimated)}</span>}
-      {cost && <span title={cost.title}>{cost.text}</span>}
+      {cost && <span className={cost.text === '金额未知' ? 'cost-unknown' : undefined} title={cost.title}>{cost.text}</span>}
       {op.phase !== '正常退出' && <span className="mark yellow">{op.phase}</span>}
     </p>
   )
@@ -734,7 +760,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
         {op && !unsent && (queueProblem ? queueProblem + ' · ' : '插话交给当前轮，下一轮只暂存 · ')}
         {access === 'read' ? '只能看代码' : target.kind === 'codex' ? '在沙箱里直接改，越界时来问你' : agent && !agent.commands ? '仅可提出补丁，命令已禁用' : '补丁和命令仍逐次批准'} · 发给 {target.host} · {target.kind === 'codex' ? 'Codex 登录账户' : target.billing || '服务商计费'}
         {used && ` · 已用 ${tokens(used.input, used.estimated)} / ${tokens(used.output, used.estimated)} tokens`}
-        {cost && (
+        {cost && cost.text !== '金额未知' && (
           <>
             {' · '}
             <span title={cost.title}>{cost.text}</span>

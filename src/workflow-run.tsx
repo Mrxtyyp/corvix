@@ -12,6 +12,7 @@ import { TeamDecision } from './team-decision'
 import { when } from './sidebar'
 import { partialReply } from './reply-draft'
 import { useReplyDraft, type Submit } from './use-reply-draft'
+import { ReplyQuestions } from './reply-questions'
 import { ReviewFiles } from './task-center-files'
 import { quickPlans, recommend, roleOrder, suggestFlow, suggestTitle, teamLimits, usable } from './quick-task'
 
@@ -153,13 +154,14 @@ export function WorkflowSetup({ unavailable, initialGoal = '', changed, saved, r
 
 const labels = { ready: '待派发', blocked: '等前置', approval: '待确认', running: '执行中', retry: '待核实', rework: '需返工', done: '已完成' }
 type Props = {
+  focus?: boolean
   action?: string
   view: TeamView; tasks: Map<string, Task>; data: Data; off: boolean; notice?: string
   open: (id: string, destination?: 'chat') => void
   submit: Submit
 }
 
-export function WorkflowRun({ view, tasks, data, off, notice, open, submit, action }: Props) {
+export function WorkflowRun({ focus, view, tasks, data, off, notice, open, submit, action }: Props) {
   const parent = tasks.get(view.id)!
   const team = parent.team!
   const flow = team.flow!
@@ -199,7 +201,9 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit, acti
   const finished = team.closed
   const attempts = turns.filter((x) => x.node === current.id).reverse()
   const history = flow.approvals.filter((a) => a.node === current.id)
-  return <div className="ac-scroll"><div className="ac-details tc-detail wf-execution">
+  const input = <textarea rows={2} aria-label="本批补充" placeholder="仅发送给本批岗位" readOnly={off} aria-invalid={longMessage}
+            aria-describedby={longMessage ? 'batch-limit' : undefined} value={message} onChange={(e) => type(e.target.value)} />
+  const background = <>
     <div className="row"><small>{flow.title} · 第 {round} 轮 · v1.{version}</small>
       <Delivery task={parent} view={view} disabled={off} notice={notice}
         sendBack={text => { changeReason(text); decide('restart-flow') }} />
@@ -211,25 +215,30 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit, acti
       {team.people.map((p) => <p key={p.id}>{roleNames[p.role]} · {p.title} · {p.detail}</p>)}
       {flow.resets.map((x) => <p key={x.round}>第 {x.round} 轮退回 · {x.reason}</p>)}
     </details>
+  </>
+  return <div className="ac-scroll"><div className={'ac-details tc-detail wf-execution' + (focus ? ' answer-focus' : '')}>
+    {!focus && background}
     <div className="tc-next">
-      <div className="row" role="status"><b>{replying ? '等待你答复' : view.label}</b>
-        <small>{rows.filter((r) => r.status === 'done').length} / {nodes.length} 个节点</small>
-        <button className="quiet end" disabled={off} onClick={() => open(parent.id)}>工作区<ArrowUpRight /></button></div>
+      <div className="row" role="status">
+        {focus ? <><b className="focus-name" title={parent.title}>{parent.title}</b><small>待答复 · 第 {round} 轮 · v1.{version}</small></> :
+          <><b>{replying ? '等待你答复' : view.label}</b><small>{rows.filter((r) => r.status === 'done').length} / {nodes.length} 个节点</small></>}
+        <button className="quiet end" disabled={off} onClick={() => open(parent.id)}>工作区<ArrowUpRight /></button>
+      </div>
+      {focus && <ReplyQuestions task={parent} view={view} open={open} disabled={off || !!preview} />}
       {parent.issue && <p role="alert">{parent.issue}</p>}
       {active.map((x) => <button key={x.id} disabled={off} onClick={() => open(x.task, 'chat')}>
         {member(x.role).title} · {x.pending ? '处理审批' : /未知|核实|失联/.test(x.phase) ? '核实执行结果' : x.phase + ' · 查看或停止'}<ArrowUpRight /></button>)}
       {next.length > 0 && <>
-        <small>{next.map((x) => name(x.node) + ' · ' + member(x.role).title).join('，')}</small>
-        {replying ? <small>{view.write && view.status === '待审批' ? '已写入但尚未交付，请先核对工作区的改动和提问。' : '请核对节点里的提问。'}确认后答复会发给本批全部岗位，可能再次计费。</small> :
+        {(!focus || next.some(x => !x.retry)) && <small>{next.map((x) => name(x.node) + ' · ' + member(x.role).title).join('，')}</small>}
+        {replying ? <small>{view.write && view.status === '待审批' ? '已写入但尚未交付，请先核对工作区的改动和提问。' : focus ? '' : '请核对节点里的提问。'}确认后答复会发给本批全部岗位，可能再次计费。</small> :
           next.some((x) => x.retry) && <small>先核实上次输出和账单。重试只包含未完成的岗位，可能再次计费。</small>}
         {!view.write && files.length > 0 && <ReviewFiles files={files} tracked={tip.diff.length} selected={chosen}
           change={(files) => pick({ version, files })} />}
         {partial && <details><summary>查看上次并行答复（仅供复制）</summary><p className="tc-copy">{partial}</p></details>}
-        <details key={next.some((x) => x.retry) ? 'retry' : 'new'} open={next.some((x) => x.retry)}>
+        {focus ? input : <details key={next.some((x) => x.retry) ? 'retry' : 'new'} open={next.some((x) => x.retry)}>
           <summary>{message ? '已填写补充说明' : '补充说明或答复（可选）'}</summary>
-          <textarea rows={2} aria-label="本批补充" placeholder="仅发送给本批岗位" readOnly={off} aria-invalid={longMessage}
-            aria-describedby={longMessage ? 'batch-limit' : undefined} value={message} onChange={(e) => type(e.target.value)} />
-        </details>
+          {input}
+        </details>}
         {longMessage && <p className="conflict" role="alert" id="batch-limit">请将本批补充缩短到 1200 个字符以内再预览。</p>}
       </>}
       {!finished && !active.length && <div className="row">
@@ -241,6 +250,7 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit, acti
       </div>}
       {finished && <small>{when(finished.at)} · {finished.accepted ? '人工验收，代码尚未合并' : '已终止，保留历史记录'}</small>}
     </div>
+    {focus && background}
     <div className="wf-run-map">
       <Diagram nodes={nodes} current={current} select={select} states={states}
         plan={analyze({ version: flow.version, name: flow.title, nodes })} />
