@@ -55,6 +55,17 @@ def manifest(folder):
     return result
 
 
+VERSION = re.compile(r'(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,3})){2}(?:-(?:beta|rc)\.[1-9][0-9]{0,4})?')
+BUILD = re.compile(r'[1-9][0-9]{0,3}(?:\.(?:0|[1-9][0-9]?)){2}')
+
+
+def build_number(commit):
+    # 首段从 200 起，避开已分发的 104.5.x。按完整祖先数计算，合并后也单调递增。
+    check(git('rev-parse', '--is-shallow-repository') == 'false', '自动编号要求完整历史')
+    count = int(git('rev-list', '--count', commit))
+    return f'{200 + count // 10000}.{count // 100 % 100}.{count % 100}'
+
+
 def payload(src, dest, commit):
     meta = json.loads((src / 'package.json').read_bytes())
     data = {key: meta[key] for key in ('name', 'version', 'private', 'type', 'main')}
@@ -116,6 +127,9 @@ def icon(src, temp, target):
 def build_app(temp, src, commit, build, archive, identity=None):
     meta = json.loads((src / 'package.json').read_bytes())
     version = meta['version']
+    check(VERSION.fullmatch(version), '仅支持正式版或 beta.N / rc.N')
+    lock = json.loads((src / 'package-lock.json').read_bytes())
+    check(version == lock['version'] == lock['packages']['']['version'], '版本清单不一致')
     electron = meta['devDependencies']['electron']
     checksums = json.loads((src / 'node_modules/electron/checksums.json').read_bytes())
     check(digest(archive) == checksums[f'electron-v{electron}-darwin-arm64.zip'], 'Electron 归档校验失败')
@@ -161,7 +175,7 @@ def verify_volume(volume, commit):
     check((volume / '.corvix-dmg').read_text() == commit, '构建标记不符')
 
 
-def verify_dmg(dmg, temp, expected, commit, team=None, assess=False):
+def verify_dmg(dmg, temp, expected, commit, team=None, assess=False, release=None):
     from ds_store import DSStore
     if team:
         signing.verify_signature(dmg, team, 'image', IDENTIFIER + '.dmg')
@@ -186,6 +200,9 @@ def verify_dmg(dmg, temp, expected, commit, team=None, assess=False):
             verify_payload(resources, manifest(resources / 'app'))
             package = json.loads((resources / 'app/package.json').read_bytes())
             check(package.get('buildCommit') == commit, '应用清单与构建标记不符')
+        if release:
+            check(info['CFBundleVersion'] == release['build'] and package['version'] == release['version']
+                  and info['CFBundleShortVersionString'] == release['version'].split('-')[0], '目标版本与包内信息不一致')
         actual = manifest(installed)
         if expected is not None:
             check(actual == expected, '映像与签名前后核验的副本不一致')
@@ -218,7 +235,7 @@ def main():
     import dmgbuild
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--electron-zip', required=True, type=Path)
-    parser.add_argument('--build', required=True)
+    parser.add_argument('--build', help='默认从完整提交历史生成三段编号')
     parser.add_argument('--output', type=Path, default=PROJECT / 'release')
     parser.add_argument('--signing', choices=['local', 'developer-id'], default='local')
     parser.add_argument('--team', help='开发者团队 ID，仅用于 Developer ID 签名')
@@ -230,9 +247,11 @@ def main():
         check(args.team is None and args.identity is None, '指定团队时必须显式使用 --signing developer-id')
         identity = None
     check(platform.system() == 'Darwin' and platform.machine() == 'arm64', '需要 Apple 芯片 Mac')
-    check(re.fullmatch(r'[0-9]{1,4}\.[0-9]{1,2}\.[0-9]{1,2}', args.build), '请指定三段构建号')
     check(not git('status', '--porcelain'), '请先提交全部改动')
     commit = git('rev-parse', 'HEAD')
+    if args.build is None:
+        args.build = build_number(commit)
+    check(BUILD.fullmatch(args.build), '无效的三段构建号')
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output, prefix='.beta-') as name:
