@@ -106,6 +106,15 @@ For a unique match on the same account and model, choose 更新旧版授权 (Upd
 3. **Approve changes.** With a model service, you approve every patch and every command. Codex edits the task worktree directly inside its sandbox and asks only when it needs network access or wants to write elsewhere.
 4. **Review and accept.** Request a review under 变更 (Changes) in the right panel, then record your evidence for each criterion under 验收 (Acceptance).
 
+**Steer now or save for later**
+
+- Use 插话 to send a correction to the running executor. Once handed to the executor, it cannot be withdrawn from the draft queue.
+- Use 下一轮 to save plain text locally for later. Each project or agent chat holds up to 10 drafts of 4,000 characters each. [The sidebar shows the count even when you switch chats](docs/assets/desk-next-turn-narrow.png).
+- Expand 下一轮待发 to edit, reorder or withdraw drafts. When the current run ends, select 预览第一条 and check the text, model, permissions and billing source. Confirm to send only the first item. Canceling, changing models and restarting never send drafts automatically. Collapse the list to hide it or use 停止 to stop a run.
+- If the executor returns unused input, edit it and save it for the next turn. Select 已处理，不发送 to acknowledge it without sending anything. The composer keeps the text.
+
+![Two pending messages in a conversation](docs/assets/desk-next-turn.png)
+
 **Ask several agents in a project chat**
 
 1. Type `@` or `＠`, or click the @ button. Choose with ↑ ↓ and add with Return or Tab. Repeat for up to six recipients. Select a name to replace it, × to remove it, or press Backspace with an empty draft to remove the last recipient.
@@ -177,6 +186,14 @@ After closing the plan dialog, reopen it from the same place in the current wind
 **Dispatch separately.** 创建并预览 saves the task locally and opens a preview of the first batch. Cancel to keep the task without sending work. Each batch needs its own approval.
 
 **Return from the inbox.** Open an item by role, round and version. Reading leaves the item pending. Select [返回原对话](docs/assets/desk-inbox-focus.png) to resume at your reading position with your draft intact in the same window. [A20 first-stage verification](docs/product/acceptance.en.md#a20-plan-inbox)
+
+**Review a delivery and request changes**
+
+Open 核对交付 in a collaboration chat or the task center. Check the current round, version, formal results and original dispatch text. Pick a file and use 加入意见 beside a changed section, a criterion or a review result. Continue editing in the task center in the same window.
+
+Choose 预览批量返工 to inspect the combined text. A standard collaboration sends the confirmed request to the developer. A workflow starts a new round and requires separate dispatch approval. Locate comments again if the version changes. Review the new delivery before accepting it. Acceptance never commits, merges or pushes Git code. [A20 acceptance record](docs/product/acceptance.en.md#a20-close)
+
+![Collect review feedback and file comments for the next revision](docs/assets/desk-delivery-feedback.png)
 
 **Find what needs you.** 待我处理 groups requests for permission, uncertain results, questions, rework, human decisions and dispatches. Search narrows the list. The sidebar shows the total across tasks. New files stay unselected until you explicitly choose them. [Workflow instructions and the acceptance trial](docs/product/workflow-templates.md).
 

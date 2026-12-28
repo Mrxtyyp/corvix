@@ -4,6 +4,31 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a20-close"></a>
+
+## 2026-12-28 · Next-turn drafts, rework and A20 field trial
+
+[A20](https://github.com/iquhe/corvix/issues/212) issues [#217](https://github.com/iquhe/corvix/issues/217) and [#218](https://github.com/iquhe/corvix/issues/218) started from `28d198f`. Delivery code `6bd2b1e`. Both independent Orca reviews passed. A timing-sensitive consultation test was then isolated in `59b18c5` and the full suite rerun. Product sources match the reviewed version.
+
+**Building the Corvix sidebar in Corvix**　We cloned `c07965d` locally without a remote. On an Apple silicon Mac, Computer Use started a plan from project chat with three criteria, a developer and two read-only reviewers. Canceling the first preview started zero runs. The developer then changed `src/sidebar.tsx` and `test/ui-view.test.mjs`. Both files matched the accepted worktree byte for byte when integrated into `495a9b5`.
+
+| Client run | Elapsed | Receipt |
+| --- | ---: | --- |
+| Development | 69.898 s | Normal exit, delivered v1.3 |
+| Testing | 42.249 s | Read-only, 77 UI tests passed |
+| Architecture | 40.958 s | Read-only, checked status priority and isolation of draft text |
+
+All three runs used separate conversations with the same signed-in Codex CLI and subscription model. Two batch approvals started three runs. The two reviews overlapped for about 41 seconds and both matched delivery fingerprint `2eebbd46457d`. Inspecting the original requests and canceling a combined feedback preview started no further runs. We [checked a 720 × 520 sidebar with 10 drafts and a pending approval](../assets/desk-next-turn-narrow.png) before recording one manual acceptance. Restarting the scheduler preserved three runs and the accepted status. No commit or push occurred during acceptance.
+
+**Separate loopback trials** used temporary projects and the real scheduler.
+
+- We [queued two messages](../assets/desk-next-turn.png) during a delayed first turn, changed their order, edited the first one, removed the other and canceled a preview. The request count stayed at one. Explicit confirmation sent the edited draft once and the count on the sidebar cleared.
+- We [combined two reviews and one file comment](../assets/desk-delivery-feedback.png) on v1.2. After a separate patch approval, both roles reviewed v1.3 before manual acceptance. Neither Git HEAD moved. Only the delivery worktree contained the added file.
+
+**Regression and limits**　All 1,068 tests passed on Node.js 22.14.0 with none skipped. Separate checks passed 11 upgrade cases, 29 Electron 45.8.1 window suites and 10 extra scenarios. Type checking and build passed. The main bundle exceeds 500 kB and some macOS logs contain Electron Helper resource warnings. Metered APIs, real credit charges, heterogeneous providers and forcibly terminating a live CLI were outside this trial. Screenshots use isolated demo data.
+
+Run `npm run build` and `node --test test/next-turn.test.mjs test/chat-codex.test.mjs test/ui-view.test.mjs test/task-center.test.mjs`. Run `node scripts/start.cjs` with each of `test/chat-draft.electron.cjs`, `test/team-decision.electron.cjs` and `test/workbench.electron.cjs` for focused desktop coverage.
+
 <a id="a20-roles"></a>
 
 ## 2026-12-28 · Multi-agent consultation and activity

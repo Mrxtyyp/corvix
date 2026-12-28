@@ -4,6 +4,31 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="a20-close"></a>
+
+## 2026-12-28 · 下一轮消息、交付返工与 A20 实际开发
+
+[A20](https://github.com/iquhe/corvix/issues/212) 的 [#217](https://github.com/iquhe/corvix/issues/217) 和 [#218](https://github.com/iquhe/corvix/issues/218) 基于 `28d198f` 开发。交付代码 `6bd2b1e`。Orca 两岗独立复验通过。随后仅修订了咨询双击测试，在 `59b18c5` 固定回执到达顺序后重跑全量回归。产品源码与两岗复验版本一致。
+
+**用 Corvix 开发自己的侧栏**　将 `c07965d` 克隆到无远端的独立目录。在 Apple 芯片 Mac 上用 Computer Use 从原项目对话发起协作，明确三个条件，确认 1 个可写岗位和 2 个只读岗位。首次预览后取消，零运行。再次确认后由客户端开发岗实际修改 `src/sidebar.tsx` 和 `test/ui-view.test.mjs`。两个文件按字节核实后集成到 `495a9b5`。
+
+| 客户端运行 | 用时 | 回执 |
+| --- | ---: | --- |
+| 开发实施 | 69.898 秒 | 正常退出，交付 v1.3 |
+| 测试 | 42.249 秒 | 同一版只读，77 项界面测试通过 |
+| 架构 | 40.958 秒 | 同一版只读，核对状态优先级与正文隔离，通过 |
+
+3 次运行均使用同一已登录的 Codex CLI 与订阅模型，分属不同对话。2 次批量派发授权，2 个复验岗位实际重叠约 41 秒。测试和架构输入均匹配开发交付指纹 `2eebbd46457d`。在交付面板对照原文、文件片段和验收条件，取消合并意见预览，没有发起额外运行。补测 [720 × 520 窗口中「待发 10」与审批标识](../assets/desk-next-turn-narrow.png)后，确认验收一次。重启调度器后仍为 3 次运行、已验收，未自动重发，源仓库没有新提交，也未设置远端。
+
+**隔离替身演练**　以下路径采用本机回环服务，单独统计。
+
+- [下一轮待发](../assets/desk-next-turn.png)在首轮等待期间添加两条并调整顺序，首轮结束后编辑队首、撤回冗余项、取消预览，仍只有首轮请求。手动确认后共 2 次请求，最后一条正文与修改后队首一致，待发计数归零。
+- [批量返工](../assets/desk-delivery-feedback.png)从临时订单项目的 v1.2 合并两岗反馈和一个文件片段。第二轮单独批准新增的说明文件。v1.3 重新交由测试和架构只读复验，通过后才记录人工验收。源仓库 HEAD 与工作树 HEAD 均未变化，文件只存在于临时交付目录。
+
+**回归与边界**　Node.js 22.14.0 全量 1,068 项通过，零跳过。另有 11 项跨版本恢复、29 组 Electron 45.8.1 窗口测试和 10 个专项。类型检查和构建通过，保留主脚本超过 500 kB 的提示。部分 macOS 测试日志出现 Electron Helper 资源目录警告。未实测线上按量 API、官方积分扣减、异构模型或强杀在途的真实 CLI。截图均使用脱敏演示数据。
+
+复跑可使用 `npm run build`、`node --test test/next-turn.test.mjs test/chat-codex.test.mjs test/ui-view.test.mjs test/task-center.test.mjs`，再用 `node scripts/start.cjs` 分别运行 `test/chat-draft.electron.cjs`、`test/team-decision.electron.cjs` 与 `test/workbench.electron.cjs`。
+
 <a id="a20-roles"></a>
 
 ## 2026-12-28 · 多岗咨询与岗位状态
