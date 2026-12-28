@@ -106,6 +106,16 @@ For a unique match on the same account and model, choose 更新旧版授权 (Upd
 3. **Approve changes.** With a model service, you approve every patch and every command. Codex edits the task worktree directly inside its sandbox and asks only when it needs network access or wants to write elsewhere.
 4. **Review and accept.** Request a review under 变更 (Changes) in the right panel, then record your evidence for each criterion under 验收 (Acceptance).
 
+**Ask several agents in a project chat**
+
+1. Type `@` or `＠`, or click the @ button. Choose with ↑ ↓ and add with Return or Tab. Repeat for up to six recipients. Select a name to replace it, × to remove it, or press Backspace with an empty draft to remove the last recipient.
+2. Enter a shared question of up to 2,000 characters. Choose 预览咨询 to [inspect each destination, model, billing source and message](docs/assets/desk-consult-preview.png). Canceling keeps the draft and recipients. Confirmation sends one request per agent. Your provider balance or Corvix credits may be charged.
+3. [Read replies and usage in the original chat](docs/assets/desk-consult-replies.png). Preview and confirm a retry for a failed recipient individually. After correcting a profile or re-enabling the agent, review the updated instructions and destination before resending the original question. If delivery is uncertain, check the provider bill or credit history first. Restarting never resends or restores a previous approval.
+
+![Adding another recipient to a consultation](docs/assets/desk-consult-picker.png)
+
+Consultations use enabled text API agents assigned to this project or a private space. Each agent receives only the question and its own role instructions. Chat history, project files, Skills and replies from peers stay out of the request. For CLI execution, edits or formal review, use 协作计划 (Collaboration plan).
+
 **If a preview expires.** Changing the executor, review service or model invalidates the old approval, even if you switch back. Running a new capability check for the built-in agent also requires a new preview. Reviews configured through environment variables also need a fresh preview after a restart. Select 重新预览 (Preview again) to reuse the selected files or findings. Check the new recipient and content before approving. If you removed the recipient, cancel and configure a replacement in Models and tools.
 
 Earlier interface example — [When the reviewer changes, the expired preview explains why and offers Cancel and Preview again.](docs/assets/corvix-alpha-preview.png)
@@ -143,6 +153,10 @@ Open 成员 (Members) to create a role with instructions, a model from the share
 Each chat starts read-only and requires recipient consent. Use a private space, a read-only folder or an isolated worktree for a Git repository with commits. API roles may disallow command requests. Each permitted patch or command still needs approval. Codex uses its own local configuration and sandbox, which does not restrict reads to the selected directory.
 
 ![Member settings and recent role activity.](docs/assets/desk-agents.png)
+
+**Follow a role.** Expand a status in chat or open 成员 (Members) to check active work, approvals, process exits and unresolved requests. Select the task name to return to its conversation. Collapsing the details leaves work running. Text consultation holds no worktree. Request context shows the reported input for a single request only. Totals and estimates are labeled separately. [Verification notes](docs/product/acceptance.en.md#a20-roles)
+
+![A role’s activity, source conversation and usage](docs/assets/desk-member-progress.png)
 
 ### Task center
 

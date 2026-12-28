@@ -4,6 +4,26 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a20-roles"></a>
+
+## 2026-12-28 · Multi-agent consultation and activity
+
+[The second part of A20](https://github.com/iquhe/corvix/issues/212) covers [#214 project chat](https://github.com/iquhe/corvix/issues/214) and [#216 role activity](https://github.com/iquhe/corvix/issues/216). Baseline `ccc6723`, code `b786575`. Independent review found issues with labels, recipient checks and retries after a profile change. Both the test engineer and architect verified the fixes on the same commit.
+
+**Computer Use on Apple silicon** exercised isolated Electron windows, temporary Git projects, the scheduler and a loopback model stub. Neither client trial used live inference or Corvix credits.
+
+| Scenario | Observation |
+| --- | --- |
+| [Recipients](../assets/desk-consult-picker.png) | We selected two roles with @, ＠ and Return. Canceling the [per-role preview](../assets/desk-consult-preview.png) kept the draft and both recipients. No consultation request was sent. |
+| [Parallel replies](../assets/desk-consult-replies.png) | One confirmation sent one request per role. The tester received HTTP 429. The architect replied after 16 seconds. Collapsing the details and navigating through Members left the request running. A separate preview and confirmation retried the tester alone. Both answered, with two requests to the tester and one to the architect. No formal task was created. |
+| [Member activity](../assets/desk-member-progress.png) | Text consultation held no worktree. In a separate patch trial the chat and member view showed the same pending approval. Returning kept the same approval ID and workspace. Rejecting it ended the run normally and no file was created. |
+| Changed profile | Disabling a recipient showed a reason in the original chat. After re-enabling, the retry preview highlighted the updated profile. Confirmation sent only to the original failed role. Pasting `@qa` could not send to the default executor. Selecting the role showed `@QA`. |
+| Usage | A single confirmed prompt reported 100 input tokens. In a two-request run the totals were 200 in and 40 out. Single-request context remained unknown for that run. |
+
+**Regression** passed all 1,058 Node.js 22.14.0 tests without skips. Separate checks covered 11 upgrades, 29 Electron 45.8.1 window suites and 10 extra scenarios. They exercised keyboard replacement and removal, narrow layouts, returning to chat, duplicate approval, project boundaries, version changes, sensitive input, late replies, restart and individual retries. The main bundle still exceeds 500 kB. Some macOS logs include an Electron Helper resource warning.
+
+**Focused checks** use `npm run build`, `node --test test/consult.test.mjs test/ui-view.test.mjs test/agent-center.test.mjs test/handoff-packet.test.mjs` and `node scripts/start.cjs test/workbench.electron.cjs`. Screenshots use isolated demo data. Production billing, top-ups, external service availability and long-term project trials were outside this check.
+
 <a id="a20-plan-inbox"></a>
 
 ## 2026-12-28 · Collaboration planning and inbox navigation

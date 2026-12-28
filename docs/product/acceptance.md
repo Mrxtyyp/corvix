@@ -4,6 +4,26 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="a20-roles"></a>
+
+## 2026-12-28 · 多岗咨询与岗位状态
+
+[A20 第二阶段](https://github.com/iquhe/corvix/issues/212) 包含 [#214 项目对话咨询](https://github.com/iquhe/corvix/issues/214) 和 [#216 实时岗位状态](https://github.com/iquhe/corvix/issues/216)。共同基线 `ccc6723`，交付代码 `b786575`。首次独立复核发现收件人标签、误发保护和岗位配置变化后的补问问题。修复后，Orca 测试开发工程师与技术架构师 - 1号分别复验通过。
+
+**Computer Use 真机验收** 使用 Apple 芯片 Mac、独立 Electron 窗口、临时 Git 项目、真实调度器和回环模型替身。两项演练均没有使用线上推理服务或官方积分。
+
+| 场景 | 实际结果 |
+| --- | --- |
+| [选择收件人](../assets/desk-consult-picker.png) | 分别输入半角和全角 @，回车选中测试、架构两岗。取消[逐岗预览](../assets/desk-consult-preview.png)后问题和两名收件人保留，咨询请求数为 0。 |
+| [并行答复](../assets/desk-consult-replies.png) | 确认一次，两岗各收 1 笔。测试岗返回 HTTP 429，架构岗延迟 16 秒回复。收起状态、切换成员页和回跳均不影响在途请求。补问预览仅含测试岗，再确认后两岗均已答复。测试共 2 次、架构 1 次，正式任务 0 个。 |
+| [成员详情](../assets/desk-member-progress.png) | 文字咨询不占用工作树。另一场演练的补丁在对话与成员页均显示「等批准」。跳转前后审批编号和工作树相同，拒绝后正常退出，目标文件未生成。 |
+| 岗位配置变化 | 停用失败岗位后原会话显示停用原因。重新启用后，补问预览提示配置变化并展开新材料。再次确认后只向原岗位补问，成功岗位未重发。另测粘贴小写 `@qa` 不会误发，手选后显示 `@QA`。 |
+| 用量 | 咨询等待时请求上下文未知。单次答复上报 100 个输入 token 时显示 100。补丁演练共 2 次请求，显示合计输入 200、输出 40，单次上下文仍标为未知。 |
+
+**回归** 使用 Node.js 22.14.0。全量 1058 项通过，零跳过。另有 11 项升级检查、29 组 Electron 45.8.1 窗口测试及 10 个附加专项。窗口回归包含键盘替换和移除收件人、窄窗口下派发轮次与结论同时可见、成员跳回原会话。调度器回归包含重复确认、跨项目、旧版本、敏感内容、迟到回复、重启和核实后单岗补问。构建保留主脚本超过 500 kB 的提示。部分 macOS 测试日志有 Electron Helper 资源目录警告。
+
+**定向复跑** 执行 `npm run build`、`node --test test/consult.test.mjs test/ui-view.test.mjs test/agent-center.test.mjs test/handoff-packet.test.mjs` 和 `node scripts/start.cjs test/workbench.electron.cjs`。截图来自隔离演示。未验证真实扣费、充值、远程服务可用性或真实项目长周期试用。
+
 <a id="a20-plan-inbox"></a>
 
 ## 2026-12-28 · 协作计划与收件箱回跳
