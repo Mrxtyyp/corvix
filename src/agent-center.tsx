@@ -48,7 +48,7 @@ function copyName(source: string, list: AgentProfile[]) {
 }
 
 type Props = { developerFor?: Task | true; resume?: () => void; data: Data; send: Command; blocked: boolean; notice?: string; menu: ReactNode; chosen: string; choose: (id: string) => void; select: (task: string) => void; started: () => void; settings: (cliId?: string) => void }
-type Editing = { draft: Draft; original?: AgentProfile; copying?: boolean }
+type Editing = { needsProject?: boolean; draft: Draft; original?: AgentProfile; copying?: boolean }
 
 export function AgentCenter({ developerFor, resume, data, send, blocked, notice, menu, chosen, choose, select, started, settings }: Props) {
   const list = data.agents ?? []
@@ -62,7 +62,10 @@ export function AgentCenter({ developerFor, resume, data, send, blocked, notice,
     // 将沿用服务默认模型的旧引用解析到明确的模型 ID，避免保存岗位时缺少模型。
     const executor = selected && selected.kind !== 'invalid' ? roleOption(data, selected)?.value ?? blank.executor : blank.executor
     // 只带入项目和已配置的执行者引用，不继承原对话的写入、命令或发送许可。
-    return { draft: { ...blank, ...developer, directory: task?.repo.source ?? '', plain: !!task?.repo.plain, executor } }
+    const name = list.some(a => a.name === developer.name) ? copyName(developer.name, list) : developer.name
+    // 普通文件夹只能对话，不能作为工作流的交付目录。提示选仓库，不把无效路径预填成已核对。
+    const needsProject = !!task?.repo.plain
+    return { needsProject, draft: { ...blank, ...developer, name, directory: needsProject ? '' : task?.repo.source ?? '', executor } }
   })
   const [pending, wait] = useState(false)
   const [failure, warn] = useState('')
@@ -209,7 +212,7 @@ function Details({ a, data, activity, state, chats, running, disabled, onEdit, c
         <button disabled={disabled} onClick={copy}><Copy />复制</button>
         <button disabled={disabled || running} onClick={toggle}><Power />{a.enabled ? '停用' : '启用'}</button>
       </div>
-      {problem && <p className="conflict">{problem}。<button className="link" onClick={() => settings(e.kind === 'cli' ? e.cliId ?? e.tool : undefined)}>管理模型与工具</button></p>}
+      {problem && <p className="conflict">{problem} <button className="link" onClick={() => settings(e.kind === 'cli' ? e.cliId ?? e.tool : undefined)}>管理模型与工具</button></p>}
       <section>
         <h3>岗位配置</h3>
         <dl className="ac-spec">
@@ -242,7 +245,7 @@ function AgentEditor({ editor, data, send, pending, blocked, cancel, save, setti
   const busy = pending || blocked
   const [form, set] = useState(editor.draft)
   const [sel, setSel] = useState(() => pick.initial(form.directory))
-  const [custom, useFolder] = useState(!!form.directory)
+  const [custom, useFolder] = useState(!!form.directory || !!editor.needsProject)
   const [query, filter] = useState('')
   const [pool, setPool] = useState<Skill[]>([])
   const [loading, load] = useState(true)
@@ -268,7 +271,7 @@ function AgentEditor({ editor, data, send, pending, blocked, cancel, save, setti
   const limit = [nameLong && '智能体名称最多 40 字', descriptionLong && '岗位说明最多 120 字',
     promptLong && '岗位提示词最多 8000 字'].filter(Boolean).join('，')
   const invalid = (bad: boolean) => bad ? { 'aria-invalid': true, 'aria-describedby': 'agent-limit' } : {}
-  const ready = !limit && form.name.trim() && form.prompt.trim() && verified && selectedModel && !busy
+  const ready = !limit && !(editor.needsProject && custom && !git) && form.name.trim() && form.prompt.trim() && verified && selectedModel && !busy
   useEffect(() => {
     if (blocked) return
     let active = true
@@ -312,12 +315,13 @@ function AgentEditor({ editor, data, send, pending, blocked, cancel, save, setti
           </section>
           <section>
             <h3><FolderOpen />工作目录与权限</h3>
+            {editor.needsProject && <small>原对话是普通文件夹，不能用于协作。请另选已有提交的 Git 仓库，或使用独立空间只读讨论。</small>}
             <div className="segment" role="group" aria-label="工作目录">
               <button disabled={busy} className={!custom ? 'active' : ''} aria-pressed={!custom} onClick={() => { useFolder(false); change({ access: 'read' }) }}>独立对话空间</button>
               <button disabled={busy} className={custom ? 'active' : ''} aria-pressed={custom} onClick={() => useFolder(true)}>绑定本地项目</button>
             </div>
             {custom && busy ? <label>指定工作目录<input readOnly value={sel.path} /></label> : custom ? <>
-              <PickRepo data={data} send={send} sel={sel} setSel={setSel} title="指定工作目录" plain known={verified} />
+              <PickRepo data={data} send={send} sel={sel} setSel={setSel} title="指定工作目录" plain={!editor.needsProject} known={verified} />
             </> : <small>使用本机独立的空目录进行对话，不自动关联当前项目。</small>}
             <div className="ac-permissions">
               <label className="radio"><input type="radio" name="ac-access" disabled={busy} checked={access === 'read'} onChange={() => change({ access: 'read' })} />只读</label>

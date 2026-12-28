@@ -113,7 +113,6 @@ export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, da
   const list = data.agents?.filter((a) => a.enabled) ?? []
   const unavailable = new Map(list.map(a => [a.id, a.directory && a.plain ?
     '普通文件夹仅支持对话，请改用 Git 仓库或独立空间' : roleProblem(data, a.executor)]))
-  const readyAgents = list.filter(a => !unavailable.get(a.id))
   const { tasks, teams, items, pending: ordered, incomplete } = queue ?? taskQueue(data)
   const keywords = query.toLowerCase().split(/\s+/).filter(Boolean)
   const matches = keywords.length ? teams.filter(({ id }) => {
@@ -198,7 +197,7 @@ export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, da
   }
   const finishTemplate = () => openTemplates(undefined)
   const start = () => {
-    if (!readyAgents.length) return agents()
+    if (!list.length) return agents()
     choose('')
     edit(true)
   }
@@ -210,7 +209,7 @@ export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, da
       <h1>{editing ? '新建协作任务' : '任务中心'}</h1>
       {!editing && <button className="end" disabled={busy} onClick={() => openTemplates({})}><WorkflowIcon />流程模板</button>}
       {!editing && <button disabled={off} onClick={() => send('parallel', { action: 'scan' })}><GitCompare />同仓并行</button>}
-      {!editing && teams.length > 0 && <button className="quiet" aria-label="新建协作" disabled={off} onClick={start}>新建协作</button>}
+      {!editing && teams.length > 0 && <button className="quiet" aria-label={list.length ? "新建协作" : "先设置智能体"} disabled={off} onClick={start}>{list.length ? '新建协作' : '先设置智能体'}</button>}
       {!editing && teams.length > 0 && <button className="primary" disabled={off} onClick={() => openQuick(true)}><Plus />一句话新建</button>}
     </header>
     {launchHint && (editing || quick || templates || busy) && <p role="status">{launchHint}</p>}
@@ -229,13 +228,13 @@ export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, da
     } />}
     {notice && <div role="alert">{notice}{blocked && view?.preview && ' 派发预览已收起。如已确认，请先核实派发结果。'}</div>}
     {incomplete && <div role="alert">部分协作任务信息不完整，已暂时隐藏。请重新打开任务中心核对。</div>}
-    {editing ? <Plan list={readyAgents} {...creation} hint={hint} submit={submit} created={(d) => { edit(false); showAll(); choose(d.selected!) }} cancel={cancelPlan} /> :
+    {editing ? <Plan list={list} unavailable={unavailable} {...creation} hint={hint} submit={submit} created={(d) => { edit(false); showAll(); choose(d.selected!) }} cancel={cancelPlan} /> :
       !teams.length ? <div className="ac-scroll"><div className="ac-blank">
         <span className="ac-face"><ListChecks /></span>
         <h2>把第一项工作交给团队</h2>
         <p>安排开发，用同一份交付材料并行测试和复核。你可以逐轮确认派发，并在最后验收。</p>
         <div className="row">{list.length > 0 && <button className="primary" disabled={off} onClick={() => openQuick(true)}><Plus />一句话新建</button>}
-          <button disabled={off} onClick={start}>{readyAgents.length ? '新建协作' : '先设置智能体'}</button></div>
+          <button disabled={off} onClick={start}>{list.length ? '新建协作' : '先设置智能体'}</button></div>
         <div className="tc-guide">{jobs.map((job) => {
           const Icon = icons[job]
           return <div key={job}><Icon /><b>{names[job]}</b><small>{({ dev: '提交工作成果', qa: '验证验收条件', arch: '检查设计风险' })[job]}</small></div>
@@ -272,7 +271,8 @@ export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, da
   </main>
 }
 
-function Plan({ list, off, pending, hint, submit, created, cancel }: {
+function Plan({ list, unavailable, off, pending, hint, submit, created, cancel }: {
+  unavailable: Map<string, string>
   list: AgentProfile[]; off: boolean; pending: boolean; hint: string; submit: Submit; created: (d: Data) => void; cancel: () => void
 }) {
   const [title, setTitle] = useState('')
@@ -281,11 +281,13 @@ function Plan({ list, off, pending, hint, submit, created, cancel }: {
   const [checks, setChecks] = useState('')
   const [limit, setLimit] = useState(1)
   const [clean, useHead] = useState(false)
-  const [picked, set] = useState(() => suggest(list))
-  const dev = list.find((a) => a.id === picked.dev)
+  const ready = list.filter(a => !unavailable.get(a.id))
+  const [picked, set] = useState(() => suggest(ready))
+  const dev = ready.find(a => a.id === picked.dev)
+  const restricted = jobs.some(job => picked[job] && !ready.some(a => a.id === picked[job]))
   const conditions = checks.split('\n').map((s) => s.trim()).filter(Boolean)
   const lengths = teamLimits(title, goal, conditions, note)
-  const valid = dev && !lengths.message && title.trim() && goal.trim() && conditions.length
+  const valid = dev && !restricted && !lengths.message && title.trim() && goal.trim() && conditions.length
   const create = () => {
     if (off || !valid) return
     const people = Object.fromEntries(jobs.flatMap((role) => {
@@ -321,13 +323,14 @@ function Plan({ list, off, pending, hint, submit, created, cancel }: {
           }}>
             <option value="">{job === 'dev' ? '选择开发岗位' : '不安排'}</option>
             {list.map((a) => {
-              const folder = !!a.directory && a.plain
+              const reason = unavailable.get(a.id)
               const taken = job !== 'dev' && jobs.some((other) => other !== job && picked[other] === a.id)
               const mismatch = job !== 'dev' && !!a.directory && a.directory !== dev?.directory
-              return <option key={a.id} value={a.id} disabled={folder || taken || mismatch}>{a.name}{folder ? '（普通文件夹不可用）' : ''}</option>
+              return <option key={a.id} value={a.id} disabled={!!reason || taken || mismatch}>{a.name}{reason ? '（' + reason + '）' : ''}</option>
             })}
           </select>
         </label>)}</div>
+        {(!ready.length || restricted) && <p role="status">当前岗位尚不可用，请在成员页检查模型和工作目录，再选择可用岗位。</p>}
         <small>按现有岗位推荐，可手动调整。测试和架构只读，限同一项目或独立空间。未指定的岗位将跳过。</small>
         {dev && <div className="tc-directory"><GitBranch />{dev.directory || '独立对话空间'} · {dev.access === 'write' ? '可写独立工作树' : '只读，无法修改代码'}</div>}
         {dev && !dev.plain && <label className="tc-check"><input type="checkbox" disabled={off} checked={clean} onChange={(e) => useHead(e.target.checked)} />源仓库有未提交改动时，仅基于 HEAD 创建工作树</label>}

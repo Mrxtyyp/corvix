@@ -83,6 +83,7 @@ export function WorkflowSetup({ unavailable, initialGoal = '', changed, saved, r
   const quick = !template
   const active = !!goal.trim() || !!template
   const editable = missing.length > 0 || mismatch || noWriter
+  const plainProject = assistance?.data.tasks?.some(t => t.id === assistance.source && t.repo?.plain)
   const issue = list.find(a => unavailable?.get(a.id))
   const help = (missing.length > 0 || noWriter) && <div className="plan-help">
     <div className="row plan-missing">
@@ -90,6 +91,7 @@ export function WorkflowSetup({ unavailable, initialGoal = '', changed, saved, r
       {missing.includes('dev') && <button disabled={off} onClick={() => agents(true)}>补充开发岗</button>}
       <button className="quiet end" disabled={off} onClick={() => agents()}>智能体中心<ArrowUpRight /></button>
     </div>
+    {plainProject && <small>原文件夹只支持项目对话。协作请绑定已有提交的 Git 仓库，或使用独立空间讨论。</small>}
     {missing.length > 0 && issue && <small>{issue.name} 暂不可用 · {unavailable?.get(issue.id)}</small>}
     {noWriter && !waitingForDev && <small>开发岗需要已绑定 Git 仓库的写入权限，也可以改为只读复核。</small>}
   </div>
