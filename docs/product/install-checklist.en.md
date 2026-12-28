@@ -2,7 +2,7 @@
 
 # Install and upgrade checklist for a second Mac
 
-Use this list to check first install, upgrade and rollback of the private test DMG on a Mac with Apple silicon other than the maintainer's. The steps come from the README and the source code. **Every item below still needs to be verified on a real machine.** Record results in [#43](https://github.com/iquhe/corvix/issues/43).
+Run these checks on a separate Mac with Apple silicon. Record the exact DMG build and download results in [#43](https://github.com/iquhe/corvix/issues/43). Leave system protections enabled.
 
 ## Before you start
 
@@ -23,9 +23,9 @@ Use this list to check first install, upgrade and rollback of the private test D
 | ID | Action | Expected | Result |
 | --- | --- | --- | --- |
 | A1 | Run `shasum -a 256 <DMG file>` and compare it with the supplied digest | Exact match. Stop if it differs | To verify |
-| A2 | Create a writable folder in your home directory, drag `Corvix.app` into it and eject the disk image | The app is copied out of the read-only image | To verify |
+| A2 | Drag Corvix onto Applications and eject the DMG | The installed copy opens from /Applications | To verify |
 | A3 | Launch the copy | The build is not notarized and macOS may block it. Record the exact message and follow [Apple's guidance](https://support.apple.com/en-us/102445). Leave system security features on | To verify |
-| A4 | Look in the folder that holds the app | `CorvixData` appears beside it and contains `local` | To verify |
+| A4 | Choose Corvix → 显示当前数据文件夹 | A new install uses `~/Library/Application Support/Corvix/local`. No new store appears beside the app | To verify |
 | A5 | Quit and launch again | The app opens without the first-launch system prompt | To verify |
 
 ## Feature checks
@@ -40,13 +40,14 @@ Use this list to check first install, upgrade and rollback of the private test D
 
 ## Upgrade
 
-Note the number of canvases and chats and take a screenshot of one canvas first, so you can compare afterwards.
+Finish reviews, handoffs, model checks and canvas generation before switching. The switch guard does not cover all of these operations. Note the number of canvases and chats and take a screenshot of one canvas first, so you can compare afterwards.
 
 | ID | Action | Expected | Result |
 | --- | --- | --- | --- |
 | C1 | Quit Corvix and move the old `Corvix.app` elsewhere to keep it | `CorvixData` stays where it is | To verify |
-| C2 | Put the new `Corvix.app` in the same folder and launch it | It uses the existing `CorvixData/local` and does not start with empty data | To verify |
+| C2 | First launch the upgrade in place, quit, then move the app into Applications | Both launches use the original `CorvixData/local` | To verify |
 | C3 | Repeat B1 to B5 and compare with your notes | Counts and content match | To verify |
+| C4 | In a separate account, install first, link a previous store through the menu, cancel once, confirm, restart and switch back | Cancel keeps the current store. Both stores remain separate and worktrees keep their paths | To verify |
 
 ## Do not move or copy the data folder
 
@@ -55,14 +56,14 @@ Upgrades and rollbacks replace only `Corvix.app`. Keep the location and name of 
 | Case | Result |
 | --- | --- |
 | Replace only `Corvix.app` and leave `CorvixData` in place | This is how upgrades work. The folder identity and the paths recorded in tasks stay the same |
-| Move or rename `CorvixData` or the folder that holds it | Existing tasks stop working. After a move within the same volume the folder identity check still passes, but tasks record the absolute path of their worktree and report 工作树不存在 (worktree does not exist) |
+| Move or rename the original store or its parent | The registered path can no longer be used. Quit and restore the original absolute path |
 | Copy it with Finder, `cp -Rp` or `ditto`, or move it to another disk | The app refuses the copy with 目录身份待核实 (folder identity unverified). A copy preserves the content but cannot replace the original folder |
 
-- When tasks exist, do not migrate data by moving or renaming folders. There is no verified way to migrate yet.
+- If you installed elsewhere first, choose Corvix → 接续旧版数据… and select the original `CorvixData`. Quit and reopen. Only the location is registered.
 - If you have already moved it, quit the app, put the folder back in its original location under its original name, then open the app and check.
 - Do not edit or delete the `.corvix-local` marker files.
 
-This was checked with sample folders and a script. `checkDir` checks the folder identity and `resolveWorkspace` checks the worktree path. It has not been tried on an installed build.
+Leave `~/Library/Application Support/Corvix/location.json` intact. If startup stops, check the disk and original path. Preserve both stores.
 
 ## Rollback
 

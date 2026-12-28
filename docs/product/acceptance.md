@@ -4,6 +4,17 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="a22-install"></a>
+
+## macOS 安装与旧版数据接续 · 2026-12-28
+
+[#225](https://github.com/iquhe/corvix/issues/225) 和 [#228](https://github.com/iquhe/corvix/issues/228) 的安装候选为 `09248ea`，构建号 `104.5.10`。本机临时签名，Apple 芯片，macOS 27.3。应用版本仍为 `0.1.4-rc.5`。[访达安装窗口](../assets/mac-install.png) · [本地构建方法](../../scripts/macos/README.md)
+
+- Computer Use 在访达将 Corvix 拖入「应用程序」，核对实际落盘的 349 个文件及链接与映像一致，严格签名校验通过。推出磁盘映像后，从 `/Applications/Corvix.app` 用隔离的用户目录启动。标准库、日志分别写入 Application Support 和 Logs，应用旁没有创建库。
+- 用 `5302df8` 实际安装版建立两张卡片和一条连线。分别验证首次原位升级、换位置后的菜单接续和切回标准库。每次退出重开后核对画布。原文件校验值、目录及数据库标识不变。未提交工作树保留另由本机 Git 自动化覆盖。
+- 订正首次初始化中断与并发竞态、旧库损坏检查、在途任务切换和映像内容校验。两岗独立复验通过。Node 测试 1,111 项、跨版本回归 11 项、Electron 窗口 32 组及附加场景 10 项、打包脚本测试 9 项通过。
+- 未使用真实计费服务。Developer ID、Apple 公证、带下载隔离属性的第二台 Mac、真实钥匙串和回退均未验证。请保留 [#43](https://github.com/iquhe/corvix/issues/43) 和 [#48](https://github.com/iquhe/corvix/issues/48) 的独立验收。
+
 <a id="a21-inbox-focus"></a>
 
 ## 收件箱待答复首屏与用量信息 · 2026-12-28

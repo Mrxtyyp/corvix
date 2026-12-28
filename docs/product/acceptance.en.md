@@ -4,6 +4,17 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a22-install"></a>
+
+## macOS installation and previous data · 2026-12-28
+
+The candidate for [#225](https://github.com/iquhe/corvix/issues/225) and [#228](https://github.com/iquhe/corvix/issues/228) was `09248ea`, build `104.5.10`, app version `0.1.4-rc.5`. Tested on Apple silicon with macOS 27.3 and an ad hoc signature. [Finder window](../assets/mac-install.png) · [Local build instructions](../../scripts/macos/README.md)
+
+- Computer Use dragged the app to Applications in Finder. All 349 files and links matched the mounted image. Strict signature verification passed. After ejecting the image, the installed app launched from `/Applications/Corvix.app` with an isolated home. Data and logs were created under the user Library. No store appeared beside the app.
+- A real `5302df8` install created two cards and one connection. Tested an in-place upgrade, menu-based reconnection after moving the app, and switching back to the standard store. The canvas files, directory identities and database inode were preserved. A separate automated Git test verified uncommitted worktree changes.
+- Rechecked interrupted and concurrent first starts, damaged store detection, busy tasks and disk image contents. Both independent reviewers cleared the revision. Passed 1,111 Node tests, 11 upgrade checks, 32 Electron window groups, 10 additional scenarios and 9 packaging tests.
+- No live billing calls. Developer ID, notarization, a quarantined download on a second Mac, live Keychain migration and rollback remain open under [#43](https://github.com/iquhe/corvix/issues/43) and [#48](https://github.com/iquhe/corvix/issues/48).
+
 <a id="a21-inbox-focus"></a>
 
 ## Inbox answers and usage details · 2026-12-28

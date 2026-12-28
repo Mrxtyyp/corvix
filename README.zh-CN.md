@@ -51,15 +51,15 @@ Corvix 是本地优先的桌面工作台。模型服务和本机工具只需配�
 
 ### 已收到内测 DMG
 
-适用于 Apple 芯片 Mac，安装包声明的最低系统为 macOS 13。请先核对来源及随包提供的 SHA-256 校验值。内测包仅有本地临时签名，未经 Apple 公证，下载后系统可能阻止启动。遇到安全提示时请参阅 [Apple 的打开说明](https://support.apple.com/zh-cn/102445)。
+以下步骤适用于带「应用程序」快捷方式的 Apple 芯片内测包，最低系统声明为 macOS 13。先核对文件名、构建号和 SHA-256。临时签名包未经 Apple 公证，下载后可能被系统拦截。遇到安全提示请停止并保留原文，参阅 [Apple 的说明](https://support.apple.com/zh-cn/102445)。
 
-同一应用版本可能对应多个构建。在终端输入 `shasum -a 256` 和一个空格，拖入 DMG 文件，按回车。用原文件名、提交号和摘要核对[维护者的验收包记录](https://github.com/iquhe/corvix/issues/43)。不一致时请先停止安装。
+1. 将左侧 Corvix 拖到右侧「应用程序」。复制完成后推出映像，从「应用程序」打开。
+2. 更新时先结束任务并退出，只替换应用。新安装的数据保存在 `~/Library/Application Support/Corvix/local`，日志在 `~/Library/Logs/Corvix`。
+3. **用过旧版？** 第一次在原目录替换应用会沿用原来的 `CorvixData`。已把应用拖到新位置而记录为空时，在菜单栏选「Corvix → 接续旧版数据…」，选择原来的 `CorvixData`，核对后退出并重开。可用「显示当前数据文件夹」核对位置。
 
-1. 在访达中按 `Shift + Command + H`，在个人主目录下新建一个可写的本地文件夹。
-2. 打开 DMG，把 `Corvix.app` 拖进新文件夹，推出磁盘映像，再启动复制出来的应用。直接从只读映像启动会导致数据目录无法创建。
-3. 更新前退出应用，只替换 `Corvix.app`，保留同级的 `CorvixData`。安装版已包含 Electron，无需另装 Node.js 或 npm。
+![内测 DMG 中把 Corvix 拖入应用程序的访达窗口](docs/assets/mac-install.png)
 
-**更新和回退**　保持应用所在文件夹与数据目录的位置、名称不变。移动目录后，历史任务保存的工作树路径可能失效。请先查阅[安装与升级核查表](docs/product/install-checklist.md)。没有兼容性验证记录时，请保留现有数据，不要用旧版打开。
+切换前请先结束独立复核、交接、模型检测和画布生成。接续只记录位置，保留各自的数据和工作树。不要移动、改名或覆盖原数据及上级目录。没有兼容性记录时不要用旧版打开新库。[安装与升级核查表](docs/product/install-checklist.md) · [构建本机内测包](scripts/macos/README.md)
 
 ### 从源码启动
 
@@ -321,7 +321,7 @@ npm start
 | API Key | 只存 macOS 钥匙串。写进任务库、日志和界面之前会遮蔽已保存的 Key |
 | 可选账号 | 登录会话保存在钥匙串。官方模型按请求计费，登录本身不上传本地项目或画布 |
 | 画布 | 画布和作品保存在本机。生成时会向所选服务发送该卡片的提示词、参数和连入的参考图片，批量提交可能产生多笔费用 |
-| 本地数据 | 源码版使用仓库内的 `installs/CorvixData/development/`，内测安装版使用应用旁的 `CorvixData/local/`。两个目录相互独立 |
+| 本地数据 | 源码版使用仓库内的 `installs/CorvixData/development/`，安装版使用当前用户的资源库，或接续的旧版 `CorvixData/local/`。各档独立 |
 
 需要知道的边界：
 

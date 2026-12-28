@@ -51,15 +51,15 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 
 ### If you received the private test DMG
 
-The DMG targets Macs with Apple silicon and declares macOS 13 as its minimum version. Verify the source and check the SHA-256 digest supplied with the file. This build has an ad hoc signature and has not been notarized by Apple. macOS may block a downloaded copy. See [Apple's guidance on opening apps safely](https://support.apple.com/en-us/102445).
+These instructions apply to the Apple silicon DMG with an Applications shortcut. It declares macOS 13 as the minimum. Check the filename, build number and SHA-256 digest. This ad hoc build has no Apple notarization. If macOS blocks it, stop, record the message and see [Apple’s guidance](https://support.apple.com/en-us/102445).
 
-Several builds can share an app version. In Terminal, type `shasum -a 256` followed by a space, drag in the DMG and press Return. Match the original filename, commit and digest to the [maintainer’s test build record](https://github.com/iquhe/corvix/issues/43). Stop if any of them differ.
+1. Drag Corvix into Applications. Eject the disk image and open the installed copy.
+2. Before updating, finish any running tasks, quit and replace only the app. New installs use `~/Library/Application Support/Corvix/local` for data and `~/Library/Logs/Corvix` for logs.
+3. **Upgrading from an older build?** The first upgrade in place keeps the original `CorvixData`. If you moved the app first and see an empty list, choose **Corvix → 接续旧版数据…** in the menu bar. Select the original `CorvixData` folder, confirm, quit and reopen. Use **显示当前数据文件夹** to locate the active store.
 
-1. In Finder, press `Shift + Command + H` and create a writable local folder in your home directory.
-2. Open the DMG, drag `Corvix.app` into that folder, eject the disk image and launch the copy. The app needs write access to the folder beside it to create its data directory.
-3. To update, quit the app and replace only `Corvix.app`. Keep the adjacent `CorvixData` folder. The app includes Electron and runs without a separate installation of Node.js or npm.
+![Drag Corvix into Applications in the private DMG](docs/assets/mac-install.png)
 
-**Updates and rollback.** Keep the data folder and its parent at their original paths. Moving either can break the worktree paths stored in existing tasks. Read the [install and upgrade checklist](docs/product/install-checklist.en.md) before switching builds. If compatibility has not been verified, preserve the data and do not open it with an older build.
+Finish reviews, handoffs, model checks and canvas generation before switching. Corvix records the location and keeps both stores separate. Leave the original data and parent folders in place to preserve worktree paths. Avoid downgrading until compatibility has been verified. [Upgrade checklist](docs/product/install-checklist.en.md) · [Build the local test DMG](scripts/macos/README.md)
 
 ### Run from source
 
@@ -322,7 +322,7 @@ A skill is a folder whose `SKILL.md` says when to use it and what to do. The for
 | API keys | Stored only in the macOS keychain. Saved keys are masked before anything reaches the task database, logs or interface |
 | Optional account | The session is stored in Keychain. Official models use credits per request. Signing in does not upload projects or boards |
 | Canvas | Boards and media stay on your Mac. Generation sends the card's prompt, parameters and connected reference images to the selected service. A batch may incur multiple charges |
-| Local data | Source builds use `installs/CorvixData/development/` inside the checkout. The private test app uses `CorvixData/local/` beside the app. The two stores are separate |
+| Local data | Source builds use `installs/CorvixData/development/` inside the checkout. Installed builds use the user Library or the original `CorvixData/local/` when linked. Each store is separate |
 
 Limits to be aware of:
 

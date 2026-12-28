@@ -4,9 +4,10 @@
 
 ## Alpha · Unreleased
 
-Updated 2026-12-27. The app version remains `0.1.4-rc.5`. Run from source or use the separately distributed private test DMG for Apple silicon Macs.
+Updated 2026-12-28. The app version remains `0.1.4-rc.5`. Run from source or use the separately distributed private test DMG for Apple silicon Macs.
 
 ### Added
+- The private macOS DMG supports drag-to-Applications installation. New data and logs live in the user Library. The Corvix menu can reconnect to the original store. Local builds are ad hoc signed and unnotarized.
 - Desktop sign-in now flags a username, email or password that exceeds the limit. Shorten it before signing in so you can submit the complete value.
 
 - **Independent review** now flags oversized file selections and long paths. You can clear the selection and choose the files for this review. Previews and review history show separate counts for files, diffs and omitted diffs.
