@@ -4,6 +4,16 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a21-recovery"></a>
+
+## 2026-12-28 · Interrupted checks and retries
+
+[#220](https://github.com/iquhe/corvix/issues/220) at `4ea162f` passed independent testing and architecture review. Tests used isolated data, mock credentials and loopback services.
+
+- Disconnect during a model check. Restart shows the unknown outcome without running more probes. Manual confirmation starts one check. Different models can run independently. A duplicate check or stale service confirmation is rejected.
+- Interrupt a chat after steering it. Verify exit, then expire a second approval before dispatch. The unknown original still requires confirmation. Cancel sends nothing. Confirm sends only the original turn once. Returned text stays available to edit, handle separately or queue.
+- Computer Use on a Mac and offline Electron playback covered the user journeys. All 1,075 Node tests, 11 upgrade tests, 30 desktop scripts and 10 extra modes passed. No live billing was exercised. The new retry prompt applies to verified exits with unknown outcomes. Ordinary HTTP errors retain manual retry.
+
 <a id="a20-close"></a>
 
 ## 2026-12-28 · Next-turn drafts, rework and A20 field trial
