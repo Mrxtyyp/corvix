@@ -31,7 +31,13 @@ async function setup(t, answer = () => ({ content: '1. 检查空值' })) {
 }
 
 test('逐岗预览，取消零发送，双击确认只外发一次，回复只在原会话显示且不进入模型历史', async t => {
-  const { w, seen, repo, key, prepare } = await setup(t, b => ({ content: b.tools ? '回答后来问题' : '1. 验证空值\n[通过]' }))
+  // 固定两个回执的到达时刻，分别测试预览已消费和旧版本请求，不能靠机器快慢选中某一条保护。
+  const gate = Promise.withResolvers()
+  const { w, seen, repo, key, prepare } = await setup(t, async b => {
+    if (b.tools) return { content: '回答后来问题' }
+    await gate.promise
+    return { content: '1. 验证空值\n[通过]' }
+  })
   const first = await prepare()
   assert.equal(first.packets.length, 2)
   assert.equal(first.packets[0].billing, '自备 API')
@@ -42,8 +48,17 @@ test('逐岗预览，取消零发送，双击确认只外发一次，回复只�
   const draft = await prepare()
   await w.command('consult', { action: 'approve', preview: draft.id, confirm: false }, /失效/)
   await approve(w, draft.id)
-  await approve(w, draft.id, /失效/)
+  const sendingRev = w.task().rev
+  try {
+    await until(() => seen.length === 2)
+    await approve(w, draft.id, /^咨询预览已失效，请重新核对$/)
+    assert.equal(w.task().rev, sendingRev)
+  } finally { gate.resolve() }
   await done(w)
+  assert.ok(w.task().rev > sendingRev)
+  await w.command('consult', { action:'approve', preview:draft.id, confirm:true, rev:sendingRev }, /^对话或版本已变化，请重新预览$/)
+  await approve(w, draft.id, /^咨询预览已失效，请重新核对$/)
+  assert.equal(w.task().consults.length, 1)
   assert.equal(seen.length, 2)
   for (const packet of draft.packets) {
     const b = JSON.parse(packet.body)
