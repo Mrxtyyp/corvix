@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { AlertTriangle, ArrowLeft, Menu, MessageSquare, PanelRight, Plus, RefreshCw } from 'lucide-react'
 import { Modal, tone } from './views'
 import { ChangesPane, NewTask, RepoAcceptance, RepoApproval, RepoTask, ReviewsPane, staleBanner, taskForDisplay } from './repo'
-import { ChatGoal, ChatTab, mentionFile, NewChat, PlanPanel } from './chat'
+import { ChatGoal, ChatTab, mentionFile, NewChat, PlanPanel, type ReadingPosition } from './chat'
 import { liveReplies } from './chat-live'
 import { Files } from './files'
 import { Overview } from './overview'
@@ -11,8 +11,9 @@ import { Boundary } from './boundary'
 import { commandHeader } from './command'
 import { paneList, type Pane } from './panes'
 import { SettingsPage } from './settings'
+import type { PlanDraft } from './plan-advice'
 import { TaskCenter, TeamNotice } from './task-center'
-import { taskQueue } from './task-queue'
+import { inboxTarget, matchesInbox, taskQueue, type InboxTarget } from './task-queue'
 import { HandoffButton, HandoffCenter } from './handoff'
 import { AgentCenter } from './agent-center'
 import { mark, Sidebar, type Destination, type Page, type Launch } from './sidebar'
@@ -53,10 +54,14 @@ function App() {
   const [collapsed, foldList] = useState(false)
   const [inspector, inspect] = useState<Inspector>()
   const [searching, search] = useState(false)
-  const picking = useRef<{ id: string; task: string; history: number; dest: Page } | null>(null)
+  const picking = useRef<{ id: string; task: string; history: number; dest: Page; target?: InboxTarget; returning?: boolean } | null>(null)
+  const positions = useRef(new Map<string, ReadingPosition>())
+  const [origin, remember] = useState<{ task: string; history: number; page: Page }>()
+  const [landing, land] = useState('')
   const [switching, switchTask] = useState(false)
   const [launch, prepare] = useState<Launch>()
   const [goal, describe] = useState('')
+  const plans = useRef(new Map<string, PlanDraft>())
   const [workPane, inspectFile] = useState<Pane>('changes')
   const [narrow, resize] = useState(window.innerWidth <= NARROW)
   useEffect(() => {
@@ -132,14 +137,21 @@ function App() {
       // 等选择命令自己的新投影，不能把旧任务的输入框和批准按钮当成目标任务。
       const picked = pick && (pick.id === msg.id || d?.outage)
       const matches = picked && current && !msg.error && d.selected === pick.task &&
-        (d.history ?? 0) === pick.history && d.tasks.some(t => t.id === pick.task && t.type === 'repo')
+        (d.history ?? 0) === pick.history && d.tasks.some(t => t.id === pick.task && t.type === 'repo') &&
+        (!pick.target || matchesInbox(d, pick.target))
       if (picked) {
         picking.current = null
         switchTask(false)
-        if (matches) turn(pick.dest)
-        else {
+        if (matches) {
+          if (pick.target) {
+            chooseTeam(pick.target.id)
+            land(pick.id)
+          }
+          if (pick.returning) remember(undefined)
+          turn(pick.dest)
+        } else {
           turn('home')
-          warn(msg.error || '未确认切换结果，请重新选择任务。')
+          warn(msg.error || (pick.target ? '待办状态或版本已变化，请从收件箱重新核对。' : '未确认切换结果，请重新选择任务。'))
         }
       }
       // 刷新、切换任务或迟到的回执都不能收走草稿。结果不明时只允许复制和关闭。
@@ -228,7 +240,7 @@ function App() {
     },
   }
   const chat = t?.mode === 'chat'
-  const select = (task: string, h = 0, dest: Page = '') => {
+  const select = (task: string, h = 0, dest: Page = '', target?: InboxTarget, returning = false) => {
     // 失联后只能返回窗口里已打开的任务，不能再请求切换或重读。
     if (picking.current || (lost && task !== t?.id)) return
     toggle(false)
@@ -236,7 +248,8 @@ function App() {
     setCarry(undefined)
     if (lost) { turn(''); show(false); return }
     const id = crypto.randomUUID()
-    picking.current = { id, task, history: h, dest }
+    if (!target && !returning && page !== 'teams') remember(undefined)
+    picking.current = { id, task, history: h, dest, target, returning }
     switchTask(true)
     send('select', { id, task, history: h })
   }
@@ -280,6 +293,20 @@ function App() {
     if (id) chooseTeam(id)
     turn('teams')
   }
+  const openInbox = (id?: string) => {
+    if (!id) return toTeams()
+    const target = inboxTarget(queue, id)
+    if (failure || !target || picking.current) return
+    if (data.parallel) send('parallel', { action: 'close' })
+    if (t && chat && standard && !workspace && !origin) remember({ task: t.id, history: data.history || 0, page })
+    show(false)
+    select(target.task, 0, target.direct ? 'sessions' : 'teams', target)
+  }
+  const goBack = () => {
+    if (!origin || failure) return
+    show(false)
+    select(origin.task, origin.history, origin.page, undefined, true)
+  }
   const toAgents = (id?: string) => {
     inspect(undefined)
     toggle(false)
@@ -309,6 +336,7 @@ function App() {
     open('chat')
   }
   const visit = (dest: Destination, id?: string) => {
+    remember(undefined)
     toggle(false)
     inspect(undefined)
     prepare(undefined)
@@ -397,9 +425,10 @@ function App() {
     <div className={shell}>
       <TitleBar lost={!!failure} search={() => search(true)} inbox={() => openInspector('inbox')}
         collapse={narrow || hasList ? toggleList : undefined}
+        origin={origin ? { go: goBack, disabled: !!failure || switching } : undefined}
         back={t && !standard ? () => { turn(''); inspect(undefined); toggle(false); show(false) } : undefined} />
       {drawer && <button className="shade" aria-label="关闭任务导航" onClick={() => toggle(false)} />}
-      <TeamNotice queue={queue} show={toTeams} visible={page !== 'teams' && !failure && !drawer && !configuring && !inspector} />
+      <TeamNotice queue={queue} show={openInbox} visible={page !== 'teams' && !failure && !drawer && !configuring && !inspector} />
       <Sidebar page={page} opened={drawer} tasks={tasks} agents={data.agents ?? []} chosen={t} state={state}
         lost={lost} failure={failure} count={queue.items.size} generating={boards.active > 0} open={open} configure={configureModels}
         visit={visit} select={id => select(id, 0, standard ? page : '')} />
@@ -408,7 +437,10 @@ function App() {
           select={(id, history) => { inspectFile('changes'); select(id, history, 'workspace') }} />
       ) : page === 'teams' ? (
         <Boundary>
-          <TaskCenter launch={launch} consumed={() => prepare(undefined)} goalCreated={() => describe('')} data={data} queue={queue} send={send} blocked={!!failure} notice={failure || error} menu={drawerButton}
+          <TaskCenter key={landing} launch={launch} drafts={plans.current} canceled={(source, goal) => {
+              if (source === 'home') { describe(goal); turn('home') }
+              else if (source === t?.id) turn('')
+            }} consumed={() => prepare(undefined)} goalCreated={() => describe('')} data={data} queue={queue} send={send} blocked={!!failure || switching} notice={failure || error} menu={drawerButton}
             chosen={teamId} choose={(id) => { warn(''); chooseTeam(id) }} open={(id) => {
               const workspace = !!queue.tasks.get(id)?.team
               if (workspace) inspectFile('changes')
@@ -520,7 +552,8 @@ function App() {
               // 对话页不随版本变化重建，否则每写入一次补丁就会丢掉滚动位置。
               <div className="center chat" key={t?.id}>
                 <Boundary>
-                  <ChatTab m={m} data={data} live={live} error={error} mentioned={mentioned}
+                  <ChatTab m={m} data={data} live={live} positions={positions.current}
+                    plan={text => { prepare({ mode: 'quick', source: m.t.id, goal: text }); toTeams() }} error={error} mentioned={mentioned}
                     collaboration={collaboration} backToTeam={parentId ? () => toTeams(parentId) : undefined}
                     configure={() => t?.chat?.agent && !data.chatTarget?.ok ? toAgents(t.chat.agent.id) : configure('profiles')} skills={library} manage={toSkills} />
                 </Boundary>
@@ -538,7 +571,7 @@ function App() {
       </main>
       )}
       {hasPanel && panel}
-      {inspector === 'inbox' && <InboxPanel queue={queue} team={toTeams} close={() => inspect(undefined)} blocked={!!failure} />}
+      {inspector === 'inbox' && <InboxPanel queue={queue} team={openInbox} close={() => inspect(undefined)} blocked={!!failure} />}
       {inspector === 'usage' && <UsagePanel tasks={tasks} close={() => inspect(undefined)} />}
       <Tools current={inspector} toggle={openInspector} visit={visit} count={queue.items.size}
         panes={standard ? panes : []} pane={hasPanel || workspace ? at : undefined}

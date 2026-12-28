@@ -625,6 +625,7 @@ function closeIPC(stage, error) {
   clearInterval(poll)
   parallel.close()
   handoffs.close()
+  planner.close()
   center.close()
   boards.close()
   // 内置智能体和 Codex 对话要等人批准、会继续调用外部服务：调度器断开时主动取消，不让它们自己跑下去。
@@ -700,7 +701,7 @@ function send(id, error, refused) {
   const teams = shown(center.list(all))
   const exchange = redaction.deepScrub(handoffs.view(all, epoch), redaction.cleaner(knownSecrets()))
   const parallelView = redaction.deepScrub(parallel.view(all, teams, exchange, outage), redaction.cleaner(knownSecrets()))
-  const data = { tasks, agents, teams, handoff: exchange, parallel: parallelView, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
+  const data = { tasks, agents, teams, advice: shown(planner.view()), handoff: exchange, parallel: parallelView, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
   try {
     process.send({ id, data, error, refused }, (e) => {
       if (e) closeIPC('callback', e)
@@ -2498,6 +2499,12 @@ function action(req) {
     guard(req.action === 'close' || !history || req.task !== selected || store.get(selected).team, '历史版本只能查阅')
     return handoffs.action(req, cmd, epoch)
   }
+  if (type === 'plan-advice') {
+    if (req.action === 'cancel') return planner.action(req)
+    guard(!outage && !history, '当前为只读或不可用，不能申请建议')
+    guard((req.task ?? null) === (selected ?? null), '需求来源已切换')
+    return planner.action(req)
+  }
   if (type === 'team') {
     guard(!outage, '数据库不可用')
     return center.action(req, cmd)
@@ -2787,6 +2794,20 @@ const handoffs = handoff.create({
   store, roster, refresh, finish: wrap,
   unsafe: (value) => !redaction.intact(value, knownSecrets()),
   destination: textDestination,
+})
+const planner = require('./plan-advice.cjs').create({
+  root, roster, finish: wrap,
+  destination(role, sending) {
+    const target = textDestination(role, sending)
+    if (!target.ok) return target
+    const { p } = settingsStore.resolve(settings, role)
+    return { ...target, baseUrl: p.baseUrl }
+  },
+  unsafe: value => !redaction.intact(value, knownSecrets()),
+  source() {
+    const t = selected ? store.get(selected) : undefined
+    return [epoch, selected, history, t?.rev, t?.versions.length, t?.versions.at(-1)?.hash]
+  },
 })
 const parallel = require('./parallel.cjs').create({ store, root, publish: wrap })
 recover()

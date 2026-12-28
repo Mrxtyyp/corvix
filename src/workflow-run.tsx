@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowUpRight, Check, ChevronRight, GitBranch, RotateCcw, Send } from 'lucide-react'
 import type { AgentProfile, Data, Job, Task, TeamView, Turn } from './model'
+import { PlanAdvice, type PlanDraft } from './plan-advice'
 import { analyze, type Workflow } from './workflow-plan'
 import { roleNames } from './workflow-library'
 import { Diagram, labelOf } from './workflow-editor'
@@ -11,21 +12,27 @@ import { when } from './sidebar'
 import { ReviewFiles } from './task-center-files'
 import { quickPlans, recommend, roleOrder, suggestFlow, suggestTitle, teamLimits, usable } from './quick-task'
 
-export function WorkflowSetup({ initialGoal = '', draft: template, list, off, pending, create, cancel, notice, agents }: {
+export function WorkflowSetup({ initialGoal = '', saved, remember, assistance, draft: template, list, off, pending, create, cancel, notice, agents }: {
+  saved?: PlanDraft; remember?: (state: PlanDraft) => void; assistance?: { data: Data; send: import('./model').Command }
   initialGoal?: string; draft?: Workflow; list: AgentProfile[]; off: boolean; pending: boolean; create: (fields: Record<string, unknown>) => void
   cancel: () => void; notice?: string; agents: () => void
 }) {
-  const [choice, choose] = useState<Workflow>()
-  const [goal, describe] = useState(initialGoal)
-  const [edited, rename] = useState<string>()
-  const [manual, pick] = useState<Partial<Record<Job, string>>>({})
+  const [choice, choose] = useState<Workflow | undefined>(() => quickPlans.find(p => p.name === saved?.choice))
+  const [goal, describe] = useState(saved?.goal ?? initialGoal)
+  const [edited, rename] = useState<string | undefined>(saved?.edited)
+  const [manual, pick] = useState<Partial<Record<Job, string>>>(saved?.manual ?? {})
   const draft = template ?? choice ?? suggestFlow(goal)
   const title = edited ?? template?.name ?? suggestTitle(goal)
   const roles = roleOrder.filter((r) => draft.nodes.some((n) => n.roles.includes(r)))
   const picked = recommend(roles, list, manual)
-  const [criteria, setCriteria] = useState('')
+  const [criteria, setCriteria] = useState(saved?.criteria ?? '')
+  const [checksOpen, expandChecks] = useState(!!saved?.criteria)
   const [clean, useHead] = useState(false)
-  const [limit, setLimit] = useState(1)
+  const [limit, setLimit] = useState(saved?.limit ?? 1)
+  useEffect(() => {
+    // 草稿不含授权、一次性预览或忽略工作区修改的勾选。
+    remember?.({ goal, original: initialGoal, choice: choice?.name, edited, criteria, manual, limit })
+  }, [goal, initialGoal, choice, edited, criteria, manual, limit])
   const assigned = (r: Job) => list.find((a) => a.id === picked[r] && usable(a))
   const lead = roles.includes('dev') ? assigned('dev') : roles.map(assigned).find((a) => a?.directory)
   const checks = criteria.split('\n').map((c) => c.trim()).filter(Boolean)
@@ -34,7 +41,8 @@ export function WorkflowSetup({ initialGoal = '', draft: template, list, off, pe
   const mismatch = !waitingForDev && roles.some((r) => assigned(r)?.directory && lead?.directory !== assigned(r)?.directory)
   const noWriter = !template && roles.includes('dev') && assigned('dev')?.access !== 'write'
   const lengths = teamLimits(title, goal, checks)
-  const ready = !lengths.message && title.trim() && goal.trim() && !missing.length && !mismatch && !noWriter
+  const advising = assistance?.data.advice?.status === 'sending'
+  const ready = !advising && !lengths.message && title.trim() && goal.trim() && !missing.length && !mismatch && !noWriter
   function submit() {
     if (!ready || off) return
     const people = Object.fromEntries(roles.map((r) => [r, { id: assigned(r)!.id, rev: assigned(r)!.rev }]))
@@ -60,13 +68,30 @@ export function WorkflowSetup({ initialGoal = '', draft: template, list, off, pe
     {template && nameInput}
     <label>{template ? '任务需求' : '想让团队完成什么？'}<textarea aria-label="任务需求" readOnly={off} value={goal} {...lengths.field('goal')} rows={3}
       placeholder="例如，给订单导出新增备注列，保留原列顺序" onChange={(e) => { describe(e.target.value); useHead(false) }} /></label>
+    {quick && assistance && <PlanAdvice {...assistance} goal={goal} disabled={off || !!assistance.data.history}
+      apply={text => {
+        setCriteria(prev => [...new Set([...prev.split('\n'), ...text.split('\n')].map(s => s.trim()).filter(Boolean))].join('\n'))
+        expandChecks(true)
+      }} />}
     {active && <>
     {quick ? <>
       <div className="tc-suggest" aria-label="建议流程">{quickPlans.map((plan) =>
         <button key={plan.name} disabled={off} aria-pressed={draft === plan} onClick={() => { choose(plan); useHead(false) }}>{plan.name}</button>)}
         {choice && <button className="quiet" disabled={off} onClick={() => { choose(undefined); useHead(false) }}>自动推荐</button>}
       </div>
-      <small>{draft.nodes.map((node) => node.title).join(' → ')}</small>
+      <ol className="plan-path" aria-label="步骤与依赖">
+        {draft.nodes.map((node, index) => {
+          const writable = node.kind === 'step' && node.roles[0] === 'dev' && lead?.access === 'write'
+          const before = node.needs.map(key => draft.nodes.findIndex(n => n.id === key) + 1)
+          return <li key={node.id}>
+            <span>{index + 1}</span>
+            <div><b>{node.title}</b><small>{node.kind === 'approval' ? '负责人确认' :
+              node.roles.map(role => assigned(role)?.name || '待选' + roleNames[role]).join('、')}
+              {before.length > 0 && ' · 等步骤 ' + before.join('、') + ' 完成'}</small></div>
+            <em>{node.kind === 'approval' ? '人工' : writable ? '可写' : '只读'}</em>
+          </li>
+        })}
+      </ol>
       <details className="tc-adjust" open={editable || undefined}>
         <summary>调整名称和岗位 · {roles.map((r) => assigned(r)?.name ?? '待选' + roleNames[r]).join('、')}</summary>
         {nameInput}{bindings}
@@ -77,7 +102,7 @@ export function WorkflowSetup({ initialGoal = '', draft: template, list, off, pe
     {mismatch && <p role="alert">请选择同一仓库的岗位，其他只读岗位也可使用独立空间。</p>}
     {noWriter && !waitingForDev && <small>开发岗位需要已绑定 Git 仓库的写入权限，也可以改为只读复核。</small>}
     {project}
-    <details><summary>验收条件与返工 · 默认按需求核对，可返工 {limit} 轮</summary>
+    <details open={checksOpen} onToggle={e => expandChecks(e.currentTarget.open)}><summary>验收条件与返工 · {checks.length ? checks.length + ' 条条件' : '默认按需求核对'}，可返工 {limit} 轮</summary>
       <textarea aria-label="验收条件" readOnly={off} value={criteria} {...lengths.field('checks')} placeholder="可选，每行一条，最多 10 条，每条 300 字" onChange={(e) => setCriteria(e.target.value)} />
       <select aria-label="返工上限" disabled={off} value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
         {[0, 1, 2, 3].map((n) => <option key={n} value={n}>允许返工 {n} 轮</option>)}
@@ -87,7 +112,7 @@ export function WorkflowSetup({ initialGoal = '', draft: template, list, off, pe
     </>}
     {lengths.message && <p className="conflict" id="team-limit" role="alert">{lengths.message}。请缩短后再创建。</p>}
     {notice && <p role="alert">{notice}</p>}
-    <div className="actions"><small>{quick ? '本机推荐，确认派发前不调用模型' : '确认派发前不调用模型'}</small>
+    <div className="actions"><small>{quick ? '创建仅保存计划，正式派发需另行确认' : '确认派发前不调用模型'}</small>
       <button disabled={pending} onClick={cancel}>{quick ? '取消' : '返回编辑'}</button>
       <button disabled={off || !ready} className="primary" onClick={submit}>{quick ? '创建并预览' : '创建工作流任务'}<ChevronRight /></button></div>
   </>

@@ -54,5 +54,30 @@ export function taskQueue(data: Pick<Data, 'teams' | 'tasks'>) {
     const action = inboxItem(view, tasks.get(view.id)!)
     if (action) items.set(view.id, action)
   }
-  return { tasks, teams, items, incomplete: teams.length < summaries.length }
+  const pending = teams.filter(row => items.has(row.id)).sort((a, b) => items.get(a.id)!.priority - items.get(b.id)!.priority)
+  return { tasks, teams, items, pending, incomplete: teams.length < summaries.length }
+}
+
+// 点击时固定待办所属的轮次、版本、岗位及审批编号。只保存标识，避免旧按钮借用后来的批准。
+export function inboxTarget(queue: ReturnType<typeof taskQueue>, id: string, view = queue.teams.find(row => row.id === id)) {
+  const task = queue.tasks.get(id)
+  if (!view || !task?.team) return
+  const label = queue.items.get(id)?.label
+  const active = view.turns.filter(t => t.active && t.round === view.round)
+  const focus = label === '待批准' ? active.find(t => t.pending) :
+    label === '待核实' ? active.find(t => /未知|核实|失联/.test(t.phase)) : undefined
+  const op = focus && queue.tasks.get(focus.task)?.op
+  const roles = focus ? [focus.role] : view.roles?.length ? view.roles : (view.next ?? []).map(n => n.role)
+  const people = task.team.people.filter(p => roles.includes(p.role)).map(p => p.title)
+  const version = task.versions.length
+  const signature = JSON.stringify([id, view.rev, view.round, version, task.versions.at(-1)?.hash,
+    label, view.stage, view.gate, view.preview?.id, roles, focus?.id, focus?.task, op?.generation, op?.pending?.id])
+  return { id, signature, task: focus?.task ?? id, direct: !!focus, people, version, round: view.round }
+}
+
+export type InboxTarget = NonNullable<ReturnType<typeof inboxTarget>>
+export function matchesInbox(data: Data, target: InboxTarget) {
+  if (data.outage || data.history || data.selected !== target.task) return false
+  const next = inboxTarget(taskQueue(data), target.id)
+  return next?.signature === target.signature
 }

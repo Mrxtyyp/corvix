@@ -7,6 +7,7 @@ import { TeamDecision } from './team-decision'
 import { HandoffButton } from './handoff'
 import { ParallelPage } from './parallel'
 import { WorkflowEditor } from './workflow-editor'
+import type { PlanDraft } from './plan-advice'
 import { WorkflowRun, WorkflowSetup } from './workflow-run'
 import { teamLimits } from './quick-task'
 import { taskQueue } from './task-queue'
@@ -48,7 +49,9 @@ export function TeamNotice({ queue, show, visible }: { queue: ReturnType<typeof 
   </button>
 }
 type Props = {
-  launch?: { mode: 'templates' | 'quick'; goal?: string }
+  launch?: { mode: 'templates' | 'quick'; goal?: string; source?: string }
+  drafts?: Map<string, PlanDraft>
+  canceled?: (key: string, goal: string) => void
   consumed?: () => void; goalCreated?: () => void
   queue?: ReturnType<typeof taskQueue>
   data: Data; chosen: string; blocked: boolean; notice?: string; menu: ReactNode; send: Command
@@ -68,13 +71,16 @@ function suggest(list: AgentProfile[]) {
   return { dev: lead?.id ?? '', qa: fits(qa), arch: qa === arch ? '' : fits(arch) }
 }
 
-export function TaskCenter({ launch, consumed, goalCreated, data, queue, chosen, choose, open, agents, menu, send, blocked, notice }: Props) {
+export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, data, queue, chosen, choose, open, agents, menu, send, blocked, notice }: Props) {
   const [filter, setFilter] = useState('全部')
   const [query, setQuery] = useState('')
   const [editing, edit] = useState(false)
   const [templates, openTemplates] = useState(false)
   const [quick, openQuick] = useState(false)
   const [initialGoal, seed] = useState('')
+  const [source, setSource] = useState('center')
+  const previous = drafts?.get(source)
+  const saved = previous && (source === 'center' || previous.goal === initialGoal || previous.original === initialGoal) ? previous : undefined
   const [launchHint, explain] = useState('')
   useEffect(() => {
     if (!launch || data.parallel) return
@@ -85,6 +91,7 @@ export function TaskCenter({ launch, consumed, goalCreated, data, queue, chosen,
     }
     explain('')
     if (launch.mode === 'quick') {
+      setSource(launch.source || 'home')
       seed(launch.goal || '')
       openQuick(true)
     } else openTemplates(true)
@@ -93,19 +100,24 @@ export function TaskCenter({ launch, consumed, goalCreated, data, queue, chosen,
   const sending = useRef(false)
   const [busy, wait] = useState(false)
   const [uncertain, setUncertain] = useState(false)
-  const cancelQuick = () => { seed(''); openQuick(false); setUncertain(false) }
+  const cancelQuick = () => {
+    const goal = drafts?.get(source)?.goal ?? initialGoal
+    seed(''); openQuick(false); setUncertain(false); setSource('center')
+    if (!uncertain) canceled?.(source, goal)
+  }
   const cancelPlan = () => { edit(false); setUncertain(false) }
   const unsub = useRef<() => void>(() => {})
   useEffect(() => () => unsub.current(), [])
   const list = data.agents?.filter((a) => a.enabled) ?? []
-  const { tasks, teams, items, incomplete } = queue ?? taskQueue(data)
+  const { tasks, teams, items, pending: ordered, incomplete } = queue ?? taskQueue(data)
   const keywords = query.toLowerCase().split(/\s+/).filter(Boolean)
   const matches = keywords.length ? teams.filter(({ id }) => {
     const task = tasks.get(id)!
     const fields = [task.title, ...task.team!.people.map((p) => p.title)].map((s) => s.toLowerCase())
     return keywords.every((word) => fields.some((field) => field.includes(word)))
   }) : teams
-  const inbox = matches.filter((x) => items.has(x.id)).sort((a, b) => items.get(a.id)!.priority - items.get(b.id)!.priority)
+  const matchedIds = new Set(matches.map(t => t.id))
+  const inbox = ordered.filter(t => matchedIds.has(t.id))
   const filtered = filter === '待我处理' ? inbox : filter === '全部' ? matches : matches.filter((x) => x.status === filter)
   const view = filtered.find((x) => x.id === chosen) ?? filtered[0]
   // 预览只能向调度器请求取消。只读时收起弹窗，保留详情中的输入，不推断派发结果。
@@ -148,7 +160,9 @@ export function TaskCenter({ launch, consumed, goalCreated, data, queue, chosen,
   }
   function createQuick(fields: Record<string, unknown>) {
     submit('create', fields, (d) => {
-      if (initialGoal) goalCreated?.()
+      drafts?.delete(source)
+      if (source === 'home') goalCreated?.()
+      setSource('center')
       seed('')
       openQuick(false)
       showAll()
@@ -179,7 +193,9 @@ export function TaskCenter({ launch, consumed, goalCreated, data, queue, chosen,
     </header>
     {launchHint && (editing || quick || templates || busy) && <p role="status">{launchHint}</p>}
     {quick && <Modal title="一句话新建" close={() => { if (!busy) cancelQuick() }}>
-      <div className="wf-setup"><WorkflowSetup initialGoal={initialGoal} list={list} cancel={cancelQuick} {...creation}
+      <div className="wf-setup plan-setup"><WorkflowSetup initialGoal={initialGoal} saved={saved}
+        remember={draft => drafts?.set(source, draft)} assistance={{ data, send }}
+        list={list} cancel={cancelQuick} {...creation}
         agents={agents} notice={creationNotice} create={createQuick} /></div>
     </Modal>}
     {templates && <WorkflowEditor close={() => openTemplates(false)} busy={busy} blocked={blocked} onBack={() => setUncertain(false)} setup={(draft, back) =>

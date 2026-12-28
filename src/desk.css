@@ -409,3 +409,51 @@
   .team-talk .usage { margin-bottom: 2px }
   .team-talk + .tc-back { padding-block: 5px }
 }
+
+.desk-top .inbox-return { color: var(--pick-text); background: var(--pick); font-size: 13px; gap: 4px }
+.inbox-return svg { transform: rotate(180deg) }
+.desk-inbox section button .inbox-people { display: flex; align-items: center; color: var(--violet); white-space: normal; overflow-wrap: anywhere; gap: 5px }
+.desk-inbox .inbox-people svg { width: 13px; height: 13px; flex: none }
+@media (max-width: 1080px) {
+  .desk-top:has(.inbox-return) > b { display: none }
+  .desk-top .inbox-return { font-size: 12px; padding-inline: 4px }
+}
+
+
+/* 一句话计划复用工作台的编辑与确认样式。流程和读写权限在点击创建前可见。 */
+.shell dialog:has(.plan-setup) { width: min(690px, 92vw); padding: 22px 26px 0; overflow-y: auto; background: #fff }
+.plan-setup > label:first-child { font-size: 14px; font-weight: 550 }
+.plan-setup > label:first-child textarea { font-weight: 400; line-height: 1.65; min-height: 72px; padding: 10px 12px; border-radius: 10px; font-size: 14px }
+.plan-setup .tc-suggest { display: flex; gap: 3px; padding: 3px; background: var(--card); border-radius: 9px; width: fit-content; max-width: 100% }
+.plan-setup .tc-suggest button { min-height: 29px; padding: 4px 13px; font-size: 13px; background: transparent; border: 0 }
+.plan-setup .tc-suggest button[aria-pressed=true] { color: var(--pick-text); background: white; box-shadow: 0 1px 5px #2523421c; font-weight: 600 }
+.plan-path { list-style: none; padding: 3px 15px; margin: 0; border: var(--line); border-radius: 12px }
+.plan-path li { position: relative; display: flex; align-items: center; gap: 13px; min-height: 58px; padding-block: 8px }
+.plan-path li > span { width: 26px; height: 26px; flex: none; border-radius: 9px; display: grid; place-items: center; color: var(--pick-text); background: var(--pick); font-weight: 600; font-size: 13px }
+.plan-path li:not(:last-child)::after { content: ''; position: absolute; top: calc(50% + 16px); left: 12px; height: calc(50% - 13px); border-left: 1px solid var(--cx-accent-border) }
+.plan-path li:not(:first-child)::before { content: ''; position: absolute; bottom: calc(50% + 16px); left: 12px; height: calc(50% - 13px); border-left: 1px solid var(--cx-accent-border) }
+.plan-path li > div { min-width: 0 }
+.plan-path b { font-size: 14px; font-weight: 600 }
+.plan-path small { display: block; color: var(--muted); margin-top: 2px }
+.plan-path em { flex: none; font-size: 12px; font-style: normal; color: var(--muted); padding: 3px 8px; margin-left: auto; background: var(--card); border-radius: 6px }
+.plan-setup > .actions { position: sticky; bottom: 0; background: #fff; padding: 14px 0 18px; border-top: var(--line); z-index: 1 }
+.plan-setup .plan-advice { border: 1px solid var(--pick); border-radius: 10px; padding: 0 13px; background: #fbfaff }
+.plan-setup .plan-advice[open] { padding-bottom: 12px }
+.plan-advice summary { color: var(--pick-text); display: flex; gap: 7px; align-items: center; font-weight: 500; padding: 10px 0 }
+.plan-advice summary small { margin-left: auto }
+.plan-advice summary > svg { width: 16px; height: 16px }
+.plan-advice .advice-choices { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+.advice-choices select { flex: 1; min-width: 160px; max-width: 100% }
+.advice-choices .segment { flex: none }
+.plan-prepare { margin-top: 10px; color: var(--violet) }
+.advice-review { margin-top: 10px; padding: 14px; background: white; border: var(--line); border-radius: 9px; overflow-wrap: anywhere }
+.advice-review small svg { vertical-align: middle; width: 14px }
+.advice-review p { margin: 5px 0 12px; line-height: 1.65 }
+.advice-review .plan-response { white-space: pre-wrap }
+.advice-review pre { max-height: 156px; padding: 10px 12px; white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; background: var(--card); font: 13px/1.6 var(--cx-font-sans) }
+.plan-from-chat { color: var(--pick-text) }
+@media (max-height: 640px) {
+  .shell dialog:has(.plan-setup) { padding: 14px 19px 0 }
+  .plan-setup > .actions { padding: 9px 0 12px }
+  .plan-path li { min-height: 50px; padding-block: 5px }
+}

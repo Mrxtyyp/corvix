@@ -65,7 +65,8 @@ export function mentionFile(task: string, path: string) {
 }
 const returned = new Map<string, string>()
 
-export function ChatTab({ m, data, live, error, mentioned, configure, skills, manage, collaboration, backToTeam }: { collaboration?: Collaboration; backToTeam?: () => void; m: Model; data: Data; live?: Live; error: string; mentioned: number; configure: () => void; skills: Library; manage: () => void }) {
+export type ReadingPosition = { top: number; message?: string; offset: number }
+export function ChatTab({ m, data, plan, positions, live, error, mentioned, configure, skills, manage, collaboration, backToTeam }: { collaboration?: Collaboration; backToTeam?: () => void; plan?: (text: string) => void; positions?: Map<string, ReadingPosition>; m: Model; data: Data; live?: Live; error: string; mentioned: number; configure: () => void; skills: Library; manage: () => void }) {
   const { t, send, history, failure } = m
   const chat = data.chat?.task === t.id ? data.chat : null
   const items = chat?.items ?? []
@@ -93,6 +94,25 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
     el.scrollTop = el.scrollHeight
     top.current = el.scrollTop
   }
+  // 仅记窗口内的位置，不保留正文。优先用消息定位，侧栏宽度变化时也能回到同一段。
+  const positionKey = t.id + ':' + (history ? m.n : 'current')
+  useLayoutEffect(() => {
+    const el = list.current
+    if (!el || !positions) return
+    const saved = positions.get(positionKey)
+    stick.current = !saved
+    if (saved) {
+      const anchor = Array.from(el.querySelectorAll<HTMLElement>('[data-message]')).find(row => row.dataset.message === saved.message)
+      el.scrollTop = anchor ? el.scrollTop + anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - saved.offset : saved.top
+      top.current = el.scrollTop
+    } else toEnd()
+    return () => {
+      if (stick.current) return void positions.delete(positionKey)
+      const start = el.getBoundingClientRect().top
+      const anchor = Array.from(el.querySelectorAll<HTMLElement>('[data-message]')).find(row => row.getBoundingClientRect().bottom > start)
+      positions.set(positionKey, { top: el.scrollTop, message: anchor?.dataset.message, offset: anchor ? anchor.getBoundingClientRect().top - start : 0 })
+    }
+  }, [positionKey, positions])
   useLayoutEffect(() => {
     if (stick.current) toEnd()
   }, [tail])
@@ -186,7 +206,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
         <div className="tc-back">{op && !unknown && <RunActions m={m} />}<span>协作记录 · 在任务中心回复或派发</span>
           {backToTeam && <button className="quiet" onClick={backToTeam}>查看任务</button>}</div>
       ) : (
-        <Composer key={t.id + ':' + (target?.ok ? target.bind : '')} m={m} data={data} error={error} mentioned={mentioned} granted={granted} verifying={unknown} blocked={!!failure || unknown || t.readOnly === true} configure={configure} skills={skills} manage={manage} />
+        <Composer plan={plan} key={t.id + ':' + (target?.ok ? target.bind : '')} m={m} data={data} error={error} mentioned={mentioned} granted={granted} verifying={unknown} blocked={!!failure || unknown || t.readOnly === true} configure={configure} skills={skills} manage={manage} />
       )}
     </>
   )
@@ -242,7 +262,7 @@ function Item({ x, results, live, m, latest, dispatches, parent }: {
   }
   if (x.kind === 'user')
     return (
-      <div className="bubble mine">
+      <div className="bubble mine" data-message={x.id}>
         <div className="grow">
           <SkillChips list={(x.skills ?? []).map((name) => ({ id: name, name }))} />
           <p>{x.text}</p>
@@ -263,7 +283,7 @@ function Item({ x, results, live, m, latest, dispatches, parent }: {
   const verdict = confirmedVerdict(x, turn)
   const content = verdict ? x.text.trimEnd().slice(0, -(verdict.length + 2)).trimEnd() : x.text
   return (
-    <div className="bubble">
+    <div className="bubble" data-message={x.id}>
       <div className="desk-author"><Avatar icon={turn?.role} /><b>{m.t.chat?.agent?.title || m.executor}</b>
         {verdict && <Verdict value={verdict} />}
         <time title={time(x.at)}>{time(x.at).slice(0, 5)}</time>
@@ -393,7 +413,7 @@ function Switcher({ m, data, disabled }: { m: Model; data: Data; disabled: boole
     value={now.kind === 'invalid' ? undefined : now} change={(value) => m.send('chat-executor', { value })} />
 }
 
-function Composer({ m, data, error, mentioned, granted, verifying, blocked, configure, skills, manage }: { m: Model; data: Data; error: string; mentioned: number; granted: boolean; verifying: boolean; blocked: boolean; configure: () => void; skills: Library; manage: () => void }) {
+function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked, configure, skills, manage }: { plan?: (text: string) => void; m: Model; data: Data; error: string; mentioned: number; granted: boolean; verifying: boolean; blocked: boolean; configure: () => void; skills: Library; manage: () => void }) {
   const { t, send } = m
   const target = data.chatTarget
   const op = t.op
@@ -628,6 +648,9 @@ function Composer({ m, data, error, mentioned, granted, verifying, blocked, conf
             停止
           </button>
         )}
+        {plan && !op && <button className="quiet plan-from-chat" disabled={blocked || draft.length > 2000}
+          title={draft.length > 2000 ? '需求最多 2000 字' : '仅带入输入框文字，保留原草稿，不带文件、技能或历史'}
+          onClick={() => plan(draft)}><ListChecks />协作计划</button>}
         <button className="primary send" disabled={!can} aria-label="发送" title={sendTitle} onClick={submit}>
           <ArrowUp />
         </button>

@@ -401,7 +401,15 @@ export type AgentProfile = {
   access: 'read' | 'write'
   commands: boolean
 }
+export type PlanAdviceState = {
+  id?: string; scope?: string; mode?: 'discuss' | 'suggest'; agentId?: string; agentRev?: number
+  status: 'preview' | 'sending' | 'ready' | 'unknown' | 'failed' | 'expired' | 'blocked'
+  agent?: string; service?: string; host?: string; baseUrl?: string; model?: string; billing?: string
+  body?: string; summary?: string; error?: string; usage?: Usage | null
+}
+
 export type Data = {
+  advice?: PlanAdviceState
   parallel?: import('./parallel').ParallelReport
   handoff?: import('./handoff').Exchange
   agents?: AgentProfile[]

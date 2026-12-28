@@ -5,7 +5,7 @@ import type { Pane } from './panes'
 import { sections, when, type Destination } from './sidebar'
 import { Avatar } from './avatar'
 import { Modal } from './views'
-import type { taskQueue } from './task-queue'
+import { inboxTarget, type taskQueue } from './task-queue'
 import { inboxDescription } from './task-inbox'
 import { money, tokens, totalMoney, totalTokens, type Usage } from './usage'
 
@@ -14,7 +14,8 @@ export type Inspector = 'inbox' | 'usage'
 type Visit = (dest: Destination, id?: string) => void
 type Action = { name: string; group: string; go: () => void }
 
-export function TitleBar({ collapse, search, inbox, lost, back }: {
+export function TitleBar({ collapse, search, inbox, lost, back, origin }: {
+  origin?: { go: () => void; disabled: boolean }
   collapse?: () => void; search: () => void; inbox: () => void; lost: boolean; back?: () => void
 }) {
   useEffect(() => {
@@ -29,7 +30,8 @@ export function TitleBar({ collapse, search, inbox, lost, back }: {
   return <div className="desk-top">
     {collapse && <button className="quiet" title="切换列表 ⌘B" aria-label="切换列表" onClick={collapse}><PanelLeft /></button>}
     <b>Corvix</b>
-    {back && <button className="quiet desk-back" onClick={back}>返回已打开的会话</button>}
+    {origin ? <button className="quiet inbox-return" onClick={origin.go} disabled={origin.disabled} aria-label="返回原对话" title="返回原对话"><ChevronRight />返回原对话</button> :
+      back && <button className="quiet desk-back" onClick={back}>返回已打开的会话</button>}
     <button className="desk-global" onClick={search} aria-label="全局搜索"><Search />搜索会话、任务或执行命令<kbd>⌘ K</kbd></button>
     <span className="end"><Monitor />{lost ? '调度失联' : '我的 Mac'}<i className={lost ? 'offline' : ''} /></span>
     <button className="quiet" aria-label="切换收件箱" onClick={inbox}><PanelRight /></button>
@@ -173,7 +175,7 @@ export function InboxPanel({ queue, team, close, blocked }: TeamActions & { clos
   const rows = queue.teams
   const rest = rows.filter(t => !queue.items.has(t.id))
   const groups = [
-    { title: '需要你处理', list: rows.filter(t => queue.items.has(t.id)).sort((a,b) => queue.items.get(a.id)!.priority - queue.items.get(b.id)!.priority) },
+    { title: '需要你处理', list: queue.pending },
     // 以调度器的当前状态为准。已验收的工作树仍可能漂移并转入失败。
     { title: '失败与待核实', list: rest.filter(t => t.status === '失败') },
     { title: '进行中', list: rest.filter(t => t.status === '执行中') },
@@ -193,9 +195,11 @@ export function InboxPanel({ queue, team, close, blocked }: TeamActions & { clos
         {group.list.map(view => {
           const t = queue.tasks.get(view.id)!
           const action = queue.items.get(t.id)
-          return <button key={t.id} onClick={() => team(t.id)}>
+          const dest = inboxTarget(queue, t.id, view)!
+          return <button key={t.id} disabled={blocked} onClick={() => team(t.id)}>
             <div><span className={'badge ' + (action ? 'yellow' : view.status === '已完成' ? 'green' : '')}>{action?.label || view.status}</span><small>{when(t.team!.closed?.at ?? view.turns.at(-1)?.at ?? t.team!.at)}</small></div>
-            <b>{t.title}</b><span>第 {view.round} 轮 · {inboxDescription(view, action?.label)}</span>
+            <b>{t.title}</b><span>第 {dest.round} 轮 · v1.{dest.version} · {inboxDescription(view, action?.label)}</span>
+            {!!dest.people.length && <span className="inbox-people">{dest.people.join('、')}<ArrowUpRight /></span>}
           </button>
         })}
       </section>)}

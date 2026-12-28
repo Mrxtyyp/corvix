@@ -84,18 +84,35 @@ async function check() {
     else forbidden.push('account')
     return action === 'status' ? { site: 'https://corvix.cc' } : {}
   })
-  let hold = false, held
+  let hold = false, held, longChat
+  const plans = []
   ipcMain.on('command', (event, req) => {
     if (event.sender !== wc) return
     if (req.type === 'read') return update()
     if (req.type === 'skills' && req.kind === 'list') return wc.send('projection', { skills: { id: req.id, kind: req.kind, list: skills } })
     if (req.type === 'canvas' && req.kind === 'list') return wc.send('projection', { canvas: { id: req.id, kind: req.kind, list: [{ id: 'sample', title: board.title, at: now, cards: 4 }] } })
     if (req.type === 'canvas' && req.kind === 'open') return wc.send('projection', { canvas: { id: req.id, kind: req.kind, doc: board, runs: [] } })
+    if (req.type === 'plan-advice') {
+      plans.push(req.action)
+      if (req.action === 'preview') data.advice = {
+        id: 'advice-id', scope: req.scope, agentId: req.agentId, agentRev: req.agentRev, mode: req.mode, status: 'preview',
+        agent: '架构顾问', service: '本机演示', model: 'demo', host: 'example.invalid', baseUrl: 'https://example.invalid/v1', billing: '自备 API',
+        body: JSON.stringify({ model: 'demo', messages: [{role:'system', content:'只梳理需求，不调用工具。'}, {role:'user', content:req.goal}] }),
+      }
+      else if (req.action === 'cancel') data.advice = undefined
+      else if (req.action === 'approve') {
+        assert.equal(req.preview, 'advice-id')
+        assert.equal(req.confirm, true)
+        data.advice = { ...data.advice, status: 'ready', summary: '验证空值和引号\n检查列顺序' }
+      } else forbidden.push(req.action)
+      return update(req.id)
+    }
     if (req.type === 'select') {
       if (hold) { held = req; return }
       data.selected = req.task
       data.history = req.history
       data.chat = { task: task.id, items: [{ id: 'one', kind: 'user', text: goal, at: now }, { id: 'two', kind: 'assistant', text: '我会先对照现有的 CSV 导出格式，核对默认关闭时的列顺序。', at: now }], earlier: 0 }
+      if (longChat && req.task === task.id) data.chat = longChat
       data.chatTarget = { ok: true, granted: true, kind: 'codex', name: 'Codex', host: 'OpenAI', model: 'demo', bind: 'demo' }
       return update(req.id)
     }
@@ -264,7 +281,48 @@ async function check() {
     assert.ok(await js(() => document.querySelector('.composer').innerText.includes('OpenAI')))
     await shot('chat')
     await click('.composer textarea')
-    await wc.insertText('保留草稿')
+    await wc.insertText(goal)
+    longChat = { ...data.chat, items: Array.from({ length: 65 }, (_, i) => ({
+      kind: i % 2 ? 'user' : 'assistant', text: '核对原始顺序 · ' + i, id: 'history-' + i, at: now,
+    })) }
+    data = { ...data, chat: longChat, agents: [...agents.map(a => ({ ...a, directory: '/demo/order-service' })), {
+      ...agents[2], id: 'adviser', name: '架构顾问', executor: { kind: 'api', profile: 'demo', model: 'demo' },
+    }] }
+    update()
+    await frame()
+    await js(() => { document.querySelector('.talk').scrollTop = 532 })
+    await frame()
+    await click('.plan-from-chat')
+    await see('.plan-setup')
+    assert.equal(await js(() => document.querySelector('[aria-label=任务需求]').value), goal)
+    await click('.plan-advice summary')
+    await js(() => {
+      const a = document.querySelector('[aria-label=规划助手]')
+      a.value = 'adviser'
+      a.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await click('.plan-prepare')
+    await see('.advice-review .primary')
+    assert.deepEqual(plans, ['preview'])
+    await shot('advice-preview')
+    await click('.advice-review .row button:first-child')
+    assert.deepEqual(plans, ['preview','cancel'])
+    await click('.plan-prepare')
+    await click('.advice-review .primary')
+    await see('.plan-response')
+    await click('.advice-review .row button.end')
+    await see('textarea[aria-label=验收条件]')
+    assert.match(await js(() => document.querySelector('[aria-label=验收条件]').value), /检查列顺序/)
+    await close()
+    await see('.composer textarea')
+    await click('.plan-from-chat')
+    await see('textarea[aria-label=验收条件]')
+    assert.equal(await js(() => document.querySelector('[aria-label=验收条件]').value), '验证空值和引号\n检查列顺序')
+    await shot('plan-draft')
+    await close()
+    await see('.composer textarea')
+    assert.deepEqual(plans, ['preview','cancel','preview','approve'])
+    assert.equal(await js(() => document.querySelector('.composer textarea').value), goal)
     data.teams = [{ ...view, status: '待审批', stage: 'check', roles: ['qa'], label: '复验缺少结论',
       turns: view.turns.map(t => t.role === 'qa' ? { ...t, kind: 'check', verdict: '提问' } : t) }]
     update()
@@ -273,10 +331,20 @@ async function check() {
     // 通知显示时右侧收件箱仍需可点击。
 
     await click('[aria-label=收件箱]')
-    await click('[aria-label=关闭收件箱]')
+    const before = await js(() => document.querySelector('.talk').scrollTop)
+    assert.ok(before > 0 && before < 1000, '应保留进入计划前的阅读位置')
+    await click('.desk-inbox section button')
+    await see('.tc-next')
+    await see('[aria-label=返回原对话]')
+    await shot('inbox-focus')
+    await click('[aria-label=返回原对话]')
+    await see('.composer textarea')
+    await frame()
+    assert.equal(await js(() => document.querySelector('.composer textarea').value), goal)
+    assert.ok(Math.abs(await js(() => document.querySelector('.talk').scrollTop) - before) < 3, '回跳后继续阅读同一条消息')
     await click('[aria-label=用量与费用]')
     await click('[aria-label=关闭用量]')
-    assert.equal(await js(() => document.querySelector('.composer textarea').value), '保留草稿')
+    assert.equal(await js(() => document.querySelector('.composer textarea').value), goal)
     await rail('workspace')
     await see('.workspace main > .panel')
     await see('.workspace .layer')
@@ -320,6 +388,22 @@ async function check() {
       if (width === 720) await click('.mobile')
       await rail('home')
     }
+    // 720 窗口里通知不能遮挡收件箱。无关回执、同任务进入下一轮都不能放行旧审批。
+    hold = true
+    await click('[aria-label=切换收件箱]')
+    await see('.desk-inbox section button')
+    assert.equal(await js(() => !!document.querySelector('.tc-notice')), false)
+    await click('.desk-inbox section button')
+    assert.equal(held.task, parent.id)
+    await see('dialog[aria-label=正在打开任务]')
+    data.selected = parent.id
+    update('unrelated')
+    await frame()
+    await see('dialog[aria-label=正在打开任务]')
+    data.teams = data.teams.map(t => ({ ...t, round: t.round + 1 }))
+    update(held.id)
+    await see('main [role=alert]')
+    assert.equal(await js(() => !document.querySelector('.tc-next') && document.body.innerText.includes('待办状态或版本已变化')), true)
     assert.deepEqual(forbidden, [])
     console.log('工作台通过：兼容旧主题、九项导航、计划预览与取消、收件箱、搜索、草稿与四档尺寸，账号状态仅使用本地替身，无模型请求')
   } catch (e) {

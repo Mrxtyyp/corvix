@@ -19,7 +19,7 @@ export { ChatTab, mentionFile } from './chat'
 export { TaskCenter } from './task-center'
 export { mark, sections } from './sidebar'
 export { Assistant, DeliveryLibrary, InboxPanel, UsagePanel } from './desk'
-export { taskQueue } from './task-queue'
+export { taskQueue, inboxTarget, matchesInbox } from './task-queue'
 export { ReviewFiles } from './task-center-files'
 export { WorkflowEditor } from './workflow-editor'
 export { choices, ModelPicker } from './model-picker'
@@ -1432,4 +1432,43 @@ test('协作正文相同时按操作编号优先、无编号按顺序配对，�
   const workflow = show(['op1'], [{ ...turns[0], kind: 'check', node: 'research', role: 'analyst' }])
   assert.match(plainText(workflow), /只读步骤/)
   assert.doesNotMatch(plainText(workflow), /只读复验/)
+})
+
+test('收件箱一个协作只计一次，优先定位活动审批，迟到回执不能沿用其他岗位或旧版本', () => {
+  const people = [{ role: 'qa', id: 'a', title: '回归测试' }, { role: 'arch', id: 'b', title: '架构复核' }]
+  const tasks = [
+    model({ id: 'parent', team: { at: 12, people } }).t,
+    model({ id: 'other', team: { at: 48, people } }).t,
+    model({ id: 'test', parentTeam: 'parent', op: { id: 'one', phase: '执行中', generation: 3, pending: { id: 'p' } } }).t,
+    model({ id: 'design', parentTeam: 'parent', op: { id: 'two', phase: '重启待核实' } }).t,
+  ]
+  const view = { id: 'parent', rev: 'r1', round: 2, status: '待审批', turns: [
+    { id: 'two', role: 'arch', active: true, round: 2, task: 'design', phase: '重启待核实' },
+    { id: 'one', role: 'qa', active: true, pending: true, round: 2, task: 'test', phase: '执行中' },
+  ] }
+  const teams = [{ id: 'other', rev: 'r2', round: 1, stage: 'accept', turns: [], status: '待审批' }, view]
+  const data = { tasks, teams, selected: 'test' }
+  const queue = ui.taskQueue(data)
+  assert.equal(queue.items.size, 2)
+  assert.deepEqual(queue.pending.map(t => t.id), ['parent','other'])
+  const target = ui.inboxTarget(queue, view.id)
+  assert.deepEqual(target.people, ['回归测试'])
+  assert.equal(target.task, 'test')
+  assert.equal(target.direct, true)
+  assert.equal(ui.matchesInbox(data, target), true)
+  for (const changed of [{ selected: 'design' }, { history: 2 }, { outage: '失联' }, { teams: [] },
+    { teams: [{ ...view, round: 3 }] }, { teams: [{ ...view, rev: 'later' }] },
+    { tasks: tasks.map(t => t.id === 'parent' ? { ...t, versions: [version(7)] } : t) },
+    { tasks: tasks.map(t => t.op?.pending ? { ...t, op: { ...t.op, pending: { id: 'replaced' } } } : t) }]) {
+    assert.equal(ui.matchesInbox({ ...data, ...changed }, target), false)
+  }
+  const unknown = ui.inboxTarget(ui.taskQueue({ tasks, teams: [{ ...view, turns: [view.turns[0]] }] }), 'parent')
+  assert.equal(unknown.task, 'design')
+  const acceptance = ui.inboxTarget(queue, 'other')
+  assert.equal(acceptance.task, 'other')
+  assert.equal(acceptance.direct, false)
+  assert.equal(ui.inboxTarget(queue, 'missing'), undefined)
+  const html = render(ui.InboxPanel, { queue, blocked: true })
+  assert.ok(html.includes('回归测试') && html.includes('v1.2'))
+  assert.match(html, /<section>.*?<button disabled=""/)
 })
