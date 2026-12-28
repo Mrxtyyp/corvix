@@ -1293,3 +1293,38 @@ test('在途、未知提前准备和独立复核都进入工作台用量，不�
   assert.match(text, /扣费 \$0\.50/)
   assert.doesNotMatch(text, /未确认请求|还没有用量记录/)
 })
+
+test('任务中心只在普通复验再次派发时提示接收方和计费，独立咨询预览不冒充重试', () => {
+  const people = ['dev', 'qa', 'arch'].map(role => ({ role, id: role, title: role, access: 'read' }))
+  const team = { at: 1, limit: 1, people }
+  const turns = [
+    { id: 'pass', kind: 'check', role: 'arch', task: 'arch', round: 2, phase: '正常退出', verdict: '通过' },
+    { id: 'fail', kind: 'check', role: 'qa', task: 'qa', round: 2, phase: '超时' },
+  ]
+  const tasks = [model({ team }).t, ...turns.map(x => model({ id: x.task, operations: [{ id: x.id, ended: 3 }] }).t)]
+  const page = update => {
+    const teams = [{ id: 't1', status: '待审批', label: '复验缺少结论', stage: 'check', roles: ['qa'], round: 2, turns, ...update }]
+    return render(ui.TaskCenter, { data: { ...data(), tasks, teams }, chosen: 't1', send: assert.fail })
+  }
+  const first = page({ turns: [], label: '交付待复验' })
+  assert.ok(button(first, '预览复验材料'))
+  assert.doesNotMatch(first, /再次计费/)
+  const retry = page({})
+  assert.match(plainText(retry), /待核实 第 2 轮/)
+  assert.match(plainText(retry), /本次复验仅发给测试。.*核对.*账单.*再次计费/)
+  assert.doesNotMatch(button(retry, '预览复验重试')[1], /disabled/)
+  const question = page({ turns: [{ ...turns[1], phase: '正常退出', verdict: '提问' }] })
+  assert.match(plainText(question), /测试.*待答复.*再次计费/)
+  assert.match(plainText(question), /待答复 第 2 轮/)
+  assert.equal(plainText(question).match(/等待你答复/g)?.length, 2)
+  assert.doesNotMatch(question, /复验缺少结论/)
+  assert.match(button(question, '预览复验答复')[1], /disabled/)
+  assert.match(question, /填写给复验岗位的答复/)
+  const modal = kind => plainText(page({ preview: { kind, round: 2, packets: [{ role: 'qa', text: '补充核对', access: 'read', bytes: 12 }] } })
+    .match(/<dialog[\s\S]*?<\/dialog>/)[0])
+  assert.match(modal('check'), /再次计费/)
+  assert.doesNotMatch(modal('ask'), /再次计费|复验重试/)
+  const skipped = page({ turns: [{ ...turns[1], skipped: true }], label: '交付待复验' })
+  assert.match(plainText(skipped), /未派发.*预览内容/)
+  assert.doesNotMatch(skipped, /发出的内容|tokens|金额未知|再次计费/)
+})

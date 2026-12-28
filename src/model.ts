@@ -293,6 +293,7 @@ export type Preparation = {
   }[]
 }
 export type TeamView = {
+  roles?: Job[] // 普通协作本批将要派发的岗位，工作流使用 next。
   rows?: { id: string; status: 'blocked' | 'ready' | 'running' | 'approval' | 'retry' | 'rework' | 'done'; pending: Job[] }[]
   next?: { node: string; role: Job; retry: boolean }[]
   gate?: string; back?: boolean; write?: boolean

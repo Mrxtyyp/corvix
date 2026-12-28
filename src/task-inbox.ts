@@ -29,6 +29,21 @@ export function inboxItem(view: TeamView, task: Task): { label: string; priority
   if (active.some((turn) => /未知|失联|核实/.test(turn.phase))) return { label: '待核实', priority: 1 }
   if (active.length || view.status === '执行中') return null
 
+  // 普通协作首次复验和补验共用 check。只看调度器这次选中的岗位，咨询不改变正式结论。
+  if (view.stage === 'check' && Array.isArray(view.roles)) {
+    const remaining = new Set(view.roles)
+    let question = false
+    for (let i = view.turns.length - 1; i >= 0 && remaining.size; i--) {
+      const turn = view.turns[i]
+      if (turn.kind !== 'check' || turn.node || turn.skipped || turn.round !== view.round) continue
+      if (!remaining.delete(turn.role)) continue
+      if (turn.phase !== '正常退出' || turn.verdict !== '提问') return { label: '待核实', priority: 1 }
+      question = true
+    }
+    // 混入缺失记录时不推断所有岗位都在等答复。
+    if (question) return remaining.size ? { label: '待核实', priority: 1 } : { label: '待答复', priority: 2 }
+  }
+
   // 看板将有重试项的批次标为失败。逐岗区分正常提问和需要核实的失败。
   let retryWithoutQuestion = view.stage === 'retry'
   let reply = view.stage === 'reply'

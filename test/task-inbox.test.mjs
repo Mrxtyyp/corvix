@@ -200,3 +200,38 @@ test('不读取标题或正文，不修改输入，只返回分类和优先级',
   const outbound = { ...preview, get packets() { assert.fail('读取了外发内容') } }
   assert.deepEqual(inboxItem({ ...view, preview: outbound }, parent), { label: '待派发', priority: 5 })
 })
+
+const check = { kind: 'check', role: 'qa', round: 2, phase: '正常退出', active: false }
+const checking = { stage: 'check', roles: ['qa', 'arch'] }
+
+test('普通复验按本次接收岗位区分首次派发、提问和缺失结论，混合时先核实', () => {
+  const ask = { ...check, verdict: '提问' }
+  const failed = { ...check, role: 'arch', phase: '异常退出' }
+  const verify = { label: '待核实', priority: 1 }
+  const answer = { label: '待答复', priority: 2 }
+  const send = { label: '待派发', priority: 5 }
+  assert.deepEqual(classify({ ...checking, turns: [] }), send)
+  assert.deepEqual(classify({ ...checking, turns: [check] }), verify)
+  assert.deepEqual(classify({ ...checking, turns: [ask, failed] }), verify)
+  assert.deepEqual(classify({ ...checking, turns: [failed, ask] }), verify)
+  assert.deepEqual(classify({ ...checking, turns: [ask, { ...ask, role: 'arch' }] }), answer)
+  // 若投影缺失另一岗的结果，不能断言两岗都只需要答复。
+  assert.deepEqual(classify({ ...checking, turns: [ask] }), verify)
+  assert.deepEqual(classify({ ...checking, roles: ['qa'], turns: [failed, ask], preview }), answer)
+  // 另一个岗位的批准未消费时，调度器先补首次派发，不能沿用已执行岗位的状态。
+  assert.deepEqual(classify({ ...checking, roles: ['arch'], turns: [ask, { ...failed, skipped: true }] }), send)
+})
+
+test('普通复验只认同轮最后一次已消费复验，忽略咨询、旧轮、已跳过和流程节点', () => {
+  const ask = { ...check, verdict: '提问' }
+  const noResult = { ...check, phase: '已停止' }
+  const ignored = [{ ...check, kind: 'ask' }, { ...check, round: 1 }, { ...check, skipped: true }, { ...check, node: 'approval' }]
+  const current = turns => classify({ ...checking, roles: ['qa'], turns })
+  assert.equal(current(ignored).label, '待派发')
+  assert.equal(current([noResult, ask, ...ignored]).label, '待答复')
+  assert.equal(current([ask, noResult, ...ignored]).label, '待核实')
+  assert.equal(current([{ ...ask, phase: '异常退出' }]).label, '待核实')
+  assert.equal(current([{ ...ask, active: true, pending: true }]).label, '待批准')
+  assert.equal(current([{ ...ask, active: true }]), null)
+  assert.equal(classify({ ...checking, stage: 'accept', turns: [noResult] }).label, '待验收')
+})

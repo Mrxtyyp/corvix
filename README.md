@@ -187,6 +187,12 @@ After delivery, select any new files to include with the diff and approve the pa
 
 Retrying a developer run that did not deliver requires fresh approval and stays in the same round. Parallel checks share one approval and can succeed or fail independently. Keep older builds without the task center away from the new data directory.
 
+**When one reviewer has no verdict**, open 待我处理 (Needs my attention) in a task created with 新建协作. If testing timed out and the architecture review passed, the task shows 待核实 (Verify first). Check the test conversation and the provider’s bill, or the credit ledger for a hosted model. Select 预览复验重试 (Preview retry) to verify that only the tester will run again this round. Reopening the task or cancelling the preview sends nothing. Confirming another run may incur another charge.
+
+If all remaining reviewers explicitly asked questions, the task shows 待答复 (Reply needed). Choose 当前步骤 (Current step), enter the answer and preview it. All reviewers in this batch receive the same note. An individual @ consultation does not count as a formal review.
+
+![The architecture review passed. The task center identifies the tester as the only retry recipient and asks the user to check the previous charge.](docs/assets/desk-review-retry.png)
+
 Earlier interface example — [The task center shows two matches for the export and architecture search terms, with acceptance criteria and read-only review progress for the selected CSV export.](docs/assets/corvix-alpha-task-center.png)
 
 ### Parallel work in one repository
