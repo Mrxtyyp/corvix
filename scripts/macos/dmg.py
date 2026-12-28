@@ -1,0 +1,215 @@
+"""从已提交的干净工作树构建 Apple 芯片本地内测包，不申请证书、不公证、不上传。"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import plistlib
+import re
+import shutil
+import subprocess
+import tempfile
+
+PROJECT = Path(__file__).resolve().parents[2]
+IDENTIFIER = 'local.quhor.corvix.offline.alpha'
+POSITIONS = {'Corvix.app': (158, 179), 'Applications': (482, 179)}
+
+
+def check(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def run(*args, cwd=PROJECT):
+    subprocess.run(args, cwd=cwd, check=True)
+
+
+def git(*args):
+    return subprocess.check_output(['git', *args], cwd=PROJECT, text=True).strip()
+
+
+def digest(file):
+    h = hashlib.sha256()
+    with file.open('rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def manifest(folder):
+    # 允许 Electron 框架原有的内部相对链接，任何越过应用边界的链接都阻断出包。
+    result = {}
+    for f in folder.rglob('*'):
+        rel = f.relative_to(folder).as_posix()
+        if f.is_symlink():
+            link = os.readlink(f)
+            check(not os.path.isabs(link) and folder in f.resolve(strict=True).parents, '包内链接越界')
+            result[rel] = 'link:' + link
+        elif not f.is_dir():
+            check(f.is_file() and f.stat().st_nlink == 1, '包内出现非普通文件或硬链接')
+            result[rel] = digest(f)
+    return result
+
+
+def payload(src, dest, commit):
+    meta = json.loads((src / 'package.json').read_bytes())
+    data = {key: meta[key] for key in ('name', 'version', 'private', 'type', 'main')}
+    data.update(productName='Corvix', buildCommit=commit)
+    files = list((src / 'runtime').glob('*.cjs'))
+    files += [src / 'dist/index.html']
+    files += list((src / 'dist/assets').iterdir())
+    for f in files:
+        check(not f.is_symlink() and f.is_file() and not f.name.startswith('.'), '非法应用资源')
+        if f.parent.name == 'assets':
+            check(f.suffix in ('.js', '.css', '.png', '.svg', '.woff2'), '不允许的界面资源')
+        out = dest / f.relative_to(src)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(f, out)
+    (dest / 'package.json').write_text(json.dumps(data, indent=2) + '\n')
+    return manifest(dest)
+
+
+def verify_payload(resources, expected):
+    check(not (resources / 'default_app.asar').exists(), '不能分发 Electron 默认示例')
+    app = resources / 'app'
+    check((app / 'runtime/main.cjs').is_file() and (app / 'runtime/scheduler.cjs').is_file()
+          and (app / 'runtime/preload.cjs').is_file(), '缺少 Corvix 运行入口')
+    check(json.loads((app / 'package.json').read_bytes())['main'] == 'runtime/main.cjs', '启动入口不符')
+    html = (app / 'dist/index.html').read_text()
+    refs = re.findall(r'(?:src|href)="\./(assets/[^"]+)"', html)
+    check(any(x.endswith('.js') for x in refs) and any(x.endswith('.css') for x in refs)
+          and all('dist/' + x in expected for x in refs), '前端入口缺少脚本或样式')
+    check(manifest(app) == expected, '运行文件与干净构建不一致')
+
+
+def rename(contents, name, identifier, **extra):
+    plist = contents / 'Info.plist'
+    info = plistlib.loads(plist.read_bytes())
+    old = info.get('CFBundleExecutable', info['CFBundleName'])
+    (contents / 'MacOS' / old).rename(contents / 'MacOS' / name)
+    info.pop('ElectronAsarIntegrity', None)
+    info.update(CFBundleIdentifier=identifier, CFBundleName=name, CFBundleDisplayName=name,
+                CFBundleExecutable=name, **extra)
+    plist.write_bytes(plistlib.dumps(info))
+
+
+def icon(src, temp, target):
+    icons = temp / 'app.iconset'
+    icons.mkdir()
+    for size in (16, 32, 128, 256, 512):
+        for zoom, suffix in [(1, ''), (2, '@2x')]:
+            side = str(size * zoom)
+            run('sips', '-s', 'format', 'png', '-z', side, side, src, '--out',
+                icons / f'icon_{size}x{size}{suffix}.png')
+    run('iconutil', '-c', 'icns', icons, '-o', target)
+
+
+def build_app(temp, src, commit, build, archive):
+    meta = json.loads((src / 'package.json').read_bytes())
+    version = meta['version']
+    electron = meta['devDependencies']['electron']
+    checksums = json.loads((src / 'node_modules/electron/checksums.json').read_bytes())
+    check(digest(archive) == checksums[f'electron-v{electron}-darwin-arm64.zip'], 'Electron 归档校验失败')
+    vendor = temp / 'vendor'
+    run('ditto', '-x', '-k', archive, vendor)
+    bundle = temp / 'Corvix.app'
+    (vendor / 'Electron.app').rename(bundle)
+    contents = bundle / 'Contents'
+    resources = contents / 'Resources'
+    fw = contents / 'Frameworks'
+    for file in ['default_app.asar', 'electron.icns']:
+        (resources / file).unlink()
+    rename(contents, 'Corvix', IDENTIFIER, CFBundleGetInfoString=f'Corvix {version} Alpha · {commit[:7]}',
+           CFBundleShortVersionString=version.split('-')[0], CFBundleVersion=build,
+           CFBundleIconFile='corvix.icns', CorvixCommit=commit)
+    for helper in list(fw.glob('Electron Helper*.app')):
+        name = helper.stem.replace('Electron', 'Corvix')
+        kind = name.replace('Corvix Helper', '').strip(' ()').lower()
+        rename(helper / 'Contents', name, IDENTIFIER + '.helper' + ('.' + kind if kind else ''))
+        (helper / 'Contents/Resources').mkdir(exist_ok=True)
+        helper.rename(fw / (name + '.app'))
+    icon(src / 'docs/assets/corvix-app-icon-macos.svg', temp, resources / 'corvix.icns')
+    licenses = resources / 'ThirdPartyLicenses'
+    licenses.mkdir()
+    for name in ('react', 'react-dom', 'lucide-react', 'scheduler'):
+        shutil.copyfile(src / 'node_modules' / name / 'LICENSE', licenses / (name + '.txt'))
+    shutil.copyfile(vendor / 'LICENSE', licenses / 'electron.txt')
+    shutil.copyfile(vendor / 'LICENSES.chromium.html', licenses / 'LICENSES.chromium.html')
+    expected = payload(src, resources / 'app', commit)
+    verify_payload(resources, expected)
+    framework = fw / 'Electron Framework.framework/Versions/A'
+    for piece in [*(framework / 'Libraries').glob('*.dylib'), *(framework / 'Helpers').iterdir(),
+                  fw / 'Squirrel.framework/Versions/A/Resources/ShipIt', *fw.glob('*.framework'),
+                  *fw.glob('*.app'), bundle]:
+        run('codesign', '--force', '--sign', '-', '--timestamp=none', piece)
+    run('codesign', '--verify', '--deep', '--strict', bundle)
+    return bundle
+
+
+def verify_dmg(dmg, temp, expected):
+    from ds_store import DSStore
+    run('hdiutil', 'verify', dmg)
+    volume = temp / 'mounted'
+    volume.mkdir()
+    run('hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', volume, dmg)
+    try:
+        check(os.readlink(volume / 'Applications') == '/Applications', '快捷方式目标错误')
+        check((volume / '.corvix-dmg').is_file() and (volume / '.background.tiff').is_file(), '安装引导不完整')
+        with DSStore.open(str(volume / '.DS_Store'), 'r') as layout:
+            for name, point in POSITIONS.items():
+                check(tuple(layout[name]['Iloc']) == point, '访达图标位置不符')
+        installed = volume / 'Corvix.app'
+        run('codesign', '--verify', '--deep', '--strict', installed)
+        check(manifest(installed) == expected, '映像与签名前后核验的副本不一致')
+    finally:
+        run('diskutil', 'eject', volume)
+
+
+def main():
+    import dmgbuild
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--electron-zip', required=True, type=Path)
+    parser.add_argument('--build', required=True)
+    parser.add_argument('--output', type=Path, default=PROJECT / 'release')
+    args = parser.parse_args()
+    check(platform.system() == 'Darwin' and platform.machine() == 'arm64', '需要 Apple 芯片 Mac')
+    check(re.fullmatch(r'[0-9]{1,4}\.[0-9]{1,2}\.[0-9]{1,2}', args.build), '请指定三段构建号')
+    check(not git('status', '--porcelain'), '请先提交全部改动')
+    commit = git('rev-parse', 'HEAD')
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output, prefix='.beta-') as name:
+        temp = Path(name)
+        src = temp / 'src'
+        src.mkdir()
+        # 从固定提交重新构建。忽略工作区中的 dist、个人设置与本地测试档。
+        run('git', 'archive', '--output', temp / 'source.tar', commit)
+        run('tar', '-xf', temp / 'source.tar', '-C', src)
+        run('npm', 'ci', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', cwd=src)
+        run('npm', 'run', 'build', cwd=src)
+        bundle = build_app(temp, src, commit, args.build, args.electron_zip.resolve())
+        expected = manifest(bundle)
+        run('swift', src / 'scripts/macos/background.swift', cwd=temp)
+        marker = temp / '.corvix-dmg'
+        marker.write_text(commit)
+        dmg = temp / f'Corvix-{args.build}-{commit[:7]}-arm64-local.dmg'
+        final = output / dmg.name
+        checksum = output / (dmg.name + '.sha256')
+        check(not final.exists() and not checksum.exists(), '同名产物已存在，请另选目录或构建号')
+        dmgbuild.build_dmg(str(dmg), 'Corvix ' + commit[:7], settings={
+            'files': [str(bundle), str(marker)], 'symlinks': {'Applications': '/Applications'},
+            'hide_extensions': ['Corvix.app'], 'format': 'UDZO', 'background': str(temp / 'install.png'),
+            'window_rect': ((180, 140), (640, 348)), 'icon_locations': POSITIONS,
+            'icon_size': 110, 'text_size': 14,
+        })
+        verify_dmg(dmg, temp, expected)
+        line = digest(dmg) + '  ' + dmg.name + '\n'
+        os.link(dmg, final)
+        with checksum.open('x') as f:
+            f.write(line)
+        print('本地临时签名 · 未公证', line, end='')
+
+
+if __name__ == '__main__':
+    main()
