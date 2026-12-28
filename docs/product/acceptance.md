@@ -4,6 +4,36 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="web-39-42"></a>
+
+## 2026-12-28 · 官网迁移与协作复验
+
+在浅色工作台 `8ce8612` 上集成 [#39](https://github.com/iquhe/corvix/issues/39) 的 `ae28561` 和 [#42](https://github.com/iquhe/corvix/issues/42) 的 `da0b886`。集成版本为 `60d227e`，测试与架构分别复验客户端范围。保留两条分支及工作台的历史回归。
+
+| 检查 | 结果 |
+| --- | --- |
+| Apple 芯片 Mac、TypeScript 和 Vite | 构建成功，保留主脚本超过 500 kB 的提示 |
+| Node.js 22.14.0 | 1,034 项全部通过，零跳过 |
+| 升级与恢复 | 11 组通过，使用临时数据目录 |
+| Electron 45.8.1 | 29 组窗口测试和 10 组附加专项通过，单独计数 |
+
+**账号与授权。** Computer Use 操作隔离的 macOS 客户端，账号响应、浏览器跳转与钥匙串均使用替身。验证注册和设备入口指向 `https://corvix.cc`，旧授权暂停，取消不换绑。确认后保留服务编号，使用 `https://corvix.cc/v1` 并清除旧检测结果。测试了模拟设备配对、密码登录、退出和再次登录。[迁移检查表](official-domain.md) · [授权更新截图](../assets/desk-account-migration.png)
+
+**协作与模拟对账。** 使用真实调度器和本机回环服务。架构通过、测试超时后，重启和取消预览前后的模拟请求数均为 5。只向测试岗补验一次，收到提问，再明确答复一次，请求总数变为 7。架构岗总共运行一次，超时的一笔保留为待核对。另一个自动化场景验证重复确认不会重复受理。以上计数不代表真实账单或定价。
+
+**对话。** [协作简报](../assets/desk-team-chat.png)默认展示需求、验收条件、轮次和岗位结论。完整派发内容与版本指纹按需展开，普通消息与单独咨询不代替正式结论。检查了 720 × 520 窗口下的首屏、任务回跳，以及通知显示时收件箱仍可点击。[单岗补验截图](../assets/desk-review-retry.png)
+
+**未覆盖项。** 未用线上账号、真实系统钥匙串、付费模型或实际积分。官网真实注册和配对、第三方回调、生产切换与回退、上游请求及实际扣退对账仍需独立验收。本次未变更支付、官网后台或安装包。
+
+```sh
+npm run build
+node --test --test-concurrency=4 test/*.test.mjs
+node --test scripts/upgrade-check.mjs
+node --test scripts/window-check.mjs
+```
+
+[附加专项命令](#ui-01)
+
 <a id="ui-01"></a>
 
 ## 2026-12-28 · UI-01 浅色工作台

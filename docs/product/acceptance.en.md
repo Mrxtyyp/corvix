@@ -4,6 +4,36 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="web-39-42"></a>
+
+## 2026-12-28 · Website migration and review retries
+
+The light workbench at `8ce8612` integrates `ae28561` from [#39](https://github.com/iquhe/corvix/issues/39) and `da0b886` from [#42](https://github.com/iquhe/corvix/issues/42). Testing and architecture reviewers independently checked desktop revision `60d227e`. The integration retains regression coverage from both branches.
+
+| Check | Result |
+| --- | --- |
+| Apple silicon Mac, TypeScript and Vite | Build passed. Vite flagged a main chunk larger than 500 kB |
+| Node.js 22.14.0 | 1,034 tests passed, none skipped |
+| Upgrade and recovery | 11 scenarios passed with temporary data |
+| Electron 45.8.1 | 29 window suites and 10 additional scenarios passed, counted separately |
+
+**Accounts.** Computer Use exercised an isolated macOS client with simulated account responses, browser navigation and Keychain storage. Registration and pairing pointed to `https://corvix.cc`. Legacy authorization stayed paused on cancellation. Confirmation retained the service ID, switched to `https://corvix.cc/v1` and cleared the old checks. The test covered simulated pairing, password sign-in, sign-out and a fresh sign-in. [Migration checklist in Chinese](official-domain.md) · [Authorization preview](../assets/desk-account-migration.png)
+
+**Review and accounting.** The real scheduler used local loopback services. After an architecture pass and a testing timeout, restart and preview cancellation left the simulated request count at five. Retrying the tester and answering its question required two explicit confirmations, bringing the count to seven. The architect ran once. One timed-out entry remained unresolved. A separate automated case verified duplicate confirmation handling. The counts describe only the local simulation.
+
+**Conversations.** The [collaboration brief](../assets/desk-team-chat.png) shows the goal, checks, round and formal verdict. Expand the original dispatch for instructions and the full version fingerprint. Ordinary messages and side questions cannot substitute for formal verdicts. Checks covered the 720 × 520 layout, returning to the task and using the inbox while a notification is visible. [Retrying one reviewer](../assets/desk-review-retry.png)
+
+**Limits.** Live accounts, real Keychain storage, paid models and actual credits were not used. Live registration and pairing, third-party callbacks, production cutover and rollback, provider requests, charges and refunds remain separate checks. Payment, server and installer changes are outside this delivery.
+
+```sh
+npm run build
+node --test --test-concurrency=4 test/*.test.mjs
+node --test scripts/upgrade-check.mjs
+node --test scripts/window-check.mjs
+```
+
+[Additional desktop commands](#ui-01)
+
 <a id="ui-01"></a>
 
 ## 2026-12-28 · UI-01 light workbench

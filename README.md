@@ -280,6 +280,10 @@ npm run build
 npm test
 ```
 
+### Website migration and review retries
+
+The desktop portions of [website migration #39](https://github.com/iquhe/corvix/issues/39) and [hosted model accounting #42](https://github.com/iquhe/corvix/issues/42) passed offline integration checks. Sign in again at [corvix.cc](https://corvix.cc). Live registration, device pairing and actual charges or refunds still require verification. [Scope and reproduction steps](docs/product/acceptance.en.md#web-39-42)
+
 ### UI-01 · Light workbench integration
 
 On 2026-12-28 the [UI-01](https://github.com/iquhe/corvix/issues/211) integration build passed type checking, the production build and all 1,016 Node.js tests on an Apple silicon Mac, with no skips. The 11 upgrade scenarios, 29 Electron suites and 10 additional desktop checks also passed. [Scope and reproduction steps](docs/product/acceptance.en.md#ui-01).

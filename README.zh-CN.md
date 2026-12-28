@@ -279,6 +279,10 @@ npm run build
 npm test
 ```
 
+### 官网迁移与协作复验 · 客户端集成
+
+[官网迁移 #39](https://github.com/iquhe/corvix/issues/39) 和 [官方模型对账 #42](https://github.com/iquhe/corvix/issues/42) 的客户端离线部分已通过集成验收。请使用 [corvix.cc](https://corvix.cc) 重新登录。旧授权、补验和独立咨询按接收方分别核对。真实官网注册、设备配对和实际扣退记录仍需联调。[验收范围及复跑方法](docs/product/acceptance.md#web-39-42)
+
 ### UI-01 · 浅色工作台集成验收
 
 2026-12-28 在 Apple 芯片 Mac 上复跑了 [UI-01](https://github.com/iquhe/corvix/issues/211) 的集成版本。类型检查与生产构建通过，1,016 项 Node.js 回归全部通过，零跳过。另行通过 11 组升级恢复演练、29 组 Electron 窗口测试和 10 组专项检查。[查看验收范围与复跑命令](docs/product/acceptance.md#ui-01)。
