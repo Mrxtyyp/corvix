@@ -92,7 +92,12 @@ scenario('补丁待批准时退出，升级与再次重启不写入、不重发�
       assert.equal(next.task().operations.at(-1).phase, '已核实退出 · 原结果未知')
       assert.equal(next.data.chat.retry, true)
       assert.equal(seen.length, 2)
-      await say(next, undefined, { retry: true })
+      // 旧版遗留的未知请求也必须由用户核对原轮与当前目标，不能沿用无确认的旧命令。
+      assert.equal(next.data.chat.retryUnknown, op.id)
+      await next.command('chat-send', { retry: true }, /重新确认重试/)
+      assert.equal(seen.length, 2)
+      await say(next, undefined, { retry: true, confirm: true, retryOf: op.id,
+        bind: next.data.chatTarget.bind, model: next.data.chatTarget.model })
       assert.equal(seen.length, 3)
       assert.match(seen[2].messages.at(-1).content, /运行中断/)
       assert.equal(items(next, 'assistant').at(-1).text, '核实完成')
