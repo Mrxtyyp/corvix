@@ -33,6 +33,13 @@ class VersionTests(unittest.TestCase):
             with patch.object(gh,'run') as run, patch.object(gh,'git') as git, patch('builtins.print'):
                 gh.release(image, meta)
                 self.assertRaises(ValueError, gh.release, image, meta, 'wrong-tag')
+                git.return_value = ''
+                tag = 'v0.2.0-beta.1-build.200.5.1'
+                with patch.object(gh.subprocess,'check_output',return_value=tag+'\n'):
+                    self.assertRaises(ValueError, gh.release, image, meta, tag)
+                run.assert_not_called()
+                git.assert_called_once()
+                git.reset_mock()
                 checksum.write_text('bad')
                 self.assertRaises(ValueError, gh.release, image, meta)
                 run.assert_not_called()

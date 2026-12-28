@@ -58,6 +58,7 @@ async function run() {
     }},
     commit:async()=>{applied++;throw new GuardError('请先结束运行中的任务、生成与检测，核实未知结果后再更新。')},
   })
+  ipcMain.on('update-read',e=>e.reply('update',service.view()))
   ipcMain.handle('update',(_e,op,v)=>service.action(op,v))
   ipcMain.handle('account',()=>({}))
   ipcMain.on('command',(_,req)=>{

@@ -19,7 +19,7 @@ function compare(a, b) {
   return 0
 }
 function newer(release, current) {
-  guard(typeof current.build === 'string' && build.test(current.build), '无法核对当前构建号')
+  guard(typeof current.build === 'string' && (build.test(current.build) || current.build === '0.0.0'), '无法核对当前构建号')
   return compare(parts(release.version), parts(current.version)) >= 0 &&
     compare(release.build.split('.').map(Number), current.build.split('.').map(Number)) > 0
 }
@@ -48,7 +48,7 @@ async function latest(channel, signal, request = fetch) {
   guard(channelOK(channel), '请选择更新通道')
   const url = OFFICIAL + '/api/releases/latest?platform=darwin&arch=arm64&channel=' + channel
   const res = await request(url, { redirect: 'error', credentials: 'omit', signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]) })
-  guard(res.status === 200 && res.headers.get('content-type')?.split(';')[0].trim() === 'application/json',
+  guard(res.status === 200 && res.headers.get('content-type')?.split(';')[0].trim().toLowerCase() === 'application/json',
     '暂时无法获取版本信息，请稍后重试。')
   const chunks = []
   let size = 0

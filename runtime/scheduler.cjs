@@ -3003,8 +3003,10 @@ function viewFiles(req) {
   }
 }
 // 技能请求。联网和选文件都要等，所以是异步的，单独回复。
+let skillsPending = 0
 async function viewSkills(req) {
   if (closing || !process.connected) return
+  skillsPending++
   let out = { id: String(req.id).slice(0, 64), kind: String(req.kind).slice(0, 20) }
   try {
     guard(req.protocol === 1, '无效请求')
@@ -3021,6 +3023,8 @@ async function viewSkills(req) {
     out = { ...redaction.deepScrub(done, redactAll()), ...out }
   } catch (e) {
     out.error = e.code && !/[\u4e00-\u9fff]/.test(e.message) ? '操作失败 · ' + e.code : redaction.cleaner(knownSecrets())(e.message)
+  } finally {
+    skillsPending--
   }
   if (closing || !process.connected) return
   try {
@@ -3093,8 +3097,11 @@ try {
 // 安装前用同一条 IPC 队列做最后一次检查，页面不能直接发送内部探测命令。
 process.on('message', req => {
   if (req?.type === 'update-idle') {
-    const idle = !closing && !outage && !running.size && !checks.size && !canvasBusy() &&
-      require('./install-data.cjs').mayRestart({ tasks: store.all(), advice: planner.view() }, false)
+    let idle = false
+    try {
+      idle = !closing && !outage && !running.size && !checks.size && !skillsPending && !canvasBusy() &&
+        require('./install-data.cjs').mayRestart({ tasks: store.all(), advice: planner.view() }, false)
+    } catch { /* 读库异常时拒绝更新，不中断现有调度。 */ }
     if (process.connected) process.send({ updateIdle: req.id, idle }, e => { if (e) closeIPC('callback', e) })
     return
   }

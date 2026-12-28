@@ -116,7 +116,7 @@ async function check(theme) {
     await tab('[data-section=home]', '[data-section=sessions]')
     await shot('sidebar')
     await click('.sidebar .foot > button')
-    await click('.service-tabs button:last-child')
+    await click('.service-tabs [data-section=roles]')
     await see(() => !!document.querySelector('.model-choice'))
     assert.ok(await js(() => {
       const d = document.querySelector('dialog[open]')

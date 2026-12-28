@@ -49,6 +49,10 @@ def release(image, meta, approved=None):
     # 不对已经存在的标签或草稿执行编辑。任一步骤失败后人工核对 GitHub，不自动重发。
     check(not git('ls-remote', '--tags',
                   'https://github.com/' + REPO + '.git', 'refs/tags/' + tag), '标签已存在')
+    # 草稿未必有对应的 Git 标签，按有写权限的发布者视角检查所有分页。
+    drafts = subprocess.check_output(['gh', 'api', '--paginate', f'repos/{REPO}/releases?per_page=100',
+                                     '--jq', '.[].tag_name'], text=True)
+    check(tag not in drafts.splitlines(), '已存在同名草稿或版本，请先人工核对')
     def query():
         return json.loads(subprocess.check_output(['gh', 'api', f'repos/{REPO}/releases/{rid}']))
     pre = meta['channel'] == 'beta'

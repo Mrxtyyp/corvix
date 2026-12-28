@@ -8,22 +8,16 @@ declare const __CORVIX_VERSION__: string
 type Phase = 'idle' | 'checking' | 'current' | 'empty' | 'available' | 'downloading' | 'verifying' | 'ready' | 'installing' | 'error'
 export type Update = {
   phase: Phase; channel: 'stable' | 'beta'; auto: boolean; version: string; build: string
-  percent?: number; message?: string; canInstall: boolean
+  percent?: number; message?: string; installProblem?: string; canInstall: boolean
   release?: { version: string; build: string; size: number; releaseNotes: string[] }
 }
 
 export function useUpdates(open: () => void) {
   const [state, set] = useState<Update>()
-  useEffect(() => {
-    let fresh = true
-    const unsubscribe = window.workbench.onUpdate?.(next => {
-      if ('open' in next) return open()
-      fresh = false
-      set(next)
-    })
-    window.workbench.update?.('read').then(next => { if (fresh && next) set(next) }).catch(() => {})
-    return () => { fresh = false; unsubscribe?.() }
-  }, [])
+  useEffect(() => window.workbench.onUpdate?.(next => {
+    if ('open' in next) return open()
+    set(next)
+  }), [])
   return state
 }
 
@@ -47,11 +41,11 @@ export function About({ state }: { state?: Update }) {
   const release = state?.release
   const busy = ['checking', 'downloading', 'verifying'].includes(phase)
   const locked = !state || phase === 'installing'
-  const problem = error || state?.message
+  const problem = error || state?.message || state?.installProblem
   return <section className="update-panel" aria-label="版本与更新">
     <header>
       <img src={logo} alt="" />
-      <div><h3>Corvix</h3><p>{state?.version ?? __CORVIX_VERSION__} · {state?.build && state.build !== '0.0.0' ? '构建 ' + state.build : '源码版'} · Apple 芯片</p></div>
+      <div><h3>Corvix</h3><p>{state?.version ?? __CORVIX_VERSION__} · {state?.build && state.build !== '0.0.0' ? '构建 ' + state.build : state?.installProblem ? '构建号未知' : '源码版'} · Apple 芯片</p></div>
     </header>
     <div className="update-row">
       <div role="status"><b>{state ? status[phase] : '未连接更新服务'}{release && ' · ' + release.version}</b>
@@ -70,7 +64,7 @@ export function About({ state }: { state?: Update }) {
     {problem && <p className="conflict" role="alert">{problem}</p>}
     {release && <div className="update-notes"><h4>更新内容</h4>
       <ul>{release.releaseNotes.map((note,i) => <li key={i}>{note}</li>)}</ul>
-      {!state?.canInstall ? <p>源码版可检查版本，安装更新请使用公证版。</p> :
+      {!state?.canInstall ? (!state?.installProblem && <p>源码版可检查版本，安装更新请使用公证版。</p>) :
         <p>{phase === 'ready' ? '请先保存草稿。可以先关闭此窗口，稍后再安装。' : '可以关闭窗口继续工作，下载完成后由你确认安装。'}</p>}
     </div>}
     <label className="update-row"><span>更新通道</span>

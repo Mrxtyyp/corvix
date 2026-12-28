@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('workbench', {
   onUpdate: (callback) => {
     const listener = (_, value) => callback(value)
     ipcRenderer.on('update', listener)
+    ipcRenderer.send('update-read')
     return () => ipcRenderer.removeListener('update', listener)
   },
   account: (op, input) => ipcRenderer.invoke('account', op, input),

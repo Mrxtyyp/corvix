@@ -35,7 +35,8 @@ function preferences(root) {
 
 function create({ current, prefs, install, notify, confirm, commit, request = fetch }) {
   let settings = prefs.read()
-  let state = { phase: 'idle' }, job, session, timer
+  let state = { phase: 'idle' }, job, session, timer, draining
+  let closed = false
   const view = () => ({ ...current, ...settings, ...state, canInstall: !!install })
   function publish(next) {
     state = next
@@ -76,19 +77,22 @@ function create({ current, prefs, install, notify, confirm, commit, request = fe
       if (job?.signal === signal) job = null
     }
   }
-  async function download() {
+  async function download(previous) {
     if (job || state.phase !== 'available' || !install) return
     const release = state.release
     const signal = begin('downloading', release)
     let dir, staged
     try {
+      // 取消后先等旧的磁盘操作结束并卸载，再开始新的下载。
+      if (previous) await previous
+      signal.throwIfAborted()
       dir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'corvix-download-'))
       const file = await feed.download(release, dir, signal, percent => {
         if (!signal.aborted) publish({ phase: 'downloading', release, percent })
       }, request)
       signal.throwIfAborted()
       publish({ phase: 'verifying', release })
-      staged = await install.prepare(file, release)
+      staged = await install.prepare(file, release, signal)
       if (signal.aborted) return
       session = staged
       staged = null
@@ -115,27 +119,36 @@ function create({ current, prefs, install, notify, confirm, commit, request = fe
     const release = state.release
     const signal = begin('installing', release)
     try {
-      // 下载后管理员可能已暂停版本，重启前必须重新确认分发信息。
+      // 确认框可能长时间停留。用户决定安装后再向服务端复核，避免错过暂停。
+      if (!confirm(release)) return publish({ phase: 'ready', release })
       const latest = await feed.latest(settings.channel, signal, request)
       if (signal.aborted) return
       if (!latest || !feed.newer(latest, current) || JSON.stringify(latest) !== JSON.stringify(release)) {
         clear()
         return publish({ phase: 'error', message: '版本已暂停或内容已变化，请重新检查。' })
       }
-      if (!confirm(release)) return publish({ phase: 'ready', release })
       await commit(session)
       session = null
     } catch (e) {
-      if (!signal.aborted) publish({ phase: 'ready', release, message: e instanceof GuardError
+      if (signal.aborted) return
+      if (session?.invalid) {
+        clear()
+        return publish({ phase: 'error', message: '安装未完成，请核对应用位置和版本后重新检查。' })
+      }
+      publish({ phase: 'ready', release, message: e instanceof GuardError
         ? e.message : '暂时无法安装。请检查网络、权限和剩余空间后重试。' })
     } finally {
       if (job?.signal === signal) job = null
     }
   }
   async function action(op, value) {
-    if (state.phase === 'installing') return view()
+    if (closed || state.phase === 'installing') return view()
     if (op === 'check') await check()
-    if (op === 'download') await download()
+    if (op === 'download' && !job && state.phase === 'available' && install) {
+      const pending = download(draining)
+      draining = pending
+      try { await pending } finally { if (draining === pending) draining = null }
+    }
     if (op === 'install') await apply()
     if (op === 'cancel') {
       clear()
@@ -156,12 +169,26 @@ function create({ current, prefs, install, notify, confirm, commit, request = fe
   }
   schedule()
   if (settings.auto) void check()
-  return { action, view, close() { clearInterval(timer); clear() } }
+  return { action, view, close() {
+    closed = true
+    clearInterval(timer)
+    clear()
+    return draining
+  } }
 }
 
 function desktop({ bundle, root, version, ...hooks }) {
-  const current = bundle ? mac.currentApp(bundle) : { version, build: '0.0.0' }
-  return create({ ...hooks, current, prefs: preferences(root), install: bundle && mac.installer(bundle, current) })
+  let current = { version, build: '0.0.0' }, install
+  if (bundle) {
+    try {
+      current = mac.currentApp(bundle)
+      install = mac.installer(bundle, current, root)
+    } catch {
+      // 版本探测失败只能禁用安装。旧包、改名或链接启动均不能阻断工作台。
+      current = { ...current, installProblem: '无法核对当前安装。请从应用程序中的原版 Corvix.app 打开，或手动安装公证版。' }
+    }
+  }
+  return create({ ...hooks, current, prefs: preferences(root), install })
 }
 
 module.exports = { create, desktop, preferences }

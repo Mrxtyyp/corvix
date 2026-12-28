@@ -9,9 +9,9 @@ import { tempDir, harness, until } from './helpers/harness.mjs'
 
 const require = createRequire(import.meta.url)
 const { latest, validate, newer, download } = require('../runtime/update-feed.cjs')
-const { create, preferences } = require('../runtime/updates.cjs')
+const { create, desktop, preferences } = require('../runtime/updates.cjs')
 const { mayRestart, maySwitch } = require('../runtime/install-data.cjs')
-const { requirement } = require('../runtime/update-macos.cjs')
+const { requirement, retire } = require('../runtime/update-macos.cjs')
 
 const bytes = Buffer.from('public test only')
 const tag = 'v0.2.0-beta.2-build.200.6.12'
@@ -51,6 +51,7 @@ test('校验通道、来源、大小、版本、标记、提交及摘要，拒�
 
 test('版本和构建号分别按数字比较，切换通道也不得降级', () => {
   assert.ok(newer(record,current))
+  assert.ok(newer(record,{ ...current,build:'0.0.0' }))
   for (const v of ['0.2.0-beta.10','0.2.0-rc.1','0.2.0','1.0.0-beta.2']) {
     assert.ok(!newer(record, {...current,version:v}))
   }
@@ -95,6 +96,49 @@ function fixture(t, override={}) {
   return Object.assign(f,service)
 }
 
+test('源码版可查更新。旧包、改名和链接启动时仍能打开工作台且不允许安装', async t => {
+  const root = tempDir(t, 'cx-update-start-')
+  const dir = path.join(root, 'real')
+  const bundle = path.join(dir, 'Corvix.app')
+  const contents = path.join(bundle, 'Contents')
+  const resources = path.join(contents, 'Resources/app')
+  fs.mkdirSync(resources, {recursive:true})
+  fs.writeFileSync(path.join(contents,'Info.plist'),JSON.stringify({
+    CFBundleVersion:current.build, CFBundleShortVersionString:'0.2.0', CFBundleExecutable:'Corvix',
+    CFBundleIdentifier:'local.quhor.corvix.offline.alpha', CorvixCommit:record.commit,
+  }))
+  fs.writeFileSync(path.join(resources,'package.json'),JSON.stringify({version:current.version,buildCommit:record.commit}))
+  fs.symlinkSync(dir,path.join(root,'link'))
+  fs.cpSync(bundle,path.join(dir,'Other.app'),{recursive:true})
+  for(const target of [null, path.join(root,'missing.app'), path.join(root,'link/Corvix.app'),path.join(dir,'Other.app')]){
+    const f = desktop({bundle:target,root,version:current.version,notify(){},
+      request:async()=>Response.json(record,{headers:{'Content-Type':'Application/JSON; charset=utf-8'}})})
+    t.after(()=>f.close())
+    await f.action('channel','beta')
+    assert.equal((await f.action('check')).phase,'available')
+    assert.equal(f.view().canInstall,false)
+    assert.equal(!!f.view().installProblem,!!target)
+  }
+  if (process.platform !== 'darwin') return
+  // 只允许新版本回收对应的备份，误放文件时保留现场。
+  const stage = path.join(dir,'.corvix-update-xZ1c9B')
+  const old = path.join(stage,'Corvix.app')
+  fs.cpSync(bundle,old,{recursive:true})
+  const inode = p => String(fs.lstatSync(p,{bigint:true}).ino)
+  const marker = path.join(root,'update-previous-'+inode(bundle)+'.json')
+  fs.writeFileSync(marker,JSON.stringify({name:path.basename(stage),stage:inode(stage),original:inode(old),
+    next:inode(bundle),current:{...current,commit:record.commit}}))
+  const retired = []
+  const trash = file => retired.push(file)
+  fs.writeFileSync(path.join(stage,'extra'),'test')
+  await assert.rejects(retire(root,bundle,trash))
+  assert.deepEqual(retired,[])
+  fs.unlinkSync(path.join(stage,'extra'))
+  await retire(root,bundle,trash)
+  await retire(root,bundle,trash)
+  assert.deepEqual(retired,[stage])
+})
+
 test('手动检查、下载、取消重启与再次确认，不重入、不自动安装',async t=>{
   const f=fixture(t)
   assert.deepEqual(f.prefs.read(),{channel:'stable',auto:false})
@@ -121,6 +165,16 @@ test('已下载后上游暂停或换包，重新检查前不能重启',async t=>
     assert.equal(f.applied,0)
     assert.equal(f.discarded,1)
   }
+})
+
+test('用户在确认框停留期间后台暂停，必须拒绝交换', async t => {
+  const f = fixture(t, { confirm() { f.data = { available:false }; return true } })
+  await f.action('channel','beta')
+  await f.action('check')
+  await f.action('download')
+  assert.equal((await f.action('install')).phase,'error')
+  assert.equal(f.applied,0)
+  assert.equal(f.discarded,1)
 })
 
 test('取消或切换通道时丢弃迟到的下载和旧检查',async t=>{
@@ -157,8 +211,50 @@ test('切库和重启都拦截后台复核、交接、检测、画布和未知�
     assert.ok(!mayRestart(data,false))
   }
   assert.ok(!mayRestart({tasks:[{reviews:[{status:'unknown'}]}]},false))
+  assert.ok(mayRestart({tasks:[{reviews:[{status:'unknown', ended:123}]}]},false))
+  assert.ok(!mayRestart({tasks:[{handoffs:[{status:'unknown'}]}]},false))
+  assert.ok(mayRestart({tasks:[{team:{closed:{}},handoffs:[{status:'unknown'}]}]},false))
+  assert.ok(!mayRestart({tasks:[{team:{closed:{}},handoffs:[{status:'sending'}]}]},false))
   assert.ok(!mayRestart({tasks:[]},true))
   assert.ok(mayRestart({tasks:[]},false))
+})
+
+test('取消验证后等待已启动的清理，再准备新版本。退出时不遗留在途准备', async t => {
+  let start, finish, count=0, discarded=0
+  const entered = new Promise(resolve=>{ start=resolve })
+  const gate = new Promise(resolve=>{ finish=resolve })
+  const f=fixture(t,{install:{async prepare(file,release,signal) {
+    count++
+    if(count===1){ start(signal); await gate }
+    return {discard(){discarded++}}
+  }}})
+  await f.action('channel','beta')
+  await f.action('check')
+  const old=f.action('download')
+  const signal=await entered
+  await f.action('cancel')
+  assert.ok(signal.aborted)
+  await f.action('check')
+  const next=f.action('download')
+  await new Promise(resolve=>setTimeout(resolve,20))
+  assert.equal(count,1)
+  finish()
+  await Promise.all([old,next])
+  assert.equal(count,2)
+  assert.equal(discarded,1)
+  assert.equal(f.view().phase,'ready')
+  f.close()
+  assert.equal(discarded,2)
+})
+
+test('应用已变化时必须丢弃失效候选',async t=>{
+  const f=fixture(t,{commit:async stage=>{stage.invalid=true;throw Error('changed')}})
+  await f.action('channel','beta')
+  await f.action('check')
+  await f.action('download')
+  f.confirm=true
+  assert.equal((await f.action('install')).phase,'error')
+  assert.equal(f.discarded,1)
 })
 
 test('真实调度器只对内部安装握手返回空闲回执',async t=>{

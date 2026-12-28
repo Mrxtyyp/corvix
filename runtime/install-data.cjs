@@ -165,8 +165,9 @@ function maySwitch(latest, lost) {
 function mayRestart(data, lost) {
   const unknown = r => r.status === 'unknown' && !r.checked && !r.archived
   return maySwitch(data, lost) && !['unknown', 'blocked'].includes(data.advice?.status) &&
-    !data.tasks.some(t => t.handoffStatus === 'unknown' || t.handoffs?.at(-1)?.status === 'unknown' ||
-      t.reviews?.some(unknown) || t.consults?.some(b => b.items?.some(unknown)) ||
+    // 已落结束时间的失联复核和已关闭协作的交接只留历史，不改写其计费结论。
+    !data.tasks.some(t => (!t.team?.closed && (t.handoffStatus === 'unknown' || t.handoffs?.at(-1)?.status === 'unknown')) ||
+      t.reviews?.some(r => unknown(r) && !r.ended) || t.consults?.some(b => b.items?.some(unknown)) ||
       t.preparations?.some(b => b.items?.some(unknown)))
 }
 

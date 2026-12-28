@@ -48,8 +48,8 @@ export function SettingsPage({ data, send, error, close, useHere, mediaFirst, cl
       <div className="service-tabs" role="group" aria-label="设置分类">
         <button disabled={saving || readOnly} aria-pressed={tab === 'profiles'} onClick={() => select('profiles')}><KeyRound />模型服务</button>
         <button disabled={saving || readOnly} aria-pressed={tab === 'cli'} onClick={() => select('cli')}><Terminal />本机 CLI</button>
-        <button disabled={saving || readOnly} aria-pressed={tab === 'roles'} onClick={() => select('roles')}><Bot />执行与复核</button>
-        <button disabled={saving} aria-pressed={tab === 'about'} onClick={() => select('about')}><Info />关于 Corvix</button>
+        <button data-section="roles" disabled={saving || readOnly} aria-pressed={tab === 'roles'} onClick={() => select('roles')}><Bot />执行与复核</button>
+        <button disabled={saving || readOnly} aria-pressed={tab === 'about'} onClick={() => select('about')}><Info />关于 Corvix</button>
       </div>
       <div className="settings-body">
       <SettingsStatus.Provider value={{ readOnly, serial: data.serial, profiles: s.profiles, uncertain: () => setUnknown(true) }}>

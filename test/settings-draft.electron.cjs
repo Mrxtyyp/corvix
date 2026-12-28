@@ -83,7 +83,7 @@ async function check(theme, stage) {
       await input('.cli-entry input', '/tmp/演示工具')
       await input('.cli-entry textarea', '演示甲\n演示乙')
     } else if (stage === 'roles') {
-      await click('.service-tabs button:last-child')
+      await click('.service-tabs [data-section=roles]')
       await click('.model-choice')
     } else if (checkOnly) {
       await click('.service-list .models button')

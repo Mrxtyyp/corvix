@@ -198,7 +198,7 @@ def verify_dmg(dmg, temp, expected, commit, team=None, assess=False, release=Non
         check(info['CFBundleIdentifier'] == IDENTIFIER and info['CorvixCommit'] == commit, '应用身份不符')
         if team:
             signing.verify_app(installed, team)
-        if expected is None:
+        if expected is None or release:
             # 公证前与装订后是独立进程，也要拒绝仅有 Electron 默认入口的候选。
             resources = installed / 'Contents/Resources'
             verify_payload(resources, manifest(resources / 'app'))

@@ -18,6 +18,7 @@ const installed = app.isPackaged && !isolated
 let storage, pendingLocation, updater
 let swapping = false
 let mediaBusy = false
+let accountPending = 0
 try {
   if (installed && (parent.includes('/AppTranslocation/') ||
       (parent.startsWith('/Volumes/') && fs.existsSync(path.join(parent, '.corvix-dmg'))))) {
@@ -135,21 +136,26 @@ function buildMenu() {
 async function commitUpdate(stage) {
   const { requireThat: guard } = require('./repository.cjs')
   const reason = '请先结束运行中的任务、生成与检测，核实未知结果后再更新。'
-  const safe = () => !pendingLocation && worker?.connected && !mediaBusy && mayRestart(latest, lost)
+  const safe = () => !pendingLocation && !accountPending && worker?.connected && !mediaBusy && mayRestart(latest, lost)
   guard(!swapping && safe(), reason)
   swapping = true
   try {
     const id = require('node:crypto').randomUUID()
     const idle = await new Promise(resolve => {
+      const failed = () => finish(false)
       function finish(value) {
         clearTimeout(timer)
         worker.off('message', receive)
+        worker.off('disconnect', failed)
+        worker.off('exit', failed)
         resolve(value)
       }
       function receive(m) { if (m.updateIdle === id) finish(m.idle === true) }
       const timer = setTimeout(() => finish(false), 5000)
       worker.on('message', receive)
-      forward({ type: 'update-idle', id }, () => finish(false))
+      worker.once('disconnect', failed)
+      worker.once('exit', failed)
+      forward({ type: 'update-idle', id }, failed)
     })
     guard(idle && safe(), reason)
     stage.apply(() => app.relaunch({ execPath: process.execPath, args: [] }))
@@ -245,9 +251,12 @@ async function start() {
     confirm: release => dialog.showMessageBoxSync(win, {
       type: 'question', buttons: ['更新并重启', '稍后'], defaultId: 1, cancelId: 1,
       message: '安装 Corvix ' + release.version + '（' + release.build + '）？',
-      detail: '请先保存草稿。应用将退出并重新打开，项目和本机数据保留在原处。',
+      detail: '请先保存草稿。应用将退出并重新打开，项目和本机数据保留在原处。新版本打开后旧应用移到废纸篓。',
     }) === 0,
     commit: commitUpdate,
+  })
+  ipcMain.on('update-read', event => {
+    if (localFrame(event)) event.reply('update', updater.view())
   })
   ipcMain.handle('update', async (event, op, input) => {
     if (!localFrame(event) || swapping) return
@@ -287,7 +296,11 @@ async function start() {
         profile: { ...profile, id: upgradeFrom ?? prior?.id }, key }, disconnected)
     }),
   })
-  ipcMain.handle('account', (event, op, input) => localFrame(event) && !swapping ? account(op, input) : { error: '拒绝非本机窗口请求' })
+  ipcMain.handle('account', async (event, op, input) => {
+    if (!localFrame(event) || swapping) return { error: '拒绝非本机窗口请求' }
+    accountPending++
+    try { return await account(op, input) } finally { accountPending-- }
+  })
   ipcMain.on('command', async (event, req) => {
     if (!localFrame(event) || swapping) return
     // 真实任务要带目标和验收条件，上限 8 KB；对话消息最长 2 万字，单独放宽。
@@ -419,6 +432,12 @@ async function start() {
   win.webContents.once('did-finish-load', async () => {
     const online = await win.webContents.executeJavaScript('navigator.onLine')
     log('loaded', { online })
+    if (installed && process.platform === 'darwin' && updater.view().canInstall) {
+      const bundle = path.resolve(process.execPath, '../../..')
+      try {
+        await require('./update-macos.cjs').retire(root, bundle, dir => shell.trashItem(dir))
+      } catch { log('update-backup-retained') }
+    }
   })
   // Finder 冷启也在加载第一帧前启用 Chromium 离线仿真。仅用进程内通道，不开放端口。
   async function emulate() {
@@ -451,6 +470,16 @@ else {
     win?.focus()
   })
   app.on('window-all-closed', () => app.quit())
+  let finishing = false
+  app.on('before-quit', event => {
+    if (!updater || swapping) return
+    const pending = updater.close()
+    if (!pending) return
+    event.preventDefault()
+    if (finishing) return
+    finishing = true
+    pending.then(() => app.quit(), () => app.quit())
+  })
   app.on('will-quit', () => {
     updater?.close()
     const apply = pendingLocation && allowSwitch()
