@@ -51,15 +51,15 @@ Corvix 是本地优先的桌面工作台。模型服务和本机工具只需配�
 
 ### 已收到内测 DMG
 
-以下步骤适用于带「应用程序」快捷方式的 Apple 芯片内测包，最低系统声明为 macOS 13。先核对文件名、构建号和 SHA-256。临时签名包未经 Apple 公证，下载后可能被系统拦截。遇到安全提示请停止并保留原文，参阅 [Apple 的说明](https://support.apple.com/zh-cn/102445)。
+Apple 芯片 Mac 的内测构建 `104.5.11` 已使用 Developer ID 签名并通过 Apple 公证。最低系统声明为 macOS 13。先核对来源、文件名和 [SHA-256](docs/product/acceptance.md#a22-notary)。请使用 `-notarized.dmg`，不要分发构建中间文件或本机临时签名包。遇到安全拦截请停止并保留提示，参阅 [Apple 的说明](https://support.apple.com/zh-cn/102445)。
 
 1. 将左侧 Corvix 拖到右侧「应用程序」。复制完成后推出映像，从「应用程序」打开。
 2. 更新时先结束任务并退出，只替换应用。新安装的数据保存在 `~/Library/Application Support/Corvix/local`，日志在 `~/Library/Logs/Corvix`。
 3. **用过旧版？** 第一次在原目录替换应用会沿用原来的 `CorvixData`。已把应用拖到新位置而记录为空时，在菜单栏选「Corvix → 接续旧版数据…」，选择原来的 `CorvixData`，核对后退出并重开。可用「显示当前数据文件夹」核对位置。
 
-![内测 DMG 中把 Corvix 拖入应用程序的访达窗口](docs/assets/mac-install.png)
+![内测 DMG 中把 Corvix 拖入应用程序的访达窗口](docs/assets/mac-install-notarized.png)
 
-切换前请先结束独立复核、交接、模型检测和画布生成。接续只记录位置，保留各自的数据和工作树。不要移动、改名或覆盖原数据及上级目录。没有兼容性记录时不要用旧版打开新库。[安装与升级核查表](docs/product/install-checklist.md) · [构建本机内测包](scripts/macos/README.md)
+切换前请先结束独立复核、交接、模型检测和画布生成。接续只记录位置，保留各自的数据和工作树。不要移动、改名或覆盖原数据及上级目录。没有兼容性记录时不要用旧版打开新库。[安装与升级核查表](docs/product/install-checklist.md) · [构建、签名与 Apple 公证](scripts/macos/README.md)
 
 ### 从源码启动
 

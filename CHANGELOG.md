@@ -7,6 +7,7 @@
 Updated 2026-12-28. The app version remains `0.1.4-rc.5`. Run from source or use the separately distributed private test DMG for Apple silicon Macs.
 
 ### Added
+- Private build `104.5.11` has a Developer ID signature and an Apple notarization ticket stapled to the DMG. The distribution digest covers the stapled file. A timed-out request can resume by submission ID.
 - The private macOS DMG supports drag-to-Applications installation. New data and logs live in the user Library. The Corvix menu can reconnect to the original store. Local builds are ad hoc signed and unnotarized.
 - Desktop sign-in now flags a username, email or password that exceeds the limit. Shorten it before signing in so you can submit the complete value.
 
@@ -113,7 +114,7 @@ Updated 2026-12-28. The app version remains `0.1.4-rc.5`. Run from source or use
 
 ### Limits
 
-Verified only on macOS (Apple silicon). The private DMG uses an ad hoc signature and has not been notarized by Apple. macOS may block launch after download. The system proxy is not used for model requests. Claude Code can be selected but has not been verified with the real tool. [Skills testing](docs/product/acceptance.en.md) covered a public GitHub repository and a read-only Codex CLI turn. Comparing a Skill against a real upstream change remains untested. See the [README](README.md#known-limitations) for the full list.
+Verified only on macOS (Apple silicon). Local ad hoc builds have no Apple ticket. The notarized `104.5.11` build passed checks on the build Mac. Download verification on a second Mac is pending. The system proxy is not used for model requests. Claude Code can be selected but has not been verified with the real tool. [Skills testing](docs/product/acceptance.en.md) covered a public GitHub repository and a read-only Codex CLI turn. Comparing a Skill against a real upstream change remains untested. See the [README](README.md#known-limitations) for the full list.
 
 ## 0.1.4 RC5 · Unreleased
 

@@ -4,6 +4,24 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="a22-notary"></a>
+
+## macOS 正式签名与 Apple 公证 · 2026-12-28
+
+[#226](https://github.com/iquhe/corvix/issues/226) · [#227](https://github.com/iquhe/corvix/issues/227) · [访达安装窗口](../assets/mac-install-notarized.png)
+
+本轮使用 `f5771b4` 的 Apple 芯片内测构建 `104.5.11`。应用版本仍为 `0.1.4-rc.5`。请用完整文件名和装订后的 SHA-256 核对。
+
+```text
+fe4ae8e096238fe4042d9a359c0657de99a9011975bc76d134f20f421de40aaa  Corvix-104.5.11-f5771b4-arm64-notarized.dmg
+```
+
+- 主应用、辅助进程、嵌套代码和 DMG 均采用同一团队的 Developer ID Application 签名并带有安全时间戳。8 个可执行程序开启 Hardened Runtime，4 个 V8 进程只申请 JIT 权限。
+- 只提交了一次签名 DMG。Apple 返回 Accepted，报告问题数为 0。核对提交编号和原始摘要后，在副本上装订并验证凭证。Gatekeeper 对最终映像和应用均返回 `accepted`、`Notarized Developer ID`。
+- macOS 27.3 本机通过 Computer Use 核验访达、`/Applications/Corvix.app` 首次启动、模型设置入口、保存与重开。另从 `104.5.10` 备份在隔离目录建立画布，新版读取的两张卡片和一条连线未变，文件摘要及数据库标识一致。
+- 维护者运行了 1,111 项 Node 回归、11 项历史升级检查、32 组 Electron 窗口及 10 项附加场景。两岗基于 `f5771b4` 独立离线复核通过，真实签名、公证和桌面操作由维护者核实。随后加固了回执重复执行、磁盘写满、验签与超时处理。维护者复跑 25 项打包测试并复查同一公证包，没有重复上传。
+- 公开仓库只提供代码和验证记录。浏览器下载、带下载隔离标记的第二台 Mac、真实业务账号与回退由 [#229](https://github.com/iquhe/corvix/issues/229)、[#43](https://github.com/iquhe/corvix/issues/43) 和 [#48](https://github.com/iquhe/corvix/issues/48) 单独跟踪。
+
 <a id="a22-install"></a>
 
 ## macOS 安装与旧版数据接续 · 2026-12-28

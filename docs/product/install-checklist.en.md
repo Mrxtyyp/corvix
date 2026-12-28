@@ -24,7 +24,7 @@ Run these checks on a separate Mac with Apple silicon. Record the exact DMG buil
 | --- | --- | --- | --- |
 | A1 | Run `shasum -a 256 <DMG file>` and compare it with the supplied digest | Exact match. Stop if it differs | To verify |
 | A2 | Drag Corvix onto Applications and eject the DMG | The installed copy opens from /Applications | To verify |
-| A3 | Launch the copy | The build is not notarized and macOS may block it. Record the exact message and follow [Apple's guidance](https://support.apple.com/en-us/102445). Leave system security features on | To verify |
+| A3 | Launch the copy | Verify the notarized build and the first-launch prompt. Stop if macOS blocks the app. Record the exact message and follow [Apple's guidance](https://support.apple.com/en-us/102445). Leave system security features on | To verify |
 | A4 | Choose Corvix → 显示当前数据文件夹 | A new install uses `~/Library/Application Support/Corvix/local`. No new store appears beside the app | To verify |
 | A5 | Quit and launch again | The app opens without the first-launch system prompt | To verify |
 

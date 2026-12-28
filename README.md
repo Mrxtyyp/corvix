@@ -51,15 +51,15 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 
 ### If you received the private test DMG
 
-These instructions apply to the Apple silicon DMG with an Applications shortcut. It declares macOS 13 as the minimum. Check the filename, build number and SHA-256 digest. This ad hoc build has no Apple notarization. If macOS blocks it, stop, record the message and see [Apple’s guidance](https://support.apple.com/en-us/102445).
+Apple silicon test build `104.5.11` is Developer ID signed and notarized by Apple. It declares macOS 13 as its minimum. Verify the source, filename and [SHA-256 digest](docs/product/acceptance.en.md#a22-notary). Share only the final `-notarized.dmg`. Keep intermediate and ad hoc builds local. If macOS blocks the app, stop, record the message and see [Apple’s guidance](https://support.apple.com/en-us/102445).
 
 1. Drag Corvix into Applications. Eject the disk image and open the installed copy.
 2. Before updating, finish any running tasks, quit and replace only the app. New installs use `~/Library/Application Support/Corvix/local` for data and `~/Library/Logs/Corvix` for logs.
 3. **Upgrading from an older build?** The first upgrade in place keeps the original `CorvixData`. If you moved the app first and see an empty list, choose **Corvix → 接续旧版数据…** in the menu bar. Select the original `CorvixData` folder, confirm, quit and reopen. Use **显示当前数据文件夹** to locate the active store.
 
-![Drag Corvix into Applications in the private DMG](docs/assets/mac-install.png)
+![Drag Corvix into Applications in the private DMG](docs/assets/mac-install-notarized.png)
 
-Finish reviews, handoffs, model checks and canvas generation before switching. Corvix records the location and keeps both stores separate. Leave the original data and parent folders in place to preserve worktree paths. Avoid downgrading until compatibility has been verified. [Upgrade checklist](docs/product/install-checklist.en.md) · [Build the local test DMG](scripts/macos/README.md)
+Finish reviews, handoffs, model checks and canvas generation before switching. Corvix records the location and keeps both stores separate. Leave the original data and parent folders in place to preserve worktree paths. Avoid downgrading until compatibility has been verified. [Upgrade checklist](docs/product/install-checklist.en.md) · [Build, sign and notarize the DMG](scripts/macos/README.md)
 
 ### Run from source
 

@@ -4,6 +4,24 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a22-notary"></a>
+
+## Developer ID and Apple notarization · 2026-12-28
+
+[#226](https://github.com/iquhe/corvix/issues/226) · [#227](https://github.com/iquhe/corvix/issues/227) · [Finder window](../assets/mac-install-notarized.png)
+
+Apple silicon build `104.5.11` came from `f5771b4`. The application version is still `0.1.4-rc.5`. Match this filename and digest to the file after stapling.
+
+```text
+fe4ae8e096238fe4042d9a359c0657de99a9011975bc76d134f20f421de40aaa  Corvix-104.5.11-f5771b4-arm64-notarized.dmg
+```
+
+- The app, its nested code and the DMG share a Developer ID Application signing team and secure timestamps. Hardened Runtime covers eight executables. Only four V8 processes receive the JIT entitlement.
+- Apple accepted one DMG submission with zero reported issues. The submission ID and original digest matched. After stapling and validating the ticket on a copy, Gatekeeper assessed both the DMG and the app as `accepted` with source `Notarized Developer ID`.
+- On macOS 27.3, Computer Use verified Finder, first launch from `/Applications/Corvix.app`, model settings, local saving and reopening. An isolated upgrade test used a restored `104.5.10` build to create two linked cards. The new app preserved the content, file digests and database inode.
+- The maintainer ran 1,111 Node tests, 11 upgrade checks, 32 Electron window groups and 10 extra scenarios. Two independent offline reviews cleared `f5771b4`. The maintainer verified signing, notarization and the UI, then tightened repeat processing, disk-full handling, verification and timeouts. All 25 packaging tests passed. The original notarized image was rechecked without another upload.
+- Only code and verification notes are public. Browser downloads, quarantine on a second Mac, live account migration and rollback remain separate checks in [#229](https://github.com/iquhe/corvix/issues/229), [#43](https://github.com/iquhe/corvix/issues/43) and [#48](https://github.com/iquhe/corvix/issues/48).
+
 <a id="a22-install"></a>
 
 ## macOS installation and previous data · 2026-12-28
