@@ -48,6 +48,7 @@ async function verify(theme) {
     ['服务改名', [{ ...service, name: '其他用途' }]],
     ['删除后同名', [other]],
     ['移除附加模型', [{ ...service, extra: [] }]],
+    ['换凭据', [{ ...service, checkBind: 'changed' }]],
     ['解除绑定', [{ ...service, keySet: false }]],
     ['目标检测中', [{ ...service, extra: [{ model: 'beta', check: checking }] }]],
     ['目标检测已更新', [{ ...service, extra: [{ model: 'beta', check: { ...old, at: 2 } }] }]],
@@ -93,7 +94,7 @@ async function verify(theme) {
         const confirm = d?.querySelector('.actions .primary:enabled')
         const warning = !!d?.querySelector('[role=alert]')
         const overflow = d && d.scrollWidth - d.clientWidth
-        if (confirm) confirm.click()
+        if (confirm) { confirm.click(); confirm.click() }
         else d?.querySelector('[aria-label=关闭]').click()
         return { allowed: !!confirm, warning, overflow }
       }, dialog)

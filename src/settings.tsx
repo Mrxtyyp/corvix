@@ -1,6 +1,6 @@
 // 设置页：开发执行者、独立复核者各自选接入方式（本机 CLI / 模型服务），以及模型服务列表。
 // API Key 只在输入框里停留到保存为止：保存后立刻清空，界面只显示“已设置 / 未设置”。
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { Bot, KeyRound, Plus, RefreshCw, Terminal, ShieldCheck, Trash2 } from 'lucide-react'
 import { catalog, cliLabel, ModelPicker, profileLabel } from './model-picker'
 import { ProfileForm } from './model-service'
@@ -211,7 +211,8 @@ function Profiles({ data, send, error, close, saving, setSaving }: {
                   </button>
                 </div>
                 <p className="muted">
-                  {c ? `${time(c.at)} 检测${c.ok ? '通过' : '未通过'}（${c.stage}）：${c.message}` : '还没有检测'}
+                  {c?.stage === '检测中' || c?.stage === '结果未知' ? `${time(c.at)} · ${c.stage} · ${c.message}`
+                    : c ? `${time(c.at)} 检测${c.ok ? '通过' : '未通过'}（${c.stage}）：${c.message}` : '还没有检测'}
                   {c?.ok && !c.tools && ' · 不支持工具调用，只能用于复核'}
                 </p>
               </li>
@@ -241,7 +242,8 @@ function RemoteCheck({ p, model, profiles, close, send }: {
   const slot = (item: Profile) => modelsOf(item).find((m) => m.model === model)
   const before = slot(p)?.check
   const now = current && slot(current)
-  const changed = !current?.keySet || current.host !== p.host || current.baseUrl !== p.baseUrl ||
+  const sent = useRef(false)
+  const changed = !current?.keySet || current.checkBind !== p.checkBind || current.host !== p.host || current.baseUrl !== p.baseUrl ||
     current.name !== p.name || !now || now.check?.stage === '检测中' ||
     now.check?.at !== before?.at || now.check?.stage !== before?.stage
   // 地址恢复成旧值时，也要从列表重新选择。其他模型的检测进度不影响本次确认。
@@ -259,7 +261,9 @@ function RemoteCheck({ p, model, profiles, close, send }: {
       <div className="actions">
         <button onClick={close}>取消</button>
         <button className="primary" onClick={() => {
-          send('settings', { action: 'check-profile', profile: p.id, model, confirm: true })
+          if (sent.current) return
+          sent.current = true
+          send('settings', { action: 'check-profile', profile: p.id, model, confirm: true, checkBind: p.checkBind, checkedAt: before?.at ?? null })
           close()
         }}>确认检测</button>
       </div>

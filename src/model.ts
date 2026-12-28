@@ -373,6 +373,7 @@ export type CliTool = 'codex' | 'claude'
 export type Role = { kind: 'cli'; tool: CliTool; cliId?: string; path?: string; model?: string } | { kind: 'api'; profile: string; model?: string }
 export type ModelCheck = { ok: boolean; tools?: boolean; at: number; stage: string; message: string }
 export type Profile = {
+  checkBind?: string
   id: string
   legacyOfficial?: boolean
   legacyKeyBound?: boolean

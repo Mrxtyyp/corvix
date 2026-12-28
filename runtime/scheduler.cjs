@@ -298,6 +298,9 @@ function settingsView() {
   // 投影里的文字字段一律再用全部已知密钥遮蔽一遍（例如环境变量里的地址、检测结果）。
   return redaction.deepScrub(settingsShape(bound), redactAll())
 }
+// 只向界面暴露配置标识。即使同一主机换了凭据，旧确认也不能用于新配置。
+const profileBind = (p) => sha(JSON.stringify([p.id, p.baseUrl, p.keyRef])).slice(0, 24)
+const checks = new Map()
 function settingsShape(bound) {
   return {
     theme: settings.theme,
@@ -307,7 +310,7 @@ function settingsShape(bound) {
       : settings.reviewer && { ...settings.reviewer, origin: 'settings' },
     profiles: settings.profiles.map(({ keyRef, keyHost, ...p }) => legacyOfficial(p)
       ? { ...p, legacyOfficial: true, legacyKeyBound: !!keyRef, keySet: false, check: undefined, extra: p.extra?.map(({ model }) => ({ model })) }
-      : { ...p, keySet: !!bound[p.id] }),
+      : { ...p, checkBind: profileBind({ ...p, keyRef }), keySet: !!bound[p.id] }),
     // 解除绑定后没能从钥匙串删除、等待重试的旧密钥个数。
     pendingDelete: (settings.trash ?? []).length,
     // 启动命令里带的复核配置（不含密钥）；只在设置里没选复核者时使用。
@@ -536,24 +539,37 @@ function applySettings(req) {
     const model = req.model ?? p.model
     const slot = (x) => (x.model === model ? x : (x.extra ?? []).find((y) => y.model === model))
     guard(slot(p), '这个模型已不在列表里，请刷新')
+    const id = p.id + ':' + model
+    guard(!checks.has(id), '该模型正在检测，请等待结果')
+    if (req.checkBind !== undefined) {
+      guard(req.checkBind === profileBind(p) && req.checkedAt === (slot(p).check?.at ?? null), '配置或检测记录已变化，请重新确认')
+    }
     const cfg = review.config({ CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: model, CORVIX_REVIEW_API_KEY: key })
     guard(cfg.ok, cfg.reason)
     slot(p).check = { ok: false, at: Date.now(), stage: '检测中', message: '已向 ' + cfg.host + ' 发送样例请求' }
     commitSettings()
-    review
-      .probe({ url: cfg.url, model, key, known: knownSecrets })
-      .then(async (r) => (r.ok ? { ...r, ...(await review.probeTools({ url: cfg.url, model, key, known: knownSecrets })), text: r.message } : r))
-      .then((r) => {
-      if (closing) return
-      wrap(() => {
-        const cur = settings.profiles.find((x) => x.id === p.id)
-        // 检测期间改过地址、模型或换过密钥的，结果作废。
-        if (!cur || cur.baseUrl !== p.baseUrl || !slot(cur) || cur.keyRef !== p.keyRef) return
-        // 检测结果要落盘和展示：先用全部已知密钥遮蔽（服务可能回显别的密钥）。
-        slot(cur).check = redaction.deepScrub({ ...r, at: Date.now() }, redactAll())
-        settingsStore.save(root, settings)
+    // 保存设置会重建配置对象。每次按原服务、模型和凭据重新定位，不能持有旧槽位写回。
+    const controller = new AbortController()
+    const current = () => {
+      const cur = settings.profiles.find(x => x.id === p.id)
+      return cur && cur.baseUrl === p.baseUrl && cur.keyRef === p.keyRef && slot(cur)
+    }
+    const run = { current, controller }
+    checks.set(id, run)
+    const args = { url: cfg.url, model, key, known: knownSecrets, signal: controller.signal }
+    const active = () => !closing && process.connected && checks.get(id) === run && current()
+    review.probe(args)
+      .then(async r => r.ok && active() ? { ...r, ...(await review.probeTools(args)), text: r.message } : r)
+      .catch(() => ({ ok: false, stage: '结果未知', message: '检测中断，请核对服务记录后再试' }))
+      .then(r => {
+        const dest = active()
+        if (checks.get(id) === run) checks.delete(id)
+        if (!dest) return
+        wrap(() => {
+          dest.check = redaction.deepScrub({ ...r, at: Date.now() }, redactAll())
+          commitSettings()
+        })
       })
-    })
     return
   }
   guard(false, '不支持的设置操作')
@@ -566,6 +582,11 @@ function commitSettings(fresh) {
     for (const k of ROLES) if (next[k] !== committed[k]) settings.rev[k] = settingsStore.newRev()
     settingsStore.save(root, settings)
     committed = next
+    for (const [id, run] of checks) {
+      if (run.current()) continue
+      checks.delete(id)
+      run.controller.abort()
+    }
   } catch (e) {
     if (fresh) dropKey(fresh)
     settings = settingsStore.load(root)
@@ -622,6 +643,8 @@ function closeIPC(stage, error) {
   }
   if (closing) return
   closing = true
+  for (const run of checks.values()) run.controller.abort()
+  checks.clear()
   clearInterval(poll)
   parallel.close()
   handoffs.close()
@@ -2115,6 +2138,16 @@ function wrap(fn, id) {
   send(id)
 }
 function recover() {
+  // 重开后没有对应的在途检测。服务端可能已计费，只解除本地等待，不自动重发。
+  let interruptedCheck = false
+  for (const p of settings.profiles) {
+    for (const item of [p, ...(p.extra ?? [])]) {
+      if (item.check?.stage !== '检测中') continue
+      item.check = { ok: false, at: item.check.at, stage: '结果未知', message: '上次检测中断，可能已计费。请先核对服务记录，再决定是否重新检测。' }
+      interruptedCheck = true
+    }
+  }
+  if (interruptedCheck) commitSettings()
   // 上次没来得及清理的技能副本
   copies.sweep()
   const tasks = store.all()
