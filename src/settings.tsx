@@ -191,9 +191,11 @@ function Profiles({ data, send, error, close, saving, setSaving }: {
           <div className="row">
             <strong>{profileLabel(p, profiles)}</strong>
             <span className="end" />
-            <Badge text={p.keySet ? 'API Key 已设置' : '未设置 API Key'} />
+            <Badge text={p.legacyOfficial ? '旧版授权已暂停' : p.keySet ? 'API Key 已设置' : '未设置 API Key'} />
           </div>
-          <p className="muted">{p.baseUrl}</p>
+          {p.legacyOfficial
+            ? <p className="muted">官网已迁移至 corvix.cc。请从侧栏登录原账号，在「账号与积分」重新授权同一模型。若另加了新服务，请在使用前重新选择。</p>
+            : <p className="muted">{p.baseUrl}</p>}
           {p.imageModel && <div className="row"><span className="muted">图片</span><code>{p.imageModel}</code></div>}
           {p.videoModel && <div className="row"><span className="muted">视频</span><code>{p.videoModel}</code></div>}
           <ul className="models">
@@ -215,7 +217,7 @@ function Profiles({ data, send, error, close, saving, setSaving }: {
           </ul>
           <div className="actions inline">
             <button onClick={() => edit(p)}>编辑</button>
-            <button disabled={!p.keySet} onClick={() => send('settings', { action: 'unbind-key', profile: p.id })}>
+            <button disabled={!p.keySet && !p.legacyKeyBound} onClick={() => send('settings', { action: 'unbind-key', profile: p.id })}>
               解除密钥绑定
             </button>
             <button className="quiet" aria-label={'删除 ' + profileLabel(p, profiles)} onClick={() => send('settings', { action: 'remove-profile', profile: p.id })}>

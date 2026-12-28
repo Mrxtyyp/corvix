@@ -29,6 +29,7 @@ const snapshots = require('./snapshot.cjs')
 const codex = require('./codex.cjs')
 const review = require('./review.cjs')
 const settingsStore = require('./settings.cjs')
+const { OFFICIAL, legacyOfficial, upgradeTarget } = require('./official-site.cjs')
 const clis_ = require('./clis.cjs')
 const cliReview = require('./cli-review.cjs')
 const secretsStore = require('./secrets.cjs')
@@ -105,7 +106,7 @@ function refreshSecrets() {
       key = p.keyRef ? vault().get(p.keyRef) : null
     } catch {}
     // 只有绑定时的主机与当前地址主机一致，才算“已设置”。遮蔽则不论主机，凡已存的密钥都遮。
-    bound[p.id] = !!key && p.keyHost === p.host
+    bound[p.id] = !!key && p.keyHost === p.host && !legacyOfficial(p)
     list.push(key)
     if (key) refs.set(key, p.keyRef)
   }
@@ -255,7 +256,7 @@ function sweepSoon() {
 
 // 取某个模型服务的密钥：必须有绑定条目，且绑定时的主机就是当前地址的主机；否则不给，调用方停止。
 function profileKey(p) {
-  if (!p?.keyRef || !p.keyHost || p.keyHost !== p.host) return null
+  if (!p?.keyRef || !p.keyHost || p.keyHost !== p.host || legacyOfficial(p)) return null
   try {
     return vault().get(p.keyRef)
   } catch {
@@ -304,7 +305,9 @@ function settingsShape(bound) {
     reviewer: reviewFromEnv()
       ? { kind: 'api', origin: 'env', ...envReviewer() }
       : settings.reviewer && { ...settings.reviewer, origin: 'settings' },
-    profiles: settings.profiles.map(({ keyRef, keyHost, ...p }) => ({ ...p, keySet: !!bound[p.id] })),
+    profiles: settings.profiles.map(({ keyRef, keyHost, ...p }) => legacyOfficial(p)
+      ? { ...p, legacyOfficial: true, legacyKeyBound: !!keyRef, keySet: false, check: undefined, extra: p.extra?.map(({ model }) => ({ model })) }
+      : { ...p, keySet: !!bound[p.id] }),
     // 解除绑定后没能从钥匙串删除、等待重试的旧密钥个数。
     pendingDelete: (settings.trash ?? []).length,
     // 启动命令里带的复核配置（不含密钥）；只在设置里没选复核者时使用。
@@ -421,6 +424,19 @@ function applySettings(req) {
       guard(!redaction.exposes(value, secrets), field + '里不能包含密钥')
     const id = existing?.id ?? settingsStore.newId()
     const hostChanged = !!existing && existing.host !== cfg.host
+    // 领取授权期间设置可能变化。按实际落盘对象再次核对，避免重建、改写别的服务或重放旧确认。
+    if (req.upgradeFrom !== undefined) {
+      guard(req.official === true && key && existing && existing.id === req.upgradeFrom &&
+        baseUrl === OFFICIAL + '/v1' && models.length === 1 && !imageModel && !videoModel &&
+        upgradeTarget(settings.profiles, name, model) === existing.id, '旧版模型配置已变化，请刷新账号后重新确认')
+    } else if (req.official === true && baseUrl === OFFICIAL + '/v1') {
+      // 账号窗口打开后可能已在设置中改名或增加模型，不能按过期的编号覆盖用户自配服务。
+      const matches = settings.profiles.filter(p => p.name === name && p.baseUrl === baseUrl)
+      guard(existing ? matches.length === 1 && matches[0] === existing && !existing.extra?.length &&
+        !existing.imageModel && !existing.videoModel : !matches.length, '同名模型配置已变化或有多项，请先在模型与工具中核对')
+    } else if (legacyOfficial(existing)) {
+      guard(hostChanged || key, '旧版官方服务请在账号与积分中更新授权，不会沿用原密钥')
+    }
     // 官方模型按模型单独授权，装新模型会替换同一账号的旧模型。旧模型还有人用时拒绝，并一次列出全部使用者，不自动换模型。
     if (existing && req.official === true) {
       const uses = (r) => r?.kind === 'api' && r.profile === id && !models.includes(r.model || existing.model)
@@ -510,6 +526,7 @@ function applySettings(req) {
   }
   if (a === 'check-profile') {
     const p = profile()
+    guard(!legacyOfficial(p), '旧版官方模型已暂停，请在账号与积分中更新授权')
     guard(req.confirm === true, '远程检测会向这个服务发送一条样例请求，可能产生少量费用，请先确认')
     const key = profileKey(p)
     guard(key, '这个模型服务还没有绑定 API Key，或绑定时的主机与现在的地址不一致')
@@ -1503,6 +1520,7 @@ function chatTarget(t, e = chatRole(t), { textOnly = false } = {}) {
   const x = settingsStore.resolve(settings, e)
   if (!x) return { ok: false, reason: t?.chat?.executor ? '这个对话选的模型已不在设置里，请改选一个' : '设置里选的模型服务已不存在，请重新选择开发执行者' }
   const { p, model, check } = x
+  if (legacyOfficial(p)) return { ok: false, reason: '旧版官方模型已暂停，请在账号与积分中更新授权' }
   if (!secretCache) refreshSecrets()
   if (!boundCache[p.id]) return { ok: false, reason: '“' + p.name + '”还没有绑定 API Key，请在设置里输入' }
   if (!check?.ok || (!textOnly && !check.tools)) return { ok: false, reason: '先在设置里对“' + p.name + ' · ' + model + '”做远程检测，确认它支持工具调用' }
@@ -2148,6 +2166,7 @@ function ensureExecutor(e = settings.executor) {
     const x = settingsStore.resolve(settings, e)
     guard(x, '设置里选的模型服务已不存在，请重新选择开发执行者')
     const { p, model, check } = x
+    guard(!legacyOfficial(p), '旧版官方模型已暂停，请在账号与积分中更新授权')
     guard(profileKey(p), '这个模型服务还没有绑定 API Key，或绑定时的主机与现在的地址不一致，请在设置里重新输入')
     guard(check?.ok && check?.tools, '先在设置里对“' + p.name + ' · ' + model + '”做远程检测，确认它支持工具调用后才能用内置智能体')
     // 冻结本次的接收目标：地址、模型、密钥绑定条目、检测时间。批准和派发时都要与当前设置一致。
@@ -2246,6 +2265,7 @@ function reviewerTarget() {
   }
   if (r?.kind === 'api') {
     if (!p0) return { ok: false, reason: '未配置复核服务：设置里选的模型服务已不存在，请重新选择' }
+    if (legacyOfficial(p0)) return { ok: false, reason: '旧版官方模型已暂停，请在账号与积分中更新授权' }
     if (!profileKey(p0)) return { ok: false, reason: '未配置复核服务：“' + p0.name + '”还没有可用的 API Key，请在设置里填写' }
   }
   const cfg = review.config(reviewEnv())

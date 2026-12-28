@@ -73,9 +73,13 @@ The first launch creates a locally signed `Corvix.app` under `.cache/` and reuse
 
 ### Sign in from the desktop app
 
-Select 登录 / 注册 (Sign in / Register) at the bottom left. Enter the username or email and password you registered on the website. Use 前往官网注册 to register or choose browser authorization and enter the one-time code from your own Mac. Third-party sign-in becomes available when the service is configured.
+Select 登录 / 注册 (Sign in / Register) at the bottom left. Enter the username or email and password you registered on the website. Use [前往官网注册](https://corvix.cc/register) to register or choose browser authorization and enter the one-time code from your own Mac. Third-party sign-in becomes available when the service is configured.
 
 Sign-in is optional. The desktop session lasts 30 days and is stored in macOS Keychain. Signing in does not sync projects, chats or boards. If you choose a hosted chat model, requests pass through the Corvix service to the provider. Each request spends credits, including model checks and additional calls within a turn. Your own API services and local CLIs do not spend Corvix credits. Earlier private test DMGs lack this sign-in screen.
+
+**Upgrading from an older build?** Sign in again with your existing [corvix.cc](https://corvix.cc) account or [pair your device](https://corvix.cc/device). Corvix does not forward old sign-in credentials to the new domain. Review and revoke unused devices in your [account](https://corvix.cc/account).
+
+For a unique match on the same account and model, choose 更新旧版授权 (Update previous authorization). Confirm to keep the service ID and role selections while replacing the key for `https://corvix.cc/v1`. Run the model check again and review data-sharing permissions before use. Checks may consume credits. If the match is ambiguous, review the old configuration, then add and select the service manually. [Migration and rollback checklist in Chinese](docs/product/official-domain.md)
 
 ![Desktop sign-in with a website username or email, password and an optional browser authorization flow.](docs/assets/corvix-alpha-account.png)
 

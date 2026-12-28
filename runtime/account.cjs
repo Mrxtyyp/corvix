@@ -2,13 +2,14 @@
 const { createHash } = require('node:crypto')
 const { backend } = require('./secrets.cjs')
 
-const OFFICIAL = 'https://103.171.35.27:8443'
+const { OFFICIAL, LEGACY, upgradeTarget } = require('./official-site.cjs')
 const codePattern = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/
-function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, request = fetch, install }) {
+function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, request = fetch, install, profiles = () => [] }) {
   const u = new URL(site)
   if (u.origin !== site || (u.protocol !== 'https:' && !(isolated && u.protocol === 'http:' && u.hostname === '127.0.0.1'))) throw Error('账号站点地址无效')
-  const ref = 'desktop-' + createHash('sha256').update(JSON.stringify([site, root])).digest('hex').slice(0, 32)
+  const reference = origin => 'desktop-' + createHash('sha256').update(JSON.stringify([origin, root])).digest('hex').slice(0, 32)
+  const ref = reference(site)
   // 测试档不读写系统钥匙串，生产环境没有明文降级。
   const store = vault ?? backend({ CORVIX_USER_HOME: require('node:os').homedir() }, !!isolated)
   // 记录本会话内已收到明确设备 401 的凭据：即使钥匙串删除失败，当前进程也立即停用旧凭据，不再向服务器重发。
@@ -53,12 +54,20 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
     return response.json()
   }
   async function current(token) {
-    if (!token) return {}
+    if (!token) {
+      // 只查同一数据目录旧条目的存在状态，不读取旧令牌，不跨站续登。
+      if (!isolated && site === OFFICIAL && store.lookup?.(reference(LEGACY)) === 'present') return { legacyLogin: true }
+      return {}
+    }
     const x = await api('me', null, token)
     if (x.expired) return { expired: true, error: expiredError('登录已过期，请重新登录。', x.cleanup) }
     if (!Number.isSafeInteger(x.id) || typeof x.name !== 'string' || !Number.isSafeInteger(x.credits) || !Array.isArray(x.models)) throw Error('账号响应异常')
+    const local = site === OFFICIAL ? profiles() : []
     const models = x.models.filter(m => typeof m.id === 'string' && m.id.length <= 160 && Number.isSafeInteger(m.points) && m.points > 0)
-      .map(({ id, points }) => ({ id, points }))
+      .map(({ id, points }) => {
+        const upgradeFrom = upgradeTarget(local, 'Corvix 官方 · ' + x.id, id)
+        return upgradeFrom ? { id, points, upgradeFrom } : { id, points }
+      })
     // 仅转交明确的验证结果，不传邮箱地址。旧站点可能没有此字段。
     const status = typeof x.verified === 'boolean' ? { emailVerified: x.verified } : {}
     return { user: { id: x.id, name: x.name, credits: x.credits, models, ...status } }
@@ -149,11 +158,13 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
     const { user } = state
     const model = user?.models.find(m => m.id === input?.id && m.points === input?.points)
     if (!model || input?.uid !== user.id) return { error: '账号、模型或单价已变化，请重新核对。' }
-    const x = await api('device/model-key', model, token)
+    if (input.upgradeFrom !== model.upgradeFrom) return { error: '旧版模型配置已变化，请刷新账号后重新确认。' }
+    // 本机配置编号仅在本地核对，不发给账号服务。
+    const x = await api('device/model-key', { id: model.id, points: model.points }, token)
     if (x.expired) return { expired: true, error: expiredError('登录已过期，请重新登录。', x.cleanup) }
     if (!tokenPattern.test(x.key)) throw Error('无效的模型授权')
     try {
-      await install({ name: 'Corvix 官方 · ' + user.id, baseUrl: site + '/v1', models: [model.id] }, x.key)
+      await install({ name: 'Corvix 官方 · ' + user.id, baseUrl: site + '/v1', models: [model.id] }, x.key, model.upgradeFrom)
     } catch (e) {
       // 即使丢失回执，也要撤销刚签发的授权，不能给一个状态不明的配置留下扣分权限。
       // 直接依据撤销请求自身的失败原因区分设备授权失效（401）、模型授权不存在（410）与服务/网络异常，不通过二次读取凭据推断会话状态。
@@ -168,6 +179,8 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
       if (revoked.reason === 'gone') return { error: '无法核实模型授权（模型授权记录已不存在），请在官网核对配置。' }
       return { error: '无法核实模型授权，请在官网撤销桌面会话。' }
     }
+    // 保存成功时 user 还是签发前的快照，不能继续展示刚失效的旧版更新入口。
+    if (model.upgradeFrom) delete model.upgradeFrom
     return { user, installed: true }
   }
   return async (op,input) => {

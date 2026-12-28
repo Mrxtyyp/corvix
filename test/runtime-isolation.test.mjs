@@ -711,3 +711,31 @@ test('desktop 预检拒绝指向普通档的上级链接', async (t) => {
   assert.deepEqual(fs.readdirSync(cwd), before)
   assert.equal(fs.existsSync(f.root), false)
 })
+
+test('官网迁移只允许隔离档覆盖站点，渲染进程不能冒充官方换绑', async t => {
+  const env = { CORVIX_TEST_ACCOUNT_SITE: 'http://127.0.0.1:18741' }
+  for (const isolated of [true, false]) {
+    const worker = Object.assign(new EventEmitter(), { connected: true, stderr: new EventEmitter() })
+    const sent = []
+    let account
+    const hooks = { env, worker, mock: { createAccount: opts => { account = opts; return () => ({}) } } }
+    worker.send = (req, done) => {
+      sent.push(req)
+      done(null)
+      if (req.official) queueMicrotask(() => worker.emit('message', { id: req.id, data: {} }))
+    }
+    await desktop(setup(t), isolated ? options('') : [], hooks)
+    assert.equal(account.site, isolated ? env.CORVIX_TEST_ACCOUNT_SITE : undefined)
+    const id = 'p-12345678'
+    const profile = { name: 'Corvix 官方 · 8', baseUrl: 'https://corvix.cc/v1', models: ['studio/chat'] }
+    worker.emit('message', { data: { settings: { profiles: [{ id, legacyOfficial: true }] } } })
+    assert.equal(account.profiles()[0].id, id)
+    await hooks.receive(hooks.event, { type: 'settings', action: 'save-profile', official: true, upgradeFrom: id, profile })
+    assert.equal(sent[0].official, undefined)
+    assert.equal(sent[0].upgradeFrom, undefined)
+    await account.install(profile, randomUUID(), id)
+    assert.equal(sent[1].official, true)
+    assert.equal(sent[1].upgradeFrom, id)
+    assert.equal(sent[1].profile.id, id)
+  }
+})
