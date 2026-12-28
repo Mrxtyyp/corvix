@@ -167,7 +167,8 @@ async function start() {
     root, isolated,
     site: isolated ? process.env?.CORVIX_TEST_ACCOUNT_SITE : undefined,
     openExternal: (url) => shell.openExternal(url),
-    install: (profile, key) => new Promise((resolve, reject) => {
+    profiles: () => latest?.settings?.profiles ?? [],
+    install: (profile, key, upgradeFrom) => new Promise((resolve, reject) => {
       if (!worker?.connected || lost) return reject(Error('调度器未就绪'))
       const id = require('node:crypto').randomUUID()
       const prior = latest?.settings?.profiles.find((p) => p.name === profile.name && p.baseUrl === profile.baseUrl)
@@ -191,7 +192,8 @@ async function start() {
       worker.once('exit', disconnected)
       worker.once('disconnect', disconnected)
       worker.once('error', disconnected)
-      forward({ protocol: 1, id, type: 'settings', action: 'save-profile', official: true, profile: { ...profile, id: prior?.id }, key }, disconnected)
+      forward({ protocol: 1, id, type: 'settings', action: 'save-profile', official: true, upgradeFrom,
+        profile: { ...profile, id: upgradeFrom ?? prior?.id }, key }, disconnected)
     }),
   })
   ipcMain.handle('account', (event, op, input) => localFrame(event) ? account(op, input) : { error: '拒绝非本机窗口请求' })
@@ -202,6 +204,11 @@ async function start() {
     if (lost) return post({ lost })
     if (req.type === 'read' && latest) return post({ data: latest })
     if (!isolated) delete req.alias
+    // 官方换绑只能经上面的账号接口签发，普通设置命令无权声明授权来源。
+    if (req.type === 'settings') {
+      delete req.official
+      delete req.upgradeFrom
+    }
     // 选目录只在主进程弹系统对话框，拿到路径后按 open-repo 转给调度器。页面本身拿不到文件系统。
     if (req.type === 'pick-repo') {
       const picked = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: req.plain ? '选择项目文件夹' : '选择本地 Git 仓库' })

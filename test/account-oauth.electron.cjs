@@ -7,6 +7,7 @@ const path = require('node:path')
 const { setTimeout: wait } = require('node:timers/promises')
 const { app, BrowserWindow, ipcMain, session } = require('electron')
 const { createAccount } = require('../runtime/account.cjs')
+const { LEGACY } = require('../runtime/official-site.cjs')
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cx-oauth-'))
 app.setPath('userData', dir)
@@ -25,10 +26,21 @@ const json = (v, status = 200) => new Response(JSON.stringify(v), { status })
 const saved = new Map(), opened = [], revoked = []
 let starts = 0, poll = () => json({ pending: true }, 202)
 let profile = { id: 8, name: '演示账号', credits: 12, models: [], email: 'private@example.test', verified: false }
+const old = { id: 'p-aabb1122', name: 'Corvix 官方 · 8', baseUrl: LEGACY + '/v1', model: 'studio/chat' }
+const oldLogin = 'desktop-' + require('node:crypto').createHash('sha256').update(JSON.stringify([LEGACY, dir])).digest('hex').slice(0, 32)
+let issued = 0
 const account = createAccount({
-  root: dir, site: 'https://account.example.test', openExternal: (url) => opened.push(url), install() {},
-  vault: { get: (k) => saved.get(k), set: (k, v) => saved.set(k, v), remove: (k) => saved.delete(k) },
+  root: dir, openExternal: (url) => opened.push(url), profiles: () => [old],
+  install(p, key, id) {
+    assert.equal(p.baseUrl, 'https://corvix.cc/v1')
+    assert.equal(id, old.id)
+    assert.equal(key.length, 43)
+  },
+  vault: { get: (k) => saved.get(k), set: (k, v) => saved.set(k, v), remove: (k) => saved.delete(k),
+    lookup: k => k === oldLogin || saved.has(k) ? 'present' : 'absent' },
   request: async (url, opts) => {
+    assert.equal(new URL(url).origin, 'https://corvix.cc')
+    if (url.endsWith('/model-key')) { issued++; return json({ key: 'M'.repeat(43) }) }
     if (url.endsWith('/options')) return json({ google: '', github: '' })
     if (url.endsWith('/start')) return json({ device_code: 'D'.repeat(43), user_code: 'ABCD-222' + (++starts + 1), expires_in: 600 })
     if (url.endsWith('/poll')) return poll()
@@ -66,6 +78,9 @@ app.whenReady().then(async () => {
     }
     for (let i = 0; i < 300 && !(await js('!!document.querySelector(".account-entry")')); i++) await wait(25)
     await js('document.querySelector(".account-entry").click()')
+    await see(/官网已迁移至 corvix.cc/)
+    await click('前往官网注册')
+    assert.equal(opened.at(-1), 'https://corvix.cc/register')
 
     // 取消在途查询，再用另一种方式重新开始；迟到的批准不改动新的授权页。
     await click('Google 登录')
@@ -117,6 +132,19 @@ app.whenReady().then(async () => {
     await refresh()
     await see(/14 积分/)
     assert.doesNotMatch(await text(), /private@example|邮箱已验证|邮箱未验证/)
+    profile = { ...profile, models: [{ id: old.model, points: 5 }] }
+    await refresh()
+    await see(/更新旧版授权/)
+    await click('更新旧版授权')
+    await see(/换绑到 https:\/\/corvix.cc\/v1/)
+    await click('取消')
+    assert.equal(issued, 0)
+    await click('更新旧版授权')
+    await click('确认更新，不立即调用')
+    await see(/已保存。请到/)
+    assert.equal(issued, 1)
+    assert.doesNotMatch(await text(), /更新旧版授权|p-aabb1122/)
+    console.log('旧版提示、注册、取消与同模型换绑通过')
     await click('退出登录')
     await see(/已退出/)
     assert.doesNotMatch(await text(), /演示账号|邮箱已验证|邮箱未验证/)

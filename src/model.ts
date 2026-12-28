@@ -351,6 +351,8 @@ export type Role = { kind: 'cli'; tool: CliTool; cliId?: string; path?: string; 
 export type ModelCheck = { ok: boolean; tools?: boolean; at: number; stage: string; message: string }
 export type Profile = {
   id: string
+  legacyOfficial?: boolean
+  legacyKeyBound?: boolean
   name: string
   baseUrl: string
   model: string

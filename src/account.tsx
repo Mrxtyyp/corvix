@@ -4,9 +4,9 @@ import { Modal } from './views'
 import logo from '../docs/assets/corvix-logo-origami-light.svg'
 import './account.css'
 
-type Offer = { id: string; points: number }
+type Offer = { id: string; points: number; upgradeFrom?: string }
 type User = { id: number; name: string; credits: number; models: Offer[]; emailVerified?: boolean }
-export type AccountReply = { site?: string; error?: string; code?: string; until?: number; user?: User; installed?: boolean; signedOut?: boolean; revoked?: boolean; expired?: boolean; canceled?: boolean; busy?: boolean; providers?: { google: boolean; github: boolean } }
+export type AccountReply = { site?: string; legacyLogin?: boolean; error?: string; code?: string; until?: number; user?: User; installed?: boolean; signedOut?: boolean; revoked?: boolean; expired?: boolean; canceled?: boolean; busy?: boolean; providers?: { google: boolean; github: boolean } }
 
 // 密码只留在原生密码框，组件状态仅记录哪一项超限。关闭弹窗也会卸载表单。
 function LoginForm({ loading, submit }: { loading: boolean; submit: (input: { login: string; password: string }) => void }) {
@@ -115,13 +115,14 @@ export function AccountEntry() {
           {!user.models.length && <p className="muted">暂未开放。你仍可以在“模型与工具”使用自己的服务或本机 CLI。</p>}
           {user.models.map((m) => <div key={m.id} className="row">
             <code>{m.id}</code><span>{m.points} 积分 / 请求</span>
-            <button className="end" disabled={loading} onClick={() => select(m)}>加入模型列表</button>
+            <button className="end" disabled={loading} onClick={() => select(m)}>{m.upgradeFrom ? '更新旧版授权' : '加入模型列表'}</button>
           </div>)}
           {offer && <section>
+            {offer.upgradeFrom && <p>换绑到 {site}/v1，保留服务编号和岗位选择，替换旧密钥。请重新检测并核对外发授权。</p>}
             <p>将为本设备保存 {offer.id} 的专用授权。使用时，消息、技能和读取的文件会经过 Corvix 转发给上游模型。每次请求扣 {offer.points} 积分，一次对话可能请求多次。远程检测最多发送 3 次请求，也会扣分。</p>
-            <div className="actions"><button onClick={() => select(undefined)}>取消</button><button className="primary" disabled={loading} onClick={() => void call('install', { ...offer, uid: user.id })}>确认添加，不立即调用</button></div>
+            <div className="actions"><button onClick={() => select(undefined)}>取消</button><button className="primary" disabled={loading} onClick={() => void call('install', { ...offer, uid: user.id })}>{offer.upgradeFrom ? '确认更新，不立即调用' : '确认添加，不立即调用'}</button></div>
           </section>}
-          {result.installed && <p role="status">已添加。请到“模型与工具”核对服务并按需执行远程检测。</p>}
+          {result.installed && <p role="status">已保存。请到“模型与工具”核对服务并按需执行远程检测。</p>}
           <div className="actions">
             <button disabled={loading} onClick={() => void call('logout')}>退出登录</button>
             <button disabled={loading} className="primary end" onClick={() => void call('open', 'account')}>兑换积分与查看流水 <ExternalLink /></button>
@@ -136,6 +137,7 @@ export function AccountEntry() {
         </> : <>
           {result.canceled && <p role="status">已取消浏览器授权，没有登录。可以重新获取授权码，或使用账号密码登录。</p>}
           {result.signedOut && <p role="status">{result.revoked ? '已退出，当前设备的官方模型授权已失效。已添加的服务仍保留在本机设置中。' : '本机已退出，未能确认服务器撤销。请在官网撤销桌面会话。'}</p>}
+          {result.legacyLogin && <p role="status">官网已迁移至 corvix.cc。请重新登录或使用浏览器授权。旧版登录凭据不会转发，旧设备可在官网撤销。</p>}
           <LoginForm loading={loading} submit={input => void call('login', input)} />
           <div className="row">
             <small>还没有账号？</small><button className="link" disabled={loading} onClick={() => void call('open', 'register')}>前往官网注册 <ExternalLink /></button>

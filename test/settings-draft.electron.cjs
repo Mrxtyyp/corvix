@@ -24,6 +24,7 @@ async function check(theme, stage) {
   const wc = win.webContents
   const executor = { kind: 'cli', tool: 'codex', cliId: 'codex' }
   const service = { id: 'one', name: '演示服务', host: 'example.invalid', baseUrl: 'https://example.invalid/v1', model: 'demo', keySet: true }
+  if (stage === 'legacy') Object.assign(service, { legacyOfficial: true, keySet: false })
   const data = { serial: 1, epoch: 1, tasks: [], settings: { theme, profiles: [service], executor, clis: {} } }
   const send = msg => wc.send('projection', msg)
   const requests = []
@@ -88,6 +89,19 @@ async function check(theme, stage) {
       await click('.service-list .models button')
     } else {
       await click(adding ? '.service-list h3 button' : '.service-list article .actions button')
+      if (stage === 'legacy') {
+        const paused = () => run(() => !!document.querySelector('input[type=password]:disabled') &&
+          !document.querySelector('input[type=password]').value &&
+          document.querySelectorAll('.service-heading button:disabled').length === 2 &&
+          !!document.querySelector('.service-editor .actions .primary:disabled'))
+        assert.ok(await paused())
+        await input('.service-endpoint label:last-child input', 'https://new.example.invalid/v1')
+        await input('input[type=password]', 'synthetic-test-value')
+        await input('.service-endpoint label:last-child input', service.baseUrl)
+        assert.ok(await paused())
+        assert.equal(requests.length, 0)
+        return
+      }
       if (adding) await input('.service-endpoint label:last-child input', service.baseUrl)
       await input('.service-endpoint input', '改名草稿')
       await input('.service-chat textarea', '模型甲\n模型乙')
@@ -217,7 +231,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('account', () => ({}))
   const failed = []
   for (const theme of ['blade', 'ink']) for (const stage of [
-    'edit', 'catalog', 'check', 'roles', 'cli', 'pending', 'stale', 'duplicate', 'wrong', 'unbound', 'reject', 'success', 'new',
+    'legacy', 'edit', 'catalog', 'check', 'roles', 'cli', 'pending', 'stale', 'duplicate', 'wrong', 'unbound', 'reject', 'success', 'new',
     'long-path', 'long-base', 'long-name', 'long-key', 'long-image', 'long-video', 'long-lost', 'long-host',
   ]) {
     try {
