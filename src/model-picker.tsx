@@ -30,7 +30,7 @@ export function choices(s: Settings, usage: Usage) {
     id: p.id, label: profileLabel(p, s.profiles),
     choices: modelsOf(p).map(({ model, check }) => ({
       label: model, value: { kind: 'api', profile: p.id, model } as Role,
-      reason: p.legacyOfficial ? '请在账号与积分中更新授权' : !p.keySet ? '未设置密钥' : !check ? '未检测' : check.stage === '检测中' ? '检测中' : !check.ok ? '检测未通过' : !check.tools && usage !== 'reviewer' ? '不支持工具调用' : '',
+      reason: p.legacyOfficial ? '请在账号与积分中更新授权' : !p.keySet ? '未设置密钥' : !check ? '未检测' : check.stage === '检测中' ? '检测中' : check.stage === '结果未知' ? '检测结果未知' : !check.ok ? '检测未通过' : !check.tools && usage !== 'reviewer' ? '不支持工具调用' : '',
     })),
   }))
   return [...local, ...api]

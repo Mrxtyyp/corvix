@@ -74,7 +74,7 @@ function RetryTurn({ m, target, unknown }: { m: Model; target: Extract<ChatTarge
   const [pending, wait] = useState(false)
   const stop = useRef<(() => void) | undefined>(undefined)
   useEffect(() => () => stop.current?.(), [])
-  const disabled = !!m.failure || pending
+  const disabled = !!m.failure || !!m.t.readOnly || pending
   const retry = () => {
     if (disabled || stop.current) return
     const id = crypto.randomUUID()
@@ -93,7 +93,7 @@ function RetryTurn({ m, target, unknown }: { m: Model; target: Extract<ChatTarge
     <button disabled={disabled} onClick={() => unknown ? confirm(true) : retry()}><RotateCcw />重试这一轮</button>
     {confirming && unknown && <Modal title="确认重试这一轮" close={() => confirm(false)}>
       <p>进程已退出，服务端结果未知。上次请求可能已计费，请先核对服务记录。</p>
-      <p>将把原轮重新发给 <strong>{target.name}</strong> · {target.model}（{target.host}），可能再次计费。</p>
+      <p>将把原轮重新发给 <strong>{target.kind === 'codex' ? target.model : target.name + ' · ' + target.model}</strong>（{target.host}），可能再次计费。</p>
       {m.t.chat?.unsent && <p className="muted">退回的补充文字保留在草稿中，本次不会发送。</p>}
       <div className="actions">
         <button data-initial-focus onClick={() => confirm(false)}>取消</button>
@@ -728,7 +728,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
         </button>
       </div>
       <p className="small">
-        {op && (queueProblem ? queueProblem + ' · ' : '插话交给当前轮，下一轮只暂存 · ')}
+        {op && !unsent && (queueProblem ? queueProblem + ' · ' : '插话交给当前轮，下一轮只暂存 · ')}
         {access === 'read' ? '只能看代码' : target.kind === 'codex' ? '在沙箱里直接改，越界时来问你' : agent && !agent.commands ? '仅可提出补丁，命令已禁用' : '补丁和命令仍逐次批准'} · 发给 {target.host} · {target.kind === 'codex' ? 'Codex 登录账户' : target.billing || '服务商计费'}
         {used && ` · 已用 ${tokens(used.input, used.estimated)} / ${tokens(used.output, used.estimated)} tokens`}
         {cost && (

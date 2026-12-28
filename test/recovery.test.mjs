@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { KEY, harness, mockReview, until } from './helpers/harness.mjs'
+import { randomUUID } from 'node:crypto'
+import state from '../runtime/state.cjs'
+import { KEY, alive, harness, mockReview, until } from './helpers/harness.mjs'
 import { openChat, idle } from './helpers/chat.mjs'
 import { call, chat } from './helpers/agent.mjs'
 
@@ -74,6 +76,7 @@ test('新检测完成后迟到的确认不重放，换凭据后旧确认不可�
   const { id, checkBind } = service()
   assert.ok(checkBind)
   const req = { action: 'check-profile', profile: id, model: 'one', confirm: true, checkBind, checkedAt: null }
+  await w.command('settings', { ...req, checkedAt: service().check.at, checkBind: undefined }, /重新确认/)
   await w.command('settings', req, /重新确认/)
   await save(id, ['one'], KEY + '-changed')
   await w.command('settings', req, /重新确认/)
@@ -102,4 +105,50 @@ test('重试只发原轮，未送达的插话重开可找回，转存后才清�
   await v.command('next-turn', { action: 'add', returned: returned.id, text: returned.text, queueRev: 0 })
   assert.equal(v.task().chat.unsent, undefined)
   assert.equal(seen.length, 2)
+})
+
+test('核实后再次中断，失效的批准不得覆盖真正发出过的未知轮次', async t => {
+  const { w, h, seen } = await openChat(t, (_, i) => i === 1 ? new Promise(() => {}) : { content: '完成' })
+  await w.command('chat-send', { text: '原轮' })
+  await until(() => seen.length === 1)
+  await w.command('chat-send', { text: '未送达的补充' })
+  const { id, op } = w.task()
+  await w.close()
+  await until(() => !alive(op.pid))
+  const reopen = async () => {
+    const v = h.launch()
+    await v.ready()
+    await v.command('select', { task: id, history: 0 })
+    return v
+  }
+  const v = await reopen()
+  await v.command('verify')
+  await idle(v)
+  assert.equal(v.data.chat.retryUnknown, op.id)
+  await v.close()
+  // 构造重试刚批准、尚未登记派发时退出的本机快照，交给正常恢复逻辑使这笔批准过期。
+  const store = state.open(h.root)
+  try {
+    const task = store.get(id)
+    task.op = { id: randomUUID(), kind: 'chat', phase: '已批准', tool: op.tool, approved: Date.now(),
+      version: op.version, criteria: op.criteria, hash: op.hash }
+    store.save(task, null, 'acquire')
+  } finally { store.db.close() }
+  const again = await reopen()
+  assert.equal(again.task().operations.at(-1).phase, '批准失效')
+  assert.equal(again.data.chat.retryUnknown, op.id)
+  const target = again.data.chatTarget
+  await again.command('chat-send', { retry: true, bind: target.bind }, /重新确认/)
+  assert.equal(seen.length, 1)
+  await again.command('chat-send', { retry: true, retryOf: op.id, bind: target.bind, model: target.model, confirm: true })
+  await idle(again)
+  assert.equal(seen.length, 2)
+  assert.doesNotMatch(JSON.stringify(seen[1]), /未送达的补充/)
+  const returned = again.task().chat.unsent
+  assert.equal(returned.text, '未送达的补充')
+  await again.command('chat-send', { text: returned.text, returned: 'old' }, /退回的插话已变化/)
+  await again.command('chat-send', { text: returned.text, returned: returned.id, bind: target.bind })
+  await idle(again)
+  assert.equal(seen.length, 3)
+  assert.equal(again.task().chat.unsent, undefined)
 })

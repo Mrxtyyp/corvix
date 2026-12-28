@@ -169,7 +169,15 @@ export function harness(t, { vars = {}, env = {} } = {}) {
     async function command(type, extra = {}, expected) {
       const item = task()
       const id = randomUUID()
+      // 与界面一样，确认检测带上用户看到的配置和上次检测时间。允许用例显式传旧值验证拒绝路径。
+      let check
+      if (type === 'settings' && extra.action === 'check-profile') {
+        const p = data.settings.profiles.find(p => p.id === extra.profile)
+        const slot = !extra.model || p?.model === extra.model ? p : p?.extra?.find(m => m.model === extra.model)
+        check = { checkBind: p?.checkBind, checkedAt: slot?.check?.at ?? null }
+      }
       child.send({
+        ...check,
         protocol: 1,
         type,
         id,

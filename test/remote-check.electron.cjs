@@ -37,7 +37,7 @@ async function verify(theme) {
     assert.fail('等待超时 ' + fn)
   }
   const old = { ok: true, at: 1, stage: '通过', message: '替身' }
-  const service = { id: 'one', name: '演示服务', host: 'one.invalid', baseUrl: 'https://one.invalid/tenant-one/v1',
+  const service = { id: 'one', checkBind: 'binding', name: '演示服务', host: 'one.invalid', baseUrl: 'https://one.invalid/tenant-one/v1',
     keySet: true, model: 'alpha', extra: [{ model: 'beta', check: old }] }
   const other = { ...service, id: 'two', baseUrl: 'https://one.invalid/tenant-two/v1' }
   const checking = { ok: false, at: 2, stage: '检测中', message: '模拟检测' }
@@ -63,7 +63,7 @@ async function verify(theme) {
   const command = (event, req) => {
     if (event.sender !== wc) return
     if (req.type === 'read') refresh([service])
-    if (req.type === 'settings') sent.push([req.action, req.profile, req.model, req.confirm])
+    if (req.type === 'settings') sent.push([req.action, req.profile, req.model, req.confirm, req.checkBind, req.checkedAt])
   }
   const dialog = 'dialog[aria-label="远程检测"]'
   const failures = []
@@ -102,7 +102,7 @@ async function verify(theme) {
       const requests = sent.slice(before)
       if (panel.allowed !== accepted || panel.warning === accepted || panel.overflow > 1 ||
           requests.length !== Number(accepted)) failures.push([theme, label, panel, requests.length])
-      if (accepted) assert.deepEqual(requests, [['check-profile', 'one', 'beta', true]])
+      if (accepted) assert.deepEqual(requests, [['check-profile', 'one', 'beta', true, 'binding', 1]])
       assert.equal(await run(s => !!document.querySelector(s + '[open]'), dialog), false)
       console.log(theme, label, '确认可用', panel.allowed, '检测命令', requests.length)
     }

@@ -541,9 +541,7 @@ function applySettings(req) {
     guard(slot(p), '这个模型已不在列表里，请刷新')
     const id = p.id + ':' + model
     guard(!checks.has(id), '该模型正在检测，请等待结果')
-    if (req.checkBind !== undefined) {
-      guard(req.checkBind === profileBind(p) && req.checkedAt === (slot(p).check?.at ?? null), '配置或检测记录已变化，请重新确认')
-    }
+    guard(req.checkBind === profileBind(p) && req.checkedAt === (slot(p).check?.at ?? null), '配置或检测记录已变化，请重新确认')
     const cfg = review.config({ CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: model, CORVIX_REVIEW_API_KEY: key })
     guard(cfg.ok, cfg.reason)
     slot(p).check = { ok: false, at: Date.now(), stage: '检测中', message: '已向 ' + cfg.host + ' 发送样例请求' }
@@ -1522,7 +1520,8 @@ function chatView(t) {
   const { tail, items, total } = chatCache
   // 最后一条不是助手的完整回复，说明上一轮没有正常结束，可以不发新消息直接重试。
   // Codex 可能说了几句才被中断，所以它按上一轮是否正常退出判断。
-  const last = t.operations.findLast((o) => o.kind === 'chat')
+  // 过期的批准从未发出，不能覆盖上次真实派发的未知结果或免去再次确认。
+  const last = t.operations.findLast((o) => o.kind === 'chat' && o.consumed)
   const broken = last?.tool?.name === 'codex' && last.phase !== '正常退出'
   const result = { task: t.id, items, earlier: total - items.length, retry: !t.op && !!tail && (tail.kind !== 'assistant' || tail.calls || broken) }
   if (result.retry && last?.phase === '已核实退出 · 原结果未知') result.retryUnknown = last.id
