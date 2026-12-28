@@ -1,4 +1,4 @@
-"""从已提交的干净工作树构建 Apple 芯片本地内测包，不申请证书、不公证、不上传。"""
+"""从已提交的干净工作树构建本机内测包或 Developer ID 候选包。本命令从不向公证服务上传。"""
 import argparse
 import hashlib
 import json
@@ -10,6 +10,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+
+import signing
 
 PROJECT = Path(__file__).resolve().parents[2]
 IDENTIFIER = 'local.quhor.corvix.offline.alpha'
@@ -111,7 +113,7 @@ def icon(src, temp, target):
     run('iconutil', '-c', 'icns', icons, '-o', target)
 
 
-def build_app(temp, src, commit, build, archive):
+def build_app(temp, src, commit, build, archive, identity=None):
     meta = json.loads((src / 'package.json').read_bytes())
     version = meta['version']
     electron = meta['devDependencies']['electron']
@@ -144,12 +146,7 @@ def build_app(temp, src, commit, build, archive):
     shutil.copyfile(vendor / 'LICENSES.chromium.html', licenses / 'LICENSES.chromium.html')
     expected = payload(src, resources / 'app', commit)
     verify_payload(resources, expected)
-    framework = fw / 'Electron Framework.framework/Versions/A'
-    for piece in [*(framework / 'Libraries').glob('*.dylib'), *(framework / 'Helpers').iterdir(),
-                  fw / 'Squirrel.framework/Versions/A/Resources/ShipIt', *fw.glob('*.framework'),
-                  *fw.glob('*.app'), bundle]:
-        run('codesign', '--force', '--sign', '-', '--timestamp=none', piece)
-    run('codesign', '--verify', '--deep', '--strict', bundle)
+    signing.sign_app(bundle, identity)
     return bundle
 
 
@@ -164,8 +161,10 @@ def verify_volume(volume, commit):
     check((volume / '.corvix-dmg').read_text() == commit, '构建标记不符')
 
 
-def verify_dmg(dmg, temp, expected, commit):
+def verify_dmg(dmg, temp, expected, commit, team=None, assess=False):
     from ds_store import DSStore
+    if team:
+        signing.verify_signature(dmg, team, 'image', IDENTIFIER + '.dmg')
     run('hdiutil', 'verify', dmg)
     volume = temp / 'mounted'
     volume.mkdir()
@@ -177,7 +176,16 @@ def verify_dmg(dmg, temp, expected, commit):
                 check(tuple(layout[name]['Iloc']) == point, '访达图标位置不符')
         installed = volume / 'Corvix.app'
         run('codesign', '--verify', '--deep', '--strict', installed)
-        check(manifest(installed) == expected, '映像与签名前后核验的副本不一致')
+        info = plistlib.loads((installed / 'Contents/Info.plist').read_bytes())
+        check(info['CFBundleIdentifier'] == IDENTIFIER and info['CorvixCommit'] == commit, '应用身份不符')
+        if team:
+            signing.verify_app(installed, team)
+        actual = manifest(installed)
+        if expected is not None:
+            check(actual == expected, '映像与签名前后核验的副本不一致')
+        if assess:
+            run('spctl', '--assess', '--type', 'execute', '--verbose=4', installed)
+        return actual
     finally:
         run('diskutil', 'eject', volume)
 
@@ -188,7 +196,15 @@ def main():
     parser.add_argument('--electron-zip', required=True, type=Path)
     parser.add_argument('--build', required=True)
     parser.add_argument('--output', type=Path, default=PROJECT / 'release')
+    parser.add_argument('--signing', choices=['local', 'developer-id'], default='local')
+    parser.add_argument('--team', help='开发者团队 ID，仅用于 Developer ID 签名')
+    parser.add_argument('--identity', help='同一团队有多个有效身份时指定证书指纹')
     args = parser.parse_args()
+    if args.signing == 'developer-id':
+        identity = signing.find_identity(args.team, args.identity)
+    else:
+        check(args.team is None and args.identity is None, '指定团队时必须显式使用 --signing developer-id')
+        identity = None
     check(platform.system() == 'Darwin' and platform.machine() == 'arm64', '需要 Apple 芯片 Mac')
     check(re.fullmatch(r'[0-9]{1,4}\.[0-9]{1,2}\.[0-9]{1,2}', args.build), '请指定三段构建号')
     check(not git('status', '--porcelain'), '请先提交全部改动')
@@ -204,12 +220,13 @@ def main():
         run('tar', '-xf', temp / 'source.tar', '-C', src)
         run('npm', 'ci', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', cwd=src)
         run('npm', 'run', 'build', cwd=src)
-        bundle = build_app(temp, src, commit, args.build, args.electron_zip.resolve())
+        bundle = build_app(temp, src, commit, args.build, args.electron_zip.resolve(), identity)
         expected = manifest(bundle)
-        run('swift', src / 'scripts/macos/background.swift', cwd=temp)
+        run('swift', src / 'scripts/macos/background.swift', args.signing, cwd=temp)
         marker = temp / '.corvix-dmg'
         marker.write_text(commit)
-        dmg = temp / f'Corvix-{args.build}-{commit[:7]}-arm64-local.dmg'
+        flavor = 'signed' if identity else 'local'
+        dmg = temp / f'Corvix-{args.build}-{commit[:7]}-arm64-{flavor}.dmg'
         final = output / dmg.name
         checksum = output / (dmg.name + '.sha256')
         check(not final.exists() and not checksum.exists(), '同名产物已存在，请另选目录或构建号')
@@ -221,12 +238,14 @@ def main():
             'window_rect': ((180, 140), (640, 412)), 'icon_locations': POSITIONS,
             'icon_size': 110, 'text_size': 14,
         })
-        verify_dmg(dmg, temp, expected, commit)
+        if identity:
+            signing.sign_image(dmg, identity, IDENTIFIER + '.dmg')
+        verify_dmg(dmg, temp, expected, commit, args.team)
         line = digest(dmg) + '  ' + dmg.name + '\n'
         os.link(dmg, final)
         with checksum.open('x') as f:
             f.write(line)
-        print('本地临时签名 · 未公证', line, end='')
+        print('Developer ID · 待公证' if identity else '本地临时签名 · 未公证', line, end='')
 
 
 if __name__ == '__main__':

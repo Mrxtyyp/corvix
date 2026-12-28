@@ -17,6 +17,10 @@ func label(_ text: String, _ top: CGFloat, _ points: CGFloat, _ weight: NSFont.W
                             withAttributes: attrs)
 }
 
+let footer = CommandLine.arguments.last == "developer-id"
+    ? "Corvix   ·   Apple 芯片   ·   Developer ID"
+    : "本机内测版   ·   Apple 芯片   ·   未经 Apple 公证"
+
 for scale in [1, 2] {
     let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * scale,
         pixelsHigh: Int(size.height) * scale, bitsPerSample: 8, samplesPerPixel: 4,
@@ -40,7 +44,7 @@ for scale in [1, 2] {
     accent.setStroke()
     arrow.stroke()
     label("复制完成后推出磁盘映像，从「应用程序」打开 Corvix", 285, 13, .medium, ink)
-    label("本机内测版   ·   Apple 芯片   ·   未经 Apple 公证", 310, 11, .regular, muted)
+    label(footer, 310, 11, .regular, muted)
     NSGraphicsContext.restoreGraphicsState()
     let filename = scale == 1 ? "install.png" : "install@2x.png"
     try image.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: filename))
