@@ -20,6 +20,8 @@ export { drafts as chatDrafts, recipients } from './chat-drafts'
 export { mentionAt, choices as mentionChoices, ConsultResult } from './consult'
 export { memberActivity, operationState, consultationState, askProgress } from './role-progress'
 export { TaskCenter } from './task-center'
+export { deliveryOf, fragments, reworkText } from './delivery'
+export { NextTurns } from './next-turn'
 export { mark, sections } from './sidebar'
 export { Assistant, DeliveryLibrary, InboxPanel, UsagePanel } from './desk'
 export { taskQueue, inboxTarget, matchesInbox } from './task-queue'
@@ -1589,4 +1591,31 @@ test('时钟回拨后在途及未核实咨询仍优先，已核实与拒绝项�
   assert.match(checked,/输入 123.*输出 45/)
   assert.match(checked,/2 项咨询被拒绝或已核实/)
   assert.doesNotMatch(checked,/项在途或待核实/)
+})
+
+test('交付核对仅采用当轮同版本的正式结果，开发记录按交付版本关联，旧版和单独咨询不参与', () => {
+  const t=model().t
+  const delivery={version:2,hash:'hash-2'}
+  const turn={id:'review',kind:'check',round:2,role:'qa',verdict:'通过',...delivery}
+  const turns=[{id:'dev',round:2,role:'dev',kind:'dev',version:1,hash:'hash-1',delivered:delivery},
+    {...turn,round:1,id:'old'},turn,{...turn,id:'ask',kind:'ask'}, {...turn,id:'stale',version:1},
+    {...turn,id:'drift',hash:'other'},{...turn,id:'skip',skipped:true}]
+  assert.deepEqual(ui.deliveryOf(t,{round:2,turns}).turns.map(x=>x.id),['dev','review'])
+  assert.deepEqual(ui.deliveryOf(t,{round:3,turns}).turns,[])
+  const groups=ui.fragments('diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n@@ -5,2 +5,3 @@\n+c')
+  assert.equal(groups.length,2)
+  assert.match(groups[1].body,/\+c/)
+  assert.equal(ui.fragments('@@ -1 +1 @@\n@@ -2 +2 @@','新文件').length,1)
+  assert.equal(ui.reworkText(2,3,[{label:'C1',text:'列顺序'},{label:'导出文件',text:'修复引号'}],'加测试'),
+    '第 2 轮 · v1.3 返工意见\n1. C1 · 列顺序\n2. 导出文件 · 修复引号\n3. 加测试')
+})
+
+test('下一轮待发与实际在途互不替代，不能在运行中、历史或失联状态批准下一条', () => {
+  const t={nextMessages:[{id:'x',text:'草稿'}],queueRev:1}
+  const page=(task,extra={})=>render(ui.NextTurns,{m:model({...t,...task},extra),data:data()})
+  assert.match(plainText(page({})),/仅保存在本机.*不会自动发送/)
+  assert.doesNotMatch(button(page({}),'预览第一条')[1],/disabled/)
+  for(const p of [page({op:{id:'op'}}),page({},{failure:'失联'}),page({chat:{unsent:{id:'id',text:'插话'}}})])
+    assert.match(button(p,'预览第一条')[1],/disabled/)
+  assert.equal(page({},{history:true}),'')
 })

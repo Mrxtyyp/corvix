@@ -282,7 +282,7 @@ export type CanvasReply = {
   kept?: string
   saved?: string
 }
-export type ChatTarget = { ok: true; kind: 'api' | 'codex'; cliPath?: string; name: string; host: string; model: string; bind: string; granted: boolean; previous?: { role: Role; bind: string; name: string } } | { ok: false; reason: string }
+export type ChatTarget = { ok: true; billing?: string; kind: 'api' | 'codex'; cliPath?: string; name: string; host: string; model: string; bind: string; granted: boolean; previous?: { role: Role; bind: string; name: string } } | { ok: false; reason: string }
 export type Job = import('./workflow-plan').Role
 export type Member = { id: string; version: string; role: Job; title: string; detail: string; project: boolean; access: 'read' | 'write' }
 export type FlowRecord = { round: number; at: number; version: number; hash: string }
@@ -293,6 +293,7 @@ export type Flow = {
 }
 export type Team = { people: Member[]; note: string; limit: number; at: number; flow?: Flow; closed?: { accepted: boolean; at: number; version: number; hash: string } }
 export type Turn = {
+  delivered?: { hash: string; version: number }
   node?: string; skipped?: boolean
   id: string; role: Job; task: string; round: number; version: number; hash: string; kind: 'dev' | 'check' | 'ask'
   active: boolean; phase: string; pending: boolean; at: number; text: string; summary?: string; verdict?: string
@@ -317,7 +318,15 @@ export type TeamView = {
     preparation?: { requests: { role: 'qa' | 'arch'; title: string; detail: string; body: string; bytes: number }[] }
   }
 }
+export type NextMessage = { id: string; text: string }
+export type NextPreview = NextMessage & {
+  item: string; task: string; version: number; name: string; model: string; host: string; base?: string
+  billing: string; agent?: string; access: 'read' | 'write'; skills?: string[]; kind: 'api' | 'codex'
+}
 export type Task = {
+  nextMessages?: NextMessage[]
+  nextCount?: number
+  queueRev?: number
   consults?: Omit<Consultation, 'text'>[]
   handoffStatus?: import('./handoff').Status
   team?: Team
@@ -422,6 +431,7 @@ export type PlanAdviceState = {
 }
 
 export type Data = {
+  nextPreview?: NextPreview
   consult?: ConsultationPreview
   advice?: PlanAdviceState
   parallel?: import('./parallel').ParallelReport

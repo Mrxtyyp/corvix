@@ -46,6 +46,7 @@ function project(result, all, leases, pending, outage) {
       // 历史版本只保留变更层级，不单独保存索引摘要。磁盘变干净也不能覆盖当初尚未提交的交付。
       if (!tree.invalid && !tree.dirty && (v?.untracked?.length ||
         v?.diff?.some((d) => d.layer !== '已提交'))) reasons.push('磁盘与任务记录的变更不一致')
+      if (t.nextMessages?.length) reasons.push('有下一轮待发消息')
       if (t.chat?.unsent) reasons.push('有未送达的消息')
     }
     if (incomplete && !tree.invalid) reasons.push('本次核对范围不完整')

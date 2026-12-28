@@ -37,7 +37,7 @@ async function check(theme) {
       if (e.sender !== wc) return
       if (req.type === 'read') wc.send('projection', { data: w.data })
       if (req.type === 'skills' && req.kind === 'list') w.child.send(req)
-      if (req.type === 'select') w.child.send(req)
+      if (req.type === 'select' || req.type === 'next-turn') w.child.send(req)
       if (req.type === 'chat-send') sends.push(req)
     }
     ipcMain.on('command', listen)
@@ -93,6 +93,18 @@ async function check(theme) {
       await until(() => w.data.serial > serial)
       await wait(() => !!document.querySelector('.composer textarea'))
     }
+    const addLater = async text => {
+      await edit(text)
+      await js(() => document.querySelector('.enqueue').click())
+      await wait(() => !!document.querySelector('.next-turns') && !document.querySelector('.composer textarea').value)
+    }
+    await addLater('保留输入与顺序')
+    await js(() => document.querySelector('.next-turns summary').click())
+    await js(() => document.querySelector('.next-turns .row button').click())
+    await wait(() => !!document.querySelector('.next-preview'))
+    await js(() => document.querySelector('.next-turns dialog .actions button').click())
+    await wait(() => !document.querySelector('.next-preview'))
+    assert.equal(seen.length, 0)
     const first = await submit('第一条')
     await edit('正在另写的草稿 📝')
     w.child.send(first)
@@ -100,6 +112,13 @@ async function check(theme) {
     await wait(() => !!document.querySelector('.talk .mine'))
     assert.equal(await draft(), '正在另写的草稿 📝')
 
+    await addLater('下一轮再问')
+    assert.equal(seen.length, 1)
+    await js(() => document.querySelector('[aria-label=上移第2条]').click())
+    await wait(() => document.querySelector('.next-list p')?.innerText === '下一轮再问')
+    await js(() => document.querySelector('[aria-label=撤回第2条]').click())
+    await wait(() => document.querySelectorAll('.next-list p').length === 1)
+    assert.equal(w.task().nextMessages[0].text, '下一轮再问')
     const queued = await submit('先补充一句')
     await edit('还有下一条')
     w.child.send(queued)

@@ -6,7 +6,9 @@ import { hitRate, money, tokens, totalMoney, totalTokens } from './usage'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, AtSign, Check, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
 import { Modal } from './views'
+import { Delivery } from './delivery'
 import { Avatar } from './avatar'
+import { NextTurns } from './next-turn'
 import { ConsultPreview, ConsultResult, useMentions } from './consult'
 import { ConversationProgress } from './role-progress'
 import { DispatchBrief, Verdict, confirmedVerdict, dispatchIndex, type Collaboration } from './dispatch-brief'
@@ -210,9 +212,10 @@ export function ChatTab({ m, data, plan, positions, live, error, mentioned, conf
         <p className="muted middle">正在查看历史版本。切回当前版本后才能继续对话。</p>
       ) : t.team || t.parentTeam ? (
         <div className="tc-back"><ConversationProgress t={t} lost={!!failure} />{op && !unknown && <RunActions m={m} />}<span>协作记录 · 在任务中心回复或派发</span>
+          {collaboration && <Delivery task={collaboration.task} view={collaboration.view} disabled={!!failure} go={backToTeam} />}
           {backToTeam && <button className="quiet" onClick={backToTeam}>查看任务</button>}</div>
       ) : (
-        <Composer plan={plan} key={t.id + ':' + (target?.ok ? target.bind : '')} m={m} data={data} error={error} mentioned={mentioned} granted={granted} verifying={unknown} blocked={!!failure || unknown || t.readOnly === true} configure={configure} skills={skills} manage={manage} />
+        <><NextTurns key={t.id} m={m} data={data} /><Composer plan={plan} key={t.id + ':' + (target?.ok ? target.bind : '')} m={m} data={data} error={error} mentioned={mentioned} granted={granted} verifying={unknown} blocked={!!failure || unknown || t.readOnly === true} configure={configure} skills={skills} manage={manage} /></>
       )}
     </>
   )
@@ -582,6 +585,15 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
   }).length > 65536
   const limit = tooLong || tooLarge
   const can = !mention.unchosen && !blocked && !consultProblem && !sent && !limit && !!draft.trim() && !op?.stopping && !(op && picks.length)
+  const queueProblem = picks.length ? '下一轮只暂存文字，请先移除技能' : draft.length > 4000 ? '下一轮最多 4000 字' :
+    (t.nextCount ?? 0) >= 10 ? '队列已有 10 条，请先处理' : ''
+  const enqueue = () => {
+    if (!can || queueProblem || sending.has(t.id)) return
+    const id = crypto.randomUUID()
+    sending.set(t.id, { id, bind, draft: currentDraft, picks, next: true })
+    setSent(true)
+    send('next-turn', { id, action: 'add', queueRev: t.queueRev ?? 0, text: draft })
+  }
   const sendTitle = limit ? '请先分段发送' : blocked || op?.stopping ? '暂时无法发送' : op ? '插话：在它做下一步之前告诉它（回车）' : '发送（回车）'
   const submit = () => {
     if (!can || sending.has(t.id)) return
@@ -681,12 +693,15 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
         {plan && !op && <button className="quiet plan-from-chat" disabled={blocked || draft.length > 2000}
           title={draft.length > 2000 ? '需求最多 2000 字' : '仅带入输入框文字，保留原草稿，不带文件、技能或历史'}
           onClick={() => plan(draft)}><ListChecks />协作计划</button>}
+        {(op || draft.trim()) && <button className="quiet enqueue" disabled={!can || !!queueProblem}
+          title={queueProblem || '只放入本机待发队列，稍后手动确认'} onClick={enqueue}><ListOrdered />下一轮</button>}
         <button className="primary send" disabled={!can} aria-label="发送" title={sendTitle} onClick={submit}>
-          <ArrowUp />
+          {op && '插话'}<ArrowUp />
         </button>
       </div>
       <p className="small">
-        {access === 'read' ? '只能看代码' : target.kind === 'codex' ? '在沙箱里直接改，越界时来问你' : agent && !agent.commands ? '仅可提出补丁，命令已禁用' : '补丁和命令仍逐次批准'} · 发给 {target.host}
+        {op && (queueProblem ? queueProblem + ' · ' : '插话交给当前轮，下一轮只暂存 · ')}
+        {access === 'read' ? '只能看代码' : target.kind === 'codex' ? '在沙箱里直接改，越界时来问你' : agent && !agent.commands ? '仅可提出补丁，命令已禁用' : '补丁和命令仍逐次批准'} · 发给 {target.host} · {target.kind === 'codex' ? 'Codex 登录账户' : target.billing || '服务商计费'}
         {used && ` · 已用 ${tokens(used.input, used.estimated)} / ${tokens(used.output, used.estimated)} tokens`}
         {cost && (
           <>

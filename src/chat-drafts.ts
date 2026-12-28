@@ -6,7 +6,7 @@ import { draftSkills, saveDraftSkills, type Pick } from './skills'
 type Draft = { text: string }
 export type Recipient = { id: string; rev: number; name: string }
 export const recipients = new Map<string, Recipient[]>()
-type Sending = { id: string; bind: string; draft?: Draft; picks: Pick[]; consult?: { id: string; to: Recipient[] } }
+type Sending = { next?: boolean; id: string; bind: string; draft?: Draft; picks: Pick[]; consult?: { id: string; to: Recipient[] } }
 export const drafts = new Map<string, Draft>()
 export const sending = new Map<string, Sending>()
 
@@ -15,6 +15,10 @@ export function settleDraft(data: Data, id: string, error?: string) {
     if (sent.id !== id) continue
     sending.delete(task)
     if (error) return
+    if (sent.next) {
+      if (drafts.get(task) === sent.draft && data.tasks.find(t => t.id === task)?.nextMessages?.some(q => q.id === id)) drafts.delete(task)
+      return
+    }
     if (sent.consult) {
       const batch = sent.consult.id
       if (!data.tasks.find(t => t.id === task)?.consults?.some(b => b.id === batch)) return

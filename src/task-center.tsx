@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Code2, Files, GitBranch, 
 import type { AgentProfile, Command, Data, Job, Preparation, Task, TeamView } from './model'
 import { money, tokens, totalMoney } from './usage'
 import { Modal } from './views'
+import { Delivery } from './delivery'
 import { TeamDecision } from './team-decision'
 import { HandoffButton } from './handoff'
 import { ParallelPage } from './parallel'
@@ -435,6 +436,8 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
   const cancel = () => !off && submit('cancel', { preview: preview!.id }, () => setChosen({}))
   return <div className="ac-scroll"><div className="ac-details tc-detail">
     <div className="row"><span className={'mark ' + color(view.status)}>{followUp ? action : view.status}</span><small>第 {view.round} 轮 · 最多返工 {team.limit} 轮</small>
+      <Delivery task={parent} view={view} disabled={off} sendBack={(body, teamRev) =>
+        submit(stage === 'accept' ? 'return' : 'prepare', { text: body, teamRev })} />
       <HandoffButton task={parent} send={send} disabled={off || !!preview} />
       {!team.closed && !live.length && <button className="quiet end" disabled={off} onClick={() => decide('close')}>终止任务</button>}</div>
     <h2>{parent.title}</h2>

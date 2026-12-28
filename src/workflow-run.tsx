@@ -7,6 +7,7 @@ import { roleNames } from './workflow-library'
 import { Diagram, labelOf } from './workflow-editor'
 import { money, tokens, totalMoney } from './usage'
 import { Modal } from './views'
+import { Delivery } from './delivery'
 import { TeamDecision } from './team-decision'
 import { when } from './sidebar'
 import { ReviewFiles } from './task-center-files'
@@ -167,6 +168,8 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit, acti
   const history = flow.approvals.filter((a) => a.node === current.id)
   return <div className="ac-scroll"><div className="ac-details tc-detail wf-execution">
     <div className="row"><small>{flow.title} · 第 {round} 轮 · v1.{version}</small>
+      <Delivery task={parent} view={view} disabled={off} notice={notice}
+        sendBack={text => { changeReason(text); decide('restart-flow') }} />
       <small className="end" title={total?.title}>{total?.text || '暂无费用记录'}</small></div>
     <h2>{parent.title}</h2>
     <details><summary>任务需求与岗位</summary>
@@ -247,7 +250,7 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit, acti
     {dialog && <TeamDecision task={parent} view={view} off={off || (dialog === 'confirm-node' && !gate)}
       outage={data.outage} notice={notice} reason={restart ? { value: reason, change: changeReason } : undefined}
       title={restart ? '退回返工' : dialog === 'close' ? '终止任务？' : '人工确认 · ' + (gate ? name(gate) : '节点已变化')}
-      label={restart ? '确认返工' : dialog === 'close' ? '确认终止' : '确认通过'} close={() => decide(undefined)}
+      label={restart ? '确认返工' : dialog === 'close' ? '确认终止' : '确认通过'} close={() => { decide(undefined); changeReason('') }}
       confirm={(target) => submit(dialog, { ...target, confirm: true, text: restart ? reason : '' }, reset)}>
       {restart ? <p>保留当前工作树和历史，所有节点从新一轮重新核实。旧批准不沿用，也不会自动派发。</p> :
         dialog === 'close' ? <p>停止后续步骤，保留工作树和历史记录。</p> :

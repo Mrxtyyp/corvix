@@ -29,7 +29,7 @@ const snapshots = require('./snapshot.cjs')
 const codex = require('./codex.cjs')
 const review = require('./review.cjs')
 const settingsStore = require('./settings.cjs')
-const { OFFICIAL, legacyOfficial, upgradeTarget } = require('./official-site.cjs')
+const { OFFICIAL, legacyOfficial, upgradeTarget, modelEndpoint } = require('./official-site.cjs')
 const clis_ = require('./clis.cjs')
 const cliReview = require('./cli-review.cjs')
 const secretsStore = require('./secrets.cjs')
@@ -675,7 +675,7 @@ function projection(t) {
   // 改选角色不会修改任务版本。先比较绑定，避免缓存继续展示旧接收方和正文。
   const p = t.preview
   const staleReason = t.type === 'repo' && p && previewStaleReason(p)
-  const mark = [t.rev, h, knownSecrets().length, staleReason].join('-')
+  const mark = [t.rev, h, !!t.nextMessages?.length && t.id === selected, knownSecrets().length, staleReason].join('-')
   const hit = projected.get(t.id)
   if (hit?.mark === mark) return hit.value
   const task = view(t, h)
@@ -684,6 +684,10 @@ function projection(t) {
     id: b.id, version: b.version, hash: b.hash,
     items: b.items.map(({ summary, fingerprint, ...item }) => item),
   }))
+  if (t.nextMessages) {
+    task.nextCount = t.nextMessages.length
+    if (t.id !== selected || h) delete task.nextMessages
+  }
   if (t.preparations) task.preparations = preparation.history(t)
   // 交接正文只投影给当前打开的交接中心，避免随全部任务和普通对话广播。
   if (task.handoffs) {
@@ -707,7 +711,7 @@ function send(id, error, refused) {
   const teams = shown(center.list(all))
   const exchange = redaction.deepScrub(handoffs.view(all, epoch), redaction.cleaner(knownSecrets()))
   const parallelView = redaction.deepScrub(parallel.view(all, teams, exchange, outage), redaction.cleaner(knownSecrets()))
-  const data = { tasks, agents, teams, consult: consultations.view(all, epoch, selected, outage), advice: shown(planner.view()), handoff: exchange, parallel: parallelView, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
+  const data = { tasks, agents, teams, nextPreview: nextTurns.view(all, epoch, selected, outage), consult: consultations.view(all, epoch, selected, outage), advice: shown(planner.view()), handoff: exchange, parallel: parallelView, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
   try {
     process.send({ id, data, error, refused }, (e) => {
       if (e) closeIPC('callback', e)
@@ -1545,7 +1549,7 @@ function chatTarget(t, e = chatRole(t), { textOnly = false } = {}) {
   if (!secretCache) refreshSecrets()
   if (!boundCache[p.id]) return { ok: false, reason: '“' + p.name + '”还没有绑定 API Key，请在设置里输入' }
   if (!check?.ok || (!textOnly && !check.tools)) return { ok: false, reason: '先在设置里对“' + p.name + ' · ' + model + '”做远程检测，确认它支持工具调用' }
-  return { ok: true, kind: 'api', name: p.name, host: p.host, model, ...as(['api', p.id, p.baseUrl, p.keyRef, p.keyHost]) }
+  return { ok: true, kind: 'api', name: p.name, host: p.host, model, billing: modelEndpoint(p.baseUrl, OFFICIAL) ? '官方积分' : '自备 API', ...as(['api', p.id, p.baseUrl, p.keyRef, p.keyHost]) }
 }
 // 后台对话也跟随默认服务切换。回到已授权服务时不会再次授权，所以离开前要记住实际目标。
 function rememberDefaultApi() {
@@ -1921,7 +1925,7 @@ function dispatch(id, token, prepare) {
   checkRoot(launch.profile, root)
   scan(t)
   // 对话消息不针对某个版本：发出前工作树有新变化时，按最新版本登记。
-  if (op.kind === 'chat' && !op.turnInfo && !t.issue) {
+  if (op.kind === 'chat' && !op.turnInfo && !op.fromQueue && !t.issue) {
     op.version = t.versions.length
     op.hash = t.versions.at(-1).hash
   }
@@ -2514,6 +2518,10 @@ function action(req) {
     return planner.action(req)
   }
   guard(req.epoch === epoch, '视图已切换')
+  if (type === 'next-turn') {
+    guard(!outage && !history && req.task === selected, '当前对话已切换或只读')
+    return nextTurns.action(store.get(req.task), req, cmd, epoch)
+  }
   if (type === 'consult') {
     guard(!outage && !history && req.task === selected, '对话已切换或不可用，不能咨询')
     return consultations.action(req, cmd, epoch)
@@ -2831,6 +2839,27 @@ function adviceDestination(role, sending) {
   const { p } = settingsStore.resolve(settings, role)
   return { ...target, baseUrl: p.baseUrl }
 }
+const nextTurns = require('./next-turn.cjs').create({
+  store, refresh, unsafe: value => !redaction.intact(value, knownSecrets()),
+  target(t) {
+    const dest = chatTarget(t)
+    if (!dest.ok) return dest
+    const p = dest.kind === 'api' && settingsStore.resolve(settings, chatRole(t))?.p
+    const agent = t.chat.agent && roster.available(t.chat.agent)
+    return { ...dest, billing: !p ? 'Codex 登录账户' :
+      dest.billing,
+      base: p ? p.baseUrl : undefined, agentRev: agent?.rev, skills: agent?.skills.map(s => s.title) }
+  },
+  start(t, value, cmd) {
+    // 只取主进程锁定的队首，不接受界面覆盖。移出队列与批准启动同一事务提交。
+    const work = prepareChat(t, { id: cmd.id, text: value.text, bind: value.bind })
+    guard(t.rev === value.rev && t.op.hash === value.hash, '版本已变化，请重新核对')
+    t.op.fromQueue = value.item
+    t.nextMessages.shift()
+    t.queueRev++
+    startChats([work], cmd)
+  },
+})
 const consult = require('./consult.cjs')
 const consultations = consult.create({
   store, roster, refresh, row, finish: wrap, destination: adviceDestination,
