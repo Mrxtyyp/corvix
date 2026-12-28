@@ -74,7 +74,7 @@ export function inboxTarget(queue: ReturnType<typeof taskQueue>, id: string, vie
   const signature = JSON.stringify([id, view.rev, view.round, version, task.versions.at(-1)?.hash,
     label, view.stage, view.gate, view.preview?.id, roles, members.map(p => [p.id, p.version]),
     focus?.id, focus?.task, focus?.version, focus?.hash, op?.generation, op?.pending?.id, op?.masked, op?.phase])
-  return { id, signature, task: focus?.task ?? id, direct: !!focus, people, version, round: view.round }
+  return { id, signature, task: focus?.task ?? id, direct: !!focus, reply: label === '待答复', people, version, round: view.round }
 }
 
 export type InboxTarget = NonNullable<ReturnType<typeof inboxTarget>>

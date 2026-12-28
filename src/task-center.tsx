@@ -260,9 +260,9 @@ export function TaskCenter({ inboxTask, launch, consumed, goalCreated, drafts, c
               <div className="ac-list">{filtered.map((x) => {
                 const t = tasks.get(x.id)!
                 const action = items.get(x.id)?.label
-                const label = filter === '待我处理' ? action : x.status
+                const label = filter === '待我处理' || action === '待答复' ? action : x.status
                 return <button className="tc-item" key={x.id} aria-current={x === view || undefined} onClick={() => choose(x.id)}>
-                  <span><small className={'mark ' + color(x.status)}>{label}</small><small>{when(t.team!.closed?.at ?? x.turns.at(-1)?.at ?? t.team!.at)}</small></span>
+                  <span><small className={'mark ' + color(action === '待答复' ? '待审批' : x.status)}>{label}</small><small>{when(t.team!.closed?.at ?? x.turns.at(-1)?.at ?? t.team!.at)}</small></span>
                   <b>{t.title}</b><small>第 {x.round} 轮 · {inboxDescription(x, action)}</small>
                 </button>
               })}</div>
@@ -413,7 +413,7 @@ function Detail({ focus, view, tasks, data, submit, open, off, send, action }: {
   const needsText = !!to || stage === 'reply' || replying
   const checkHint = followUp && Array.isArray(view.roles)
     ? '本次复验仅发给' + view.roles.map(role => names[role]).join('、') + '。' +
-      (replying ? '有提问待答复，请在下方补充说明。' : '请先核对上次对话和账单。') + '确认后可能再次计费。'
+      (replying ? (focus ? '' : '有提问待答复，请在下方补充说明。') : '请先核对上次对话和账单。') + '确认后可能再次计费。'
     : ''
   const stepLabel = followUp ? (replying ? '预览复验答复' : '预览复验重试') : stages[stage]
   const [chosen, setChosen] = useState<Partial<Record<Job, number>>>({})

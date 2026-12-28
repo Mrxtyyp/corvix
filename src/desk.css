@@ -489,8 +489,8 @@
   gap: 10px; background: var(--base); border: 1px solid var(--cx-accent-border);
 }
 .answer-focus .focus-name { min-width: 0; flex: 1; font-size: 16px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-.reply-questions {
-  background: var(--card); padding: 10px 14px; border-radius: 9px;
+.answer-focus .reply-questions {
+  border-top: 0; margin-top: 0; background: var(--card); padding: 10px 14px; border-radius: 9px;
   max-height: min(20dvh, 168px); overflow-y: auto; overflow-wrap: anywhere;
 }
 .reply-questions > div + div { margin-top: 9px; padding-top: 9px; border-top: var(--line) }
@@ -508,15 +508,25 @@
   .shell .tc-detail:not(.answer-focus) .tc-next .tc-compose { flex-direction: column }
   .shell .tc-detail:not(.answer-focus) .tc-next .tc-compose select { width: 100% }
 }
+@media (max-height: 760px) {
+  .shell .tc-detail.answer-focus > .tc-next { padding: 12px 14px; gap: 7px }
+  .shell .answer-focus .tc-next textarea { max-height: 100px }
+  .answer-focus .tc-review-files summary { padding-block: 4px }
+}
 @media (max-height: 680px) {
   .shell .tc-detail.answer-focus { padding: 8px 12px 18px }
   .shell .tc-detail.answer-focus > .tc-next { padding: 8px 12px; gap: 5px; margin-bottom: 8px }
   .answer-focus .focus-name { font-size: 14px }
   .answer-focus .reply-questions { padding: 5px 9px; max-height: 62px }
   .answer-focus .reply-questions p { margin-top: 0; font-size: 13px }
-  .shell .answer-focus .tc-next textarea { min-height: 40px; max-height: 58px; padding-block: 6px }
+  .shell .answer-focus .tc-next textarea { min-height: 40px; max-height: 48px; padding-block: 5px }
   .shell .answer-focus .tc-next small { line-height: 1.4 }
+  .shell .answer-focus .tc-review-files summary { padding-block: 2px }
+  .shell .answer-focus .tc-review-files > button { min-height: 24px; padding-block: 2px }
   .shell .tc:has(.answer-focus) .tc-search { margin-block: 4px 0 }
+  .shell .tc:has(.answer-focus) .tc-search input { padding-block: 5px }
+  .shell .tc:has(.answer-focus) .tc-tabs button { min-height: 30px; padding-block: 5px }
+  .shell .answer-focus .tc-next > .row > small { max-width: 100% }
 }
 @media (max-width: 780px) and (max-height: 680px) {
   .shell .tc:has(.answer-focus) .ac-list { padding: 4px 8px }

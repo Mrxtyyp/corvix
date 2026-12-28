@@ -245,6 +245,7 @@ test('普通续答保留本轮最新开发提问原记录，缺摘要仍可跳�
   const result = pendingQuestions({ ...view, stage: 'reply', turns })
   assert.equal(result.length, 1)
   assert.equal(result[0], dev)
+  assert.deepEqual(pendingQuestions({ ...view, next: [], stage: 'reply', turns }), [dev])
 })
 
 test('普通复验按本批岗位顺序提取，忽略未选岗位、咨询和节点记录', () => {

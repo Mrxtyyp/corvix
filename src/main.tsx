@@ -12,7 +12,7 @@ import { commandHeader } from './command'
 import { paneList, type Pane } from './panes'
 import { cliProblem } from './model-picker'
 import { SettingsPage } from './settings'
-import type { PlanDraft } from './plan-advice'
+import { PlanAdvice, type PlanDraft } from './plan-advice'
 import { TaskCenter, TeamNotice } from './task-center'
 import { inboxTarget, matchesInbox, taskQueue, type InboxTarget } from './task-queue'
 import { HandoffButton, HandoffCenter } from './handoff'
@@ -66,6 +66,7 @@ function App() {
   const [launch, prepare] = useState<Launch>()
   const [goal, describe] = useState('')
   const planPage = useRef<Page>('')
+  const [verification, verifyAdvice] = useState<string>()
   const plans = useRef(new Map<string, PlanDraft>())
   const [workPane, inspectFile] = useState<Pane>('changes')
   const [narrow, resize] = useState(window.innerWidth <= NARROW)
@@ -154,7 +155,7 @@ function App() {
           if (pick.target) {
             chooseTeam(pick.target.id)
             land(pick.id)
-            focusInbox(pick.target.direct ? '' : pick.target.id)
+            focusInbox(pick.target.reply ? pick.target.id : '')
           }
           if (pick.returning) remember(undefined)
           turn(pick.dest)
@@ -295,8 +296,9 @@ function App() {
     showSkills(true)
     void library.reload()
   }
-  const toTeams = (id?: string) => {
-    focusInbox('')
+  const toTeams = (id?: string, backFromChat = false) => {
+    // 查看提问人的原对话后，回到之前的答复位置。其他入口仍显示常规详情。
+    if (!backFromChat || inboxTask !== id) focusInbox('')
     inspect(undefined)
     toggle(false)
     warn('')
@@ -382,15 +384,17 @@ function App() {
   const startIssue = cliProblem(data)
   const apiReady = data.settings?.profiles.some(p => !p.legacyOfficial && p.keySet && modelsOf(p).some(x => x.check?.ok && x.check.tools))
   const showSetup = !apiReady && (startIssue || (!data.tools && !data.settings?.clis && !tasks.length))
-  // 重启时只剩上次请求的编号。仅打开本机核实入口，不猜测原需求，也不重发。
+  // 结果未知时调度器只提供请求编号。仅匹配同一窗口的提交回执，重启后不借用其他草稿。
   const advice = data.advice
-  const adviceNotice = (advice?.status === 'unknown' || advice?.status === 'blocked') &&
-    <button className="advice-notice" disabled={!!failure || switching} onClick={() => {
-      if (data.parallel) send('parallel', { action: 'close' })
-      const prior = advice.scope && [...plans.current].find(([, draft]) => draft.receipt?.scope === advice.scope)
-      prepare({ mode: 'quick', source: prior ? prior[0] : 'center', goal: prior ? prior[1].goal : '' })
-      toTeams()
-    }}>{advice.status === 'unknown' ? '助手梳理结果未知，可能已计费 · 前往核实' : '助手梳理记录异常 · 查看处理说明'}</button>
+  const unresolved = advice?.status === 'unknown' || advice?.status === 'blocked'
+  const adviceKey = unresolved ? advice.id ?? 'blocked' : undefined
+  const adviceNotice = unresolved && <button className="advice-notice" disabled={!!failure || switching} onClick={() => {
+    const prior = advice.id && [...plans.current].find(([, draft]) => draft.receipt?.id === advice.id)
+    if (!prior) return verifyAdvice(adviceKey)
+    if (data.parallel) send('parallel', { action: 'close' })
+    prepare({ mode: 'quick', source: prior[0], goal: prior[1].goal })
+    toTeams()
+  }}>{advice.status === 'unknown' ? '助手梳理结果未知，可能已计费 · 前往核实' : '助手梳理记录异常 · 查看处理说明'}</button>
   const configureModels = () => {
     toggle(false)
     if (page === 'canvas') configure({ tab: 'profiles', mediaFirst: true })
@@ -514,7 +518,7 @@ function App() {
       <main>
         <header>
           {drawerButton}
-          {parentId && <button className="quiet agent-return" aria-label="返回任务中心" title="返回任务中心" onClick={() => toTeams(parentId)}><ArrowLeft /></button>}
+          {parentId && <button className="quiet agent-return" aria-label="返回任务中心" title="返回任务中心" onClick={() => toTeams(parentId, true)}><ArrowLeft /></button>}
           {m && <Avatar icon={speaker?.role ?? data.agents?.find(a => a.id === t?.chat?.agent?.id)?.icon} />}
           <div className="conversation-heading">
             <h1 title={t?.title}>{collaboration?.task.title || t?.title || (workspace ? '工作区' : '执行会话')}</h1>
@@ -595,7 +599,7 @@ function App() {
                 <Boundary>
                   <ChatTab m={m} data={data} live={live} positions={positions.current}
                     plan={text => { planPage.current = page; prepare({ mode: 'quick', source: m.t.id, goal: text }); toTeams() }} error={error} mentioned={mentioned}
-                    collaboration={collaboration} backToTeam={parentId ? () => toTeams(parentId) : undefined}
+                    collaboration={collaboration} backToTeam={parentId ? () => toTeams(parentId, true) : undefined}
                     configure={tab => t?.chat?.agent && (!data.chatTarget?.ok || tab) ? toAgents(t.chat.agent.id) : chatSettings(tab)} skills={library} manage={toSkills} />
                 </Boundary>
               </div>
@@ -626,6 +630,9 @@ function App() {
           if (file) inspectFile('changes')
           select(id, 0, file ? 'workspace' : '')
         }} />}
+      {adviceKey && verification === adviceKey && <Modal title="核实助手梳理" close={() => verifyAdvice(undefined)}>
+        <PlanAdvice data={data} goal="" send={send} disabled={!!failure} submitted={() => {}} apply={() => {}} />
+      </Modal>}
       {switching && <Modal title="正在打开任务" close={undefined}><p role="status">正在核对选中的任务和版本…</p></Modal>}
       {handoff && <HandoffCenter key={handoff.task} h={handoff} send={send} error={failure || error} blocked={!!failure}
         dismiss={lost ? () => keepHandoff(undefined) : undefined} />}

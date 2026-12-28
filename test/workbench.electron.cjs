@@ -494,7 +494,20 @@ async function check() {
     await see('.plan-advice [role=status]')
     await close()
     await see('.composer textarea')
-    data.advice = { ...data.advice, status: 'ready', summary: '验证空值和引号\n检查列顺序' }
+    // 调度器只返回请求编号，断开时没有 scope，不能把别的入口的草稿带进来。
+    const submitted = data.advice
+    data.advice = { id: submitted.id, status: 'unknown', error: '模拟断开，可能已经计费' }
+    update()
+    await frame()
+    await click('[aria-label=收件箱]')
+    await see('.desk-inbox .advice-notice')
+    await click('.desk-inbox .advice-notice')
+    await see('.plan-setup .advice-review')
+    assert.equal(await js(() => document.querySelector('[aria-label=任务需求]').value), goal)
+    assert.deepEqual(plans, ['preview','cancel','preview','approve'])
+    await close()
+    await see('.composer textarea')
+    data.advice = { ...submitted, status: 'ready', summary: '验证空值和引号\n检查列顺序' }
     update()
     await frame()
     await click('.plan-from-chat')

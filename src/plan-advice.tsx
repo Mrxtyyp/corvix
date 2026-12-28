@@ -15,7 +15,7 @@ export type PlanDraft = {
   receipt?: Receipt
 }
 type Mode = 'discuss' | 'suggest'
-type Receipt = { scope: string; goal: string; agentId: string; agentRev: number; mode: Mode }
+type Receipt = { id?: string; scope: string; goal: string; agentId: string; agentRev: number; mode: Mode }
 
 export function PlanAdvice({ goal, data, source = 'center', previous, submitted, disabled, send, apply }: {
   source?: string; previous?: Receipt; submitted: (receipt: Receipt) => void
@@ -55,7 +55,9 @@ export function PlanAdvice({ goal, data, source = 'center', previous, submitted,
       release.current?.()
       release.current = undefined
     })
-    if (action === 'approve' && binding.current) submitted(binding.current)
+    if (action === 'approve' && binding.current && typeof params.preview === 'string') {
+      submitted({ ...binding.current, id: params.preview })
+    }
     send('plan-advice', { id, action, ...params })
   }
   const cancel = () => {

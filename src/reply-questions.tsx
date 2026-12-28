@@ -8,12 +8,13 @@ export function ReplyQuestions({ view, task, open, disabled }: {
 }) {
   const questions = pendingQuestions(view)
   return <section className="reply-questions" aria-label="本轮提问" tabIndex={0}>
-    {questions.map(turn => {
+    {questions.map((turn, index) => {
       const person = task.team?.people.find(a => a.role === turn.role)
       const node = task.team?.flow?.nodes.find(n => n.id === turn.node)
       const text = turn.summary?.replace(/\s*\[提问\]\s*$/, '').trim()
       return <div key={turn.id}>
         <button className="link" disabled={disabled} onClick={() => open(turn.task, 'chat')}>
+          {questions.length > 1 && <small>{index + 1}/{questions.length}</small>}
           {person?.title ?? turn.role}{node ? ' · ' + node.title : ''}<ArrowUpRight />
         </button>
         <p>{text || '请打开岗位对话核对原问题。'}</p>

@@ -24,7 +24,7 @@ export function pendingQuestions(view: TeamView): Turn[] {
     }
   }
 
-  if (view.next) {
+  if (view.next?.length) {
     for (const target of view.next) {
       if (target.retry) collect(target.role, target.node)
     }
