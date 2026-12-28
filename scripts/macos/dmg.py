@@ -199,7 +199,8 @@ def main():
         check(not final.exists() and not checksum.exists(), '同名产物已存在，请另选目录或构建号')
         dmgbuild.build_dmg(str(dmg), 'Corvix ' + commit[:7], settings={
             'files': [str(bundle), str(marker)], 'symlinks': {'Applications': '/Applications'},
-            'hide_extensions': ['Corvix.app'], 'format': 'UDZO', 'background': str(temp / 'install.png'),
+            # 隐藏扩展名会通过 SetFile 给已签名的应用写入 FinderInfo，导致严格验签失败。
+            'format': 'UDZO', 'background': str(temp / 'install.png'),
             'window_rect': ((180, 140), (640, 348)), 'icon_locations': POSITIONS,
             'icon_size': 110, 'text_size': 14,
         })
