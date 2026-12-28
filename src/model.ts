@@ -451,7 +451,7 @@ export type Data = {
   opened?: Opened | null
   settings?: Settings
   // 当前选中的对话；接收方按设置里的开发执行者给出
-  chat?: { task: string; items: ChatItem[]; earlier: number; retry: boolean } | null
+  chat?: { task: string; items: ChatItem[]; earlier: number; retry: boolean; retryUnknown?: string } | null
   chatTarget?: ChatTarget
 }
 export type Command = (type: string, extra?: Record<string, unknown>) => void

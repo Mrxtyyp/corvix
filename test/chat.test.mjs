@@ -140,7 +140,14 @@ test('重启后接着聊：历史完整；中断留下的工具调用补上“�
   if (w2.task().op) await w2.command('verify')
   await idle(w2)
   assert.equal(w2.data.chat.retry, true)
-  await say(w2, undefined, { retry: true })
+  const retry = { retry: true, retryOf: w2.data.chat.retryUnknown, confirm: true, bind: w2.data.chatTarget.bind, model: w2.data.chatTarget.model }
+  if (retry.retryOf) {
+    await w2.command('chat-send', { retry: true }, /重新确认重试/)
+    await w2.command('chat-send', { ...retry, model: 'other' }, /重新确认重试/)
+    await w2.command('chat-send', { ...retry, retryOf: 'old' }, /重新确认重试/)
+    assert.equal(seen.length, 2)
+  }
+  await say(w2, undefined, retry)
   const b = seen.at(-1)
   assert.equal(roles(b), 'suauat')
   assert.equal(b.messages[2].reasoning_content, '想一想', '思考内容原样带回')

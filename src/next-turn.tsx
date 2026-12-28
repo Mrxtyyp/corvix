@@ -36,8 +36,8 @@ export function NextTurns({ m, data }: { m: Model; data: Data }) {
     !data.chatTarget?.ok || !data.chatTarget.granted ? '请先确认当前接收方' : t.readOnly ? '当前只读' : '')
   return <div className="next-turns">
     {returned && <div className="row next-returned" role="status">
-      <small>上一轮的补充消息已退回草稿。可将当前文字转入下一轮，或保留输入并解除标记。</small>
-      <button disabled={off} onClick={() => command('resolve-return', { returned: returned.id, confirm: true })}>已处理，不发送</button>
+      <small>{t.op ? '退回的补充仍在草稿中，当前轮结束后可以处理。' : '上一轮的补充消息已退回草稿。可将当前文字转入下一轮，或保留输入并解除标记。'}</small>
+      <button disabled={off || !!t.op} onClick={() => command('resolve-return', { returned: returned.id, confirm: true })}>已处理，不发送</button>
     </div>}
     {items.length > 0 && <details>
       <summary><ListOrdered />下一轮待发 · {items.length}<small>仅保存在本机，不会自动发送</small><ChevronDown /></summary>

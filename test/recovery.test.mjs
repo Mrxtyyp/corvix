@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { KEY, harness, mockReview, until } from './helpers/harness.mjs'
+import { openChat, idle } from './helpers/chat.mjs'
 import { call, chat } from './helpers/agent.mjs'
 
 // 控制服务端回复的时机，按实际收到的请求核对检测次数，不依赖界面按钮状态。
@@ -77,4 +78,28 @@ test('新检测完成后迟到的确认不重放，换凭据后旧确认不可�
   await save(id, ['one'], KEY + '-changed')
   await w.command('settings', req, /重新确认/)
   assert.equal(http.requests.length, 3)
+})
+
+test('重试只发原轮，未送达的插话重开可找回，转存后才清除', async t => {
+  const { w, h, seen } = await openChat(t, (_, i) => i === 1 ? new Promise(() => {}) : { content: '收到' })
+  await w.command('chat-send', { text: '原请求' })
+  await until(() => seen.length === 1)
+  await w.command('chat-send', { text: '保留退回文字' })
+  await w.command('stop')
+  await idle(w)
+  const returned = w.task().chat.unsent
+  assert.equal(returned.text, '保留退回文字')
+  await w.command('chat-send', { retry: true, bind: w.data.chatTarget.bind })
+  await idle(w)
+  assert.equal(seen.length, 2)
+  assert.doesNotMatch(JSON.stringify(seen[1]), /保留退回文字/)
+  assert.deepEqual(w.task().chat.unsent, returned)
+  await w.close()
+  const v = h.launch()
+  await v.ready()
+  await v.command('select', { task: w.task().id, history: 0 })
+  assert.deepEqual(v.task().chat.unsent, returned)
+  await v.command('next-turn', { action: 'add', returned: returned.id, text: returned.text, queueRev: 0 })
+  assert.equal(v.task().chat.unsent, undefined)
+  assert.equal(seen.length, 2)
 })

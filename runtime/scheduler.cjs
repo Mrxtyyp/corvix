@@ -1525,6 +1525,7 @@ function chatView(t) {
   const last = t.operations.findLast((o) => o.kind === 'chat')
   const broken = last?.tool?.name === 'codex' && last.phase !== '正常退出'
   const result = { task: t.id, items, earlier: total - items.length, retry: !t.op && !!tail && (tail.kind !== 'assistant' || tail.calls || broken) }
+  if (result.retry && last?.phase === '已核实退出 · 原结果未知') result.retryUnknown = last.id
   if (t.consults?.length) {
     const byId = new Map(t.consults.map(b => [b.id, b]))
     // 时间线中只追加本机 note 占位，原始问题和各岗回复不参与其他模型的上下文。
@@ -1619,6 +1620,7 @@ function chatSteer(t, req, cmd) {
   const op = t.op
   guard(op.kind === 'chat' && op.id === req.op && op.generation === req.generation, '占用已改变')
   guard(!op.stopping, '正在停止，请等这一轮结束后再发')
+  guard(!t.chat.unsent, '上次的补充仍在草稿中，请等本轮结束后再处理')
   // 插话只能带文字。不能悄悄丢掉选好的技能。
   guard(!req.skills?.length, '它正在工作，技能要等这一轮结束再用')
   if (req.bind !== undefined) {
@@ -1665,8 +1667,15 @@ function prepareChat(t, req, turnInfo) {
   if (agent) guard(picked.every((s, i) => s.hash === agent.skills[i].hash), '技能内容已变化，请重新核对岗位')
   const rows = []
   let value
-  if (req.retry === true) guard(chatView(t).retry, '上一轮已经正常结束，没有可以重试的内容')
-  else if (req.review) {
+  if (req.retry === true) {
+    const chat = chatView(t)
+    guard(chat.retry, '上一轮已经正常结束，没有可以重试的内容')
+    // 调度器也必须核对已确认的那一轮。不同模型可能共用同一个服务授权。
+    if (chat.retryUnknown || req.retryOf !== undefined) {
+      guard(chat.retryUnknown && req.retryOf === chat.retryUnknown && req.confirm === true &&
+        req.rev === t.rev && req.bind === target.bind && req.model === target.model, '上一轮结果未知或接收方已变化，请重新确认重试')
+    }
+  } else if (req.review) {
     guard(t.chat.access === 'write', '返工要改代码，请先切换到“允许改代码”')
     const { review: r, picked } = pickFindings(t, req, t.versions.at(-1).hash)
     value = chatText(codex.findingsText(picked))
@@ -1701,7 +1710,11 @@ function prepareChat(t, req, turnInfo) {
       t.chat.titled = true
     }
   }
-  delete t.chat.unsent
+  // 只有从输入框明确提交这份退回草稿才消费它。重试、计划步骤和返工都不带这段文字。
+  if (req.returned !== undefined) {
+    guard(t.chat.unsent?.id === req.returned && !req.retry && !req.step && !req.review && !turnInfo, '退回的插话已变化，请重新核对')
+    delete t.chat.unsent
+  }
   const v = t.versions.at(-1)
   t.op = { id: uuid(), kind: 'chat', version: t.versions.length, criteria: t.criteria, hash: v.hash, tool, access: t.chat.access, approved: Date.now(), phase: '已批准', fault: '' }
   if (turnInfo) t.op.turnInfo = turnInfo

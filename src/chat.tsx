@@ -15,7 +15,7 @@ import { DispatchBrief, Verdict, confirmedVerdict, dispatchIndex, type Collabora
 import { useChatEdit } from './chat-edit'
 import { AgentPending, PickRepo, RunActions } from './repo'
 import { ModelPicker } from './model-picker'
-import { activeApproval, time, type ChatItem, type Command, type Data, type Live, type Model, type Op, type PlanStep, type Task } from './model'
+import { activeApproval, time, type ChatItem, type ChatTarget, type Command, type Data, type Live, type Model, type Op, type PlanStep, type Task } from './model'
 import * as pick from './open-request'
 import { drafts, sending } from './chat-drafts'
 import { draftSkills, menuId, saveDraftSkills, SkillChips, SkillMenu, type Library } from './skills'
@@ -68,6 +68,40 @@ export function mentionFile(task: string, path: string) {
   drafts.set(task, { text: now + (now && !/\s$/.test(now) ? ' ' : '') + '`' + path + '` ' })
 }
 const returned = new Map<string, string>()
+
+function RetryTurn({ m, target, unknown }: { m: Model; target: Extract<ChatTarget, { ok: true }>; unknown?: string }) {
+  const [confirming, confirm] = useState(false)
+  const [pending, wait] = useState(false)
+  const stop = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => () => stop.current?.(), [])
+  const disabled = !!m.failure || pending
+  const retry = () => {
+    if (disabled || stop.current) return
+    const id = crypto.randomUUID()
+    wait(true)
+    stop.current = window.workbench.subscribe(msg => {
+      if (msg.id !== id && !msg.lost && !msg.data?.outage) return
+      stop.current?.()
+      stop.current = undefined
+      wait(false)
+    })
+    confirm(false)
+    m.send('chat-send', { id, retry: true, bind: target.bind, model: target.model,
+      ...(unknown ? { retryOf: unknown, confirm: true } : {}) })
+  }
+  return <div className="middle">
+    <button disabled={disabled} onClick={() => unknown ? confirm(true) : retry()}><RotateCcw />重试这一轮</button>
+    {confirming && unknown && <Modal title="确认重试这一轮" close={() => confirm(false)}>
+      <p>进程已退出，服务端结果未知。上次请求可能已计费，请先核对服务记录。</p>
+      <p>将把原轮重新发给 <strong>{target.name}</strong> · {target.model}（{target.host}），可能再次计费。</p>
+      {m.t.chat?.unsent && <p className="muted">退回的补充文字保留在草稿中，本次不会发送。</p>}
+      <div className="actions">
+        <button data-initial-focus onClick={() => confirm(false)}>取消</button>
+        <button className="primary" disabled={disabled} onClick={retry}>确认重试</button>
+      </div>
+    </Modal>}
+  </div>
+}
 
 export type ReadingPosition = { top: number; message?: string; offset: number }
 export function ChatTab({ m, data, plan, positions, live, error, mentioned, configure, skills, manage, collaboration, backToTeam }: { collaboration?: Collaboration; backToTeam?: () => void; plan?: (text: string) => void; positions?: Map<string, ReadingPosition>; m: Model; data: Data; live?: Live; error: string; mentioned: number; configure: () => void; skills: Library; manage: () => void }) {
@@ -194,12 +228,7 @@ export function ChatTab({ m, data, plan, positions, live, error, mentioned, conf
         {op && !pending && !unknown && !failure && !typing?.text && <Working op={op} thinking={!!typing?.thinking} />}
         {unknown && <RunActions m={m} />}
         {!t.team && !t.parentTeam && !op && chat?.retry && granted && !history && (
-          <div className="middle">
-            <button disabled={!!failure} onClick={() => send('chat-send', { retry: true })}>
-              <RotateCcw />
-              重试这一轮
-            </button>
-          </div>
+          <RetryTurn key={JSON.stringify([t.id, t.rev, target.bind, target.model, chat.retryUnknown])} m={m} target={target} unknown={chat.retryUnknown} />
         )}
       </div>
       {away && pending && !history && !failure && (
@@ -458,6 +487,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
     : m.failure ? '暂时无法发送，请查看错误提示'
     : verifying ? '请先核实进程与磁盘'
     : op?.stopping ? '正在停止，暂时无法发送'
+    : op && t.chat?.unsent ? '退回的补充仍在草稿里，本轮结束后可发送'
     : op ? '它正在工作，可以随时补充或纠正'
     : consulting ? '写下想问的问题，可继续输入 @ 添加岗位' :
       agent ? '发消息给' + agent.name : '说说想做什么，输入 @ 咨询岗位，/ 选用技能'
@@ -581,10 +611,10 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
   // 主进程忽略超过上限的命令。按实际发送的字段核对，先用与 UUID 等长的占位符。
   const header = commandHeader(t, data.epoch, '0'.repeat(36), 'chat-send')
   const tooLarge = !tooLong && JSON.stringify({
-    ...header, bind, text: draft.trim(), skills: picks.length ? picks.map(s => s.id) : undefined,
+    ...header, bind, returned: unsent?.id, text: draft.trim(), skills: picks.length ? picks.map(s => s.id) : undefined,
   }).length > 65536
   const limit = tooLong || tooLarge
-  const can = !mention.unchosen && !blocked && !consultProblem && !sent && !limit && !!draft.trim() && !op?.stopping && !(op && picks.length)
+  const can = !mention.unchosen && !blocked && !consultProblem && !sent && !limit && !!draft.trim() && !op?.stopping && !(op && (picks.length || unsent))
   const queueProblem = picks.length ? '下一轮只暂存文字，请先移除技能' : draft.length > 4000 ? '下一轮最多 4000 字' :
     (t.nextCount ?? 0) >= 10 ? '队列已有 10 条，请先处理' : ''
   const enqueue = () => {
@@ -604,7 +634,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
     const id = crypto.randomUUID()
     sending.set(t.id, { id, bind, draft: currentDraft, picks })
     setSent(true)
-    send('chat-send', { id, bind: target.bind, text: draft.trim(), ...(picks.length ? { skills: picks.map((s) => s.id) } : {}) })
+    send('chat-send', { id, bind: target.bind, returned: unsent?.id, text: draft.trim(), ...(picks.length ? { skills: picks.map((s) => s.id) } : {}) })
   }
   return (
     <div className="composer">
