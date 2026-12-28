@@ -193,6 +193,12 @@ After closing the plan dialog, reopen it from the same place in the current wind
 
 **Dispatch separately.** 创建并预览 saves the task locally and opens a preview of the first batch. Cancel to keep the task without sending work. Each batch needs its own approval.
 
+**Keep writing after checking context**
+
+When answering a question in a standard task or [a workflow batch](docs/assets/desk-node-reply.png), you can inspect an agent’s conversation, return to your original project chat or switch tasks. Return to the same question to resume editing. Each step, round, version and recipient has its own draft. If only one reviewer needs another check, inspect the earlier joint answer and copy the relevant text yourself. Canceling the preview keeps your text and sends nothing. Drafts stay in this window only. Keep a separate copy before quitting if needed.
+
+![A pending answer after returning from the original conversation](docs/assets/desk-reply.png)
+
 **Return from the inbox.** Open an item by role, round and version. Reading leaves the item pending. Select [返回原对话](docs/assets/desk-inbox-focus.png) to resume at your reading position with your draft intact in the same window. [A20 first-stage verification](docs/product/acceptance.en.md#a20-plan-inbox)
 
 **Review a delivery and request changes**
@@ -206,6 +212,10 @@ Choose 预览批量返工 to inspect the combined text. A standard collaboration
 **Find what needs you.** 待我处理 groups requests for permission, uncertain results, questions, rework, human decisions and dispatches. Search narrows the list. The sidebar shows the total across tasks. New files stay unselected until you explicitly choose them. [Workflow instructions and the acceptance trial](docs/product/workflow-templates.md).
 
 ![Review the same version with your team before accepting a delivery.](docs/assets/desk-teams.png)
+
+**Resume a plan after adding agents**
+
+If an assignment is missing in 使用此流程, open 智能体中心 and select [返回计划](docs/assets/desk-plan-return.png). The unsaved workflow nodes and [task form](docs/assets/desk-template.png) stay in this window. You can also use 返回编辑 to revise the flow. Check any changed steps and assignments. Excluding uncommitted edits and dispatching a batch still need explicit approval.
 
 **Run a template.** Open 任务中心 → 流程模板 (Task center → Workflow templates), choose a template and click 使用此流程. Describe the goal and check the suggested agents. They reuse their configured models or CLI. Creating the task freezes the plan locally. Preview each batch before approving any model requests.
 

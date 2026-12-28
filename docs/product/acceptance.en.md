@@ -4,6 +4,17 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a21-drafts"></a>
+
+## 2026-12-28 · Resume an answer or workflow setup
+
+The tested client revision for [#221](https://github.com/iquhe/corvix/issues/221) is `de5d8d1`. Drafts for standard collaboration and template setup stay in the current window. Workflow answers stay with the same step, version, round and recipients.
+
+- The maintainer used the desktop client to develop this feature in an isolated copy of the public repository. Two development runs and four read-only checks used six Codex role runs. Reviewers found premature clearing after approval, then missing-verdict and interrupted-reply issues. That workflow reached its rework limit and remained unaccepted after restart. Restart triggered no new runs.
+- The maintainer fixed those issues separately. On a Mac, Computer Use verified switching tasks, checking the project and agent conversations, canceling preview and returning to the same question. The answer stayed editable and separate from other tasks. An offline loopback run checked both a missing verdict and a subsequent valid result.
+- Edit a five-node template to add a sixth node. Enter a title, a goal and two checks. Visit Members and return, then return to the editor and reopen setup. Nodes and text remain. Permission to ignore uncommitted changes is cleared. Screenshots use sample data and directories.
+- The corrected client passed independent testing and architecture review. Node 22.14 ran 1,086 checks, 11 upgrade scenarios, 30 desktop test scripts and 10 extra modes. The subscription runs were counted separately from offline regression tests. No metered API calls or Corvix credits were used.
+
 <a id="a21-recovery"></a>
 
 ## 2026-12-28 · Interrupted checks and retries
