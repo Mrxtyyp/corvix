@@ -72,6 +72,14 @@ async function run() {
     await shown('.service-editor')
     const order = () => js(() => [...document.querySelectorAll('.service-heading h3')].map(x => x.textContent))
     assert.deepEqual(await order(), ['对话模型','画布模型'])
+    win.setContentSize(720, 520)
+    await until(() => js(() => innerHeight === 520), '小窗口')
+    assert.ok(await js(() => {
+      const field = document.querySelector('.service-chat textarea').getBoundingClientRect()
+      return field.bottom <= document.querySelector('.service-editor .actions').getBoundingClientRect().top
+    }), '首次填写时，保存按钮不能挡住对话模型 ID')
+    win.setContentSize(1280, 810)
+    await until(() => js(() => innerHeight === 810), '常规窗口')
     await click('取消', '.service-editor')
     await click('画布')
     await click('模型服务')

@@ -111,7 +111,8 @@ export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, da
   const unsub = useRef<() => void>(() => {})
   useEffect(() => () => unsub.current(), [])
   const list = data.agents?.filter((a) => a.enabled) ?? []
-  const unavailable = new Map(list.map(a => [a.id, roleProblem(data, a.executor)]))
+  const unavailable = new Map(list.map(a => [a.id, a.directory && a.plain ?
+    '普通文件夹仅支持对话，请改用 Git 仓库或独立空间' : roleProblem(data, a.executor)]))
   const readyAgents = list.filter(a => !unavailable.get(a.id))
   const { tasks, teams, items, pending: ordered, incomplete } = queue ?? taskQueue(data)
   const keywords = query.toLowerCase().split(/\s+/).filter(Boolean)
@@ -234,7 +235,7 @@ export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, da
         <h2>把第一项工作交给团队</h2>
         <p>安排开发，用同一份交付材料并行测试和复核。你可以逐轮确认派发，并在最后验收。</p>
         <div className="row">{list.length > 0 && <button className="primary" disabled={off} onClick={() => openQuick(true)}><Plus />一句话新建</button>}
-          <button disabled={off} onClick={start}>{list.length ? '新建协作' : '先设置智能体'}</button></div>
+          <button disabled={off} onClick={start}>{readyAgents.length ? '新建协作' : '先设置智能体'}</button></div>
         <div className="tc-guide">{jobs.map((job) => {
           const Icon = icons[job]
           return <div key={job}><Icon /><b>{names[job]}</b><small>{({ dev: '提交工作成果', qa: '验证验收条件', arch: '检查设计风险' })[job]}</small></div>

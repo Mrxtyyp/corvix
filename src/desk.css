@@ -462,8 +462,22 @@
 .first-use { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 14px; margin-top: 12px }
 .first-use .link { font-size: 13px; padding: 3px 0; color: var(--pick-text) }
 .shell .models li .row { flex-wrap: wrap }
+.shell .plan-help { display: grid; gap: 5px }
+.shell .plan-help small { overflow-wrap: anywhere }
+.shell .plan-missing { flex-wrap: wrap; gap: 8px }
+.shell .plan-missing small { flex: 1 1 180px }
+@media (max-height: 620px) and (max-width: 899px) {
+  .shell dialog:has(.service-tabs) { padding-top: 10px }
+  .shell .service-tabs { margin-top: 6px }
+}
 .shell .models li .row code { min-width: 0; flex: 1 1 8em }
 @media (max-height: 620px) {
+  .shell .service-editor { padding-top: 8px; gap: 6px }
+  .shell .service-editor fieldset { gap: 7px }
+  .shell .service-editor .service-heading { margin: 0; padding-top: 7px }
+  .shell .service-editor .field { gap: 3px }
+  .shell .service-editor input { padding-block: 6px }
+  .shell .service-editor textarea, .shell .service-editor input { scroll-margin-bottom: 72px }
   .desk-greeting:has(.first-use) .desk-avatar { display: none }
   .first-use { margin-top: 6px }
 }

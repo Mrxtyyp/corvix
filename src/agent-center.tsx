@@ -56,8 +56,11 @@ export function AgentCenter({ developerFor, resume, data, send, blocked, notice,
   const [editor, edit] = useState<Editing | undefined>(() => {
     if (!developerFor) return
     const task = developerFor === true ? undefined : developerFor
-    const selected = task?.chat?.executor ?? data.settings?.executor
-    const executor = selected?.kind === 'api' || selected?.kind === 'cli' && selected.tool === 'codex' ? selected : blank.executor
+    const linked = task?.chat?.agent
+    const selected = linked ? list.find(a => a.id === linked.id && a.version === linked.version)?.executor :
+      task?.chat?.executor ?? data.settings?.executor
+    // 将沿用服务默认模型的旧引用解析到明确的模型 ID，避免保存岗位时缺少模型。
+    const executor = selected && selected.kind !== 'invalid' ? roleOption(data, selected)?.value ?? blank.executor : blank.executor
     // 只带入项目和已配置的执行者引用，不继承原对话的写入、命令或发送许可。
     return { draft: { ...blank, ...developer, directory: task?.repo.source ?? '', plain: !!task?.repo.plain, executor } }
   })
@@ -110,7 +113,9 @@ export function AgentCenter({ developerFor, resume, data, send, blocked, notice,
   }
   const form = (fields: Partial<Draft> = {}, original?: AgentProfile, copying = false) => {
     warn('')
-    edit({ draft: { ...blank, ...fields }, original, copying })
+    const current = data.settings?.executor
+    const preset = current && current.kind !== 'invalid' ? roleOption(data, current)?.value : undefined
+    edit({ draft: { ...blank, executor: preset ?? blank.executor, ...fields }, original, copying })
   }
   const toggle = (a: AgentProfile) => update('agent-profile', { action: 'toggle', ...refOf(a), enabled: !a.enabled }, () => ask(undefined))
   const start = (a: AgentProfile, dirty = false) => update('agent-start', { ...refOf(a), withoutChanges: dirty }, started)

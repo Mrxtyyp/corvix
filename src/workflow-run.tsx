@@ -83,6 +83,16 @@ export function WorkflowSetup({ unavailable, initialGoal = '', changed, saved, r
   const quick = !template
   const active = !!goal.trim() || !!template
   const editable = missing.length > 0 || mismatch || noWriter
+  const issue = list.find(a => unavailable?.get(a.id))
+  const help = (missing.length > 0 || noWriter) && <div className="plan-help">
+    <div className="row plan-missing">
+      <small>{missing.length ? '还需选择' + missing.map(r => roleNames[r]).join('、') + '，每个岗位使用不同智能体。' : '请核对开发岗的写入权限。'}</small>
+      {missing.includes('dev') && <button disabled={off} onClick={() => agents(true)}>补充开发岗</button>}
+      <button className="quiet end" disabled={off} onClick={() => agents()}>智能体中心<ArrowUpRight /></button>
+    </div>
+    {missing.length > 0 && issue && <small>{issue.name} 暂不可用 · {unavailable?.get(issue.id)}</small>}
+    {noWriter && !waitingForDev && <small>开发岗需要已绑定 Git 仓库的写入权限，也可以改为只读复核。</small>}
+  </div>
   const project = waitingForDev ? <small><GitBranch /> 请先选择开发岗位以确定项目</small> :
     <small><GitBranch /> {lead?.directory || '独立对话空间'} · {lead?.access === 'write' && draft.nodes.some((n) => n.kind === 'step' && n.roles[0] === 'dev') ? '仅单独开发步骤可写，其他只读' : '仅只读'}</small>
   return <>
@@ -102,6 +112,7 @@ export function WorkflowSetup({ unavailable, initialGoal = '', changed, saved, r
         <button key={plan.name} disabled={off} aria-pressed={draft === plan} onClick={() => { choose(plan); useHead(false) }}>{plan.name}</button>)}
         {choice && <button className="quiet" disabled={off} onClick={() => { choose(undefined); useHead(false) }}>自动推荐</button>}
       </div>
+      {help}
       <ol className="plan-path" aria-label="步骤与依赖">
         {draft.nodes.map((node, index) => {
           const writable = node.kind === 'step' && node.roles[0] === 'dev' && lead?.access === 'write'
@@ -119,14 +130,8 @@ export function WorkflowSetup({ unavailable, initialGoal = '', changed, saved, r
         <summary>调整名称和岗位 · {roles.map((r) => assigned(r)?.name ?? '待选' + roleNames[r]).join('、')}</summary>
         {nameInput}{bindings}
       </details>
-    </> : bindings}
-    {(missing.length > 0 || noWriter) && <div className="row plan-missing">
-      {!!missing.length && <small>还需选择{missing.map(r => roleNames[r]).join('、')}。每个岗位使用不同智能体。</small>}
-      {missing.includes('dev') && <button disabled={off} onClick={() => agents(true)}>补充开发岗</button>}
-      <button className="quiet end" disabled={off} onClick={() => agents()}>智能体中心<ArrowUpRight /></button>
-    </div>}
+    </> : <>{help}{bindings}</>}
     {mismatch && <p role="alert">请选择同一仓库的岗位，其他只读岗位也可使用独立空间。</p>}
-    {noWriter && !waitingForDev && <small>开发岗位需要已绑定 Git 仓库的写入权限，也可以改为只读复核。</small>}
     {project}
     <details open={checksOpen} onToggle={e => expandChecks(e.currentTarget.open)}><summary>验收条件与返工 · {checks.length ? checks.length + ' 条条件' : '默认按需求核对'}，可返工 {limit} 轮</summary>
       <textarea aria-label="验收条件" readOnly={off} value={criteria} {...lengths.field('checks')} placeholder="可选，每行一条，最多 10 条，每条 300 字" onChange={(e) => setCriteria(e.target.value)} />

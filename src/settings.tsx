@@ -171,7 +171,7 @@ function Profiles({ data, send, error, close, saving, setSaving, mediaFirst, use
   return (
     <section className="form service-list">
       {error && <p role="alert">{error}</p>}
-      {saved && !error && <p className="service-saved" role="status">服务已保存。{!mediaFirst && '用于对话前，请先点击「远程检测」。'}已有卡片和对话的选择保持不变。</p>}
+      {saved && !error && <p className="service-saved" role="status">服务已保存。已有卡片和对话的选择保持不变。</p>}
       <h3>
         <KeyRound />
         我的服务
@@ -222,7 +222,7 @@ function Profiles({ data, send, error, close, saving, setSaving, mediaFirst, use
                 </div>
                 <p className="muted">
                   {c?.stage === '检测中' || c?.stage === '结果未知' ? `${time(c.at)} · ${c.stage} · ${c.message}`
-                    : c ? `${time(c.at)} 检测${c.ok ? '通过' : '未通过'}（${c.stage}）：${c.message}` : '还没有检测'}
+                    : c ? `${time(c.at)} 检测${c.ok ? '通过' : '未通过'}（${c.stage}）：${c.message}` : '未检测 · 对话前请先点击「远程检测」'}
                   {c?.ok && !c.tools && ' · 不支持工具调用，只能用于复核'}
                 </p>
               </li>

@@ -27,7 +27,7 @@ export { Assistant, DeliveryLibrary, InboxPanel, UsagePanel } from './desk'
 export { taskQueue, inboxTarget, matchesInbox } from './task-queue'
 export { ReviewFiles } from './task-center-files'
 export { WorkflowEditor } from './workflow-editor'
-export { choices, ModelPicker } from './model-picker'
+export { choices, ModelPicker, roleProblem, roleOption } from './model-picker'
 export { SettingsPage as ServiceSettings } from './settings'
 export { executorLabel as serviceExecutorLabel } from './repo'
 export { WorkflowSetup } from './workflow-run'
@@ -1640,4 +1640,33 @@ test('下一轮待发与实际在途互不替代，不能在运行中、历史�
   for(const p of [page({reviews:[{status:'sending'}]}),page({op:{id:'op'}}),page({},{failure:'失联'}),page({chat:{unsent:{id:'id',text:'插话'}}})])
     assert.match(button(p,'预览第一条')[1],/disabled/)
   assert.equal(page({},{history:true}),'')
+})
+
+test('首次配置只采用当前工具的检测结果，能识别未登录、失效和仅文本服务', () => {
+  const cli = { kind: 'cli', tool: 'codex', cliId: 'codex' }
+  const secondary = { ...cli, cliId: 'codex-alt' }
+  const api = { kind: 'api', profile: 'a', model: 'demo' }
+  const p = { id: 'a', name: '同名', model: 'demo', keySet: true }
+  const data = { tools: { status: 'missing' }, settings: {
+    profiles: [p, { ...p, id: 'b', check: { ok: true, tools: true } }],
+    cliCatalog: [{ id: 'codex', tool: 'codex', models: [] }, { id: 'codex-alt', tool: 'codex', models: [], path: '/opt/demo' }],
+    clis: { 'codex-alt': { tool: 'codex', path: '/opt/demo', status: 'runnable' } },
+  } }
+  assert.match(ui.roleProblem(data, cli), /未找到/)
+  assert.equal(ui.roleProblem(data, secondary), '')
+  assert.equal(ui.roleOption(data, { kind: 'cli', tool: 'codex', path: '/opt/demo' }).value.cliId, 'codex-alt')
+  data.tools.status = 'login-unknown'
+  assert.match(ui.roleProblem(data, cli), /codex login/)
+  assert.equal(ui.roleOption(data, { kind: 'api', profile: 'a' }).value.model, 'demo')
+  assert.match(ui.roleProblem(data, api), /未检测/)
+  p.check = { ok: false, stage: '鉴权' }
+  assert.match(ui.roleProblem(data, api), /检测未通过/)
+  p.check = { ok: true, tools: false }
+  assert.match(ui.roleProblem(data, api), /不支持工具/)
+  assert.equal(ui.roleProblem(data, { ...api, profile: 'b' }), '')
+  assert.match(ui.roleProblem(data, { ...api, profile: 'gone' }), /移除/)
+  p.check.tools = true
+  assert.equal(ui.roleProblem(data, api), '')
+  p.keySet = false
+  assert.match(ui.roleProblem(data, api), /密钥/)
 })

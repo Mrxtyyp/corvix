@@ -494,7 +494,7 @@ function App() {
           {(failure || error) && <div role="alert">{failure || error}</div>}
           <Assistant setup={showSetup ? {
             hint: startIssue || '首次使用，在这里选一种方式配置即可。',
-            cli: () => configure({ tab: 'cli' }), service: () => configure({ tab: 'profiles' }),
+            cli: () => configure({ tab: 'cli', cliId: data.settings?.executor.kind === 'cli' ? data.settings.executor.cliId : undefined }), service: () => configure({ tab: 'profiles' }),
           } : undefined} value={goal} change={describe} queue={queue} team={toTeams} visit={visit} open={open}
             blocked={!!failure} plan={() => { prepare({ mode: 'quick', goal }); toTeams() }} />
         </main>
