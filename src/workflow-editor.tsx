@@ -13,7 +13,6 @@ export type TemplateSession = {
   previous?: Workflow
 }
 
-
 const icons = { step: ArrowDown, parallel: GitFork, approval: UserCheck }
 const roles = Object.keys(roleNames) as Role[]
 const kinds = Object.keys(kindNames) as WorkflowNode['kind'][]
@@ -148,9 +147,10 @@ type Confirmation = { title: string; text: string; button: string; run: () => vo
 
 export function WorkflowEditor({ close, setup, busy, blocked, onBack, session = {} }: {
   session?: TemplateSession
-  close: () => void; busy?: boolean; blocked?: boolean; onBack?: () => void; setup?: (draft: Workflow, back: () => void, suspend: () => void) => ReactNode
+  close: () => void; busy?: boolean; blocked?: boolean; onBack?: () => void; setup?: (draft: Workflow, back: () => void, suspend: () => NonNullable<TemplateSession['editor']>) => ReactNode
 }) {
-  const saved = session.editor
+  const [saved] = useState(() => session.editor)
+  useEffect(() => { session.editor = undefined }, [session])
   const [configuring, configure] = useState(!!saved)
   const [library, setLibrary] = useState(() => saved?.library ?? readLibrary())
   const [source, setSource] = useState<Workflow | null>(saved ? saved.source : examples[0])
@@ -223,11 +223,10 @@ export function WorkflowEditor({ close, setup, busy, blocked, onBack, session = 
   if (configuring && setup) {
     const back = () => {
       if (busy) return
-      session.editor = undefined
       configure(false)
       onBack?.()
     }
-    return <Modal title="用模板创建任务" close={back}><div className="wf-setup">{setup(draft, back, () => { session.editor = { source, draft, id, library } })}</div></Modal>
+    return <Modal title="用模板创建任务" close={back}><div className="wf-setup">{setup(draft, back, () => ({ source, draft, id, library }))}</div></Modal>
   }
   if (confirm) return <Modal title={confirm.title} close={() => ask(undefined)}>
     <p>{confirm.text}</p><div className="actions"><button onClick={() => ask(undefined)}>取消</button>

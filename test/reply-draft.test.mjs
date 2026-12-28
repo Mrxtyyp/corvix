@@ -49,7 +49,7 @@ test('轮次、版本号、哈希、提问、岗位和独立咨询分别隔离',
   assert.ok(keys.every(Boolean))
   assert.equal(new Set(keys).size, keys.length)
   assert.equal(replyKey(task, { ...check, roles: ['arch', 'qa'] }, ''), keys[0])
-  assert.equal(replyKey(task, { ...check, turns: [] }, ''), undefined)
+  assert.notEqual(replyKey(task, { ...check, turns: [] }, ''), keys[0], '初次补充与答复分开保留')
   assert.equal(replyKey({ ...task, team: { ...task.team, flow: {} } }, view, ''), undefined)
 })
 
@@ -160,4 +160,52 @@ test('正式答复有摘要却没有有效结论时，原文还在并可在重�
       assert.equal(readReply(key)?.text, '原文')
     }
   }
+})
+
+test('工作流节点和接收方独立，失联不清，正式答复匹配才清', () => {
+  const flowTask = { ...task, team: { ...task.team, flow: { nodes: [] } } }
+  const wf = { ...view, stage: '', write: true, next: [{ node: 'build', role: 'dev', retry: true }],
+    turns: [{ ...question('dev'), node: 'build' }] }
+  const key = replyKey(flowTask, wf, '')
+  assert.ok(key)
+  writeReply(key, '补充节点')
+  assert.notEqual(replyKey(flowTask, { ...wf, next: [{ node: 'review', role: 'qa' }] }, ''), key)
+  assert.notEqual(replyKey(flowTask, { ...wf, round: 2 }, ''), key)
+  assert.notEqual(replyKey(flowTask, { ...wf, turns: [{ ...wf.turns[0], id: 'new' }] }, ''), key)
+  const before = { ...wf, preview: { round: 1, kind: 'dev', packets: [{ node: 'build', role: 'dev', text: '正文' }] } }
+  const turn = { ...wf.turns[0], id: 'run', task: 'A', text: '正文', active: true, verdict: undefined, phase: '已批准' }
+  const after = { ...wf, next: [], turns: [...wf.turns, turn] }
+  trackApprovedReply(flowTask, before, '', readReply(key), after)
+  assert.equal(clearCompletedReplies(after, new Map()), false)
+  const tasks = new Map([['A', { operations: [{ id: 'run', consumed: 1, ended: 2, phase: '正常退出', exit: 0, toolExit: 0 }] }]])
+  Object.assign(turn, { active: false, phase: '正常退出', summary: '已答复' })
+  assert.equal(clearCompletedReplies(after, tasks), false)
+  assert.equal(readReply(replyKey(flowTask, { ...wf, turns: after.turns }, '')).text, '补充节点')
+  turn.verdict = '交付'
+  assert.equal(clearCompletedReplies(after, tasks), true)
+  assert.equal(readReply(key), undefined)
+})
+
+test('提问与中断混合的复验按整组岗位隔离，换轮或换人不能带入', () => {
+  const mixed = { ...check, turns: [check.turns[0], { ...check.turns[1], phase: '已停止', verdict: undefined }] }
+  const key = replyKey(task, mixed, '')
+  assert.ok(key)
+  writeReply(key, '同步核对')
+  assert.equal(readReply(replyKey(task, structuredClone(mixed), '')).text, '同步核对')
+  assert.notEqual(key, replyKey(task, { ...mixed, roles: ['qa'] }, ''))
+  assert.notEqual(key, replyKey(task, { ...mixed, round: 2 }, ''))
+  assert.notEqual(key, replyKey(task, mixed, 'qa'))
+  writeReply(key, '')
+})
+
+test('新提问与同伴中断同时出现，原稿只可查看，不能带入新问题', () => {
+  const { key, track, approved, finished } = batch(check)
+  track(approved)
+  const [after, tasks] = finished({ verdict: '提问' })
+  Object.assign(after.turns.at(-1), { phase: '已停止', verdict: undefined })
+  assert.equal(clearCompletedReplies(after, tasks), false)
+  assert.notEqual(replyKey(task, after, ''), key)
+  assert.equal(partialReply(task, after), '原文')
+  assert.equal(partialReply(task, { ...after, round: 2 }), undefined)
+  writeReply(key, '')
 })

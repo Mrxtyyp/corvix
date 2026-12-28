@@ -65,7 +65,6 @@ function App() {
   const [launch, prepare] = useState<Launch>()
   const [goal, describe] = useState('')
   const planPage = useRef<Page>('')
-  const templateSession = useRef<TemplateSession>({}).current
   const plans = useRef(new Map<string, PlanDraft>())
   const [workPane, inspectFile] = useState<Pane>('changes')
   const [narrow, resize] = useState(window.innerWidth <= NARROW)
@@ -86,6 +85,9 @@ function App() {
   const [mentioned, bump] = useState(0)
   // Skills 页面：开没开，选中了哪个；carry 是要带进下一个新对话的技能
   const [page, turn] = useState<Page>('')
+  // 只有从模板去补岗才提供返回入口。离开成员页即消费，其他入口总是新建。
+  const [resumePlan, suspendPlan] = useState<TemplateSession>()
+  useEffect(() => { if (page !== 'agents') suspendPlan(undefined) }, [page])
   const [teamId, chooseTeam] = useState('')
   const [agentId, chooseAgent] = useState('')
   const skilling = page === 'skills'
@@ -351,7 +353,7 @@ function App() {
     if (dest === 'skills') { if (id) chooseSkill(id); return toSkills() }
     if (dest === 'templates') {
       if (data.parallel && !lost) send('parallel', { action: 'close' })
-      prepare({ mode: 'templates' })
+      prepare({ mode: 'templates', resume: page === 'agents' ? resumePlan : undefined })
       return toTeams()
     }
     if (dest === 'sessions' || dest === 'home' || dest === 'workspace') foldList(false)
@@ -442,7 +444,7 @@ function App() {
           select={(id, history) => { inspectFile('changes'); select(id, history, 'workspace') }} />
       ) : page === 'teams' ? (
         <Boundary>
-          <TaskCenter templateSession={templateSession} key={landing} launch={launch} drafts={plans.current} canceled={(source, goal) => {
+          <TaskCenter key={landing} launch={launch} drafts={plans.current} canceled={(source, goal) => {
               if (source === 'home') { describe(goal); turn('home') }
               else if (source === t?.id) turn(planPage.current)
             }} consumed={() => prepare(undefined)} goalCreated={() => describe('')} data={data} queue={queue} send={send} blocked={!!failure || switching} notice={failure || error} menu={drawerButton}
@@ -455,11 +457,11 @@ function App() {
               if (workspace) inspectFile('changes')
               select(id, 0, workspace ? 'workspace' : '', target?.direct && target.task === id ? target : undefined)
               show(false)
-            }} agents={() => toAgents()} />
+            }} agents={plan => { suspendPlan(plan); toAgents() }} />
         </Boundary>
       ) : page === 'agents' ? (
         <Boundary>
-          <AgentCenter resume={templateSession.editor ? () => visit('templates') : undefined} data={data} send={send} blocked={!!failure} notice={failure || error} menu={drawerButton}
+          <AgentCenter resume={resumePlan ? () => visit('templates') : undefined} data={data} send={send} blocked={!!failure} notice={failure || error} menu={drawerButton}
             chosen={agentId} choose={(id) => { warn(''); chooseAgent(id) }} select={select} started={() => { turn(''); show(false) }}
             settings={() => configure('profiles')} />
         </Boundary>

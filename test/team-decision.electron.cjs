@@ -54,6 +54,11 @@ async function check(theme, action, stage) {
   let serial = 0
   const flow = !['accept', 'close'].includes(action)
   const initial = sample(flow)
+  if (stage === 'message') {
+    Object.assign(initial.view.turns[0], { kind: 'dev', verdict: '提问', phase: '正常退出' })
+    Object.assign(initial.view, { gate: undefined, write: true, next: [{ node: 'work', role: 'dev', retry: true }] })
+    initial.view.rows[0].status = 'retry'
+  }
   const project = ({ task, view } = initial, extra = {}, id) => wc.send('projection', { id, data: {
     serial: ++serial, epoch: 1, tasks: [task], teams: [view], settings: { theme, executor, profiles: [] }, ...extra,
   } })
@@ -81,6 +86,27 @@ async function check(theme, action, stage) {
     await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
     if (small) await click('.mobile', '')
     await click('[data-section=teams]', '任务')
+    if (stage === 'message') {
+      const field = '[aria-label="本批补充"]'
+      const read = () => run(s => document.querySelector(s)?.value, field)
+      await run(s => document.querySelector(s).focus(), field)
+      await wc.insertText('请保留空白备注行')
+      await frame()
+      assert.equal(await read(), '请保留空白备注行')
+      if (small) await click('.mobile', '')
+      await click('[data-section=agents]', '成员')
+      if (small) await click('.mobile', '')
+      await click('[data-section=teams]', '任务')
+      assert.equal(await read(), '请保留空白备注行')
+      project({ task: initial.task, view: { ...initial.view, round: 2 } })
+      await frame()
+      assert.equal(await read(), '')
+      project(initial)
+      await frame()
+      assert.equal(await read(), '请保留空白备注行')
+      assert.deepEqual(requests, [])
+      return
+    }
     if (action === 'restart-flow' && stage === 'refresh') {
       await click('.review-delivery','核对交付')
       await run(() => document.querySelector('[aria-label=补充返工意见]').focus())
@@ -235,7 +261,7 @@ app.whenReady().then(async () => {
   for (const theme of ['blade', 'ink']) for (const action of Object.keys(actions)) {
     const stages = ['rev', 'version', 'hash', 'round', 'restore', 'refresh', 'lost', 'outage', 'closed']
     if (action === 'accept') stages.push('stage')
-    if (action === 'confirm-node') stages.push('node')
+    if (action === 'confirm-node') stages.unshift('message', 'node')
     if (action === 'restart-flow') stages.push('node', 'back', 'paste')
     for (const stage of stages) {
       try {

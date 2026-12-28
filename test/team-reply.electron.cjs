@@ -142,7 +142,16 @@ async function check(theme, stage) {
         await run(() => [...document.querySelectorAll('.tc-next [role=alert] button')].find(b => b.textContent.includes('替换'))?.click())
         await frame()
         const kept = await read()
-        assert.deepEqual([kept.role, kept.text], [stage === 'receiver' ? 'dev' : 'arch', stage === 'edit' ? original + '，继续编辑' : original])
+        assert.deepEqual([kept.role, kept.text], [stage === 'receiver' ? 'dev' : 'arch', stage === 'edit' ? original + '，继续编辑' : stage === 'receiver' ? '' : original])
+        if (stage === 'receiver') {
+          await run(() => {
+            const to = document.querySelector('.tc-compose select')
+            to.value = 'arch'
+            to.dispatchEvent(new Event('change', { bubbles: true }))
+          })
+          await frame()
+          assert.equal((await read()).text, original, '切回原接收方时仍可找到之前的文字')
+        }
         assert.equal(requests.length, 0)
         return
       }

@@ -95,6 +95,10 @@ async function check(theme) {
       document.querySelector('.sidebar [data-section=teams]').click()
     })
     await frame()
+    const dev = { id: 'd', rev: 1, version: 'v1', updatedAt: 1, name: '开发', enabled: true, description: '客户端', icon: 'code',
+      prompt: '研发', executor: { kind: 'cli', tool: 'codex', cliId: 'codex' }, skills: [], directory: '/Projects/demo', access: 'read', commands: false }
+    wc.send('projection', { data: { ...data, serial: 2, agents: [dev] } })
+    await frame()
     await click('流程模板')
     // 用户按缺岗提示离开时，编辑中的流程和建任务表单都要带回来。
     await click('插入节点')
@@ -108,8 +112,15 @@ async function check(theme) {
     await click('返回编辑')
     await click('使用此流程')
     assert.deepEqual(await valuesNow(), values)
+    assert.equal(await run(() => document.querySelector('.wf-bind select').value), 'd')
+    await run(() => document.querySelector('.wf-setup input[type=checkbox]').click())
     await click('智能体中心')
+    wc.send('projection', { data: { ...data, serial: 3, agents: [{ ...dev, rev: 2, version: 'v2', access: 'write' }] } })
+    await frame()
     await click('返回计划')
+    assert.equal(await run(() => document.querySelector('.wf-bind select').value), '')
+    assert.match(await run(() => document.querySelector('.wf-setup').innerText), /流程或岗位有变化/)
+    assert.equal(await run(() => !!document.querySelector('.wf-setup input[type=checkbox]:checked')), false)
     assert.deepEqual(await valuesNow(), values)
     assert.match(await run(() => document.querySelector('.wf-setup').innerText), /6 个节点/)
     await click('返回编辑')
@@ -173,6 +184,14 @@ async function check(theme) {
     await click('取消')
     assert.equal(await run(s => document.querySelector(s).value, title), copied + '甲')
     assert.deepEqual(await stored(), [original, { ...original, name: copied }])
+    // 页面异常卸载后不能让残留的补岗入口或表单劫持下一次新建。
+    await run(() => document.querySelector('.sidebar [data-section=agents]').click())
+    await frame()
+    assert.equal(await run(() => document.body.innerText.includes('返回计划')), false)
+    await run(() => document.querySelector('.sidebar [data-section=templates]').click())
+    await frame()
+    await click('使用此流程')
+    assert.equal((await valuesNow())[1], '')
     assert.deepEqual(sent, [])
     console.log(theme, '长名称可复制，缩短后才能保存、预览和使用，副本不覆盖原模板')
   } finally {

@@ -57,7 +57,7 @@ export const sections = [
 ] as const
 export type Destination = typeof sections[number][0]
 export type Page = Exclude<Destination, 'templates'> | ''
-export type Launch = { mode: 'templates' | 'quick'; goal?: string; source?: string }
+export type Launch = { resume?: import('./workflow-editor').TemplateSession; mode: 'templates' | 'quick'; goal?: string; source?: string }
 
 type Props = {
   page: Page; opened: boolean; tasks: Task[]; agents: AgentProfile[]; chosen?: Task; state: string

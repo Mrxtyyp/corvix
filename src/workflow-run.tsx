@@ -10,6 +10,8 @@ import { Modal } from './views'
 import { Delivery } from './delivery'
 import { TeamDecision } from './team-decision'
 import { when } from './sidebar'
+import { partialReply } from './reply-draft'
+import { useReplyDraft, type Submit } from './use-reply-draft'
 import { ReviewFiles } from './task-center-files'
 import { quickPlans, recommend, roleOrder, suggestFlow, suggestTitle, teamLimits, usable } from './quick-task'
 
@@ -25,14 +27,15 @@ export function WorkflowSetup({ initialGoal = '', changed, saved, remember, assi
     if (!template) return saved?.manual ?? {}
     const kept: Partial<Record<Job, string>> = {}
     for (const role of roleOrder) {
-      const id = saved?.manual[role]
-      if (id === undefined || !template.nodes.some(n => n.roles.includes(role))) continue
-      // 已明确选择的岗位若更换了版本或不再可用，留空供核对，不暗中替换为其他人。
-      kept[role] = list.some(a => a.id === id && usable(a) && a.rev === saved?.revisions?.[role]) ? id : ''
+      if (!template.nodes.some(n => n.roles.includes(role))) continue
+      const previous = saved?.assigned?.[role]
+      // 自动推荐的岗位也可能在补岗期间被换掉。找不到原版本时置空，等待用户重新选择。
+      if (previous) kept[role] = list.some(a => a.id === previous.id && usable(a) && a.rev === previous.rev) ? previous.id : ''
+      else if (saved?.manual[role] !== undefined) kept[role] = ''
     }
     return kept
   })
-  const [recheck] = useState(() => changed || roleOrder.some(r => saved?.manual[r] && !manual[r]))
+  const [recheck] = useState(() => changed || roleOrder.some(r => saved?.assigned?.[r] && !manual[r]))
   const draft = template ?? choice ?? suggestFlow(goal)
   const title = edited ?? template?.name ?? suggestTitle(goal)
   const roles = roleOrder.filter((r) => draft.nodes.some((n) => n.roles.includes(r)))
@@ -44,8 +47,12 @@ export function WorkflowSetup({ initialGoal = '', changed, saved, remember, assi
   const [limit, setLimit] = useState(saved?.limit ?? 1)
   useEffect(() => {
     // 只保留已提交请求的关联信息。一次性预览、批准和忽略未提交修改的勾选都不恢复。
-    const revisions = template ? Object.fromEntries(roles.map(r => [r, list.find(a => a.id === manual[r])?.rev])) : undefined
-    remember?.({ goal, original: initialGoal, choice: choice?.name, edited, criteria, manual, limit, receipt, revisions })
+    const assigned: PlanDraft['assigned'] = {}
+    if (template) for (const role of roles) {
+      const agent = list.find(a => a.id === picked[role] && usable(a))
+      if (agent) assigned[role] = { id: agent.id, rev: agent.rev }
+    }
+    remember?.({ goal, original: initialGoal, choice: choice?.name, edited, criteria, manual, limit, receipt, assigned })
   }, [goal, initialGoal, choice, edited, criteria, manual, limit, receipt])
   const assigned = (r: Job) => list.find((a) => a.id === picked[r] && usable(a))
   const lead = roles.includes('dev') ? assigned('dev') : roles.map(assigned).find((a) => a?.directory)
@@ -138,7 +145,7 @@ type Props = {
   action?: string
   view: TeamView; tasks: Map<string, Task>; data: Data; off: boolean; notice?: string
   open: (id: string, destination?: 'chat') => void
-  submit: (action: string, fields?: Record<string, unknown>, after?: (d: Data) => void) => void
+  submit: Submit
 }
 
 export function WorkflowRun({ view, tasks, data, off, notice, open, submit, action }: Props) {
@@ -148,7 +155,9 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit, acti
   const { nodes } = flow
   const { preview, round, turns, gate, next = [], rows = [] } = view
   const [selected, select] = useState('')
-  const [message, type] = useState('')
+  const reply = useReplyDraft(view, tasks, data, submit)
+  const { text: message, change: type } = reply
+  const partial = partialReply(parent, view)
   const longMessage = message.length > 1200
   const [reason, changeReason] = useState('')
   const [dialog, decide] = useState<'confirm-node' | 'restart-flow' | 'close'>()
@@ -173,7 +182,7 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit, acti
       replying && r.status === 'retry' ? '待答复' : labels[r.status]
     return [r.id, status]
   }))
-  const reset = () => { type(''); changeReason(''); decide(undefined); select(''); pick(undefined) }
+  const reset = () => { changeReason(''); decide(undefined); select(''); pick(undefined) }
   const cancel = () => !off && submit('cancel', { preview: preview!.id })
   const restart = dialog === 'restart-flow'
   const finished = team.closed
@@ -204,6 +213,7 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit, acti
           next.some((x) => x.retry) && <small>先核实上次输出和账单。重试只包含未完成的岗位，可能再次计费。</small>}
         {!view.write && files.length > 0 && <ReviewFiles files={files} tracked={tip.diff.length} selected={chosen}
           change={(files) => pick({ version, files })} />}
+        {partial && <details><summary>查看上次并行答复（仅供复制）</summary><p className="tc-copy">{partial}</p></details>}
         <details key={next.some((x) => x.retry) ? 'retry' : 'new'} open={next.some((x) => x.retry)}>
           <summary>{message ? '已填写补充说明' : '补充说明或答复（可选）'}</summary>
           <textarea rows={2} aria-label="本批补充" placeholder="仅发送给本批岗位" readOnly={off} aria-invalid={longMessage}
@@ -216,7 +226,7 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit, acti
         {view.back && <button className="end" disabled={off} onClick={() => decide('restart-flow')}><RotateCcw />退回返工</button>}
         {gate && <button className="primary wf-gate" disabled={off} onClick={() => decide('confirm-node')}><Check /><span>核对 · {name(gate)}</span></button>}
         {next.length > 0 && <button className={'primary' + (view.back ? '' : ' end')} disabled={off || longMessage}
-          onClick={() => submit('prepare', { text: message, files: chosen })}><Send />预览派发 · {next.length} 岗</button>}
+          onClick={() => reply.prepare('prepare', { text: message, files: chosen })}><Send />预览派发 · {next.length} 岗</button>}
       </div>}
       {finished && <small>{when(finished.at)} · {finished.accepted ? '人工验收，代码尚未合并' : '已终止，保留历史记录'}</small>}
     </div>
@@ -257,7 +267,7 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit, acti
         })}
       </div>
       <div className="actions"><button disabled={off} onClick={cancel}>取消</button>
-        <button className="primary" disabled={off} onClick={() => submit('approve', { preview: preview.id }, reset)}>
+        <button className="primary" disabled={off} onClick={() => reply.approve(reset)}>
           {preview.packets.length > 1 ? '确认并行派发' : '确认派发'}</button></div>
     </Modal>}
     {dialog && <TeamDecision task={parent} view={view} off={off || (dialog === 'confirm-node' && !gate)}

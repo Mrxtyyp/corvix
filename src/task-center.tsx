@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Code2, Files, GitBranch, GitCompare, Layers, ListChecks, Plus, Search, Send, ShieldCheck, Workflow as WorkflowIcon, X } from 'lucide-react'
 import type { AgentProfile, Command, Data, Job, Preparation, Task, TeamView } from './model'
 import { money, tokens, totalMoney } from './usage'
@@ -13,7 +13,8 @@ import { WorkflowRun, WorkflowSetup } from './workflow-run'
 import { teamLimits } from './quick-task'
 import { taskQueue } from './task-queue'
 import { inboxDescription } from './task-inbox'
-import { clearCompletedReplies, partialReply, trackApprovedReply, readReply, replyKey, writeReply } from './reply-draft'
+import { partialReply } from './reply-draft'
+import { useReplyDraft, type Submit } from './use-reply-draft'
 import { ReviewFiles } from './task-center-files'
 import { when } from './sidebar'
 
@@ -51,17 +52,14 @@ export function TeamNotice({ queue, show, visible }: { queue: ReturnType<typeof 
   </button>
 }
 type Props = {
-  launch?: { mode: 'templates' | 'quick'; goal?: string; source?: string }
+  launch?: import('./sidebar').Launch
   drafts?: Map<string, PlanDraft>
-  templateSession: TemplateSession
   canceled?: (key: string, goal: string) => void
   consumed?: () => void; goalCreated?: () => void
   queue?: ReturnType<typeof taskQueue>
   data: Data; chosen: string; blocked: boolean; notice?: string; menu: ReactNode; send: Command
-  choose: (id: string) => void; open: (id: string, destination?: 'chat') => void; agents: () => void
+  choose: (id: string) => void; open: (id: string, destination?: 'chat') => void; agents: (plan?: TemplateSession) => void
 }
-type Submit = (action: string, fields?: Record<string, unknown>, after?: (d: Data) => void, receipt?: (d: Data) => void) => void
-
 // 只按本机岗位资料给出建议，用户可以更换人选或取消某一项复验。
 function suggest(list: AgentProfile[]) {
   const match = (re: RegExp, icon: string) => list.find((a) => re.test(a.name)) ?? list.find((a) => a.icon === icon)
@@ -74,11 +72,11 @@ function suggest(list: AgentProfile[]) {
   return { dev: lead?.id ?? '', qa: fits(qa), arch: qa === arch ? '' : fits(arch) }
 }
 
-export function TaskCenter({ templateSession, launch, consumed, goalCreated, drafts, canceled, data, queue, chosen, choose, open, agents, menu, send, blocked, notice }: Props) {
+export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, data, queue, chosen, choose, open, agents, menu, send, blocked, notice }: Props) {
   const [filter, setFilter] = useState('全部')
   const [query, setQuery] = useState('')
   const [editing, edit] = useState(false)
-  const [templates, openTemplates] = useState(false)
+  const [templates, openTemplates] = useState<TemplateSession>()
   const [quick, openQuick] = useState(false)
   const [initialGoal, seed] = useState('')
   const [source, setSource] = useState('center')
@@ -97,7 +95,7 @@ export function TaskCenter({ templateSession, launch, consumed, goalCreated, dra
       setSource(launch.source || 'home')
       seed(launch.goal || '')
       openQuick(true)
-    } else openTemplates(true)
+    } else openTemplates(launch.resume ?? {})
     consumed?.()
   }, [launch, data.parallel])
   const sending = useRef(false)
@@ -167,10 +165,13 @@ export function TaskCenter({ templateSession, launch, consumed, goalCreated, dra
     if (receipt) {
       const stop = window.workbench.subscribe(msg => {
         if (msg.id !== id && !msg.lost && !msg.data?.outage) return
+        clearTimeout(expiry)
         stop()
         if (msg.id === id && !msg.lost && !msg.error && msg.data && !msg.data.outage && msg.data.serial > data.serial)
           receipt(msg.data)
       })
+      // 无回执只回收监听，不清稿、不重发，也不释放执行占用。
+      const expiry = setTimeout(stop, 60_000)
     }
     send('team', { id, action, teamId: view?.id, teamRev: view?.rev, ...fields })
   }
@@ -191,12 +192,7 @@ export function TaskCenter({ templateSession, launch, consumed, goalCreated, dra
       }
     })
   }
-  const finishTemplate = () => {
-    templateSession.editor = undefined
-    templateSession.previous = undefined
-    templateSession.form = undefined
-    openTemplates(false)
-  }
+  const finishTemplate = () => openTemplates(undefined)
   const start = () => {
     if (!list.length) return agents()
     choose('')
@@ -208,7 +204,7 @@ export function TaskCenter({ templateSession, launch, consumed, goalCreated, dra
       {menu}
       {editing && <button className="quiet" aria-label="返回任务中心" disabled={busy} onClick={cancelPlan}><ArrowLeft /></button>}
       <h1>{editing ? '新建协作任务' : '任务中心'}</h1>
-      {!editing && <button className="end" disabled={busy} onClick={() => openTemplates(true)}><WorkflowIcon />流程模板</button>}
+      {!editing && <button className="end" disabled={busy} onClick={() => openTemplates({})}><WorkflowIcon />流程模板</button>}
       {!editing && <button disabled={off} onClick={() => send('parallel', { action: 'scan' })}><GitCompare />同仓并行</button>}
       {!editing && teams.length > 0 && <button className="quiet" aria-label="新建协作" disabled={off} onClick={start}>新建协作</button>}
       {!editing && teams.length > 0 && <button className="primary" disabled={off} onClick={() => openQuick(true)}><Plus />一句话新建</button>}
@@ -218,13 +214,13 @@ export function TaskCenter({ templateSession, launch, consumed, goalCreated, dra
       <div className="wf-setup plan-setup"><WorkflowSetup initialGoal={initialGoal} saved={saved}
         remember={draft => drafts?.set(source, draft)} assistance={{ data, send, source, previous: previous?.receipt }}
         list={list} cancel={cancelQuick} {...creation}
-        agents={agents} notice={creationNotice} create={createQuick} /></div>
+        agents={() => agents()} notice={creationNotice} create={createQuick} /></div>
     </Modal>}
-    {templates && <WorkflowEditor session={templateSession} close={finishTemplate} busy={busy} blocked={blocked} onBack={() => setUncertain(false)} setup={(draft, back, suspend) =>
+    {templates && <WorkflowEditor session={templates} close={finishTemplate} busy={busy} blocked={blocked} onBack={() => setUncertain(false)} setup={(draft, back, suspend) =>
       <WorkflowSetup draft={draft} list={list} cancel={back} {...creation} notice={creationNotice}
-        saved={templateSession.form} changed={!!templateSession.previous && templateSession.previous !== draft}
-        remember={form => { templateSession.form = form; templateSession.previous = draft }}
-        agents={() => { suspend(); agents() }}
+        saved={templates.form} changed={!!templates.previous && templates.previous !== draft}
+        remember={form => { templates.form = form; templates.previous = draft }}
+        agents={() => agents({ ...templates, editor: suspend() })}
         create={(fields) => submit('create', fields, (d) => { finishTemplate(); showAll(); choose(d.selected!) })} />
     } />}
     {notice && <div role="alert">{notice}{blocked && view?.preview && ' 派发预览已收起。如已确认，请先核实派发结果。'}</div>}
@@ -394,28 +390,15 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
   const v = parent.versions.at(-1)!
   const files = [...v.diff, ...(v.untracked ?? []).map((x) => ({ ...x, layer: '新文件' }))]
   const [to, target] = useState<Job | ''>('')
-  const [localText, changeLocal] = useState('')
   const [decision, decide] = useState<'accept' | 'close'>()
   const [selection, pick] = useState<{ version: number; files: number[] }>()
   const selected = selection?.version === parent.versions.length ? selection.files : v.diff.map((_, i) => i)
   const { stage, turns, preview } = view
   const followUp = stage === 'check' && (action === '待核实' || action === '待答复')
   const replying = followUp && action === '待答复'
-  const keyFor = (role: Job | '') => replyKey(parent, view, role)
+  const reply = useReplyDraft(view, tasks, data, submit, to)
+  const { text, change } = reply
   const partial = !to && partialReply(parent, view)
-  const key = keyFor(to)
-  const draft = key ? readReply(key) : undefined
-  const text = key ? draft?.text ?? '' : localText
-  const [, redraw] = useReducer((n: number) => n + 1, 0)
-  useEffect(() => {
-    if (!data.outage && clearCompletedReplies(view, tasks)) redraw()
-  }, [view, tasks, data.outage])
-  function change(value: string, role = to) {
-    const destination = keyFor(role)
-    if (!destination) return changeLocal(value)
-    writeReply(destination, value)
-    redraw()
-  }
   const needsText = !!to || stage === 'reply' || replying
   const checkHint = followUp && Array.isArray(view.roles)
     ? '本次复验仅发给' + view.roles.map(role => names[role]).join('、') + '。' +
@@ -440,8 +423,7 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
   const box = useRef<HTMLTextAreaElement>(null)
   const prepare = () => {
     if (!to && stage === 'accept') decide('accept')
-    else submit(to ? 'ask' : 'prepare', { role: to, text, files: selected, prepareRoles }, undefined,
-      draft ? d => { draft.previewId = d.teams?.find(t => t.id === view.id)?.preview?.id } : undefined)
+    else reply.prepare(to ? 'ask' : 'prepare', { role: to, text, files: selected, prepareRoles })
   }
   const disabled = off || !!live.length
   const tooLong = text.length > 1600
@@ -453,8 +435,8 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
   useEffect(() => { if (replacement && !source) replace(undefined) }, [replacement, source])
   function quote(x: TeamView['turns'][number], forward: boolean, confirmed = false) {
     if (disabled || !x.summary) return
-    const destination = keyFor(forward ? other(x.role)?.role ?? to : x.role)
-    if (!confirmed && (text || (destination && readReply(destination)))) {
+    const destination = reply.read(forward ? other(x.role)?.role ?? to : x.role)
+    if (!confirmed && (text || destination)) {
       replace({ id: x.id, rev: view.rev, forward })
     } else {
       const title = member(x.role).title
@@ -472,15 +454,8 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
     }
     box.current?.focus()
   }
-  const reset = () => { changeLocal(''); target(''); decide(undefined); pick(undefined); setChosen({}) }
-  const confirm = () => {
-    // 切页后只认调度器当前预览。草稿中的编号仅用于关联文字，不能用来发起批准。
-    const recipient = preview!.kind === 'ask' ? preview!.packets[0].role : ''
-    const origin = keyFor(recipient)
-    const saved = origin && readReply(origin)
-    submit('approve', { preview: preview!.id }, reset, saved && saved.previewId === preview!.id ?
-      d => trackApprovedReply(parent, view, recipient, saved, d.teams?.find(t => t.id === view.id)) : undefined)
-  }
+  const reset = () => { target(''); decide(undefined); pick(undefined); setChosen({}) }
+  const confirm = () => reply.approve(reset)
   const cancel = () => !off && submit('cancel', { preview: preview!.id }, () => setChosen({}))
   return <div className="ac-scroll"><div className="ac-details tc-detail">
     <div className="row"><span className={'mark ' + color(view.status)}>{followUp ? action : view.status}</span><small>第 {view.round} 轮 · 最多返工 {team.limit} 轮</small>
@@ -521,7 +496,7 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
           </div>
           <small>可选 · 每岗额外请求一次，仅发送需求与本次补充。不会执行测试或读取文件。</small>
         </div>}
-        {partial && <details><summary>查看上次双岗答复（仅供复制）</summary><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{partial}</p></details>}
+        {partial && <details><summary>查看上次双岗答复（仅供复制）</summary><p className="tc-copy">{partial}</p></details>}
         <div className="tc-compose">
           <select aria-label="消息接收方" value={to} onChange={(e) => { replace(undefined); target(e.target.value as Job | '') }}>
             <option value="">当前步骤</option>
@@ -541,7 +516,7 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
         {tooLong && <p role="alert" className="conflict">当前 {text.length} / 1600，请缩短内容后再预览。</p>}
         <div className="row">
           {!to && stage === 'accept' && view.round <= team.limit ?
-            <button disabled={disabled || !!source || tooLong || !text.trim()} onClick={() => submit('return', { text, prepareRoles })}>预览返工要求</button> : <small>外发前可核对内容与接收方</small>}
+            <button disabled={disabled || !!source || tooLong || !text.trim()} onClick={() => reply.prepare('return', { text, prepareRoles })}>预览返工要求</button> : <small>外发前可核对内容与接收方</small>}
           <button className="end primary" disabled={disabled || !!source || tooLong || (!to && !stage) || (needsText && !text.trim())} onClick={prepare}>
             {stage === 'accept' && !to ? <Check /> : <Send />}{to ? '预览消息' : stepLabel || '请选择岗位'}</button></div>
       </>}
