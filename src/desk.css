@@ -364,6 +364,11 @@
 .dispatch-checks ol { margin: 7px 0 0; padding: 0; display: grid; gap: 6px }
 .dispatch-checks li { list-style: none; line-height: 1.65; display: grid; grid-template-columns: 21px minmax(0,1fr); gap: 9px; white-space: pre-wrap }
 .dispatch-checks li span { color: #6453b2; background: #f0edff; font-size: 12px; font-weight: 550; text-align: center; line-height: 20px; height: 20px; margin-top: 2px; border-radius: 6px }
+.dispatch-skills { display: flex; align-items: center; gap: 6px; margin-top: 14px; font-size: 12px; color: var(--muted) }
+.dispatch-skills > svg { width: 14px; height: 14px; color: var(--violet) }
+.dispatch-skills .chips { min-width: 0; margin-left: 4px }
+.dispatch-skills .chip { background: var(--wash); border: none; color: var(--pick-text); padding: 3px 8px; max-width: 100%; height: auto }
+.dispatch-skills code { white-space: normal; overflow-wrap: anywhere; font: inherit }
 .dispatch-brief details { margin: 19px 0 0; border-top: var(--line) }
 .dispatch-brief summary { cursor: pointer; padding: 12px 0; font-size: 13px; color: var(--muted) }
 .dispatch-brief summary:hover { color: var(--violet) }
@@ -372,7 +377,8 @@
 .dispatch-brief summary small { margin-left: auto; color: var(--cx-text-muted); gap: 5px; font-size: 12px }
 .dispatch-brief details[open] summary > svg { transform: rotate(180deg) }
 .dispatch-brief details[open] .dispatch-more, .dispatch-brief details:not([open]) .dispatch-less { display: none }
-.dispatch-brief pre { padding: 16px; margin: 0 0 18px; user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 44vh; overflow: auto; background: var(--card); font: 13px/1.7 var(--cx-font-sans) }
+.dispatch-skipped { font-size: 13px; color: var(--muted); padding-block: 8px }
+.dispatch-skipped pre, .dispatch-brief pre { padding: 16px; margin: 0 0 18px; user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 44vh; overflow: auto; background: var(--card); font: 13px/1.7 var(--cx-font-sans) }
 .shell .team-talk .desk-author { line-height: 23px; font-size: 15px; flex-wrap: wrap; gap: 10px }
 .shell .team-talk .desk-author b { font-weight: 600 }
 .shell .team-talk .desk-author .desk-avatar { width: 35px; height: 35px; top: 0 }
@@ -397,6 +403,7 @@
   .shell .team-talk .dispatch-brief h3 { margin: 7px 0 3px; font-size: 17px }
   .team-talk .dispatch-checks { margin-top: 8px }
   .team-talk .dispatch-checks ol { margin-top: 4px; gap: 3px }
+  .team-talk .dispatch-skills { margin-top: 8px }
   .team-talk .dispatch-brief details { margin-top: 9px }
   .team-talk .dispatch-brief summary { padding-block: 8px }
   .team-talk .usage { margin-bottom: 2px }

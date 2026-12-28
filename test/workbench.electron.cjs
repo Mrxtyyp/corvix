@@ -154,12 +154,13 @@ async function check() {
     const previous = data
     data = { ...data, selected: child.id, tasks: [origin, child], teams: [{ ...view, turns: [turn] }],
       chat: { task: child.id, earlier: 0, items: [
-        { id: 'packet', kind: 'user', text, at: now - 2000 },
+        { id: 'packet', kind: 'user', text, at: now - 2000, skills: ['接口兼容检查'] },
         { id: 'reply', kind: 'assistant', text: summary, at: now, op: op.id },
       ] } }
     update()
     await see('.dispatch-brief')
     await see('.turn-verdict.good')
+    assert.equal(await js(() => document.querySelector('.dispatch-brief .chip')?.innerText), '接口兼容检查')
     const checkBrief = () => js(() => {
       const list = document.querySelector('.team-talk')
       return [list.innerText.includes('只读复验。核对接口'), list.scrollWidth <= list.clientWidth + 1,

@@ -1374,9 +1374,62 @@ test('协作会话按原派发记录展示简报，正式结论只能来自同�
   assert.match(page, /<details[^>]*>[\s\S]+?内部派发正文[\s\S]+?<\/details>/)
   assert.doesNotMatch(page.replace(/<details[\s\S]*?<\/details>/g, ''), /内部派发正文|a{64}|\[通过\]/)
   assert.match(page, /class="turn-verdict good"/)
+  messages[0].skills = ['导出检查', '接口兼容']
+  const withSkills = show()
+  assert.match(withSkills, /class="dispatch-brief"/)
+  assert.match(plainText(withSkills), /导出检查 接口兼容/)
+  assert.doesNotMatch(withSkills, /class="bubble mine"/)
+  assert.match(show({}, false), /class="bubble mine"/)
+  delete messages[0].skills
   for (const changes of [{ skipped: true }, { active: true }, { kind: 'ask' }, { id: 'another' }, { task: 'other' }, { phase: '非零退出' }, { summary: '不同的回复' }]) {
     assert.doesNotMatch(show(changes), /class="turn-verdict good"/)
   }
   assert.doesNotMatch(show({}, false), /class="dispatch-brief"|class="turn-verdict/)
   assert.match(show({}, false), /内部派发正文/)
+})
+
+test('带系统提示或超长节选的正式复核，只在本次最后一条完整模型回复上显示结论', () => {
+  const task = model({ id: 'parent', team: { people: [], at: 1 } }).t
+  const op = { id: 'arch', kind: 'chat', ended: 3, phase: '正常退出' }
+  const m = model({ id: 'review', parentTeam: task.id, operations: [op] })
+  const show = (len, trailing, mismatch = false) => {
+    const text = '核'.repeat(len - 5) + '\n[通过]'
+    const summary = len > 4000 ? text.slice(0, 3960) + '\n（节选，完整回复见对话）' : text
+    const turn = { task: m.t.id, id: op.id, kind: 'check', role: 'arch', phase: '正常退出', verdict: '通过', summary: mismatch ? '不同内容' + summary : summary }
+    const answer = { kind: 'assistant', id: 'answer', at: 1, op: op.id, text }
+    const items = [{ ...answer, id: 'first', text: '早先片段' }, answer, { id: 'tail', kind: trailing, at: 3, op: op.id, text: '附加记录' }]
+    return render(ui.ChatTab, { m, data: { ...data(), chat: { task: m.t.id, items } }, collaboration: { task, view: { id: task.id, turns: [turn] } } })
+  }
+  for (const [len, tail] of [[4000,'note'], [4001,'note'], [8192,'step']]) {
+    const page = show(len, tail)
+    assert.equal((page.match(/turn-verdict good/g) ?? []).length, 1)
+    assert.doesNotMatch(plainText(page), /\[通过\]/)
+    assert.equal((page.match(/class="usage"/g) ?? []).length, 1)
+  }
+  assert.doesNotMatch(show(5000, 'note', true), /turn-verdict good/)
+  for (const kind of ['assistant','tool','user']) assert.doesNotMatch(show(200, kind), /turn-verdict good/)
+})
+
+test('协作正文相同时按操作编号优先、无编号按顺序配对，跳过的批准只占位并标注未派发', () => {
+  const task = model({ id: 'parent', team: { people: [], at: 1 } }).t
+  const text = '完全相同的派发内容'
+  const turns = [1,2].map(round => ({ task: task.id, text, id: 'op' + round, kind: 'dev', role: 'dev', round, version: round, phase: '正常退出' }))
+  const show = (ops, rounds, earlier = 0) => {
+    const items = ops.map((op,i) => ({ op, id: 'user-' + i, text, kind: 'user', at: i }))
+    return render(ui.ChatTab, { m: model(task), data: { ...data(), chat: { task: task.id, items, earlier } }, collaboration: { task, view: { id: task.id, turns: rounds } } })
+  }
+  const count = html => (html.match(/class="dispatch-brief"/g) ?? []).length
+  const skipped = [{ ...turns[0], skipped: true }, turns[1]]
+  const page = show([undefined,undefined], skipped)
+  assert.equal(count(page), 1)
+  assert.match(plainText(page), /未派发.*第 2 轮/)
+  assert.match(plainText(show(['op2','op1'], turns)), /第 2 轮.*第 1 轮/)
+  assert.equal(count(show(['op1','op1'], turns)), 1)
+  assert.equal(count(show([undefined,'op2'], turns)), 2)
+  assert.equal(count(show(['other'], turns)), 0)
+  assert.equal(count(show(['op1'], [{ ...turns[0], text: '内容不匹配' }])), 0)
+  assert.match(plainText(show([undefined], skipped, 10)), /第 2 轮/)
+  const workflow = show(['op1'], [{ ...turns[0], kind: 'check', node: 'research', role: 'analyst' }])
+  assert.match(plainText(workflow), /只读步骤/)
+  assert.doesNotMatch(plainText(workflow), /只读复验/)
 })

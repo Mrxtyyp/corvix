@@ -182,6 +182,10 @@ test('旧模型的历史检测不可沿用，换新授权后保留岗位引用�
   await w.ready()
   const key = token()
   const save = (profile, extra = {}, error) => w.command('settings', { action: 'save-profile', profile, ...extra }, error)
+  for (const baseUrl of [old.baseUrl.replace('https:', 'HTTPS:'), old.baseUrl + '/', oldSite + '/some/../v1']) {
+    await save({ ...old, baseUrl, id: undefined }, { key }, /旧版官方/)
+  }
+  assert.equal(w.data.settings.profiles.length, 0)
   await save({ ...old, name: '旧版演练', id: undefined }, { key })
   const id = w.data.settings.profiles[0].id
   const role = { kind: 'api', profile: id, model: offer.id }

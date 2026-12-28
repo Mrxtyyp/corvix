@@ -146,7 +146,7 @@ Each chat starts read-only and requires recipient consent. Use a private space, 
 
 ### Task center
 
-A collaboration chat opens with the goal, acceptance criteria, round and version. Select 查看派发原文 to inspect the original instructions and version fingerprint. Verdicts come from the recorded run. A separate question cannot replace a formal review. Select 查看任务 to return to the task.
+A collaboration chat opens with the goal, acceptance criteria, round, version and attached Skills. Unsent dispatches are marked separately. Select 查看派发原文 to inspect the original instructions and version fingerprint. Verdicts come from the recorded run. A separate question cannot replace a formal review. Select 查看任务 to return to the task.
 
 ![Collaboration brief with numbered checks and the architect’s verdict](docs/assets/desk-team-chat.png)
 

@@ -69,7 +69,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
   const { t, send, history, failure } = m
   const chat = data.chat?.task === t.id ? data.chat : null
   const items = chat?.items ?? []
-  const dispatches = useMemo(() => dispatchIndex(t, collaboration), [t, collaboration])
+  const dispatches = useMemo(() => dispatchIndex(t, items, collaboration), [t, items, collaboration])
   const target = data.chatTarget
   const op = t.op
   const unknown = !!op && /状态未知|失联|待核实/.test(op.phase)
@@ -146,7 +146,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
             </details>
           ) : (
             <Fragment key={group[0].id}>
-              <Item dispatches={dispatches} parent={collaboration?.task} completed={ends.has(group[0].id)} x={group[0]} results={results} live={running(group[0])} m={m} latest={!t.team && !t.parentTeam && group[0].id === lastPlan} />
+              <Item dispatches={dispatches} parent={collaboration?.task} x={group[0]} results={results} live={running(group[0])} m={m} latest={!t.team && !t.parentTeam && group[0].id === lastPlan} />
               {ends.has(group[0].id) && <Usage op={ends.get(group[0].id)!} />}
             </Fragment>
           ),
@@ -231,12 +231,12 @@ function Usage({ op }: { op: Op }) {
   )
 }
 
-function Item({ x, results, live, m, latest, dispatches, parent, completed }: {
-  dispatches?: ReturnType<typeof dispatchIndex>; parent?: Task; completed?: boolean; x: ChatItem; results: Map<string, string | undefined>; live: boolean; m: Model; latest: boolean }) {
+function Item({ x, results, live, m, latest, dispatches, parent }: {
+  dispatches?: ReturnType<typeof dispatchIndex>; parent?: Task; x: ChatItem; results: Map<string, string | undefined>; live: boolean; m: Model; latest: boolean }) {
   if (x.kind === 'tool') return null
   if (x.kind === 'user' && parent && dispatches) {
-    const packet = dispatches.sent.get(x.text)
-    if (packet && packet.kind !== 'ask' && (!x.op || packet.id === x.op) && !x.skills?.length) {
+    const packet = dispatches.sent.get(x)
+    if (packet && packet.kind !== 'ask') {
       return <DispatchBrief item={x} task={parent} turn={packet} />
     }
   }
@@ -259,8 +259,8 @@ function Item({ x, results, live, m, latest, dispatches, parent, completed }: {
     )
   if (x.kind === 'step') return <CodexStep x={x} />
   if (x.kind === 'note') return <p className={'note ' + (x.tone ?? '')}>{x.text}</p>
-  const turn = x.op ? dispatches?.operations.get(x.op) : undefined
-  const verdict = completed ? confirmedVerdict(x, turn) : undefined
+  const turn = dispatches?.answers.get(x)
+  const verdict = confirmedVerdict(x, turn)
   const content = verdict ? x.text.trimEnd().slice(0, -(verdict.length + 2)).trimEnd() : x.text
   return (
     <div className="bubble">
