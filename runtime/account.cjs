@@ -179,8 +179,8 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
       if (revoked.reason === 'gone') return { error: '无法核实模型授权（模型授权记录已不存在），请在官网核对配置。' }
       return { error: '无法核实模型授权，请在官网撤销桌面会话。' }
     }
-    // 保存成功时 user 还是签发前的快照，不能继续展示刚失效的旧版更新入口。
-    if (model.upgradeFrom) delete model.upgradeFrom
+    // 成功后同账号已有新站服务，签发前快照中其他模型的原位更新入口也不再有效。
+    for (const offer of user.models) delete offer.upgradeFrom
     return { user, installed: true }
   }
   return async (op,input) => {

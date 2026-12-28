@@ -102,6 +102,7 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
   const longName = name.length > 60 || (!name.trim() && !invalid && new URL(baseUrl).hostname.length > 60)
   const longMedia = image.length > 200 || video.length > 200
   const changedHost = !!initial.host && !invalid && new URL(baseUrl).host !== initial.host
+  const paused = initial.legacyOfficial && !changedHost
   const invalidKey = keyError(key)
   const authorization = catalogAuthorization(initial, baseUrl, key)
   const needsKey = !initial.keySet || changedHost
@@ -110,6 +111,8 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
   const results = matches.slice(start, start + pageSize)
   const address = (value: string) => {
     lookup.current++
+    // 在新地址输入的密钥也不能随地址编辑带回旧站。
+    if (initial.legacyOfficial) setKey('')
     setBase(value)
     show([])
     setIds([])
@@ -122,7 +125,7 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
 
   const fetchModels = async (dialog = false) => {
     if (invalid) return warn(invalid)
-    if (invalidKey) return
+    if (paused || invalidKey) return
     if (dialog && !authorization) return warn(invalidKey || '服务地址已改变，不能沿用原密钥。')
     if (key && baseUrl.includes(key)) return warn('请把密钥从地址中移除。')
     try {
@@ -153,7 +156,7 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
     note('已读取 ' + list.filter((m) => m.kind === 'image').length + ' 个图片模型、' + list.filter((m) => m.kind === 'video').length + ' 个视频模型。')
   }
   function save() {
-    if (saving || longName || longMedia) return
+    if (saving || paused || longName || longMedia) return
     if (invalid) return warn(invalid)
     if (invalidKey) return
     if (needsKey && !key) return warn(changedHost ? '服务主机已更换，请重新填写 API Key。' : '请填写 API Key。')
@@ -204,15 +207,16 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
           </label>
         </div>
         <label className="field"><span><KeyRound /> API Key</span>
-          <input type="password" autoComplete="off" value={key} placeholder={needsKey ? '粘贴服务提供的 API Key' : '已设置，留空保留原密钥'}
+          <input type="password" autoComplete="off" value={key} disabled={paused} placeholder={paused ? '旧版授权已暂停' : needsKey ? '粘贴服务提供的 API Key' : '已设置，留空保留原密钥'}
             aria-invalid={!!invalidKey} aria-describedby={invalidKey ? 'service-key-error' : undefined}
             onChange={(e) => { setKey(e.target.value); setIds([]); report(''); warn(''); lookup.current++; load(false) }} />
         </label>
         {invalidKey && <p className="conflict" role="alert" id="service-key-error">{invalidKey}</p>}
+        {paused && <p role="status">请在「账号与积分」更新官方授权。要改用自备服务，请先更换主机。</p>}
         {changedHost && <p className="conflict">主机已更换。请重新输入新服务的密钥。</p>}
         <div className="row service-heading">
           <h3>画布模型</h3>
-          <button className="end" disabled={loading || !baseUrl || longBase || !!invalidKey} onClick={() => fetchModels()}><RefreshCw />{loading ? '正在读取…' : '读取模型列表'}</button>
+          <button className="end" disabled={paused || loading || !baseUrl || longBase || !!invalidKey} onClick={() => fetchModels()}><RefreshCw />{loading ? '正在读取…' : '读取模型列表'}</button>
         </div>
         <p className="small" role="status">{notice || '手动填写 ID，或读取服务的公开目录。读取时不发送 API Key。'}</p>
         <div className="service-media">
@@ -222,7 +226,7 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
         <p className="small">用于新卡片。服务需支持画布的图片或视频接口，生成前会核对模型能力。</p>
         <div className="row service-heading">
           <h3>对话模型</h3>
-          <button className="end" disabled={loading || !!invalid || !authorization} onClick={() => ask(true)}><RefreshCw />读取对话模型</button>
+          <button className="end" disabled={paused || loading || !!invalid || !authorization} onClick={() => ask(true)}><RefreshCw />读取对话模型</button>
         </div>
         {!authorization && !invalidKey && <p className="conflict">服务地址已改变。读取目录前请重新输入该地址的 API Key。</p>}
         {chatNotice && <p className="small" role="status">{chatNotice}</p>}
@@ -258,7 +262,7 @@ export function ProfileForm({ initial, send, saving, setSaving, cancel, saved }:
       <div className="actions">
         <span className="small grow"><ShieldCheck /> 密钥存入 macOS 钥匙串，保存不会发起生成。</span>
         <button disabled={saving} onClick={cancel}>取消</button>
-        <button disabled={saving || longName || longBase || longMedia || !!invalidKey} className="primary" onClick={save}>{saving ? '正在保存…' : '保存服务'}</button>
+        <button disabled={saving || paused || longName || longBase || longMedia || !!invalidKey} className="primary" onClick={save}>{saving ? '正在保存…' : '保存服务'}</button>
       </div>
     </section>
   )

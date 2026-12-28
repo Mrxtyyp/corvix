@@ -396,6 +396,7 @@ function applySettings(req) {
     guard(existing || settings.profiles.length < 20, '模型服务最多 20 个')
     const name = profileText(input.name ?? '模型服务', 60, '服务名称')
     const baseUrl = profileText(input.baseUrl, 500, 'baseUrl').replace(/\/+$/, '')
+    guard(!legacyOfficial({ name, baseUrl }), '旧版官方服务已暂停，请在账号与积分中更新授权，不要向旧地址填写密钥')
     // models：第一个是默认模型。只给 model 的是单个模型。
     const models = [...new Set((Array.isArray(input.models) ? input.models : input.model ? [input.model] : []).map((x) => profileText(x, 200, '模型 ID')))]
     // 旧客户端未提供媒体字段时保留已有值，显式空串才清除默认模型。
@@ -2149,6 +2150,9 @@ const executorBind = () => roleBind('executor')
 const reviewerBind = () => roleBind('reviewer') + (settings.reviewer ? '' : ' env:' + BOOT)
 // 刷新只比较本地绑定，不探测 CLI 或读取钥匙串。批准时仍须完整校验实际目标。
 function previewStaleReason(p) {
+  // 升级前保存的预览可能仍匹配原设置修订，需在展示正文和批准入口前拦下。
+  const role = p.kind === 'review' ? settings.reviewer : settings.executor
+  if (legacyOfficial(settingsStore.resolve(settings, role)?.p)) return '旧版官方模型已暂停，请在账号与积分中更新授权后重新预览'
   if (p.kind === 'review') {
     if (p.bind === reviewerBind()) return
     if (!settings.reviewer && p.bind?.startsWith(roleBind('reviewer') + ' env:')) return '重启后需重新确认环境变量中的复核配置，请重新预览'

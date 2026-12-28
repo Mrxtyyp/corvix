@@ -6,7 +6,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { createAccount } from '../runtime/account.cjs'
 import settings from '../runtime/settings.cjs'
-import { harness } from './helpers/harness.mjs'
+import { harness, makeRepo, newTask } from './helpers/harness.mjs'
 
 const site = 'https://corvix.cc'
 const oldSite = 'https://103.171.35.27:8443'
@@ -134,6 +134,29 @@ test('授权签发后本地拒绝换绑，撤销新授权且不回显或转发�
   assert.equal(saved.get(ref(oldSite)), legacy)
 })
 
+test('先安装另一个官方模型，原账号所有不再适用的更新入口立即消失', async () => {
+  const { config, calls } = setup()
+  const other = { ...offer, id: 'studio/other' }
+  const profiles = [old]
+  const account = createAccount({ ...config, profiles: () => profiles,
+    request: (url, opts) => {
+      if (url.endsWith('/me')) return Response.json({ id: 8, name: 'demo', credits: 10, models: [offer, other] })
+      if (url.endsWith('/model-key')) {
+        calls.push(url)
+        return Response.json({ key: token() })
+      }
+      return config.request(url, opts)
+    },
+    install: p => profiles.push({ id: 'p-aabb1122', name: p.name, baseUrl: p.baseUrl, model: other.id }),
+  })
+  const first = (await account('login', login)).user.models[0]
+  assert.equal(first.upgradeFrom, old.id)
+  const result = await account('install', { uid: 8, ...other })
+  assert.deepEqual(result.user.models, [offer, other])
+  assert.ok((await account('install', { uid: 8, ...first })).error)
+  assert.equal(calls.filter(url => url.endsWith('/model-key')).length, 1)
+})
+
 test('新站 401 只清理新站登录，旧条目不作重试或跨域恢复', async () => {
   const { config, saved, session } = setup()
   const legacy = token()
@@ -159,7 +182,7 @@ test('旧模型的历史检测不可沿用，换新授权后保留岗位引用�
   await w.ready()
   const key = token()
   const save = (profile, extra = {}, error) => w.command('settings', { action: 'save-profile', profile, ...extra }, error)
-  await save({ ...old, id: undefined }, { key })
+  await save({ ...old, name: '旧版演练', id: undefined }, { key })
   const id = w.data.settings.profiles[0].id
   const role = { kind: 'api', profile: id, model: offer.id }
   await w.command('settings', { action: 'set-role', role: 'executor', value: role })
@@ -170,6 +193,7 @@ test('旧模型的历史检测不可沿用，换新授权后保留岗位引用�
   await w.close()
   // 模拟旧客户端留下的已检测配置，只写入本次用例的临时数据目录。
   const before = settings.load(h.root)
+  before.profiles[0].name = name
   before.profiles[0].check = { ok: true, at: 123, tools: true, stage: '通过', message: '旧站结果' }
   settings.save(h.root, before)
   w = h.launch()
@@ -179,6 +203,8 @@ test('旧模型的历史检测不可沿用，换新授权后保留岗位引用�
   assert.equal(current().keySet, false)
   assert.equal(current().check, undefined)
   assert.equal(w.data.settings.profiles[1].keySet, true)
+  await save({ ...old, id }, { key: token() }, /旧版官方/)
+  assert.equal(settings.load(h.root).profiles[0].keyRef, before.profiles[0].keyRef)
   await w.command('settings', { action: 'check-profile', profile: id, confirm: true }, /旧版官方/)
   const updated = { name, id, baseUrl: site + '/v1', models: [offer.id] }
   const replace = { key: token(), official: true, upgradeFrom: id }
@@ -219,3 +245,38 @@ test('旧模型的历史检测不可沿用，换新授权后保留岗位引用�
   assert.equal(current().keySet, true)
   assert.ok(!JSON.stringify(w.data).includes(key) && !JSON.stringify(w.data).includes(replace.key))
 })
+
+for (const item of ['implement', 'review']) {
+  test('升级重开先隐藏旧站预览的正文，不等用户点击批准 · ' + item, async t => {
+    const h = harness(t)
+    const w = h.launch()
+    await newTask(w, makeRepo(t))
+    if (item === 'review') {
+      fs.writeFileSync(path.join(w.task().repo.workspace, 'notes.txt'), '本地验收')
+      await w.command('refresh')
+    }
+    // 先模拟历史客户端生成的预览。切换名称不改变服务编号、主机、绑定和角色修订。
+    await w.command('settings', { action: 'save-profile', profile: { ...old, id: undefined, name: '演练' }, key: token() })
+    const id = w.data.settings.profiles[0].id
+    await w.command('settings', { action: 'set-role', role: item === 'review' ? 'reviewer' : 'executor',
+      value: { kind: 'api', profile: id } })
+    await w.close()
+    const cfg = settings.load(h.root)
+    cfg.profiles[0].check = { ok: true, tools: true, at: 123, stage: '通过', message: '旧站结果' }
+    settings.save(h.root, cfg)
+    const prior = h.launch()
+    await prior.ready()
+    await prior.command('preview', { item, files: ['notes.txt'] })
+    const preview = prior.task().preview
+    assert.ok(preview.body || preview.prompt)
+    await prior.close()
+    cfg.profiles[0].name = name
+    settings.save(h.root, cfg)
+    const next = h.launch()
+    await next.ready()
+    assert.equal(next.task().preview.id, preview.id)
+    assert.match(next.task().preview.staleReason, /旧版官方/)
+    assert.equal(next.task().preview.prompt, undefined)
+    assert.equal(next.task().preview.body, undefined)
+  })
+}
