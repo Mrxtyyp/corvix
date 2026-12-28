@@ -1,7 +1,5 @@
-/* 图像视频画布。颜色都用主题变量，两套主题共用。 */
-.shell:has(> .cv-panel) {
-  grid-template-columns: 248px minmax(0, 1fr) 340px;
-}
+/* 图像视频画布。面板和卡片共用工作台颜色。 */
+
 
 /* ---------- 全部画布 ---------- */
 .boards ul {
@@ -554,17 +552,13 @@ video.cv-media {
 
 /* ---------- 窄窗口 ---------- */
 @media (max-width: 1160px) {
-  .shell:has(> .cv-panel) {
-    grid-template-columns: minmax(0, 1fr) 320px;
-  }
+
   main > header .cv-spent {
     display: none;
   }
 }
 @media (max-width: 940px) {
-  .shell:has(> .cv-panel) {
-    grid-template-columns: minmax(0, 1fr);
-  }
+
   /* 右栏盖在画布上面：没选卡片就不挡着 */
   .cv-panel.idle {
     display: none;

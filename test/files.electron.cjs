@@ -87,6 +87,7 @@ app.whenReady().then(async () => {
     await see(draft)
     await js(draft + '.focus()')
     await win.webContents.insertText('请核对')
+    await click('document.querySelector("[aria-label=展开右栏]")')
     await click('Array.from(document.querySelectorAll(".panel nav button")).find(b => b.textContent === "文件")')
     await click(node('资料'))
     await click(node(long))

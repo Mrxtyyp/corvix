@@ -6,6 +6,7 @@ import { hitRate, money, tokens, totalMoney, totalTokens } from './usage'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Check, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
 import { Modal } from './views'
+import { Avatar } from './avatar'
 import { useChatEdit } from './chat-edit'
 import { AgentPending, PickRepo, RunActions } from './repo'
 import { ModelPicker } from './model-picker'
@@ -250,6 +251,7 @@ function Item({ x, results, live, m, latest }: { x: ChatItem; results: Map<strin
   if (x.kind === 'note') return <p className={'note ' + (x.tone ?? '')}>{x.text}</p>
   return (
     <div className="bubble">
+      <div className="desk-author"><Avatar /><b>{m.t.chat?.agent?.title || m.executor}</b><time>{time(x.at)}</time></div>
       {x.text && <Rich text={x.text} />}
       {x.plan && <PlanCard plan={x.plan} from={x.id} m={m} latest={latest} />}
       {x.tone === 'partial' && <span className="small warn">这条回复没有说完</span>}

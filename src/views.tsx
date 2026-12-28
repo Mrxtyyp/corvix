@@ -32,6 +32,8 @@ export function Modal({ title, close, children }: { title: string; close: (() =>
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     ref.current?.showModal()
+    // showModal 会将焦点移到首个按钮，等原生对话框打开后再定位到指定输入框。
+    ref.current?.querySelector<HTMLElement>('[data-initial-focus]')?.focus()
   }, [])
   return (
     <dialog

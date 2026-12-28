@@ -86,7 +86,7 @@ async function check(theme, stage) {
     w.child.on('message', post)
     ipcMain.on('command', command)
     await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
-    if (small) await click('[aria-label=展开右栏]')
+    await click('[aria-label=展开右栏]')
     // 首次选中任务时应用会回到概况。等这次渲染完成，再核对实际打开的页签。
     await until(() => run(() => !!document.querySelector('.panel nav button')))
     await frame()

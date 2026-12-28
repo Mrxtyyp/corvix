@@ -17,13 +17,18 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 
 [Quick start](#quick-start) · [Task center](#task-center) · [Install and upgrade](docs/product/install-checklist.en.md) · [Project board](https://github.com/users/iquhe/projects/1/views/1) · [Available tasks](https://github.com/users/iquhe/projects/1/views/5)
 
-![Infinite canvas with a reference image and prompts connected to two landscape frames and a video card. The right panel shows the first and last frames.](docs/assets/corvix-alpha-canvas.png)
+![Light workbench with a dedicated Skills entry](docs/assets/desk-start.png)
 
-*The canvas connects two scenes from the same valley, from moonlight to sunrise. These screenshots show the desktop app with sample projects, illustrations and model responses.*
+**Light workbench.** The source build now uses a single light interface, including for existing profiles. Your projects and model settings carry over. Earlier installers keep their original interface.
 
-![Merged Alpha workbench captured from the current build. The screenshot uses an empty local workspace and contains no account, project or model credentials.](docs/assets/corvix-alpha-merged-workbench.png)
+- Enter a goal in 对话 (Chats) to preview a plan, or select 项目对话 to open a local project. Preview is local. Dispatch requires confirmation.
+- Use ⌘K to search loaded conversations, tasks, members, Skills and changed file names. Use ⌘B to toggle the list or the top-left menu on a narrow window.
+- Browse runs by project in 会话 (Sessions). Inspect files and changes in 工作区 (Workspace), look up versions in 资料库 (Library) and edit templates in 自动化 (Automation).
+- Open the inbox on the right for pending work. Usage distinguishes known charges, estimates and missing data. Check your account for official credit transactions.
 
-*This workbench screenshot was captured from the merged `alpha/integration` build on macOS with a blank local workspace.*
+![Inbox beside the latest team delivery](docs/assets/desk-inbox.png)
+
+*Screenshots use the macOS desktop build and isolated demo data. Model responses, costs and reviews are illustrative.*
 
 ## What it does
 
@@ -39,7 +44,7 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 - **Acceptance by version.** You record the evidence for each criterion. The executor’s own account and the review findings are for reference only.
 - **Visible usage.** Each turn shows the model, duration, cache hit rate and cost. Codex usage is converted at OpenAI’s list prices as an equivalent, OpenRouter shows the charge it reports, and anything that cannot be worked out is shown as unknown.
 
-![Blade theme with the goal and acceptance criteria for an order export task, the implementation summary and a file diff ready for review.](docs/assets/corvix-alpha-blade.png)
+![Versioned changes and review scope in the workspace.](docs/assets/desk-workspace.png)
 
 ## Quick start
 
@@ -73,13 +78,15 @@ The first launch creates a locally signed `Corvix.app` under `.cache/` and reuse
 
 ### Sign in from the desktop app
 
-Select 登录 / 注册 (Sign in / Register) at the bottom left. Enter the username or email and password you registered on the website. Use 前往官网注册 to register or choose browser authorization and enter the one-time code from your own Mac. Third-party sign-in becomes available when the service is configured.
+Select the bottom-left avatar to sign in or register. Enter the username or email and password you registered on the website. Use 前往官网注册 to register or choose browser authorization and enter the one-time code from your own Mac. Third-party sign-in becomes available when the service is configured.
 
 Sign-in is optional. The desktop session lasts 30 days and is stored in macOS Keychain. Signing in does not sync projects, chats or boards. If you choose a hosted chat model, requests pass through the Corvix service to the provider. Each request spends credits, including model checks and additional calls within a turn. Your own API services and local CLIs do not spend Corvix credits. Earlier private test DMGs lack this sign-in screen.
 
-![Desktop sign-in with a website username or email, password and an optional browser authorization flow.](docs/assets/corvix-alpha-account.png)
+![Sign in, authorize a device or continue locally.](docs/assets/desk-login.png)
 
 ### Try the canvas
+
+![Local canvas and connected cards](docs/assets/desk-canvas.png)
 
 1. Select 画布 → 新建画布 (Canvas → New canvas). Choose 放一组示例 (Add example cards), drag in a local image or add a text card. You can arrange, connect and save cards without a model.
 2. Drag from the dot on the right of a card to 生成图片 (Generate image) or 生成视频 (Generate video). Choose the service, model and parameters in the right panel. Check the prompt, reference images, recipient and cost before submitting.
@@ -87,26 +94,26 @@ Sign-in is optional. The desktop session lasts 30 days and is stored in macOS Ke
 
 ### Start a project conversation
 
-1. **Choose an executor and a reviewer.** Open 模型与工具 (Models and tools) at the bottom left. Register a service or a signed-in CLI once and select it under 执行与复核 (Execution and review). API models for chat and execution must pass the tool call check. 远程检测 (Remote check) sends sample requests that may incur charges.
+1. **Choose an executor and a reviewer.** Open 模型与工具 (Models and tools) using the gear at the bottom left. Register a service or a signed-in CLI once and select it under 执行与复核 (Execution and review). API models for chat and execution must pass the tool call check. 远程检测 (Remote check) sends sample requests that may incur charges.
 2. **Start a conversation.** Select 项目对话 (project conversation), pick a Git repository, check who will receive the content, then agree. Conversations start in 只读讨论 (read-only). Switch to 允许改代码 (allow changes) when you are ready.
 3. **Approve changes.** With a model service, you approve every patch and every command. Codex edits the task worktree directly inside its sandbox and asks only when it needs network access or wants to write elsewhere.
 4. **Review and accept.** Request a review under 变更 (Changes) in the right panel, then record your evidence for each criterion under 验收 (Acceptance).
 
 **If a preview expires.** Changing the executor, review service or model invalidates the old approval, even if you switch back. Running a new capability check for the built-in agent also requires a new preview. Reviews configured through environment variables also need a fresh preview after a restart. Select 重新预览 (Preview again) to reuse the selected files or findings. Check the new recipient and content before approving. If you removed the recipient, cancel and configure a replacement in Models and tools.
 
-![When the reviewer changes, the expired preview explains why and offers Cancel and Preview again.](docs/assets/corvix-alpha-preview.png)
+Earlier interface example — [When the reviewer changes, the expired preview explains why and offers Cancel and Preview again.](docs/assets/corvix-alpha-preview.png)
 
 **Changing API services.** Check the service, host and model before you agree. You can cancel and return to the previous service if its authorization is still valid. Confirming the switch sends no chat message. When you send the next message, the new service receives the conversation and summaries of past actions. Corvix excludes the other API service’s raw command output, private reasoning, skill text and attachments. Your draft text stays in the composer. Select any skills you need again. Models under the same service authorization can still share enabled skills.
 
-![An API service change with the destination, sharing rules and a button to return to the previous service.](docs/assets/corvix-alpha-receiver.png)
+Earlier interface example — [An API service change with the destination, sharing rules and a button to return to the previous service.](docs/assets/corvix-alpha-receiver.png)
 
 **Switching models in a long conversation.** When you switch to an API model, text handed over from other models shares a [72,000 UTF-16 code unit limit](https://github.com/iquhe/corvix/issues/54). This includes headings, separators and omission notices. Corvix keeps recent turns first and fits older user messages into the remaining space. It drops whole units to avoid cutting through skills or tool summaries. Your current request survives retries across models. The limit excludes that request and the receiving model’s own history and summary. It measures only the handoff text. Codex CLI uses a separate rule for background context.
 
 [Handoff test #32](https://github.com/iquhe/corvix/issues/32) used three local mock models in the order A → B → C → A. Three turns with B exceeded 75,000 UTF-16 code units. C received 62,361 units of handoff text. After a file read and a failed request, a manual retry with A carried 62,400 units. The latest decision, request and skill text stayed intact. A could see which file C read without receiving its contents or C’s private reasoning. Run `node --test --test-name-pattern="共享交接预算按 UTF-16" test/chat-models.test.mjs` to see the measurements for each request.
 
-![After a model switch, the next model uses the agreed column names and order in a sample CSV.](docs/assets/corvix-alpha-handoff.png)
+Earlier interface example — [After a model switch, the next model uses the agreed column names and order in a sample CSV.](docs/assets/corvix-alpha-handoff.png)
 
-![Ink theme with a three-step proposal in a project chat. A patch to add column definitions is waiting for approval.](docs/assets/corvix-alpha-ink.png)
+![Permissions and executor controls in a project conversation.](docs/assets/desk-chat.png)
 
 ### Shared model settings
 
@@ -118,17 +125,17 @@ Under 模型服务 (Model services), enter the base URL without an endpoint, que
 
 If your previous settings used two paths for the same tool, both are preserved. Avoid opening agent conversations or saving the new `cliCatalog` settings with older builds.
 
-![Demo catalog with fast as the first of 202 matches. Selected models persist across pages.](docs/assets/corvix-alpha-model-catalog.png)
+![Configure services, CLI tools and roles in one place.](docs/assets/desk-models.png)
 
 [View the service, CLI and role settings overview](docs/assets/corvix-alpha-models.png)
 
 ### Agent center
 
-Open 智能体 (Agents) to create a role with instructions, a model from the shared list and up to three enabled skills. The first message includes the skill instructions. Check and rebind a skill if its contents change. Agents are stored locally in the SQLite `agents` table. Copies start without chat history or grants. Editing a role makes previous chats read-only. Disabling a role blocks new messages until you enable it again.
+Open 成员 (Members) to create a role with instructions, a model from the shared list and up to three enabled skills. The first message includes the skill instructions. Check and rebind a skill if its contents change. Agents are stored locally in the SQLite `agents` table. Copies start without chat history or grants. Editing a role makes previous chats read-only. Disabling a role blocks new messages until you enable it again.
 
 Each chat starts read-only and requires recipient consent. Use a private space, a read-only folder or an isolated worktree for a Git repository with commits. API roles may disallow command requests. Each permitted patch or command still needs approval. Codex uses its own local configuration and sandbox, which does not restrict reads to the selected directory.
 
-![Agent center showing the selected architect role, its model, read-only project access, skills, instructions and chat history.](docs/assets/corvix-alpha-agents.png)
+![Member settings and recent role activity.](docs/assets/desk-agents.png)
 
 ### Task center
 
@@ -138,17 +145,17 @@ Each chat starts read-only and requires recipient consent. Use a private space, 
 
 **Find what needs you.** 待我处理 groups requests for permission, uncertain results, questions, rework, human decisions and dispatches. Search narrows the list. The sidebar shows the total across tasks. New files stay unselected until you explicitly choose them. [Workflow instructions and the acceptance trial](docs/product/workflow-templates.md).
 
-![Pending work sorted by urgency, with a human decision and the reviewers’ results visible in the selected task.](docs/assets/corvix-alpha-task-inbox.png)
+![Review the same version with your team before accepting a delivery.](docs/assets/desk-teams.png)
 
 **Run a template.** Open 任务中心 → 流程模板 (Task center → Workflow templates), choose a template and click 使用此流程. Describe the goal and check the suggested agents. They reuse their configured models or CLI. Creating the task freezes the plan locally. Preview each batch before approving any model requests.
 
 Ready read-only roles can run together. A standalone development step has exclusive access to the delivery worktree and can write only with the agent’s existing permissions. Select a node to see its results, elapsed time, tokens and reported cost. A human must confirm each approval point. Rework starts a fresh round. Restarting the app never resends work automatically. [Execution and recovery](docs/product/workflow-templates.md#从模板运行任务).
 
-![The order export workflow pauses for human confirmation after parallel reviews. Select a node to inspect each role's output and token usage.](docs/assets/corvix-alpha-workflow-run.png)
+![Revisit task versions and open the original task from the library.](docs/assets/desk-library.png)
 
 **Plan a workflow offline.** Open 任务中心 → 流程模板 (Workflow templates) and choose a development or bug-fix example. Edit steps, assign simulated roles and connect prerequisites. The preview identifies parallel work and mandatory human decisions. Cycles, missing roles and unchecked exits must be fixed before saving. Use 保存副本 to keep a local copy. The editor never runs a task, sends a model request or records a real approval. [Examples and design notes](docs/product/workflow-templates.md).
 
-![The offline workflow editor shows testing and architecture review alongside a documentation branch. Both feed a human decision.](docs/assets/corvix-alpha-workflows.png)
+![The offline template editor with parallel review and a manual checkpoint.](docs/assets/desk-workflow.png)
 
 **Find a task.** Search by title or the names of assigned roles. Separate terms with spaces to require every term to match the same task. For example, `导出 架构` finds an export task with an architect assigned. Matching ignores case. You can filter the results by status, and each tab shows the matching count.
 
@@ -156,13 +163,13 @@ Clear the search box to keep the current status filter. If nothing matches, choo
 
 For an order export, the developer writes a CSV exporter, the tester checks Chinese text, quotes and line breaks, and the architect checks compatibility with the existing interface. You can then request an optional UTF-8 BOM for Excel and have both reviewers check the same new version.
 
-1. Configure roles in 智能体 (Agents). Editing code requires write access to a Git repository with a commit. Reviewers can use the same project or an independent space.
+1. Configure roles in 成员 (Members). Editing code requires write access to a Git repository with a commit. Reviewers can use the same project or an independent space.
 2. Open 任务中心 → 新建协作. Enter the goal, constraints and one acceptance criterion per line. Confirm the suggested roles or select your own. Creating a plan stays local.
 3. Check the recipients, permissions and material before approving each round. One turn can make multiple model requests and the cost may be unknown.
 
 **Prepare checks while development runs.** Select 测试用例 (test cases), 架构风险 (architecture risks), or both before previewing a development dispatch. Both options start off. Once you approve the recipients and the exact content, each selected API role gets one text request that may incur charges. These requests contain the task requirements and current note, with no tools, project files or conversation history. The suggestions appear under 提前准备 and have not been tested. Dispatching development again marks the old list as expired. An interrupted request stays unknown and is never retried automatically. After checking the outcome and charges with the provider, use 核实并归档 to clear that request’s hold on the worktree cleanup preview. [See the example and offline tests](docs/product/parallel-preparation.md).
 
-![Task center shows an example order export in progress. The two panels list proposed test cases and architecture risks awaiting verification.](docs/assets/corvix-alpha-preparation.png)
+Earlier interface example — [Task center shows an example order export in progress. The two panels list proposed test cases and architecture risks awaiting verification.](docs/assets/corvix-alpha-preparation.png)
 
 After delivery, select any new files to include with the diff and approve the parallel checks. Reviewers assigned to the same project can read the worktree, including files omitted from the message. Roles with an independent space receive no project mount. Reviewers reply separately. Check the evidence behind their reports before accepting. Use @ to ask a private question or forward a selected reply.
 
@@ -175,7 +182,7 @@ After delivery, select any new files to include with the diff and approve the pa
 
 Retrying a developer run that did not deliver requires fresh approval and stays in the same round. Parallel checks share one approval and can succeed or fail independently. Keep older builds without the task center away from the new data directory.
 
-![The task center shows two matches for the export and architecture search terms, with acceptance criteria and read-only review progress for the selected CSV export.](docs/assets/corvix-alpha-task-center.png)
+Earlier interface example — [The task center shows two matches for the export and architecture search terms, with acceptance criteria and read-only review progress for the selected CSV export.](docs/assets/corvix-alpha-task-center.png)
 
 ### Parallel work in one repository
 
@@ -185,7 +192,7 @@ Open **任务中心 → 同仓并行** to compare Git tasks managed by the curre
 - **Task changes** lists committed, staged, unstaged and untracked paths. Refresh after external edits.
 - **Cleanup preview** lists blockers such as local changes, commits missing from the source HEAD, open tasks, pending approvals and locks. Even a worktree ready for manual review stays intact. The preview never removes directories or branches or changes the index.
 
-![Two tasks share three paths. Two text comparisons report conflicts and one pair has identical contents.](docs/assets/corvix-alpha-parallel.png)
+Earlier interface example — [Two tasks share three paths. Two text comparisons report conflicts and one pair has identical contents.](docs/assets/corvix-alpha-parallel.png)
 
 See the [comparison rules and local reproduction steps](docs/product/parallel-worktrees.md). A text comparison cannot guarantee that the entire branch will merge cleanly.
 
@@ -198,7 +205,7 @@ Open **交接中心** in a project conversation or on the parent task in Task ce
 3. Pick individual lines from the reply, preview and confirm the return. Corvix saves it in the source task’s local handoff records. This step sends no second request, changes no code and leaves acceptance to the owner.
 4. A changed source version makes old results historical. Restarting discards pending approvals. If delivery is uncertain, check the provider’s records and charges before archiving. Archiving never resends the request. Closed team tasks only allow viewing records. The panel loads ten records at a time. Local history is retained until you remove the associated data.
 
-![The handoff center lets you select goals, steps and relative paths on the left, then choose a receiving agent and add a note on the right.](docs/assets/corvix-alpha-handoff-center.png)
+Earlier interface example — [The handoff center lets you select goals, steps and relative paths on the left, then choose a receiving agent and add a note on the right.](docs/assets/corvix-alpha-handoff-center.png)
 
 ### Using skills
 
@@ -211,7 +218,7 @@ A skill is a folder whose `SKILL.md` says when to use it and what to do. The for
 - **Share.** Export a ZIP file. Export is blocked if the skill contains a saved key or a credential file, and you are warned about personal paths.
 - **Content changes.** A personal Skill is disabled when its files change. Read the current files and enable it again to approve the new content. Project Skills use the same content-bound enablement rule.
 
-![Skills in the Ink theme. Personal and project skills appear alongside the selected skill’s instructions and source.](docs/assets/corvix-alpha-skills.png)
+![The dedicated Skills page for finding, importing and enabling skills.](docs/assets/desk-skills.png)
 
 ## What it touches
 

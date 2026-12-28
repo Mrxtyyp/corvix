@@ -48,10 +48,12 @@ async function check(theme) {
   const saves = []
   const win = new BrowserWindow({ show: false, width: 720, height: 520, useContentSize: true, titleBarStyle: 'hiddenInset', webPreferences })
   const wc = win.webContents
+  let currentChat
   const decisions = []
   const command = (e, req) => {
     if (e.sender !== wc) return
     if (req.type === 'select' || req.type === 'chat-send') decisions.push(req.type)
+    if (req.type === 'select') wc.send('projection', { id: req.id, data: { ...currentChat, serial: 4, selected: req.task, history: req.history } })
     if (req.type === 'read') wc.send('projection', { data })
     if (req.type === 'reject') wc.send('projection', { data: { ...data, serial: 2, tasks: [{ ...task, preview: null }] } })
     if (req.type === 'agent-profile') saves.push(req)
@@ -103,7 +105,7 @@ async function check(theme) {
       data.agents.push({ ...data.agents[0], name, id: 'copy-' + data.agents.length, enabled: !taken.includes(name) })
     }
     await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
-    await see(t => document.documentElement.dataset.theme === t && !!document.querySelector('dialog[open]'), theme)
+    await see(t => document.documentElement.dataset.theme === 'light' && !!document.querySelector('dialog[open]'), theme)
     assert.deepEqual(await js(() => [innerWidth, innerHeight]), [720, 520])
     await tab('dialog .actions button', 'dialog .approve')
     await shot('approval')
@@ -111,7 +113,7 @@ async function check(theme) {
     await see(() => !document.querySelector('dialog'))
     await click('.mobile')
     await see(() => !!document.querySelector('.sidebar.opened .tasks .item'))
-    await tab('.sidebar .skills-entry', '.sidebar .skills-entry:nth-of-type(2)')
+    await tab('[data-section=home]', '[data-section=sessions]')
     await shot('sidebar')
     await click('.sidebar .foot > button')
     await click('.service-tabs button:last-child')
@@ -134,10 +136,13 @@ async function check(theme) {
     await see(host => document.querySelector('.model-choice')?.title.includes(host), host)
     await click('dialog [aria-label="关闭"]')
     await see(() => !document.querySelector('dialog'))
+    // 设置自动收起列表，重新呼出后仍可以点遮罩关闭。
+    await see(() => !document.querySelector('.shade'))
+    await click('.mobile')
     await click('.shade')
     await see(() => !document.querySelector('.sidebar.opened'))
     await click('.mobile')
-    await click('.sidebar .skills-entry:nth-of-type(2)')
+    await click('.sidebar [data-section=agents]')
     await click('.ac-actions button')
     await click('.model-choice')
     await see(() => !!document.querySelector('dialog[open] .model-options'))
@@ -231,8 +236,9 @@ async function check(theme) {
 
     // 带着草稿去查技能，失联后应能仅在窗口内回到上一个对话，复制未发送的文字。
     const chat = { ...task, preview: null, mode: 'chat', chat: { access: 'read' }, title: '对话甲' }
-    wc.send('projection', { data: { ...data, serial: 3, tasks: [chat, { ...chat, id: 'other', title: '对话乙' }],
-      chat: { task: chat.id, items: [] }, chatTarget: { ok: true, kind: 'codex', name: '替身', model, bind: 'demo', granted: true } } })
+    currentChat = { ...data, serial: 3, tasks: [chat, { ...chat, id: 'other', title: '对话乙' }],
+      chat: { task: chat.id, items: [] }, chatTarget: { ok: true, kind: 'codex', name: '替身', model, bind: 'demo', granted: true } }
+    wc.send('projection', { data: currentChat })
     await click('.mobile')
     await see(() => document.querySelectorAll('.tasks .item').length === 2)
     await click('.tasks .item[title^=对话甲]')
@@ -274,11 +280,11 @@ async function check(theme) {
     win.setContentSize(1320, 820)
     await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
     await see(() => !!document.querySelector('.sidebar .tasks .item[aria-current]') && innerWidth === 1320)
-    await click('.sidebar .skills-entry:nth-of-type(2)')
+    await click('.sidebar [data-section=agents]')
     await see(() => !!document.querySelector('.ac-actions'))
     wc.send('projection', { lost: true })
-    await see(() => document.querySelector('.sidebar .entry button')?.textContent.includes('返回任务'))
-    await click('.sidebar .entry button')
+    await see(() => !!document.querySelector('main [role=alert]') && !!document.querySelector('.desk-back')?.offsetWidth)
+    await click('.desk-back')
     await see(title => document.querySelector('main header h1')?.textContent === title, task.title)
     assert.ok(await js(() => document.querySelector('[aria-label=切换版本]').disabled))
     assert.deepEqual(decisions, ['select'])

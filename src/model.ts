@@ -365,9 +365,8 @@ export type Profile = {
 export const modelsOf = (p: Profile) => p.model ? [{ model: p.model, check: p.check }, ...(p.extra ?? [])] : []
 export type CliEntry = { id: string; tool: CliTool; path?: string; models: string[] }
 export type CliStatus = Tools & { tool: CliTool; at?: number }
-export type Theme = 'blade' | 'ink'
 export type Settings = {
-  theme?: Theme
+  theme?: 'light'
   // invalid：原来选过，但引用的服务不在了或设置损坏，要重新选
   executor: Role | { kind: 'invalid' }
   reviewer:
@@ -441,8 +440,6 @@ export type Model = {
 declare global {
   interface Window {
     workbench: {
-      // 开窗时已知的主题；浏览器预览里没有
-      theme?: string
       command: (msg: object) => void
       account?: (op: string, input?: unknown) => Promise<import('./account').AccountReply>
       subscribe: (

@@ -91,8 +91,8 @@ async function check(theme, count = 0) {
   }
   try {
     await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
-    await until(() => run(t => document.documentElement.dataset.theme === t && !!document.querySelector('main header'), theme))
-    if (small) await run(() => document.querySelector('[aria-label=展开右栏]').click())
+    await until(() => run(t => document.documentElement.dataset.theme === 'light' && !!document.querySelector('main header'), theme))
+    await run(() => document.querySelector('[aria-label=展开右栏]').click())
     await until(() => run(() => !!document.querySelector('.overview')))
     const metrics = await run(async () => {
       const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))

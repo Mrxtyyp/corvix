@@ -1,0 +1,343 @@
+/* 工作台只有标题栏负责拖动窗口。列表和工具使用独立列，正文从不靠负边距让位。 */
+.shell {
+  --rail: 70px;
+  --list: 0px;
+  --tools: 49px;
+  --panel: 0px;
+  --bar: 45px;
+  --wash: #f5f3ff;
+  height: 100dvh;
+  display: grid;
+  grid-template: var(--bar) minmax(0, 1fr) / var(--rail) var(--list) minmax(0,1fr) var(--panel) var(--tools);
+  grid-template-areas: "top top top top top" "rail list body panel tools";
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+.shell.with-list { --list: 281px }
+.shell.aside:not(.floating), .shell:has(> .cv-panel), .shell:has(> [aria-label="技能详情"]) { --panel: 343px }
+.shell.wide { --panel: clamp(405px, 33vw, 595px) }
+.shell > main { grid-area: body; overflow: hidden }
+.shell > .panel { grid-area: panel; background: white }
+.shell > .panel[hidden] { display: none }
+.shell > .sidebar { display: contents }
+.shell svg.lucide { stroke-width: 1.7 }
+.shell header, .shell .panel > nav { -webkit-app-region: no-drag; min-height: 0 }
+.shell main > header, .desk-heading, .shell .panel > nav {
+  flex: none; display: flex; align-items: center; height: 61px; padding: 0 16px 0 20px; gap: 10px; border-bottom: var(--line);
+}
+.shell main > header { overflow-x: auto; overflow-y: hidden }
+.shell main > header::-webkit-scrollbar { height: 4px }
+.shell header small, .desk-person small, .desk-rail .mark, .shell .desk-group, .desk-delivery small, .desk-speaker small {
+  color: var(--cx-text-muted); font-size: 12px; line-height: 1.55; font-weight: 400;
+}
+.shell main > header h1 { font-size: 16px; min-width: 66px; line-height: 23px }
+.shell header > span, .shell header > button, .shell header small { white-space: nowrap }
+.shell .panel > nav { padding: 0 10px; gap: 0; overflow-x: auto }
+.shell .panel > nav > button { padding: 0 7px; font-size: 13px }
+.shell .panel > nav > button.active { color: var(--violet); box-shadow: inset 0 -2px var(--violet) }
+.shell .panel > nav > .close { display: flex; align-self: center; padding: 3px }
+.shell button.primary:hover:not(:disabled) { background: var(--cx-accent-600) }
+.desk-top, .desk-top span, .desk-rail, .desk-tools, .desk-list, .desk-group, .desk-search, .desk-speaker, .desk-examples, .desk-home > small, .desk-delivery > div, .desk-palette label {
+  display: flex; align-items: center; gap: 9px;
+}
+.desk-top {
+  grid-area: top; background: #f6f6f8; border-bottom: var(--line); padding: 0 14px 0 94px;
+  font-size: 13px; color: #494b57; -webkit-app-region: drag;
+}
+.desk-top button { -webkit-app-region: no-drag }
+:root:has(dialog[open], .shade) .desk-top { -webkit-app-region: no-drag }
+.desk-top > b { color: var(--cx-text-primary); font-weight: 600; margin-right: 6px }
+.desk-top span > i { width: 7px; height: 7px; border-radius: 50%; background: #31b981 }
+.desk-top span > i.offline { background: var(--cx-danger-text) }
+.desk-top > span { padding-right: 17px; border-right: 1px solid #dcdde4; line-height: 18px }
+.desk-top .desk-global { position: absolute; left: 50%; translate: -50% 0; width: min(386px,35vw); padding-inline: 12px; color: var(--cx-text-muted); font-weight: 400; background: white }
+.desk-global kbd { margin-left: auto; font: inherit; font-size: 12px }
+.desk-top svg, .desk-global svg, .desk-list svg, .desk-home button svg { width: 16px; height: 16px }
+.desk-rail, .desk-tools, .desk-list { flex-direction: column; min-height: 0; min-width: 0 }
+.desk-rail { grid-area: rail; background: var(--cx-bg-void); border-right: var(--line); padding: 13px 0; gap: 16px }
+.desk-rail nav { display: flex; min-height: 0; flex-direction: column; gap: 4px; width: 100%; align-items: center; overflow-y: auto; scrollbar-width: none }
+.desk-rail .desk-logo { width: 40px; height: 40px; min-height: 40px; padding: 0; border-radius: 11px; box-shadow: 0 2px 3px #17182508 }
+.desk-logo img { width: 35px }
+.desk-rail nav button, .desk-tools button { position: relative; flex: none; font-size: 11px; font-weight: 500; border: 0; background: transparent; color: #565869; border-radius: 10px; padding: 0 }
+.desk-rail nav button { flex-direction: column; gap: 5px; width: 54px; height: 56px }
+.desk-rail .skills-entry > svg, .desk-rail .foot svg { width: 20px; height: 20px }
+.desk-rail nav button[aria-current], .desk-tools [aria-pressed=true],
+.desk-list [aria-current], .desk-palette button[aria-current] { background: var(--pick); color: var(--pick-text) }
+.desk-rail nav button[aria-current]::before { content: ''; position: absolute; left: -8px; width: 3px; height: 26px; background: var(--violet); border-radius: 0 4px 4px 0 }
+.desk-rail nav small, .desk-tools small { position: absolute; top: 1px; right: 4px; color: white; background: var(--cx-accent-500); border-radius: 18px; font-size: 10px; padding: 0 4px; min-width: 15px; line-height: 15px }
+.desk-rail .foot { display: grid; justify-items: center; gap: 12px; margin-top: auto }
+.desk-rail .account-entry { margin: 0; border: 0; font-size: 0; padding: 0; background: var(--pick) url('./avatars/me.svg') center / cover; border-radius: 50%; width: 34px; height: 34px }
+.desk-rail .account-entry > * { display: none }
+.desk-tools { grid-area: tools; padding-top: 15px; border-left: var(--line); gap: 11px; overflow-y: auto; scrollbar-width: none }
+.desk-tools button { width: 34px; height: 34px; border-radius: 7px }
+.desk-tools svg { width: 18px; height: 18px }
+.desk-tools small { top: -5px; right: -3px }
+.desk-tools hr { width: 22px; height: 1px; border: none; margin: 5px auto; background: var(--cx-border-default) }
+.desk-list { grid-area: list; background: var(--card); border-right: var(--line); gap: 0; align-items: stretch }
+.shell:not(.with-list) .desk-list { display: none }
+.desk-heading h1 { font-size: 17px; margin: 0; font-weight: 600 }
+.desk-list .desk-heading { border: none }
+.desk-heading > button { padding: 4px 6px; min-height: 27px }
+.desk-search { height: 34px; flex: none; background: white; border: var(--line); border-radius: 8px; padding: 0 10px; margin: 0 15px 12px; color: var(--muted) }
+.desk-search:focus-within { border-color: var(--cx-accent-border) }
+.desk-search input, .desk-palette input { flex: 1; min-width: 0; color: var(--cx-text-primary); font: inherit; background: transparent; border: none; outline: none }
+.desk-search input { font-size: 13px }
+.desk-list .tasks { flex: 1; min-height: 0; overflow-y: auto; padding: 0 10px 12px; scrollbar-width: thin }
+.desk-group { height: 29px; margin: 7px 5px 5px 10px }
+.desk-group .quiet { padding: 3px 5px; font-size: 12px; color: inherit }
+.desk-group .fold { min-width: 0; margin-left: -8px; justify-content: flex-start }
+.desk-group .fold svg { width: 14px }
+.desk-group .fold[aria-expanded=true] svg:first-child { rotate: 90deg }
+.desk-list .item, .desk-person, .desk-add { border: none; background: transparent; text-align: left; width: 100%; justify-content: flex-start; padding: 8px 10px; min-height: 38px; border-radius: 9px; gap: 11px }
+.desk-person { min-height: 62px }
+.desk-avatar { display: block; width: 36px; height: 36px; border-radius: 31%; flex: none }
+.desk-person span, .desk-list .name { min-width: 0; flex: 1 }
+.desk-person b, .desk-person small, .desk-list .name, .desk-list .mark, .desk-group .fold span, .desk-palette span, .desk-delivery > button > span, .desk-inbox section button > span {
+  display: block; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;
+}
+.desk-person b { font-weight: 550; margin-bottom: 2px }
+.desk-list .mark { font-size: 11px; max-width: 44% }
+.desk-list .entry { display: flex; padding: 13px; border-top: var(--line); gap: 7px }
+.desk-list .entry button { flex: 1; font-size: 13px; padding: 4px 6px }
+.shell .desk-scroll { flex: 1; overflow-y: auto; min-height: 0; padding: 0 19px 18px }
+.shell .desk-inbox > nav { height: 46px; padding: 0 13px; gap: 8px }
+.desk-inbox section h3, .desk-usage h3 { font-size: 13px; color: var(--muted); margin: 22px 0 7px; font-weight: 550 }
+.desk-inbox section button { text-align: left; align-items: stretch; flex-direction: column; background: none; border: 0; border-radius: 0; padding: 14px 2px; width: 100%; border-bottom: var(--line); gap: 4px }
+.desk-inbox section button > div, .desk-totals { display: flex; align-items: center; justify-content: space-between }
+.desk-inbox section b { font-weight: 550; overflow-wrap: anywhere; white-space: normal }
+.desk-inbox section button > span, .desk-inbox small, .desk-run small { font-size: 12px; color: var(--cx-text-muted) }
+.desk-inbox > .quiet { padding-block: 14px; color: var(--violet); border-top: var(--line) }
+.desk-clear { margin: 70px 0; display: grid; place-items: center; gap: 12px; color: var(--muted) }
+.desk-usage p, .desk-totals { color: var(--muted); font-size: 13px; margin: 16px 0 }
+.desk-totals b { display: block; color: var(--cx-text-primary); font-size: 19px }
+.desk-run { display: grid; gap: 5px; border-top: var(--line); padding: 15px 0; overflow-wrap: anywhere }
+.desk-run > b { font-weight: 550 }
+.desk-run span { color: var(--muted); font-size: 13px }
+.desk-record > h2 { margin: 12px 0 20px; font-size: 24px }
+.desk-record p { white-space: pre-wrap; line-height: 1.85 }
+.desk-record > h3 { margin: 30px 0 10px }
+.desk-record > .row { margin-bottom: 24px }
+.desk-record .ac-history { border-top: var(--line); border-radius: 0 }
+
+
+/* 对话、协作入口与执行详情 */
+.desk-home {
+  flex: 1; min-height: 0; overflow-y: auto; display: flex; align-items: center; flex-direction: column;
+  padding: 24px max(24px, calc((100% - 736px) / 2)) 22px; color: var(--muted);
+}
+.desk-greeting { margin: auto 0 40px; text-align: center }
+.desk-greeting .desk-avatar { width: 70px; height: 70px; margin: 0 auto }
+.desk-greeting h2 { font-size: 28px; letter-spacing: -.6px; line-height: 1.45; font-weight: 600; color: var(--cx-text-primary); margin: 24px 0 8px }
+.desk-greeting p { font-size: 15px; margin: 0 }
+.desk-compose, .shell .composer {
+  flex: none; padding: 12px 14px; border: 1px solid var(--soft-line); background: #fff;
+  box-shadow: 0 3px 12px #21203608,0 1px 3px #15142605; border-radius: 17px;
+}
+.desk-compose { width: 100%; padding: 16px 20px; border-color: var(--cx-accent-border); box-shadow: 0 0 0 3px var(--wash),0 6px 20px #2323410a }
+.desk-compose:focus-within, .shell .composer:focus-within { border-color: #977ff8; box-shadow: 0 0 0 3px var(--wash) }
+.desk-compose textarea, .desk-compose textarea:hover { border: none; padding: 4px 2px; display: block; width: 100%; height: 105px; resize: none; outline: none; font-size: 16px; color: var(--cx-text-primary) }
+.desk-compose .row { margin-top: 4px; font-size: 13px; gap: 4px }
+.desk-compose .muted { margin-left: 10px; border-left: var(--line); padding-left: 14px }
+.desk-compose .primary { border-radius: 50%; width: 34px; height: 34px; padding: 0 }
+.desk-compose .primary:disabled { opacity: .7 }
+.desk-compose .row svg { width: 18px; height: 18px }
+.desk-examples { flex-wrap: wrap; justify-content: center; margin: 45px 0 28px }
+.desk-examples button { font-size: 13px; min-height: 33px }
+.desk-home > small { color: var(--cx-text-muted); font-size: 12px; margin: 58px 0 auto }
+.desk-home.recent > small { margin: 12px 0 0 }
+.desk-home.recent textarea { height: 66px; font-size: 15px }
+.desk-feed { flex: 1; width: 100%; padding: 25px 0 35px; color: var(--cx-text-primary) }
+.desk-speaker { margin: 22px 0 13px }
+.desk-request, .shell .bubble.mine { margin: 0 0 14px auto; background: var(--wash); width: fit-content; max-width: 85%; padding: 13px 16px; border-radius: 14px 4px 14px 14px; white-space: pre-wrap; overflow-wrap: anywhere }
+.desk-delivery { margin-left: 46px; border: var(--line); border-radius: 14px; overflow: hidden; box-shadow: 0 2px 4px #22224205 }
+.desk-delivery > div { padding: 12px 16px; overflow-wrap: anywhere }
+.desk-delivery > div:first-child { background: #f9f8ff }
+.desk-delivery > div > svg { color: var(--violet) }
+.desk-delivery > button { background: white; border: 0; border-top: var(--line); border-radius: 0; width: 100%; justify-content: flex-start; padding: 13px 15px; text-align: left; gap: 11px }
+.desk-delivery .desk-avatar { width: 28px; height: 28px }
+.desk-delivery > button > span { flex: 1; color: var(--muted); font-size: 13px }
+.desk-delivery > button > b { max-width: 38%; overflow: hidden; text-overflow: ellipsis }
+.desk-delivery > div:last-child { border-top: var(--line) }
+.shell .bubble.mine::before { display: none }
+.shell .bubble.mine { margin-block: 12px }
+.shell .talk { gap: 9px; padding-top: 24px }
+.shell .bubble:not(.mine) { position: relative; padding-left: 47px }
+.shell .bubble .text { font-size: 15px; line-height: 1.8 }
+.shell .composer { margin-block: 10px 20px; padding: 8px 10px }
+.shell .composer textarea { min-height: 74px; font-size: 15px }
+.shell .composer .row .primary { border-radius: 20px }
+.shell.workspace main > .panel { flex: 1; border: none; overflow: hidden }
+.shell.workspace main > .panel > nav { padding-inline: 20px; gap: 18px; height: 48px }
+.shell .ac-body { grid-template-columns: 281px minmax(0, 1fr) }
+.shell .ac-list { padding: 14px 12px }
+.shell .ac-list :is(.ac-person, .tc-item)[aria-current] { background: var(--pick); color: var(--pick-text) }
+.shell .ac-search { border-radius: 8px }
+.shell .ac-face, .shell .wf-icon { color: var(--violet); background: var(--wash); border-color: var(--pick) }
+.shell .tc-tabs button[aria-pressed=true], .shell .service-tabs button[aria-pressed=true] { color: var(--pick-text) }
+.shell .ac-details, .shell .tc-detail { max-width: 900px }
+.shell dialog { box-shadow: var(--cx-shadow-elevated); border-radius: 16px }
+.shell dialog::backdrop { background: var(--cx-backdrop); backdrop-filter: blur(4px) }
+.shell dialog:has(.desk-palette) { margin-top: min(19vh, 180px); width: min(700px, 85vw); padding: 0; overflow: hidden }
+.shell dialog:has(.desk-palette) > .row { position: absolute; top: 11px; right: 14px }
+.shell dialog:has(.desk-palette) h2 { display: none }
+.desk-palette label { padding: 16px 54px 16px 18px; border-bottom: var(--line); font-size: 17px }
+.desk-palette > div { max-height: 47vh; overflow-y: auto; padding: 8px }
+.desk-palette button { width: 100%; border: none; background: none; justify-content: space-between; padding: 12px 14px }
+.desk-palette small { color: var(--muted); max-width: 42%; overflow: hidden; text-overflow: ellipsis }
+.desk-palette p { padding: 11px 20px; margin: 0; border-top: var(--line); color: var(--muted); font-size: 12px }
+.shell .account-box .account-login button { min-height: 37px }
+.shell dialog:has(.service-tabs) { width: min(950px, 92vw) }
+.shell dialog:has(.wf) { width: 97vw; height: 95vh }
+.shell .wf-board { background-color: #fafafd }
+.shell .board { background-color: #f8f8fc }
+.shell.floating > :is(.desk-inbox, .desk-usage) {
+  position: fixed; z-index: 4; inset: var(--bar) var(--tools) 0 auto;
+  width: 343px; box-shadow: var(--cx-shadow-elevated);
+}
+
+/* 主区先让出列表，再允许工具覆盖。所有浮层避让系统标题栏。 */
+@media (max-width: 1300px) {
+  .shell.with-list.aside { --list: 248px }
+  .shell.wide { --panel: 400px }
+  .shell main > header { padding-inline: 12px; gap: 6px }
+  .shell main > header .project { display: none }
+}
+@media (max-width: 1170px) {
+  .shell.with-list.aside { --list: 0px }
+  .shell.with-list.aside .desk-list { display: none }
+  .shell .ac-body { grid-template-columns: 235px minmax(0, 1fr) }
+  .shell .ac-list { padding-inline: 8px }
+  .shell .ac-details { padding: 24px 20px }
+  .shell .desk-back { display: none }
+}
+@media (max-width: 940px) {
+  .shell, .shell.with-list, .shell.aside:not(.floating), .shell:has(> .cv-panel), .shell:has(> [aria-label="技能详情"]) {
+    --rail: 0px; --list: 0px; --panel: 0px; --tools: 42px;
+  }
+  .shell > .sidebar { display: none }
+  .shell .sidebar.opened { display: flex; position: fixed; inset: var(--bar) auto 0 0; z-index: 8; background: white; box-shadow: var(--cx-shadow-elevated) }
+  .sidebar.opened .desk-rail { width: 66px }
+  .shell .sidebar.opened .desk-list { display: flex; width: 269px }
+  .shell .mobile { display: flex; padding: 4px 6px; background: transparent }
+  .shell > .shade { position: fixed; inset: 0; z-index: 7; display: block; border: 0; background: var(--cx-backdrop) }
+  .shell > .panel { position: fixed; z-index: 3; inset: var(--bar) var(--tools) 0 auto; width: min(520px, 84vw); box-shadow: var(--cx-shadow-elevated) }
+  .shell .ac-body { grid-template-columns: 205px minmax(0,1fr) }
+  .desk-top .desk-global { font-size: 12px; width: 34vw }
+  .desk-top > b { display: none }
+  .shell main > header, .shell .panel > nav { height: 51px }
+  .shell main > header .desk-avatar { display: none }
+  .shell .desk-list .entry button { min-height: 34px }
+}
+@media (max-height: 820px) {
+  .desk-rail { padding-block: 8px; gap: 8px }
+  .desk-rail nav { gap: 2px }
+  .desk-rail nav button { height: clamp(39px, calc((100dvh - 230px) / 9), 55px); gap: 2px }
+  .desk-rail .foot { gap: 6px }
+  .desk-greeting { margin-bottom: 25px }
+  .desk-examples { margin-block: 25px 10px }
+  .desk-home > small { margin-top: 25px }
+  .desk-compose textarea { height: 80px }
+}
+@media (max-height: 620px) {
+  .desk-home { padding-block: 12px }
+  .desk-home.recent { overflow: hidden }
+  .desk-home.recent .desk-feed { overflow-y: auto; min-height: 0; padding-block: 4px 14px }
+  .desk-home.recent textarea { min-height: 40px; height: 42px }
+  .desk-greeting .desk-avatar { width: 42px; height: 42px }
+  .desk-greeting h2 { font-size: 21px; margin-top: 10px }
+  .desk-compose textarea { height: 56px }
+  .shell .desk-compose { padding: 9px }
+  .desk-greeting { margin-bottom: 14px }
+  .desk-home > small { margin-top: 14px }
+  .desk-rail .desk-logo { display: none }
+  .desk-rail nav button { height: 33px; gap: 3px; flex-direction: row; font-size: 10px }
+  .desk-rail .skills-entry > svg { width: 14px; height: 14px }
+  .desk-rail nav button[data-section="home"] svg { width: 12px }
+}
+
+
+/* 本机账号和模型设置共用单一入口，小窗口回到顶部标签。 */
+.shell dialog { background: var(--base) }
+.settings-body { min-width: 0 }
+.settings-body > .form:first-child { margin-top: 0; border-top: 0 }
+.login-intro { display: none }
+@media (min-width: 1000px) and (min-height: 670px) {
+  .shell dialog[open]:has(.service-tabs) {
+    display: grid; grid-template-columns: 200px minmax(0,1fr); grid-template-rows: auto auto minmax(0,1fr);
+    height: min(750px, 89vh); width: min(1024px, 91vw); padding: 0; overflow: hidden;
+  }
+  dialog:has(.service-tabs) > .row { grid-area: 1 / 2; padding: 25px 28px 10px }
+  dialog:has(.service-tabs) > [role=alert] { grid-area: 2 / 2; margin: 6px 26px; max-height: 18vh; overflow: auto }
+  .shell .service-tabs { grid-area: 1 / 1 / 4 / 2; flex-direction: column; margin: 0; padding: 24px 14px; background: var(--card); border: none; border-right: var(--line) }
+  .shell .service-tabs::before { content: '设置'; margin: 0 12px 17px; font-size: 17px; font-weight: 600 }
+  .shell .service-tabs button { border: 0; justify-content: flex-start; border-radius: 8px; padding: 11px 12px; background: transparent }
+  .shell .service-tabs button[aria-pressed=true] { background: var(--pick) }
+  .settings-body { grid-area: 3 / 2; overflow: auto; padding: 0 28px 24px }
+  .shell dialog[open]:has(.login-intro) {
+    position: fixed; width: 818px; min-height: 470px; padding: 32px 32px 32px 348px;
+    background: linear-gradient(to right, #f6f5fc 310px, white 310px);
+  }
+  .login-intro { display: flex; flex-direction: column; position: absolute; inset: 32px auto 30px 30px; width: 246px }
+  .login-intro strong { display: flex; gap: 10px; align-items: center; font-size: 17px }
+  .login-intro img { width: 34px }
+  .login-intro strong { margin-bottom: 30px }
+  .login-intro::before { content: ''; order: 1; background: url('./sign-in.png') center / cover; aspect-ratio: 16/9; border-radius: 12px }
+  .login-intro > :not(strong) { order: 2 }
+  .login-intro h2 { font-size: 22px; margin: auto 0 5px; line-height: 1.55 }
+  .login-intro p { color: var(--muted); font-size: 13px; line-height: 1.8; margin-bottom: auto }
+  .login-intro .quiet { justify-content: flex-start; color: var(--violet); padding-left: 0 }
+}
+.desk-author { display: flex; gap: 9px; align-items: center; font-size: 14px }
+.desk-author .desk-avatar { position: absolute; left: 0; top: 1px; width: 34px; height: 34px }
+.shell .desk-author time { font-size: 12px; color: var(--muted) }
+.desk-activity > small { display: block; margin-bottom: 15px }
+.ac-heading .desk-avatar { width: 54px; height: 54px }
+.shell .ac-spec { grid-template-columns: 102px minmax(0,1fr); gap: 21px; padding: 8px 0 }
+.shell .ac-spec dd { font-size: 14px }
+.shell .tc-detail h2 { font-size: 24px }
+.shell .tc-compose { flex-direction: column }
+.shell .tc-compose textarea { min-height: 100px }
+.shell .tc-copy { line-height: 1.85 }
+.shell .tc-people .row svg { color: var(--violet) }
+.shell .tc-next { background: #fafafd }
+.shell .tc-tabs button { display: flex; justify-content: space-between }
+.shell .desk-record h3, .shell .ac-details h3 { font-size: 15px }
+@media (min-width: 1160px) {
+  .shell .ac-details:has(.desk-activity) {
+    width: auto; max-width: none; padding: 35px min(5vw, 76px) 35px 48px; margin: 0 319px 0 0;
+  }
+  .ac-scroll:has(.desk-activity) { position: relative }
+  .shell .ac-details .desk-activity {
+    position: absolute; right: 0; top: 0; width: 319px; min-height: 100%; padding: 22px;
+    margin-top: 0; border: none; border-left: var(--line);
+  }
+  .desk-activity .ac-history { padding: 14px 0 }
+  .shell .tc:has(.tc-search) {
+    display: grid; grid-template-columns: 281px minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto auto minmax(0,1fr);
+  }
+  .shell .tc:has(.tc-search) > header { grid-area: 1 / 1 / 2 / 3 }
+  .shell .tc:has(.tc-search) > [role=alert] { grid-column: 1 / -1; grid-row: 2 }
+  .shell .tc:has(.tc-search) > [role=alert] + [role=alert] { grid-row: 3 }
+  .shell .tc-search { grid-area: 4 / 1; margin: 14px 14px 8px; padding-inline: 9px }
+  .shell .tc-tabs { grid-area: 5 / 1; padding: 4px 14px 12px; flex-wrap: wrap; gap: 4px; background: var(--card); border-right: var(--line) }
+  .shell .tc-tabs button { padding: 5px 8px; border: none; font-size: 12px; border-radius: 6px; min-height: 27px; gap: 5px }
+  .shell .tc-tabs button[aria-pressed=true] { background: var(--pick) }
+  .shell .tc:has(.tc-search) .ac-body { display: contents }
+  .shell .tc:has(.tc-search) .ac-list { grid-area: 6 / 1; padding-top: 10px }
+  .shell .tc:has(.tc-search) :is(.ac-scroll, .ac-missing) { grid-area: 4 / 2 / 7 / 3; border-left: var(--line) }
+}
+@media (min-width: 1360px) {
+  /* 右侧审批仍使用任务原有的文本框与确认回执，不重复创建控制器。 */
+  .shell .tc-detail:not(.wf-execution) {
+    display: grid; grid-template-columns: minmax(0, 1fr) 319px; column-gap: 34px; width: 100%; max-width: 1280px;
+    padding: 28px 24px 40px 36px;
+  }
+  .shell .tc-detail:not(.wf-execution) > * { grid-column: 1; min-width: 0 }
+  .shell .tc-detail:not(.wf-execution) > .tc-next {
+    grid-column: 2; grid-row: 1 / span 10; align-self: start; position: sticky; top: 18px;
+    max-height: calc(100dvh - 155px); overflow-y: auto; padding: 16px; gap: 16px;
+  }
+  .shell .tc-next .tc-compose select { max-width: 100%; width: 100% }
+  .shell .tc-next .tc-compose textarea { min-height: 120px }
+}

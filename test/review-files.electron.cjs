@@ -131,7 +131,7 @@ async function check(theme) {
     w.child.on('message', post)
     ipcMain.on('command', command)
     await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
-    if (small) await click('[aria-label=展开右栏]')
+    await click('[aria-label=展开右栏]')
     await until(() => run(() => {
       const b = [...document.querySelectorAll('.panel nav button')].find(x => x.textContent.includes('变更'))
       if (b?.getAttribute('aria-current') === 'true') return !!document.querySelector('.layer summary')

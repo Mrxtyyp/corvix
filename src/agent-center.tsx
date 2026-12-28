@@ -8,6 +8,7 @@ import * as pick from './open-request'
 import { Modal } from './views'
 import { askSkills } from './skills'
 import { mark, when } from './sidebar'
+import { Avatar } from './avatar'
 
 const icons = { bot: Bot, code: Code2, check: ShieldCheck, compass: Compass, pen: PenTool, layers: Layers }
 const labels = { bot: '助手', code: '开发', check: '审查', compass: '调研', pen: '写作', layers: '架构' }
@@ -116,7 +117,7 @@ export function AgentCenter({ data, send, blocked, notice, menu, chosen, choose,
       <header>
         {menu}
         {editor && <button className="quiet" aria-label="返回智能体列表" disabled={pending} onClick={() => { edit(undefined); warn('') }}><ArrowLeft /></button>}
-        <h1>{editor ? editor.original ? '编辑智能体' : editor.copying ? '复制智能体' : '创建智能体' : '智能体'}</h1>
+        <h1>{editor ? editor.original ? '编辑智能体' : editor.copying ? '复制智能体' : '创建智能体' : '成员'}</h1>
         {!editor && <button className="primary end" disabled={off} onClick={() => form()}><Plus />创建智能体</button>}
       </header>
       {(failure || notice) && !confirm && <div role="alert">{failure || notice}</div>}
@@ -145,7 +146,7 @@ export function AgentCenter({ data, send, blocked, notice, menu, chosen, choose,
             <div className="ac-group">我的智能体 <span>{filtered.length}</span></div>
             {filtered.map((a) => (
               <button className="ac-person" key={a.id} aria-current={current === a || undefined} onClick={() => { choose(a.id); warn('') }}>
-                <Face icon={a.icon} />
+                <Avatar icon={a.icon} />
                 <span className="grow"><b>{a.name}</b><small>{engine(a.executor, data)}</small></span>
                 <span className={'ac-dot ' + (!a.enabled ? 'off' : running(a) ? 'busy' : '')} title={!a.enabled ? '已停用' : running(a) ? '执行中' : '就绪'} />
               </button>
@@ -181,7 +182,7 @@ function Details({ a, data, chats, running, disabled, onEdit, copy, toggle, star
   return (
     <div className="ac-scroll"><div className="ac-details">
       <div className="ac-heading">
-        <Face icon={a.icon} />
+        <Avatar icon={a.icon} />
         <div className="grow"><h2>{a.name}</h2><small>{!a.enabled ? '已停用' : running ? '正在执行' : '空闲'} · {chats.length} 个对话</small></div>
         <button className="primary" disabled={disabled || !a.enabled || !!problem} onClick={start}><MessageSquare />新对话</button>
       </div>
@@ -202,8 +203,9 @@ function Details({ a, data, chats, running, disabled, onEdit, copy, toggle, star
         </dl>
         <details className="ac-instructions"><summary>岗位提示词</summary><p>{a.prompt}</p></details>
       </section>
-      <section>
-        <h3>历史对话</h3>
+      <section className="desk-activity">
+        <h3>岗位动态</h3>
+        <small>{chats.length} 个对话 · {chats.filter(t => t.op).length} 个执行中</small>
         {!chats.length && <p className="muted">还没有对话。点击“新对话”开始。</p>}
         {chats.map((t) => (
           <button key={t.id} className="ac-history" onClick={() => select(t.id)}>

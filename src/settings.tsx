@@ -48,6 +48,7 @@ export function SettingsPage({ data, send, error, close, lost = false, initialTa
         <button disabled={saving || readOnly} aria-pressed={tab === 'cli'} onClick={() => select('cli')}><Terminal />本机 CLI</button>
         <button disabled={saving || readOnly} aria-pressed={tab === 'roles'} onClick={() => select('roles')}><Bot />执行与复核</button>
       </div>
+      <div className="settings-body">
       <SettingsStatus.Provider value={{ readOnly, serial: data.serial, profiles: s.profiles, uncertain: () => setUnknown(true) }}>
         {tab === 'cli' ? (
           <CliCatalog data={data} send={send} error={error} close={close} />
@@ -66,6 +67,7 @@ export function SettingsPage({ data, send, error, close, lost = false, initialTa
           </>
         )}
       </SettingsStatus.Provider>
+      </div>
     </Modal>
   )
 }
