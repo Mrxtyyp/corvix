@@ -48,6 +48,17 @@ class SigningTests(unittest.TestCase):
                     detail.replace('runtime', 'adhoc'), detail.replace('mac', 'other')):
             self.assertRaises(ValueError, signing.check_details, bad, TEAM, 'tool', 'com.example.mac')
 
+    def test_bad_profile_and_timeout_never_retry(self):
+        import subprocess
+        with patch('notarize.subprocess.run', side_effect=subprocess.TimeoutExpired('submit', 5)) as tool:
+            for profile in ('', ' ', '--force'):
+                self.assertRaises(ValueError, notarize.notary, profile, 'submit', 'test.dmg')
+            tool.assert_not_called()
+            self.assertRaises(RuntimeError, notarize.notary, 'profile', 'submit', 'test.dmg')
+            self.assertEqual(tool.call_count, 1)
+            self.assertEqual(tool.call_args.args[0][0], '/usr/bin/xcrun')
+            self.assertGreater(tool.call_args.kwargs['timeout'], 0)
+
     def test_nested_code_first(self):
         with TemporaryDirectory() as name:
             bundle = Path(name) / 'Corvix.app'

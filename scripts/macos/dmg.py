@@ -165,17 +165,17 @@ def verify_dmg(dmg, temp, expected, commit, team=None, assess=False):
     from ds_store import DSStore
     if team:
         signing.verify_signature(dmg, team, 'image', IDENTIFIER + '.dmg')
-    run('hdiutil', 'verify', dmg)
+    run('/usr/bin/hdiutil', 'verify', dmg)
     volume = temp / 'mounted'
     volume.mkdir()
-    run('hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', volume, dmg)
+    run('/usr/bin/hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', volume, dmg)
     try:
         verify_volume(volume, commit)
         with DSStore.open(str(volume / '.DS_Store'), 'r') as layout:
             for name, point in POSITIONS.items():
                 check(tuple(layout[name]['Iloc']) == point, '访达图标位置不符')
         installed = volume / 'Corvix.app'
-        run('codesign', '--verify', '--deep', '--strict', installed)
+        run('/usr/bin/codesign', '--verify', '--deep', '--strict', installed)
         info = plistlib.loads((installed / 'Contents/Info.plist').read_bytes())
         check(info['CFBundleIdentifier'] == IDENTIFIER and info['CorvixCommit'] == commit, '应用身份不符')
         if team:
@@ -190,10 +190,28 @@ def verify_dmg(dmg, temp, expected, commit, team=None, assess=False):
         if expected is not None:
             check(actual == expected, '映像与签名前后核验的副本不一致')
         if assess:
-            run('spctl', '--assess', '--type', 'execute', '--verbose=4', installed)
+            run('/usr/sbin/spctl', '--assess', '--type', 'execute', '--verbose=4', installed)
         return actual
     finally:
-        run('diskutil', 'eject', volume)
+        run('/usr/sbin/diskutil', 'eject', volume)
+
+
+def publish(candidate, final):
+    # 校验文件先在候选包的临时目录刷盘，两个目标都独占创建，不覆盖已有文件。
+    checksum = final.with_suffix('.dmg.sha256')
+    staged = candidate.parent / checksum.name
+    value = digest(candidate)
+    with staged.open('x') as f:
+        f.write(value + '  ' + final.name + '\n')
+        f.flush()
+        os.fsync(f.fileno())
+    os.link(staged, checksum)
+    try:
+        os.link(candidate, final)
+    except OSError:
+        checksum.unlink()
+        raise
+    return value
 
 
 def main():
@@ -247,11 +265,8 @@ def main():
         if identity:
             signing.sign_image(dmg, identity, IDENTIFIER + '.dmg')
         verify_dmg(dmg, temp, expected, commit, args.team)
-        line = digest(dmg) + '  ' + dmg.name + '\n'
-        os.link(dmg, final)
-        with checksum.open('x') as f:
-            f.write(line)
-        print('Developer ID · 待公证' if identity else '本地临时签名 · 未公证', line, end='')
+        value = publish(dmg, final)
+        print('Developer ID · 待公证' if identity else '本地临时签名 · 未公证', value, final.name)
 
 
 if __name__ == '__main__':

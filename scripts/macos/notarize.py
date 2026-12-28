@@ -10,12 +10,13 @@ import subprocess
 import tempfile
 from uuid import UUID
 
-from dmg import check, digest, run, verify_dmg
+from dmg import check, digest, publish, run, verify_dmg
 from signing import validate_team
 
 
 def notary(profile, action, target):
-    cmd = ['xcrun', 'notarytool', action, str(target), '--keychain-profile', profile]
+    check(profile.strip() and not profile.startswith('-'), '请指定有效的公证钥匙串配置名称')
+    cmd = ['/usr/bin/xcrun', 'notarytool', action, str(target), '--keychain-profile', profile]
     if action != 'log':
         cmd.extend(['--output-format', 'json'])
     if action == 'submit':
@@ -23,7 +24,11 @@ def notary(profile, action, target):
     if action == 'wait':
         cmd.extend(['--timeout', '5m'])
     # 不把原始请求、钥匙串信息或失败响应写入发布包和日志。
-    reply = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    timeout = {'submit': 1800, 'wait': 360}.get(action, 120)
+    try:
+        reply = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f'Apple {action} 超时。请核实原提交，勿重新提交。') from None
     if reply.returncode:
         raise RuntimeError(f'Apple {action} 未正常返回，退出码 {reply.returncode}。请核实原提交，勿重新提交。')
     return json.loads(reply.stdout)
@@ -110,27 +115,14 @@ def finish_locked(image, profile, record, request, recover_id):
         candidate = temp / final.name
         shutil.copyfile(image, candidate)
         check(digest(candidate) == request['sha256'], '装订前文件变动')
-        run('xcrun', 'stapler', 'staple', candidate)
-        run('xcrun', 'stapler', 'validate', candidate)
-        run('spctl', '--assess', '--type', 'open', '--context', 'context:primary-signature',
+        run('/usr/bin/xcrun', 'stapler', 'staple', candidate)
+        run('/usr/bin/xcrun', 'stapler', 'validate', candidate)
+        run('/usr/sbin/spctl', '--assess', '--type', 'open', '--context', 'context:primary-signature',
             '--verbose=4', candidate)
         verify_dmg(candidate, temp, None, request['commit'], request['team'], assess=True)
-        value = digest(candidate)
-        line = value + '  ' + final.name + '\n'
-        # 在临时目录完成写入和刷盘，再独占发布，写入中断不会留下半份校验文件。
-        staged_checksum = temp / checksum.name
-        with staged_checksum.open('x') as f:
-            f.write(line)
-            f.flush()
-            os.fsync(f.fileno())
-        os.link(staged_checksum, checksum)
-        try:
-            os.link(candidate, final)
-        except OSError:
-            checksum.unlink()
-            raise
+        value = publish(candidate, final)
         store(record, {**data, 'stapledSHA256': value, 'gatekeeper': 'accepted'})
-        print('装订与系统评估通过，文件仅保存在本机。', line, end='')
+        print('装订与系统评估通过，文件仅保存在本机。', value, final.name)
 
 
 def main():
