@@ -4,6 +4,17 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a21-first-use"></a>
+
+## First use and missing roles · 2026-12-28
+
+[#222](https://github.com/iquhe/corvix/issues/222) reuses the shared service and CLI catalog for conversations, canvas and members. Tested client revision `f2857f7`.
+
+- The maintainer used Corvix and an existing Codex subscription to implement the shared form’s field order in an isolated copy. Development, testing and architecture review each ran once. Both reviewers checked the same version. Acceptance survived restart.
+- A fresh profile exposes both setup routes. Saving made zero model requests. A confirmed check sent three fixed samples to a loopback service. Use in this conversation and recipient consent enabled input without changing the global CLI or sending project data. Stale service and check references were rejected.
+- Adding a developer from a plan reused the project and model. The role started read-only. The plan retained its goal and indicated the missing write permission. Read-only review needed no developer. Canvas showed media fields first. The chat model ID was fully visible above the action bar in a short window.
+- Computer Use on a Mac and independent testing and architecture review covered the corrected client. Node 22.14 passed 1,088 tests, 11 upgrade checks, 31 desktop scripts and 10 extra modes. External vendor billing and the system Keychain were outside this loopback test.
+
 <a id="a21-drafts"></a>
 
 ## 2026-12-28 · Resume an answer or workflow setup

@@ -101,10 +101,14 @@ For a unique match on the same account and model, choose 更新旧版授权 (Upd
 
 ### Start a project conversation
 
-1. **Choose an executor and a reviewer.** Open 模型与工具 (Models and tools) using the gear at the bottom left. Register a service or a signed-in CLI once and select it under 执行与复核 (Execution and review). API models for chat and execution must pass the tool call check. 远程检测 (Remote check) sends sample requests that may incur charges.
-2. **Start a conversation.** Select 项目对话 (project conversation), pick a Git repository, check who will receive the content, then agree. Conversations start in 只读讨论 (read-only). Switch to 允许改代码 (allow changes) when you are ready.
+1. **Open a project.** On the [home screen](docs/assets/desk-first.png), select 项目对话 and open a local project. If Codex is unavailable, [check the CLI path or connect a model service](docs/assets/desk-cli-fix.png). Register your endpoint, credentials or CLI path once in shared settings.
+2. **Select a model.** Enter the chat model ID in [Model services](docs/assets/desk-chat-models.png) and save. The optional 远程检测 action sends up to three fixed samples and may incur charges. An API model must pass the tool check before use in chat. Select 用于当前对话, verify the destination and select 同意，继续 if prompted. This sends no conversation content and leaves other chats and the global executor unchanged.
 3. **Approve changes.** With a model service, you approve every patch and every command. Codex edits the task worktree directly inside its sandbox and asks only when it needs network access or wants to write elsewhere.
 4. **Review and accept.** Request a review under 变更 (Changes) in the right panel, then record your evidence for each criterion under 验收 (Acceptance).
+
+![Use a checked model in the current conversation](docs/assets/desk-use-here.png)
+
+If a plan needs a developer, select [补充开发岗](docs/assets/desk-fill-role.png). From a project conversation the editor can reuse its project and model reference. Roles start read-only. Verify the directory and explicitly enable isolated worktree edits when needed. Save, then select 返回计划 and review the assignments and permissions before dispatch. Canvas shares the same service list and shows image and video fields first.
 
 **Resume after an interruption**
 
