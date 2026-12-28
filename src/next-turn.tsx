@@ -14,7 +14,8 @@ export function NextTurns({ m, data }: { m: Model; data: Data }) {
   const off = !!failure || history || busy
   const rev = t.queueRev ?? 0
   useEffect(() => () => stop.current?.(), [])
-  if (!items.length || history) return null
+  const returned = t.chat?.unsent
+  if ((!items.length && !returned) || history) return null
   function command(action: string, fields: Record<string, unknown>) {
     if (off || stop.current) return
     const id = crypto.randomUUID()
@@ -31,10 +32,14 @@ export function NextTurns({ m, data }: { m: Model; data: Data }) {
     send('next-turn', { action, queueRev: rev, ...fields, id })
   }
   const cancel = () => command('cancel', { preview: preview?.id })
-  const unavailable = failure || (t.op ? '当前轮结束后再确认发送' : t.chat?.unsent ? '请先处理退回的插话' :
+  const unavailable = failure || (t.reviews?.some(r => r.status === 'sending') ? '等待独立复核完成' : t.op ? '当前轮结束后再确认发送' : t.chat?.unsent ? '请先处理退回的插话' :
     !data.chatTarget?.ok || !data.chatTarget.granted ? '请先确认当前接收方' : t.readOnly ? '当前只读' : '')
   return <div className="next-turns">
-    <details>
+    {returned && <div className="row next-returned" role="status">
+      <small>上一轮的补充消息已退回草稿。可将当前文字转入下一轮，或保留输入并解除标记。</small>
+      <button disabled={off} onClick={() => command('resolve-return', { returned: returned.id, confirm: true })}>已处理，不发送</button>
+    </div>}
+    {items.length > 0 && <details>
       <summary><ListOrdered />下一轮待发 · {items.length}<small>仅保存在本机，不会自动发送</small><ChevronDown /></summary>
       <div className="next-list">
         {items.map((item,i) => <div key={item.id}>
@@ -47,8 +52,8 @@ export function NextTurns({ m, data }: { m: Model; data: Data }) {
       </div>
       <div className="row"><small>{unavailable || '按顺序发送，每次只发第一条'}</small>
         <button disabled={off || !!unavailable} className="end" onClick={() => command('prepare', { item: items[0].id })}><Send />预览第一条</button></div>
-      {error && <p role="alert">{error}</p>}
-    </details>
+    </details>}
+    {!editing && !preview && error && <p role="alert">{error}</p>}
     {editing && <Modal title="编辑待发消息" close={() => edit(undefined)}>
       <textarea data-initial-focus aria-label="待发内容" rows={5} value={editing.text} readOnly={off} onChange={e => edit({ ...editing, text: e.target.value })}/>
       {error && <p role="alert">{error}</p>}
@@ -60,8 +65,10 @@ export function NextTurns({ m, data }: { m: Model; data: Data }) {
     </Modal>}
     {preview && !failure && <Modal title="核对下一轮" close={busy ? undefined : cancel}>
       <div className="next-preview">
-        <b>{preview.agent || preview.name} · {preview.model}</b>
-        <p>{preview.base || preview.host} · {preview.billing} · {preview.access === 'write' ? '允许改代码' : '只读讨论'}</p>
+        <b>{preview.agent ? preview.agent + ' · ' : preview.kind === 'api' ? preview.name + ' · ' : ''}{preview.model}</b>
+        <p>{preview.base || preview.host} · {preview.billing} · {preview.access === 'read' ? '只读讨论' :
+          preview.kind === 'codex' ? '沙箱内允许改代码' : preview.commands === false ? '仅审批补丁，禁止命令' : '补丁和命令逐次审批'}</p>
+        {preview.cliPath && <p>本机 CLI · {preview.cliPath}</p>}
         <pre>{preview.text}</pre>
         <small>将作为新一轮发送，沿用当前对话上下文及权限。可能多次请求模型并产生费用。
           {preview.skills?.length ? '岗位绑定技能包括' + preview.skills.join('、') + '。' : ''}其余待发消息留在本机。</small>

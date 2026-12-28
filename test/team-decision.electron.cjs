@@ -54,7 +54,7 @@ async function check(theme, action, stage) {
   let serial = 0
   const flow = !['accept', 'close'].includes(action)
   const initial = sample(flow)
-  const project = ({ task, view } = initial, extra = {}) => wc.send('projection', { data: {
+  const project = ({ task, view } = initial, extra = {}, id) => wc.send('projection', { id, data: {
     serial: ++serial, epoch: 1, tasks: [task], teams: [view], settings: { theme, executor, profiles: [] }, ...extra,
   } })
   const command = (e, req) => {
@@ -81,6 +81,15 @@ async function check(theme, action, stage) {
     await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
     if (small) await click('.mobile', '')
     await click('[data-section=teams]', '任务')
+    if (action === 'restart-flow' && stage === 'refresh') {
+      await click('.review-delivery','核对交付')
+      await run(() => document.querySelector('[aria-label=补充返工意见]').focus())
+      await wc.insertText('待提交的批注')
+      await click('.delivery .actions button','关闭')
+      await click('.review-delivery','核对交付')
+      assert.equal(await run(() => document.querySelector('[aria-label=补充返工意见]').value),'待提交的批注')
+      await click('.delivery .actions button','关闭')
+    }
     if (action === 'restart-flow' && stage === 'version') {
       await click('.review-delivery', '核对交付')
       await run(() => document.querySelector('[aria-label=补充返工意见]').focus())
@@ -170,7 +179,18 @@ async function check(theme, action, stage) {
         [[action === 'flow-close' ? 'close' : action, 'parent', 'first']])
       assert.ok(state.text.includes('第 1 轮') && state.text.includes('v1.1') && state.text.includes('111122223333'))
       if (action === 'confirm-node') assert.equal(requests[0].node, 'check')
-      if (action === 'restart-flow') assert.equal(requests[0].text, reason)
+      if (action === 'restart-flow') {
+        assert.equal(requests[0].text, reason)
+        const done = structuredClone(initial)
+        done.view.round = 2
+        done.view.rev = 'next'
+        done.task.versions.push({ hash:'new-delivery', diff:[] })
+        project(done, {}, requests[0].id)
+        await frame()
+        await click('.review-delivery','核对交付')
+        assert.ok(await run(() => !document.querySelector('.delivery [role=alert]') &&
+          document.querySelector('[aria-label=补充返工意见]').value === ''))
+      }
       return
     }
     assert.deepEqual(requests.map(r => [r.action, r.teamRev, r.node]), [], '旧确认不能提交给新状态')

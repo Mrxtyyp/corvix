@@ -592,7 +592,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
     const id = crypto.randomUUID()
     sending.set(t.id, { id, bind, draft: currentDraft, picks, next: true })
     setSent(true)
-    send('next-turn', { id, action: 'add', queueRev: t.queueRev ?? 0, text: draft })
+    send('next-turn', { id, action: 'add', returned: unsent?.id, queueRev: t.queueRev ?? 0, text: draft })
   }
   const sendTitle = limit ? '请先分段发送' : blocked || op?.stopping ? '暂时无法发送' : op ? '插话：在它做下一步之前告诉它（回车）' : '发送（回车）'
   const submit = () => {
@@ -661,8 +661,6 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
       />
       {tooLarge ? (
         <p id="draft-limit" className="conflict" role="alert">消息过大，可能含有较多特殊字符。请先复制保留全文，再分段发送。</p>
-      ) : !tooLong && unsent?.text && draft.startsWith(unsent.text) ? (
-        <p className="small" role="status">上一轮的补充消息已退回草稿，发送前请核对。</p>
       ) : null}
       {consulting ? <>
         <div className="row consult-compose">

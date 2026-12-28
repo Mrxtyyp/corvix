@@ -321,7 +321,7 @@ export type TeamView = {
 export type NextMessage = { id: string; text: string }
 export type NextPreview = NextMessage & {
   item: string; task: string; version: number; name: string; model: string; host: string; base?: string
-  billing: string; agent?: string; access: 'read' | 'write'; skills?: string[]; kind: 'api' | 'codex'
+  billing: string; agent?: string; cliPath?: string; commands?: boolean; access: 'read' | 'write'; skills?: string[]; kind: 'api' | 'codex'
 }
 export type Task = {
   nextMessages?: NextMessage[]

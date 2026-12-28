@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Code2, Files, GitBranch, 
 import type { AgentProfile, Command, Data, Job, Preparation, Task, TeamView } from './model'
 import { money, tokens, totalMoney } from './usage'
 import { Modal } from './views'
-import { Delivery } from './delivery'
+import { clearDeliveryDraft, Delivery } from './delivery'
 import { TeamDecision } from './team-decision'
 import { HandoffButton } from './handoff'
 import { ParallelPage } from './parallel'
@@ -56,7 +56,7 @@ type Props = {
   consumed?: () => void; goalCreated?: () => void
   queue?: ReturnType<typeof taskQueue>
   data: Data; chosen: string; blocked: boolean; notice?: string; menu: ReactNode; send: Command
-  choose: (id: string) => void; open: (id: string) => void; agents: () => void
+  choose: (id: string) => void; open: (id: string, destination?: 'chat') => void; agents: () => void
 }
 type Submit = (action: string, fields?: Record<string, unknown>, after?: (d: Data) => void) => void
 
@@ -150,6 +150,10 @@ export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, da
         if (interrupted || !current || (!m.error && !created)) return setUncertain(true)
       }
       if (!m.error && !m.lost && d) {
+        if (current && !d.outage && view && (['accept', 'close', 'confirm-node', 'restart-flow'].includes(action) ||
+          (action === 'approve' && view.preview?.kind === 'dev' && view.preview.round > view.round))) {
+          clearDeliveryDraft(view.id)
+        }
         if (['approve', 'accept', 'close', 'confirm-node', 'restart-flow'].includes(action)) {
           setFilter('全部')
           choose(view.id)
@@ -363,7 +367,7 @@ function PreparationList({ records, submit, disabled }: { records: Preparation[]
 function Detail({ view, tasks, data, submit, open, off, send, action }: {
   action?: string
   send: Command
-  view: TeamView; tasks: Map<string, Task>; data: Data; submit: Submit; open: (id: string) => void; off: boolean
+  view: TeamView; tasks: Map<string, Task>; data: Data; submit: Submit; open: (id: string, destination?: 'chat') => void; off: boolean
 }) {
   const parent = tasks.get(view.id)!
   const team = parent.team!
@@ -437,7 +441,7 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
   return <div className="ac-scroll"><div className="ac-details tc-detail">
     <div className="row"><span className={'mark ' + color(view.status)}>{followUp ? action : view.status}</span><small>第 {view.round} 轮 · 最多返工 {team.limit} 轮</small>
       <Delivery task={parent} view={view} disabled={off} sendBack={(body, teamRev) =>
-        submit(stage === 'accept' ? 'return' : 'prepare', { text: body, teamRev })} />
+        submit(stage === 'accept' ? 'return' : 'prepare', { text: body, teamRev, feedback: { version: parent.versions.length, hash: v.hash, round: view.round } })} />
       <HandoffButton task={parent} send={send} disabled={off || !!preview} />
       {!team.closed && !live.length && <button className="quiet end" disabled={off} onClick={() => decide('close')}>终止任务</button>}</div>
     <h2>{parent.title}</h2>
@@ -454,7 +458,7 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
       <div className="row" role="status"><b>{inboxDescription(view, action)}</b><small className="end" title={v.hash}>v1.{parent.versions.length} · {v.hash.slice(0, 8)}</small></div>
       {parent.issue && <p>{parent.issue}</p>}
       {live.some((x) => x.phase === '等待进程组退出') && <small>回执已保存。进程全部退出后，系统会自动核对交付版本。</small>}
-      {live.map((x) => <button key={x.id} disabled={off} onClick={() => open(x.task)}>{member(x.role).title} · {
+      {live.map((x) => <button key={x.id} disabled={off} onClick={() => open(x.task, 'chat')}>{member(x.role).title} · {
         x.pending ? '查看审批请求' : x.phase === '等待进程组退出' ? '查看收尾进度' :
         /未知|核实|失联/.test(x.phase) ? '核实执行结果' : '查看运行 / 停止'
       }<ArrowUpRight /></button>)}
@@ -515,7 +519,7 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
           const price = money(op.usage)
           return <div key={x.id}>
             <div className="row"><b>{member(x.role).title}</b><small>第 {x.round} 轮 · {x.kind === 'ask' ? '咨询' : x.verdict || x.phase}</small>
-              <button className="quiet end" disabled={off} onClick={() => open(x.task)}>对话<ArrowUpRight /></button></div>
+              <button className="quiet end" disabled={off} onClick={() => open(x.task, 'chat')}>对话<ArrowUpRight /></button></div>
             {x.skipped ? <small>{when(x.at)} · v1.{x.version} · 未派发</small> :
               <small title={price?.title}>{when(x.at)} · v1.{x.version} · {op.ended ? ((op.ended - x.at) / 1000).toFixed(1) + ' 秒' : x.phase} · 输入 {tokens(op.usage?.input, op.usage?.estimated)} / 输出 {tokens(op.usage?.output, op.usage?.estimated)} tokens · {price?.text || '金额未知'}</small>}
             <details><summary>{x.skipped ? '预览内容' : '发出的内容'}</summary><pre>{x.text}</pre></details>

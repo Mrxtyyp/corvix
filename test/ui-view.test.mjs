@@ -1637,7 +1637,7 @@ test('下一轮待发与实际在途互不替代，不能在运行中、历史�
   const page=(task,extra={})=>render(ui.NextTurns,{m:model({...t,...task},extra),data:data()})
   assert.match(plainText(page({})),/仅保存在本机.*不会自动发送/)
   assert.doesNotMatch(button(page({}),'预览第一条')[1],/disabled/)
-  for(const p of [page({op:{id:'op'}}),page({},{failure:'失联'}),page({chat:{unsent:{id:'id',text:'插话'}}})])
+  for(const p of [page({reviews:[{status:'sending'}]}),page({op:{id:'op'}}),page({},{failure:'失联'}),page({chat:{unsent:{id:'id',text:'插话'}}})])
     assert.match(button(p,'预览第一条')[1],/disabled/)
   assert.equal(page({},{history:true}),'')
 })

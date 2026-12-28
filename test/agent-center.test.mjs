@@ -136,7 +136,17 @@ test('API 对话带岗位和限定技能，独立授权，伪造未绑定技能�
   assert.match(seen[0].messages[1].content, /只核对事务和锁/)
   assert.equal(seen[1].messages.filter((m) => m.content.includes('只核对事务和锁')).length, 1)
   assert.ok(!JSON.stringify(seen).includes(key))
+  await w.command('next-turn', { action:'add', queueRev:0, text:'待发的第三轮' })
+  const item = w.task().nextMessages[0].id
+  await w.command('next-turn', { action:'prepare', item, queueRev:1 })
+  const preview = w.data.nextPreview.id
   fs.writeFileSync(path.join(skillDir, 'SKILL.md'), md('quality', { body: '变化后' }))
+  await w.command('refresh')
+  assert.equal(w.data.nextPreview, undefined)
+  for (const action of ['approve','prepare']) {
+    await w.command('next-turn', { action, item, queueRev:1, preview, confirm:true }, /技能已变化|失效/)
+  }
+  assert.equal(w.task().nextCount,1)
   await w.command('chat-send', { text: '第三轮' }, /技能已停用/)
   const count = w.data.tasks.length
   await start(w, w.data.agents[0], /技能已停用/)

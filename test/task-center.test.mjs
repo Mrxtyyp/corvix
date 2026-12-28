@@ -462,6 +462,14 @@ test('计划先确认，测试和架构并行只读，返工仅带问题，重�
   } finally { release() }
   await done(w)
   assert.equal(board(w).stage, 'repair')
+  const feedback = { round:board(w).round, version:w.task().versions.length, hash:w.task().versions.at(-1).hash }
+  const text = '测试工程师 · 缺少空订单用例'
+  await team(w, 'prepare', { feedback:{...feedback,hash:'stale'}, text }, /重新定位/)
+  await team(w, 'prepare', { feedback:{...feedback,round:2}, text }, /重新定位/)
+  await team(w, 'prepare', { feedback, text })
+  assert.equal(board(w).preview.packets[0].text.split('缺少空订单用例').length, 2)
+  await team(w, 'cancel', {preview:board(w).preview.id})
+  assert.equal(seen.length, 3)
   await run(w)
   assert.match(seen[3].messages.at(-1).content, /缺少空订单用例/)
   assert.doesNotMatch(seen[3].messages.at(-1).content, /arch 独立记录/)

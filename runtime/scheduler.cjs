@@ -2631,7 +2631,12 @@ function action(req) {
   if (t.chat?.agent && !['stop', 'verify', 'refresh', 'agent-decide', 'reject'].includes(type)) roster.available(t.chat.agent)
   if (type === 'chat-send' || CHAT_CONFIG.includes(type)) {
     guard(t.mode === 'chat', '这不是项目对话')
-    if (type === 'chat-send') return t.op ? chatSteer(t, req, cmd) : startChats([prepareChat(t, req)], cmd)
+    if (type === 'chat-send') {
+      // 点击插话后当前轮可能先一步退出。迟到的插话没有开启下一轮的许可。
+      if (t.op) return chatSteer(t, req, cmd)
+      guard(!req.op && req.generation == null, '当前轮已结束，插话未发送，请核对后另行发送')
+      return startChats([prepareChat(t, req)], cmd)
+    }
     guard(!t.op, '对话正在运行，请等这一轮结束或先停止')
     return chatConfigure(t, req, cmd)
   }
@@ -2846,9 +2851,10 @@ const nextTurns = require('./next-turn.cjs').create({
     if (!dest.ok) return dest
     const p = dest.kind === 'api' && settingsStore.resolve(settings, chatRole(t))?.p
     const agent = t.chat.agent && roster.available(t.chat.agent)
-    return { ...dest, billing: !p ? 'Codex 登录账户' :
-      dest.billing,
-      base: p ? p.baseUrl : undefined, agentRev: agent?.rev, skills: agent?.skills.map(s => s.title) }
+    if (agent?.skills.length) guard(!skills.stale(projectOf(t), agent.skills).length, '岗位绑定技能已变化，请先重新核对岗位')
+    return { ...dest, billing: p ? dest.billing : 'Codex 登录账户',
+      base: p ? p.baseUrl : undefined, agentRev: agent?.rev, commands: agent?.commands,
+      skills: agent?.skills.map(s => s.title) }
   },
   start(t, value, cmd) {
     // 只取主进程锁定的队首，不接受界面覆盖。移出队列与批准启动同一事务提交。

@@ -150,6 +150,8 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
     const extra = req.text ? text(req.text, 1600, '补充说明') : ''
     guard((!asking && view.stage !== 'reply') || extra, '请填写要发送的内容')
     guard(!returnToDev || extra, '请填写返工要求')
+    if (req.feedback) guard((returnToDev || (!asking && view.stage === 'repair')) && extra &&
+      req.feedback.round === view.round && same(t, req.feedback), '返工批注与当前版本不符，请重新定位')
     const round = view.round + (returnToDev || (view.stage === 'repair' && !asking) ? 1 : 0)
     const kind = asking ? 'ask' : view.stage === 'check' ? 'check' : 'dev'
     const lastDev = view.turns.findLast((o) => o.kind === 'dev' && !o.skipped)
@@ -163,7 +165,9 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
       let body
       if (asking) body = [t.title, '独立只读咨询，不作验收结论。', extra]
       else if (kind === 'dev') {
-        const issues = view.stage === 'repair' ? view.turns.filter((o) => o.round === view.round && o.kind === 'check' && o.verdict === '返工')
+        // 批量模式只携带用户核对过的意见。旧入口自动汇总时也不能重用漂移前的意见。
+        const issues = !req.feedback && view.stage === 'repair' ? view.turns.filter((o) =>
+          same(t, o) && !o.skipped && o.round === view.round && o.kind === 'check' && o.verdict === '返工')
           .map((o) => labels[o.role] + '反馈\n' + o.summary.slice(0, 2500)) : []
         body = [subject, ...issues, extra, '请按需求完成工作，说明产物及未验证项。另起最后一行写 [交付] 或 [提问]。']
       } else {

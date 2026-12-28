@@ -124,7 +124,7 @@ const labels = { ready: '待派发', blocked: '等前置', approval: '待确认'
 type Props = {
   action?: string
   view: TeamView; tasks: Map<string, Task>; data: Data; off: boolean; notice?: string
-  open: (id: string) => void
+  open: (id: string, destination?: 'chat') => void
   submit: (action: string, fields?: Record<string, unknown>, after?: (d: Data) => void) => void
 }
 
@@ -183,7 +183,7 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit, acti
         <small>{rows.filter((r) => r.status === 'done').length} / {nodes.length} 个节点</small>
         <button className="quiet end" disabled={off} onClick={() => open(parent.id)}>工作区<ArrowUpRight /></button></div>
       {parent.issue && <p role="alert">{parent.issue}</p>}
-      {active.map((x) => <button key={x.id} disabled={off} onClick={() => open(x.task)}>
+      {active.map((x) => <button key={x.id} disabled={off} onClick={() => open(x.task, 'chat')}>
         {member(x.role).title} · {x.pending ? '处理审批' : /未知|核实|失联/.test(x.phase) ? '核实执行结果' : x.phase + ' · 查看或停止'}<ArrowUpRight /></button>)}
       {next.length > 0 && <>
         <small>{next.map((x) => name(x.node) + ' · ' + member(x.role).title).join('，')}</small>
@@ -224,7 +224,7 @@ export function WorkflowRun({ view, tasks, data, off, notice, open, submit, acti
             <small>{when(x.at)} · {x.skipped ? '未派发' : run?.ended ? ((run.ended - (run.consumed ?? x.at)) / 1000).toFixed(1) + ' 秒' : x.phase}</small>
             {!x.skipped && <small title={price?.title}>输入 {tokens(run?.usage?.input, run?.usage?.estimated)} / 输出 {tokens(run?.usage?.output, run?.usage?.estimated)} tokens · {price?.text ?? '金额未知'}</small>}
             {x.summary && <p className="tc-copy">{x.summary}</p>}
-            <button disabled={off} onClick={() => open(x.task)}>查看对话<ArrowUpRight /></button>
+            <button disabled={off} onClick={() => open(x.task, 'chat')}>查看对话<ArrowUpRight /></button>
           </div>
         })}
       </div>

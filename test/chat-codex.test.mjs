@@ -411,3 +411,24 @@ test('R 复核反例：崩溃后中间换成模型服务聊过，再换回来，
   assert.match(text, /【用户】第二句\n\n【用户】第三句\n\n【助手】模型服务的回答[\s\S]*用户现在说：\n\n第四句/)
   assert.ok(!text.includes('第一句'))
 })
+
+test('Codex 下一轮文字只在确认后交给原对话执行器，撤回和取消许可均不启动', async t => {
+  const { w, rpc } = await open(t)
+  const queue = (action, fields = {}, error) => w.command('next-turn', { action, queueRev:w.task().queueRev ?? 0, ...fields }, error)
+  await queue('add', {text:'只读核对下一轮'})
+  const item = w.task().nextMessages[0].id
+  await queue('prepare', {item})
+  const p = w.data.nextPreview
+  assert.equal(p.kind,'codex')
+  assert.equal(p.billing,'Codex 登录账户')
+  assert.equal(p.access,'read')
+  await queue('cancel',{preview:p.id})
+  await queue('approve',{item,preview:p.id,confirm:true},/失效/)
+  assert.equal(rpc('turn/start').length,0)
+  await queue('prepare',{item})
+  await queue('approve',{item,preview:w.data.nextPreview.id,confirm:true})
+  await idle(w)
+  assert.equal(rpc('turn/start').length,1)
+  assert.match(JSON.stringify(rpc('turn/start')[0].input), /只读核对下一轮/)
+  assert.equal(w.task().nextCount,0)
+})

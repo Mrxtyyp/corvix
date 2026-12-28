@@ -444,10 +444,14 @@ function App() {
               if (source === 'home') { describe(goal); turn('home') }
               else if (source === t?.id) turn(planPage.current)
             }} consumed={() => prepare(undefined)} goalCreated={() => describe('')} data={data} queue={queue} send={send} blocked={!!failure || switching} notice={failure || error} menu={drawerButton}
-            chosen={teamId} choose={(id) => { warn(''); chooseTeam(id) }} open={(id) => {
-              const workspace = !!queue.tasks.get(id)?.team
+            chosen={teamId} choose={(id) => { warn(''); chooseTeam(id) }} open={(id, destination) => {
+              // 开发岗复用交付主任务。查看审批、对话走会话页，只有工作区入口才切换到差异。
+              const item = queue.tasks.get(id)
+              const workspace = destination !== 'chat' && !!item?.team
+              const team = item?.parentTeam ?? (item?.team ? item.id : undefined)
+              const target = destination === 'chat' && team ? inboxTarget(queue, team) : undefined
               if (workspace) inspectFile('changes')
-              select(id, 0, workspace ? 'workspace' : '')
+              select(id, 0, workspace ? 'workspace' : '', target?.direct && target.task === id ? target : undefined)
               show(false)
             }} agents={() => toAgents()} />
         </Boundary>

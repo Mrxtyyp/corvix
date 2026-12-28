@@ -1,5 +1,8 @@
 /* 待发项在输入框外单独管理，展开时不遮挡本轮的批准按钮。 */
 .next-turns { margin: 3px max(14px, (100% - 760px) / 2) 0; max-height: 29vh; overflow: auto; color: var(--cx-text-primary) }
+.next-returned { padding: 4px 6px; flex-wrap: wrap; gap: 6px }
+.next-returned small { flex: 1; min-width: 180px; font-size: 12px; color: var(--muted) }
+.next-returned button { font-size: 12px }
 .next-turns > details > summary::before { display: none }
 .next-turns > details > summary { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 9px; background: var(--wash); color: var(--pick-text); font-size: 13px; font-weight: 550 }
 .next-turns summary small { margin-left: auto; font-weight: 400 }

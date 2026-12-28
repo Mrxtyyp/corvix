@@ -134,6 +134,12 @@ async function check(theme) {
     await wait(() => !document.querySelector('.waiting'))
     assert.equal(await draft(), '先补充一句\n\n切页后退回', '刚才的插话只退回一次')
 
+    assert.ok(w.task().chat.unsent)
+    await js(() => document.querySelector('.composer .enqueue').click())
+    await wait(() => !document.querySelector('.next-returned') && !document.querySelector('.composer textarea').value)
+    assert.equal(w.task().chat.unsent, undefined)
+    assert.equal(w.task().nextMessages[1].text,'先补充一句\n\n切页后退回')
+    assert.equal(seen.length,1)
     // 让调度器拒绝已变更的接收方。未获确认时保留草稿，可手动再发送。
     const failed = await submit('尚未发出')
     w.child.send({ ...failed, bind: '已变更' })

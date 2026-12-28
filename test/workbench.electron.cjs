@@ -243,6 +243,25 @@ async function check() {
     await see('.tc-item')
     await shot('teams')
     const currentTeam = data
+    // 开发岗和交付工作区共用一个任务编号。点“查看审批请求”要直接进入待决定的补丁。
+    const patch = { id:'review-patch',kind:'patch',summary:'新增说明',at:now,files:[{path:'example.md',action:'create',bytes:3,diff:'+abc'}] }
+    const active = { ...parent, mode:'chat', chat:{agent:{id:'dev',title:'开发工程师'},access:'write'},
+      op:{ id:'active-dev',kind:'chat',phase:'执行中',version:1,generation:2,pending:patch,approved:now } }
+    const activeView = { ...view, stage:'',status:'待审批',label:'等待操作审批',turns:[
+      {id:'active-dev',task:parent.id,role:'dev',kind:'dev',round:1,active:true,pending:true,phase:'执行中',at:now},
+    ] }
+    data = { ...data,tasks:[task,active],teams:[activeView] }
+    update()
+    await see('.tc-next button')
+    await click('.tc-next button')
+    await see('.talk .pending')
+    assert.ok(await js(() => document.querySelector('.talk .pending').innerText.includes('example.md')))
+    assert.equal(forbidden.length,0)
+    await click('[aria-label=返回任务中心]')
+    await see('.tc-detail')
+    data = currentTeam
+    update()
+    await frame()
     const delivery = { ...parent, conditions: [{id:'C1',text:'保留原列顺序'},{id:'C2',text:'空备注导出为空白'}] }
     const currentView = { ...view, stage: 'repair', status: '待审批', label: '有问题待返工', roles: ['dev'], turns:view.turns.map((t,i) => ({ ...t, kind:i ? 'check':'dev',
       hash: version.hash, ...(i === 1 ? { verdict: '返工', summary:'空备注导出后应保持空白，不能显示 null。' } : {}), delivered:i ? undefined : {hash:version.hash,version:1}, text:'请核对备注列与旧模板兼容性。' })) }

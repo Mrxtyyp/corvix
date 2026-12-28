@@ -6,6 +6,7 @@ function create({ store, target, refresh, start, unsafe }) {
   let preview
   function detail(t) {
     guard(t && !t.op && !t.preview && !t.issue && !t.scanError && !t.chat.unsent, '请先核实当前轮和退回的插话')
+    guard(!t.reviews?.some(r => r.status === 'sending'), '独立复核还在进行中，请等待完成')
     const head = t.nextMessages?.[0]
     guard(head && !unsafe(head.text), '队首文字已变化或含敏感内容，请编辑后再预览')
     const to = target(t)
@@ -54,7 +55,14 @@ function create({ store, target, refresh, start, unsafe }) {
       guard(typeof req.text === 'string' && req.text.trim() && req.text.length <= 4000, '待发文字请填写 1 到 4000 字')
       guard(!req.skills?.length && !req.agents?.length && !unsafe(req.text), '仅支持不含敏感信息的文字，不带技能和收件人')
     }
-    if (req.action === 'add') {
+    if (req.action === 'resolve-return' || (req.action === 'add' && (req.returned || t.chat.unsent))) {
+      // 插话回填后，转存当前草稿和解除退回标记必须同一事务落盘。旧窗口不能清理另一轮。
+      guard(!t.op && t.chat.unsent && t.chat.unsent.id === req.returned, '退回的插话已变化，请重新核对')
+      delete t.chat.unsent
+    }
+    if (req.action === 'resolve-return') {
+      guard(req.confirm === true, '请先确认已处理退回的插话')
+    } else if (req.action === 'add') {
       guard(list.length < 10, '下一轮最多暂存 10 条，请先处理已有消息')
       list.push({ id: req.id, text: req.text })
     } else {

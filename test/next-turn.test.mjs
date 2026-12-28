@@ -102,3 +102,45 @@ test('拒绝敏感文字、额外技能、越界调整、非队首和超长消�
   await queue(w,'prepare',{item:w.task().nextMessages[1].id},/顺序/)
   assert.equal(seen.length,0)
 })
+
+test('迟到的插话在原操作退出后不能被解释为新一轮授权',async t=>{
+  const {w,seen}=await openChat(t,()=>({content:'收到'}))
+  await w.command('chat-send',{text:'原始请求'})
+  const {id:op,generation}=w.task().op
+  await idle(w)
+  await w.command('chat-send',{text:'已迟到',op,generation},/当前轮已结束/)
+  assert.equal(seen.length,1)
+  assert.equal(w.task().operations.length,1)
+  assert.ok(!w.task().op)
+})
+
+for (const move of [true,false]) test('未消费插话' + (move?'转为下一轮':'单独解除标记') + '后无需付费普通消息即可预览，重启保持', async t=>{
+  const { w, seen, h } = await openChat(t,()=>new Promise(()=>{}))
+  const task=w.data.selected
+  await queue(w,'add',{text:'现有队列'})
+  await w.command('chat-send',{text:'第一轮'})
+  await until(()=>seen.length===1)
+  await w.command('chat-send',{text:'退回的消息'})
+  await w.command('stop')
+  await idle(w)
+  const returned=w.task().chat.unsent.id
+  await queue(w,'prepare',{item:head(w)},/退回/)
+  await queue(w,'resolve-return',{returned:'old',confirm:true},/变化/)
+  await queue(w,'resolve-return',{returned,confirm:false},/确认/)
+  await queue(w,'add',{returned:'old',text:'旧稿'},/变化/)
+  assert.equal(w.task().chat.unsent.id,returned)
+  if (move) await queue(w,'add',{returned,text:'修改后的插话'})
+  else await queue(w,'resolve-return',{returned,confirm:true})
+  const expected=move?['现有队列','修改后的插话']:['现有队列']
+  assert.equal(w.task().chat.unsent,undefined)
+  assert.deepEqual(w.task().nextMessages.map(x=>x.text),expected)
+  assert.equal((await prepare(w)).text,'现有队列')
+  await w.close()
+  const restart=h.launch()
+  await restart.ready()
+  await restart.command('select',{task,history:0})
+  assert.deepEqual(restart.task().nextMessages.map(x=>x.text),expected)
+  assert.equal(restart.task().chat.unsent,undefined)
+  assert.equal((await prepare(restart)).text,'现有队列')
+  assert.equal(seen.length,1)
+})
