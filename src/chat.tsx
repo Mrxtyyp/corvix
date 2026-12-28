@@ -4,9 +4,11 @@ import { commandHeader } from './command'
 import { commandText, field, foldNotes, pairResults } from './runs'
 import { hitRate, money, tokens, totalMoney, totalTokens } from './usage'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, Check, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, AtSign, Check, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
 import { Modal } from './views'
 import { Avatar } from './avatar'
+import { ConsultPreview, ConsultResult, useMentions } from './consult'
+import { ConversationProgress } from './role-progress'
 import { DispatchBrief, Verdict, confirmedVerdict, dispatchIndex, type Collaboration } from './dispatch-brief'
 import { useChatEdit } from './chat-edit'
 import { AgentPending, PickRepo, RunActions } from './repo'
@@ -86,7 +88,8 @@ export function ChatTab({ m, data, plan, positions, live, error, mentioned, conf
   const top = useRef(0)
   const [away, setAway] = useState(false)
   const pending = activeApproval(op)
-  const tail = items.at(-1)?.id + '|' + pending?.id + '|' + op?.queued?.length + '|' + !!op + '|' + typing?.text.length
+  const consultTail = items.at(-1)?.consult?.items.map(i => i.status).join(',')
+  const tail = consultTail + '|' + items.at(-1)?.id + '|' + pending?.id + '|' + op?.queued?.length + '|' + !!op + '|' + typing?.text.length
   const toEnd = () => {
     const el = list.current
     if (!el) return
@@ -141,6 +144,8 @@ export function ChatTab({ m, data, plan, positions, live, error, mentioned, conf
     : '排队中，会在下一步之前告诉它'
   return (
     <>
+      {!history && !t.team && !t.parentTeam && <ConversationProgress t={t} lost={!!failure} />}
+      {data.consult?.task === t.id && !failure && !history && <ConsultPreview key={data.consult.id} m={m} preview={data.consult} />}
       <div
         className={collaboration ? 'talk team-talk' : 'talk'}
         ref={list}
@@ -155,6 +160,7 @@ export function ChatTab({ m, data, plan, positions, live, error, mentioned, conf
         {!!chat?.earlier && <p className="muted middle">更早的 {chat.earlier} 条记录没有显示，全文保存在本机</p>}
         {!items.length && <Welcome t={t} />}
         {foldNotes(items, (x) => ends.has(x.id)).map((group) =>
+          group[0].consult ? <ConsultResult key={group[0].id} m={m} batch={group[0].consult} /> :
           group.length > 1 ? (
             <details className="notes" key={group[0].id}>
               <summary>
@@ -203,7 +209,7 @@ export function ChatTab({ m, data, plan, positions, live, error, mentioned, conf
       {history ? (
         <p className="muted middle">正在查看历史版本。切回当前版本后才能继续对话。</p>
       ) : t.team || t.parentTeam ? (
-        <div className="tc-back">{op && !unknown && <RunActions m={m} />}<span>协作记录 · 在任务中心回复或派发</span>
+        <div className="tc-back"><ConversationProgress t={t} lost={!!failure} />{op && !unknown && <RunActions m={m} />}<span>协作记录 · 在任务中心回复或派发</span>
           {backToTeam && <button className="quiet" onClick={backToTeam}>查看任务</button>}</div>
       ) : (
         <Composer plan={plan} key={t.id + ':' + (target?.ok ? target.bind : '')} m={m} data={data} error={error} mentioned={mentioned} granted={granted} verifying={unknown} blocked={!!failure || unknown || t.readOnly === true} configure={configure} skills={skills} manage={manage} />
@@ -437,6 +443,12 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
   const [slash, setSlash] = useState<ReturnType<typeof slashAt>>(null)
   const [at, setAt] = useState(0)
   const link = t.chat?.agent
+  const mention = useMentions(m, data.agents ?? [], box, draft, setDraft, !!link || !!op || blocked)
+  const consulting = mention.picks.length > 0
+  const waiting = t.consults?.some(b => b.items.some(i => i.status === 'sending' || (i.status === 'unknown' && !i.checked)))
+  const consultProblem = !consulting ? '' : mention.invalid ? '岗位已变更或不可用，请替换或移除。' :
+    waiting ? '请先等待已有咨询结束或核实上次请求。' : picks.length ? '咨询只发送文字，请先移除技能。' :
+    draft.length > 2000 ? '咨询最多 2000 字，请缩短问题。' : op ? '当前操作结束后可咨询。' : ''
   const agent = link && data.agents?.find((a) => a.id === link.id)
   const tooLong = draft.length > 20000
   const hint = m.lost ? '调度失联，请复制草稿后退出并重开'
@@ -444,7 +456,8 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
     : verifying ? '请先核实进程与磁盘'
     : op?.stopping ? '正在停止，暂时无法发送'
     : op ? '它正在工作，可以随时补充或纠正'
-    : agent ? '发消息给' + agent.name : '说说想做什么，或者先问问代码。输入 / 选用技能'
+    : consulting ? '写下想问的问题，可继续输入 @ 添加岗位' :
+      agent ? '发消息给' + agent.name : '说说想做什么，输入 @ 咨询岗位，/ 选用技能'
   const usable = skills.list.filter((s) => s.enabled && !s.error && !picks.some((p) => p.id === s.id))
   const options = slash ? matchSkills(usable, slash.query) : []
   const full = picks.length >= 3
@@ -452,7 +465,8 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
   const menu = !!slash && !op && (options.length > 0 || !slash.query)
   const follow = (el: HTMLTextAreaElement) => {
     if (link) return
-    const next = el.selectionStart === el.selectionEnd ? slashAt(el.value, el.selectionStart) : null
+    mention.follow(el)
+    const next = !consulting && el.selectionStart === el.selectionEnd ? slashAt(el.value, el.selectionStart) : null
     if (next && !slash) void skills.reload()
     if (next?.query !== slash?.query || next?.from !== slash?.from) setAt(0)
     setSlash(next)
@@ -483,7 +497,8 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
   }, [granted])
   // 只有本次发送的回执能解除等待。其他操作的错误不应提前解锁发送按钮。
   useLayoutEffect(() => {
-    if (!sent || sending.has(t.id)) return
+    if (sending.has(t.id)) return
+    if (!sent && (!currentDraft || drafts.has(t.id))) return
     setText(drafts.get(t.id))
     setPicks(draftSkills(t.id, bind))
     setSent(false)
@@ -566,10 +581,14 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
     ...header, bind, text: draft.trim(), skills: picks.length ? picks.map(s => s.id) : undefined,
   }).length > 65536
   const limit = tooLong || tooLarge
-  const can = !blocked && !sent && !limit && !!draft.trim() && !op?.stopping && !(op && picks.length)
+  const can = !mention.unchosen && !blocked && !consultProblem && !sent && !limit && !!draft.trim() && !op?.stopping && !(op && picks.length)
   const sendTitle = limit ? '请先分段发送' : blocked || op?.stopping ? '暂时无法发送' : op ? '插话：在它做下一步之前告诉它（回车）' : '发送（回车）'
   const submit = () => {
     if (!can || sending.has(t.id)) return
+    if (consulting) {
+      send('consult', { action: 'prepare', agents: mention.picks.map(({ id, rev }) => ({ id, rev })), text: draft.trim() })
+      return
+    }
     const id = crypto.randomUUID()
     sending.set(t.id, { id, bind, draft: currentDraft, picks })
     setSent(true)
@@ -577,6 +596,9 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
   }
   return (
     <div className="composer">
+      {mention.menu}
+      {mention.chips}
+      {mention.unchosen && !mention.open && <p className="small" role="status">请用 @ 菜单选择岗位，并移除正文中未选定的 @ 名称。</p>}
       {menu && <SkillMenu list={options} at={at} move={setAt} pick={add} full={full} empty={!usable.length} manage={manage} />}
       {agent && !!agent.skills.length && <SkillChips list={agent.skills.map((s) => ({ id: s.id, name: s.title }))} />}
       <SkillChips list={picks} drop={(id) => keep(picks.filter((s) => s.id !== id))} />
@@ -585,9 +607,9 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
       <textarea
         ref={box}
         role="combobox"
-        aria-expanded={menu}
-        aria-controls="skill-options"
-        aria-activedescendant={menu && options.length && !full ? menuId(at) : undefined}
+        aria-expanded={menu || mention.open}
+        aria-controls={mention.open ? 'person-options' : 'skill-options'}
+        aria-activedescendant={mention.active || (menu && options.length && !full ? menuId(at) : undefined)}
         aria-label="消息"
         aria-invalid={limit || undefined}
         aria-describedby={limit ? 'draft-limit' : undefined}
@@ -598,10 +620,11 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
           follow(e.target)
         }}
         onSelect={(e) => follow(e.currentTarget)}
-        onBlur={() => setSlash(null)}
+        onBlur={() => { setSlash(null); mention.close() }}
         onKeyDown={(e) => {
           // 输入法选词时的按键都不处理。
           if (e.nativeEvent.isComposing || e.keyCode === 229) return
+          if (mention.onKey(e)) return
           if (menu) {
             if (e.key === 'Escape') {
               e.preventDefault()
@@ -629,6 +652,12 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
       ) : !tooLong && unsent?.text && draft.startsWith(unsent.text) ? (
         <p className="small" role="status">上一轮的补充消息已退回草稿，发送前请核对。</p>
       ) : null}
+      {consulting ? <>
+        <div className="row consult-compose">
+          <small className="grow">{consultProblem || '只读咨询 · 仅发送问题和各自的岗位说明'}</small>
+          <button className="primary" disabled={!can} onClick={submit}>预览咨询 · {mention.picks.length} 岗<ArrowUp /></button>
+        </div>
+      </> : <>
       <div className="row">
         {!t.repo.plain && (!agent || agent.access === 'write') && <div className="segment" role="group" aria-label="权限">
           {(['read', 'write'] as const).map((k) => (
@@ -648,6 +677,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
             停止
           </button>
         )}
+        {!link && !op && <button className="quiet role-trigger" disabled={blocked} aria-label="咨询岗位" title="输入 @ 咨询多个岗位" onClick={() => mention.display()}><AtSign /></button>}
         {plan && !op && <button className="quiet plan-from-chat" disabled={blocked || draft.length > 2000}
           title={draft.length > 2000 ? '需求最多 2000 字' : '仅带入输入框文字，保留原草稿，不带文件、技能或历史'}
           onClick={() => plan(draft)}><ListChecks />协作计划</button>}
@@ -666,6 +696,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
         )}
         {op && (picks.length ? ' · 技能要等这一轮结束再用，可以先去掉它' : ' · 这一轮结束后可以换模型')}
       </p>
+      </>}
     </div>
   )
 }

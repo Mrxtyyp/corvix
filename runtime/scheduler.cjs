@@ -626,6 +626,7 @@ function closeIPC(stage, error) {
   parallel.close()
   handoffs.close()
   planner.close()
+  consultations.close()
   center.close()
   boards.close()
   // 内置智能体和 Codex 对话要等人批准、会继续调用外部服务：调度器断开时主动取消，不让它们自己跑下去。
@@ -678,6 +679,11 @@ function projection(t) {
   const hit = projected.get(t.id)
   if (hit?.mark === mark) return hit.value
   const task = view(t, h)
+  // 状态和用量可跨会话显示，咨询正文只投影给当前对话。
+  if (t.consults) task.consults = t.consults.map(b => ({
+    id: b.id, version: b.version, hash: b.hash,
+    items: b.items.map(({ summary, fingerprint, ...item }) => item),
+  }))
   if (t.preparations) task.preparations = preparation.history(t)
   // 交接正文只投影给当前打开的交接中心，避免随全部任务和普通对话广播。
   if (task.handoffs) {
@@ -701,7 +707,7 @@ function send(id, error, refused) {
   const teams = shown(center.list(all))
   const exchange = redaction.deepScrub(handoffs.view(all, epoch), redaction.cleaner(knownSecrets()))
   const parallelView = redaction.deepScrub(parallel.view(all, teams, exchange, outage), redaction.cleaner(knownSecrets()))
-  const data = { tasks, agents, teams, advice: shown(planner.view()), handoff: exchange, parallel: parallelView, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
+  const data = { tasks, agents, teams, consult: consultations.view(all, epoch, selected, outage), advice: shown(planner.view()), handoff: exchange, parallel: parallelView, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
   try {
     process.send({ id, data, error, refused }, (e) => {
       if (e) closeIPC('callback', e)
@@ -1491,7 +1497,19 @@ function chatView(t) {
   // Codex 可能说了几句才被中断，所以它按上一轮是否正常退出判断。
   const last = t.operations.findLast((o) => o.kind === 'chat')
   const broken = last?.tool?.name === 'codex' && last.phase !== '正常退出'
-  return { task: t.id, items, earlier: total - items.length, retry: !t.op && !!tail && (tail.kind !== 'assistant' || tail.calls || broken) }
+  const result = { task: t.id, items, earlier: total - items.length, retry: !t.op && !!tail && (tail.kind !== 'assistant' || tail.calls || broken) }
+  if (t.consults?.length) {
+    const byId = new Map(t.consults.map(b => [b.id, b]))
+    // 时间线中只追加本机 note 占位，原始问题和各岗回复不参与其他模型的上下文。
+    result.items = items.map(x => x.kind === 'note' && byId.has(x.id) ? { ...x, consult: shown(byId.get(x.id)) } : x)
+    const visible = new Set(items.map(x => x.id))
+    for (const b of t.consults) {
+      if (!visible.has(b.id) && b.items.some(consult.unresolved)) {
+        result.items.push({ kind: 'note', id: b.id, at: b.items[0].at, text: '待核实的岗位咨询', consult: shown(b) })
+      }
+    }
+  }
+  return result
 }
 // 这个对话用谁来做：自己选过就用选的，没选过跟着设置里的开发执行者。
 const chatRole = (t) => settingsStore.resolveCli(settings, t?.chat?.executor ?? settings.executor)
@@ -2100,7 +2118,8 @@ function recover() {
   for (const t of tasks) {
     const interrupted = handoff.recover(t)
     const lostPreparation = preparation.recover(t)
-    if (loseReviews(t) || interrupted || lostPreparation) store.save(t)
+    const lostConsult = consult.recover(t)
+    if (loseReviews(t) || interrupted || lostPreparation || lostConsult) store.save(t)
     if (!t.op) refresh(t)
   }
   for (const t of tasks) {
@@ -2495,6 +2514,10 @@ function action(req) {
     return planner.action(req)
   }
   guard(req.epoch === epoch, '视图已切换')
+  if (type === 'consult') {
+    guard(!outage && !history && req.task === selected, '对话已切换或不可用，不能咨询')
+    return consultations.action(req, cmd, epoch)
+  }
   if (type === 'parallel') {
     guard(!outage || req.action === 'close', '数据库不可用')
     return parallel.action(req)
@@ -2802,14 +2825,19 @@ const handoffs = handoff.create({
   unsafe: (value) => !redaction.intact(value, knownSecrets()),
   destination: textDestination,
 })
+function adviceDestination(role, sending) {
+  const target = textDestination(role, sending)
+  if (!target.ok) return target
+  const { p } = settingsStore.resolve(settings, role)
+  return { ...target, baseUrl: p.baseUrl }
+}
+const consult = require('./consult.cjs')
+const consultations = consult.create({
+  store, roster, refresh, row, finish: wrap, destination: adviceDestination,
+  unsafe: value => !redaction.intact(value, knownSecrets()),
+})
 const planner = require('./plan-advice.cjs').create({
-  root, roster, finish: wrap,
-  destination(role, sending) {
-    const target = textDestination(role, sending)
-    if (!target.ok) return target
-    const { p } = settingsStore.resolve(settings, role)
-    return { ...target, baseUrl: p.baseUrl }
-  },
+  root, roster, finish: wrap, destination: adviceDestination,
   unsafe: value => !redaction.intact(value, knownSecrets()),
   source(key) {
     // 首页和任务中心的文字草稿没有关联任务。对话草稿只绑定来源和版本，不绑定后台事件计数。

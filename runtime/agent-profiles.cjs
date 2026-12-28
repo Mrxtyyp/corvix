@@ -68,6 +68,8 @@ function create({ db, root, settings, skills, exposed, open }) {
     guard(['save', 'toggle'].includes(req.action), '无效的智能体操作')
     guard(old || req.action === 'save', '未指定智能体')
     guard(!old || !tasks.some((t) => t.chat?.agent?.id === old.id && t.op), '智能体正在执行，请先停止或等待完成')
+    guard(!old || !tasks.some(t => t.consults?.some(b => b.items.some(i => i.agentId === old.id &&
+      (i.status === 'sending' || (i.status === 'unknown' && !i.checked))))), '该岗位有咨询正在发送或待核实，请先回原会话核对')
     const list = all()
     guard(old || list.length < 60, '最多保存 60 个智能体')
     let next

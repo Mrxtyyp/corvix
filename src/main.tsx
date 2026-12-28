@@ -34,6 +34,7 @@ import './task-center.css'
 import './parallel.css'
 import './handoff.css'
 import './desk.css'
+import './consult.css'
 
 // 窄窗口里右栏默认收起，需要时盖在对话上面。
 const NARROW = 940

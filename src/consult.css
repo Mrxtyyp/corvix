@@ -1,0 +1,56 @@
+/* 沿用输入框和 Skills 选择菜单的层级。岗位是一组可移除的收件人，不把正文拆成标签。 */
+.shell .person-menu { width: min(420px, 100%); inset-inline-start: auto; z-index: 4; border-radius: 13px; padding: 6px; background: white; box-shadow: 0 10px 32px #211c4217 }
+.person-menu > p { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; gap: 8px }
+.person-menu [role=listbox] { max-height: min(32vh, 244px) }
+.shell .person-menu [role=option] { display: grid; grid-template-columns: 28px minmax(90px, 1fr) minmax(70px, auto); height: 43px; align-items: center; border-radius: 8px; gap: 9px }
+.shell .person-menu [aria-selected=true] { background: var(--pick); color: var(--pick-text) }
+.person-menu .desk-avatar { width: 26px; height: 26px }
+.person-menu small { font-size: 12px; text-align: right; color: var(--muted) }
+.consult-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 8px 0; max-height: 84px; overflow: auto }
+.consult-chips > span { max-width: 100%; display: inline-flex; background: var(--pick); border-radius: 8px }
+.consult-chips button.quiet { min-height: 28px; padding: 2px 6px; color: var(--pick-text); font-size: 13px; gap: 2px; overflow: hidden; white-space: nowrap }
+.consult-chips svg { height: 13px; width: 13px; flex: none }
+.consult-compose { flex-wrap: wrap; padding: 2px 6px 5px }
+.consult-compose small { color: var(--muted); font-size: 12px; white-space: normal }
+.shell dialog:has(.consult-preview) { width: min(580px, 94vw); max-height: 88vh; overflow: auto; padding-bottom: 0 }
+.consult-preview > p, .consult-preview small { font-size: 13px; line-height: 1.65; color: var(--muted); overflow-wrap: anywhere }
+.consult-preview blockquote { margin: 16px 0; padding: 12px 15px; border-radius: 9px; background: var(--wash); white-space: pre-wrap; overflow-wrap: anywhere }
+.consult-preview summary { display: block; padding: 10px 4px; border-top: var(--line); color: var(--pick-text); overflow-wrap: anywhere }
+.consult-preview summary::before { display: inline-block; width: 17px; content: '›' }
+.consult-preview details[open] summary::before { content: '⌄' }
+.consult-preview small { display: block; padding-left: 17px }
+.consult-preview pre { margin: 2px 0 12px; padding: 12px; border-radius: 8px; background: var(--card); font: 12px/1.7 var(--cx-font-mono, monospace); white-space: pre-wrap; overflow-wrap: anywhere }
+.consult-preview .actions { position: sticky; bottom: 0; z-index: 1; background: white; border-top: var(--line); margin-top: 10px; padding: 14px 0; flex-wrap: wrap }
+.consult-preview .actions small { margin-right: auto; padding: 0 }
+.consult-result { width: 100%; padding: 10px 0 16px; overflow-wrap: anywhere }
+.consult-result > header { display: flex; align-items: baseline; gap: 10px; color: var(--pick-text); font-weight: 600; flex-wrap: wrap }
+.consult-result > header small { color: var(--muted); font-weight: 400; font-size: 12px }
+.consult-result p { margin: 4px 0 10px; line-height: 1.7; white-space: pre-wrap }
+.consult-result > p { margin: 10px 0 15px; font-size: 15px }
+.consult-result .role-summary b { font-size: 14px }
+.consult-result .role-summary .desk-avatar { width: 28px; height: 28px; margin-right: 3px }
+.consult-result .role-summary { padding-left: 0 }
+.consult-result .role-metrics { padding-left: 38px }
+.consult-result .role-summary span { font-size: 12px; padding: 1px 7px; background: var(--wash); border-radius: 4px }
+.consult-result section, .desk-activity .role-progress { border-top: var(--line); padding: 9px 0 }
+.consult-result section p { padding-left: 38px; font-size: 14px }
+.consult-result section > button { margin-left: 38px; font-size: 12px }
+.consult-result .consult-error, .role-summary .verify { color: #975820 }
+.role-progress { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 8px; min-width: 0 }
+.role-progress.compact { border-bottom: var(--line); padding: 5px 18px; max-height: 24vh; overflow-y: auto }
+.role-progress button.quiet { min-width: 0; max-width: 100%; padding: 3px; font-size: 13px; color: var(--muted); gap: 7px; justify-content: flex-start }
+.role-progress button b, .role-jump span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.role-progress button b { color: var(--cx-text-primary) }
+.role-progress button svg { width: 15px; height: 15px; flex: none }
+.role-summary[aria-expanded=true] svg:last-child { transform: rotate(180deg) }
+.role-summary .active { color: var(--pick-text) }
+.role-metrics { display: grid; gap: 3px; width: 100%; padding: 4px 0 8px 25px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; line-height: 1.6 }
+@media(max-width: 940px) {
+  .shell .composer .row { flex-wrap: wrap; gap: 4px }
+  .shell .person-menu [role=option] { gap: 4px; padding-inline: 6px }
+}
+.tc-back > .role-progress.compact { padding: 0; border: none; max-width: min(100%, 360px) }
+.tc-back .role-summary b { display: none }
+@media(max-width: 980px) {
+  .tc-back:has(.role-progress) > span { display: none }
+}

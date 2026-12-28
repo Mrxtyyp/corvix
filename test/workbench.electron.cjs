@@ -86,12 +86,34 @@ async function check() {
   })
   let hold = false, held, longChat
   const plans = []
+  const asks = []
   ipcMain.on('command', (event, req) => {
     if (event.sender !== wc) return
     if (req.type === 'read') return update()
     if (req.type === 'skills' && req.kind === 'list') return wc.send('projection', { skills: { id: req.id, kind: req.kind, list: skills } })
     if (req.type === 'canvas' && req.kind === 'list') return wc.send('projection', { canvas: { id: req.id, kind: req.kind, list: [{ id: 'sample', title: board.title, at: now, cards: 4 }] } })
     if (req.type === 'canvas' && req.kind === 'open') return wc.send('projection', { canvas: { id: req.id, kind: req.kind, doc: board, runs: [] } })
+    if (req.type === 'consult') {
+      asks.push(req.action)
+      if (req.action === 'prepare') {
+        assert.deepEqual(req.agents.map(a => a.id), ['qa','arch'])
+        data.consult = { id: 'question', task: task.id, text: req.text, version: 1, hash: version.hash,
+          packets: req.agents.map(({id}) => ({ agentId: id, title: agents.find(a => a.id === id).name, icon: agents.find(a => a.id === id).icon,
+            billing: '自备 API', detail: '本机演示 · studio-chat · https://example.invalid/v1',
+            body: JSON.stringify({ model: 'studio-chat', messages: [{role:'user', content:req.text}] }) })) }
+      } else if (req.action === 'cancel') data.consult = undefined
+      else if (req.action === 'approve') {
+        assert.equal(req.preview, 'question')
+        const { packets, ...b } = data.consult
+        const consult = { ...b, items: packets.map((p,i) => ({ ...p, id:'attempt'+i, agentRev: 1, at:now-4100, ended:now, status:'ready',
+          usage: { requests: 1, input: 314, output: 52 },
+          summary: i ? '建议将备注列设为可选，默认沿用旧模板的列顺序。' : '建议覆盖空备注、引号转义和重复订单号三个场景。' })) }
+        data.consult = undefined
+        data.tasks = data.tasks.map(t => t.id === task.id ? { ...t, consults:[consult] } : t)
+        data.chat = { ...data.chat, items:[...data.chat.items, { id: b.id, kind: 'note', text: '岗位咨询', at: now, consult }] }
+      } else forbidden.push(req.action)
+      return update(req.id)
+    }
     if (req.type === 'plan-advice') {
       plans.push(req.action)
       if (req.action === 'preview') data.advice = {
@@ -280,6 +302,76 @@ async function check() {
     await see('.composer textarea')
     assert.ok(await js(() => document.querySelector('.composer').innerText.includes('OpenAI')))
     await shot('chat')
+    const previousChat = data
+    const service = { id:'local', name:'本机演示', model:'studio-chat', host:'example.invalid', keySet:true, check:{ ok:true, tools:true } }
+    data = { ...data, settings: { ...settings, profiles:[service] },
+      agents: agents.map(a => ({ ...a, executor: { kind: 'api', model:'studio-chat', profile:'local' } })) }
+    update()
+    await frame()
+    const key = async name => {
+      await js(k => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:k, bubbles:true, cancelable:true})), name)
+      await frame()
+    }
+    await click('.composer textarea')
+    await wc.insertText('@')
+    await see('#person-options')
+    await key('ArrowDown')
+    await key('Enter')
+    await see('[aria-label=替换测试工程师]')
+    await wc.insertText('＠')
+    await see('#person-options')
+    await shot('consult-picker')
+    await key('Enter')
+    await click('[aria-label=替换开发工程师]')
+    await see('#person-options')
+    await key('Enter')
+    await see('[aria-label=移除技术架构师]')
+    await key('Backspace')
+    await click('.role-trigger, .consult-chips > button')
+    await see('#person-options')
+    await key('ArrowDown')
+    await key('Enter')
+    await see('[aria-label=移除技术架构师]')
+    await click('.composer textarea')
+    const question = '新增备注列会影响旧模板吗？请分别给出测试重点和兼容建议。'
+    await wc.insertText(question)
+    await frame()
+    await click('.consult-compose .primary')
+    await see('.consult-preview')
+    await shot('consult-preview')
+    await close()
+    assert.equal(await js(() => document.querySelector('.composer textarea').value), question)
+    assert.deepEqual(asks, ['prepare','cancel'])
+    await click('.consult-compose .primary')
+    await click('.consult-preview .primary')
+    await see('.consult-result')
+    assert.deepEqual(asks, ['prepare','cancel','prepare','approve'])
+    assert.equal(await js(() => document.querySelector('.composer textarea').value), '')
+    await click('.consult-result .role-summary')
+    await see('.role-metrics')
+    assert.match(await js(() => document.querySelector('.role-metrics').innerText), /314 tokens/)
+    await shot('consult-replies')
+    await rail('agents')
+    await click('.ac-list .ac-person:nth-of-type(2)')
+    await see('.desk-activity .role-summary')
+    assert.match(await js(() => document.querySelector('.ac-heading').innerText), /1 个对话/)
+    await click('.desk-activity .role-summary')
+    await see('.desk-activity .role-metrics')
+    await shot('member-progress')
+    await click('.desk-activity .role-jump')
+    await see('.composer textarea')
+    win.setContentSize(720,520)
+    await wait(90)
+    await frame()
+    assert.ok(await js(() => document.documentElement.scrollWidth <= innerWidth))
+    await click('.role-trigger')
+    await see('#person-options')
+    await key('Escape')
+    win.setContentSize(1536,960)
+    await wait(100)
+    data = previousChat
+    update()
+    await frame()
     await click('.composer textarea')
     await wc.insertText(goal)
     longChat = { ...data.chat, items: Array.from({ length: 65 }, (_, i) => ({

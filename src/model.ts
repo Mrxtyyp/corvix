@@ -124,7 +124,19 @@ export const activeApproval = (op?: Op) => op?.phase === '执行中' && !op.stop
 export type PlanStep = { title: string; goal: string; conditions: { id: string; text: string }[] }
 export type Step = PlanStep & { id: string; status: 'todo' | 'doing' | 'done'; commit?: string | null; at?: number; until?: number }
 // 项目对话里的一条记录。tool 的 call 对应 assistant 里 calls 的 id。
+export type ConsultationItem = {
+  id: string; agentId: string; agentRev: number; title: string; icon?: string; detail: string; billing: string
+  status: 'sending' | 'unknown' | 'ready' | 'failed'; at: number; ended?: number; checked?: number
+  usage?: Usage | null; summary?: string; error?: string
+}
+export type Consultation = { id: string; version: number; hash: string; text: string; items: ConsultationItem[] }
+export type ConsultationPreview = {
+  id: string; task: string; version: number; hash: string; text: string
+  retry?: { batch: string; attempt: string; agentId: string }
+  packets: { agentId: string; title: string; detail: string; billing: string; body: string }[]
+}
 export type ChatItem = {
+  consult?: Consultation
   id: string
   // 属于哪一次运行
   op?: string
@@ -306,6 +318,7 @@ export type TeamView = {
   }
 }
 export type Task = {
+  consults?: Omit<Consultation, 'text'>[]
   handoffStatus?: import('./handoff').Status
   team?: Team
   preparations?: Preparation[]
@@ -409,6 +422,7 @@ export type PlanAdviceState = {
 }
 
 export type Data = {
+  consult?: ConsultationPreview
   advice?: PlanAdviceState
   parallel?: import('./parallel').ParallelReport
   handoff?: import('./handoff').Exchange

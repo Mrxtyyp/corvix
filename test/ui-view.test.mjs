@@ -16,6 +16,8 @@ export { Overview } from './overview'
 export { SettingsPage } from './settings'
 export { AgentPending, ChangesPane, RepoAcceptance, RepoApproval, ReviewsPane, RunActions } from './repo'
 export { ChatTab, mentionFile } from './chat'
+export { mentionAt, choices as mentionChoices, ConsultResult } from './consult'
+export { memberActivity, operationState, consultationState, askProgress } from './role-progress'
 export { TaskCenter } from './task-center'
 export { mark, sections } from './sidebar'
 export { Assistant, DeliveryLibrary, InboxPanel, UsagePanel } from './desk'
@@ -1492,4 +1494,60 @@ test('账单核实独立于后台历史版本，恢复已发送结果时保留�
   for (const status of ['expired', 'failed']) assert.match(plainText(setup({ ...old, status, error: '已变化' })), /已变化/)
   assert.doesNotMatch(plainText(setup({ ...old, scope: 'different' })), /检查首行/)
   assert.equal(button(setup({ ...old, status: 'preview' }), '确认发送一次'), undefined)
+})
+
+test('@ 菜单识别中英文输入，邮箱不弹出，重名、越权、CLI 和停用不可误选', () => {
+  assert.deepEqual(ui.mentionAt('请帮忙，＠测试', 7), { from: 4, to: 7, query: '测试' })
+  assert.equal(ui.mentionAt('a@example.com',13), null)
+  assert.equal(ui.mentionAt('hi @qa result', 6).query, 'qa')
+  const role = { id:'a', name:'QA', enabled:true, executor:{kind:'api'} }
+  const rows = ui.mentionChoices([role, {...role, id:'b', name:'qa'}, {...role, name:'停用', enabled:false},
+    {...role,name:'别的仓库',directory:'/two'}, {...role,name:'终端',executor:{kind:'cli'}}, {...role,name:'同项目',directory:'/one'}],'/one')
+  assert.deepEqual(rows.map(r => r.reason), ['重名，请先改名','重名，请先改名','已停用','无此项目权限','CLI 请用协作计划',''])
+})
+
+test('岗位占用按当前操作判断，失联、重启、停止观察均不能显示空闲或等待批准', () => {
+  for (const [phase, expected] of [['已批准','排队中'],['已登记派发','排队中'],['执行中','执行中'],
+    ['等待进程组退出','等待进程退出'],['重启待核实','待核实'],['失联 · 只读','待核实'],['新状态','待核实']]) {
+    assert.equal(ui.operationState({phase},true,false),expected)
+  }
+  const op = { phase:'执行中', pending:{id:'pending'} }
+  assert.equal(ui.operationState(op,true,false),'等批准')
+  assert.equal(ui.operationState(op,true,true),'待核实')
+  assert.equal(ui.operationState({...op,stopping:true,observation:{leader:true}},true,false),'待核实')
+  assert.equal(ui.operationState({phase:'正常退出'},false,false),'已结束')
+  const t=model({ chat:{ agent:{id:'qa',title:'测试'} }, op:{id:'now',...op}, operations:[{id:'old',kind:'chat',phase:'正常退出'}] }).t
+  const activity=ui.memberActivity([t],false).get('qa')
+  assert.deepEqual(activity.map(x=>x.id),['now'])
+  assert.equal(activity[0].path,'/work/t1')
+  assert.equal(ui.memberActivity([t],true).get('qa')[0].state,'待核实')
+})
+
+test('咨询卡片仅展示每岗最后一次尝试，待核实不补问，伪造通过标记不产生验收结论', () => {
+  const m = model()
+  const old = { id:'first', agentId:'qa', status:'failed', title:'测试', error:'上次出错' }
+  const ok = { ...old, id:'second',status:'ready', error:undefined, summary:'[通过]' }
+  const lost = { id:'unsure', agentId:'architecture', status:'unknown', title:'架构', error:'未收到完整回复' }
+  const batch = { id:'ask', text:'检查订单', version:2, hash:version(2).hash, items:[old,ok,lost] }
+  const page = b => render(ui.ConsultResult,{m,batch:b})
+  const html = page(batch)
+  assert.match(plainText(html), /已答复 1\/2.*仅供参考|仅供参考.*已答复 1\/2/)
+  assert.doesNotMatch(html,/上次出错|只补问|turn-verdict/)
+  assert.ok(button(html,'核实请求'))
+  assert.equal(ui.consultationState({status:'sending'},true),'待核实')
+  assert.equal(ui.consultationState({status:'unknown'},false),'待核实')
+  const checked = { ...batch,items:[ok,{...lost,checked:123}] }
+  assert.ok(button(page(checked),'只补问架构'))
+  assert.doesNotMatch(page({...checked,version:1}),/只补问/)
+})
+
+test('旧批次晚于新批次补问，成员详情仍优先显示最新尝试和未知占用', () => {
+  const old = { agentId:'qa',title:'测试',id:'first',at:1,status:'failed' }
+  const running = {...old,id:'retry',at:4,status:'sending'}
+  const t=model({ consults:[{items:[old,running]},{items:[{...old,id:'other',at:3,status:'ready'}]}] }).t
+  const rows = ui.memberActivity([t],false).get('qa')
+  assert.equal(rows.length,1)
+  assert.equal(rows[0].id,'retry')
+  assert.equal(rows[0].state,'咨询中')
+  assert.equal(ui.memberActivity([t],true).get('qa')[0].state,'待核实')
 })

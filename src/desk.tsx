@@ -5,6 +5,7 @@ import type { Pane } from './panes'
 import { sections, when, type Destination } from './sidebar'
 import { Avatar } from './avatar'
 import { Modal } from './views'
+import { consultationState } from './role-progress'
 import { inboxTarget, type taskQueue } from './task-queue'
 import { inboxDescription } from './task-inbox'
 import { money, tokens, totalMoney, totalTokens, type Usage } from './usage'
@@ -225,6 +226,9 @@ function usageRows(t: Task): UsageRow[] {
   }
   for (const op of [...t.operations, t.op]) {
     if (op) record(op.id, op.tool?.name || op.kind, op.phase, op.consumed, op.ended, op.usage)
+  }
+  for (const batch of t.consults ?? []) {
+    for (const item of batch.items) record(item.id, '咨询 · ' + item.title, consultationState(item, false), item.at, item.ended, item.usage)
   }
   for (const batch of t.preparations ?? []) {
     for (const item of batch.items) {

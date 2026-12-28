@@ -8,6 +8,7 @@ import * as pick from './open-request'
 import { Modal } from './views'
 import { askSkills } from './skills'
 import { mark, when } from './sidebar'
+import { memberActivity, ProgressLine, type Progress } from './role-progress'
 import { Avatar } from './avatar'
 
 const icons = { bot: Bot, code: Code2, check: ShieldCheck, compass: Compass, pen: PenTool, layers: Layers }
@@ -66,8 +67,14 @@ export function AgentCenter({ data, send, blocked, notice, menu, chosen, choose,
   useEffect(() => warn(''), [cliConfig])
   const filtered = list.filter((a) => [a.name, a.description, engine(a.executor, data)].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
   const current = filtered.find((a) => a.id === chosen) ?? filtered[0]
+  const activity = memberActivity(data.tasks, blocked)
+  const state = (a: AgentProfile) => {
+    const current = activity.get(a.id)?.[0]
+    if (current?.check || current?.live) return current.state
+    return !a.enabled ? '已停用' : blocked ? '状态未知' : '空闲'
+  }
   const chats = (a: AgentProfile) => data.tasks.filter((t) => t.chat?.agent?.id === a.id)
-  const running = (a: AgentProfile) => chats(a).some((t) => t.op)
+  const running = (a: AgentProfile) => activity.get(a.id)?.some(r => r.live || r.check) ?? false
   const off = blocked || pending
   // 启动回执可能晚于切换或搜索。原确认不能跟随列表选中项，也不能转给同一岗位的新版本。
   const ask = (kind?: 'disable' | 'dirty') => setQuestion(kind && current ? { kind, ...refOf(current) } : undefined)
@@ -148,12 +155,12 @@ export function AgentCenter({ data, send, blocked, notice, menu, chosen, choose,
               <button className="ac-person" key={a.id} aria-current={current === a || undefined} onClick={() => { choose(a.id); warn('') }}>
                 <Avatar icon={a.icon} />
                 <span className="grow"><b>{a.name}</b><small>{engine(a.executor, data)}</small></span>
-                <span className={'ac-dot ' + (!a.enabled ? 'off' : running(a) ? 'busy' : '')} title={!a.enabled ? '已停用' : running(a) ? '执行中' : '就绪'} />
+                <span className={'ac-dot ' + (!a.enabled ? 'off' : running(a) ? 'busy' : '')} title={state(a)} />
               </button>
             ))}
             {!filtered.length && <p className="muted middle">没有匹配的智能体</p>}
           </div>
-          {current ? <Details a={current} data={data} chats={chats(current)} running={running(current)} disabled={off}
+          {current ? <Details a={current} activity={activity.get(current.id) ?? []} state={state(current)} data={data} chats={chats(current)} running={running(current)} disabled={off}
             onEdit={() => form(current, current)}
             copy={() => form({ ...current, name: copyName(current.name, list) }, undefined, true)}
             toggle={() => current.enabled ? ask('disable') : toggle(current)} start={() => start(current)} select={select} settings={settings} /> :
@@ -172,18 +179,19 @@ export function AgentCenter({ data, send, blocked, notice, menu, chosen, choose,
   )
 }
 
-function Details({ a, data, chats, running, disabled, onEdit, copy, toggle, start, select, settings }: {
-  a: AgentProfile; data: Data; chats: Task[]; running: boolean; disabled: boolean
+function Details({ a, data, activity, state, chats, running, disabled, onEdit, copy, toggle, start, select, settings }: {
+  a: AgentProfile; data: Data; activity: Progress[]; state: string; chats: Task[]; running: boolean; disabled: boolean
   onEdit: () => void; copy: () => void; toggle: () => void; start: () => void; select: (id: string) => void; settings: () => void
 }) {
   const e = a.executor
+  const conversationCount = new Set([...chats.map(t => t.id), ...activity.map(r => r.task.id)]).size
   const model = option(data, e)
   const problem = model ? model.reason : '原模型或工具已被移除，请编辑岗位重新选择'
   return (
     <div className="ac-scroll"><div className="ac-details">
       <div className="ac-heading">
         <Avatar icon={a.icon} />
-        <div className="grow"><h2>{a.name}</h2><small>{!a.enabled ? '已停用' : running ? '正在执行' : '空闲'} · {chats.length} 个对话</small></div>
+        <div className="grow"><h2>{a.name}</h2><small>{state} · {conversationCount} 个对话</small></div>
         <button className="primary" disabled={disabled || !a.enabled || !!problem} onClick={start}><MessageSquare />新对话</button>
       </div>
       {a.description && <p className="muted">{a.description}</p>}
@@ -205,9 +213,10 @@ function Details({ a, data, chats, running, disabled, onEdit, copy, toggle, star
       </section>
       <section className="desk-activity">
         <h3>岗位动态</h3>
-        <small>{chats.length} 个对话 · {chats.filter(t => t.op).length} 个执行中</small>
-        {!chats.length && <p className="muted">还没有对话。点击“新对话”开始。</p>}
-        {chats.map((t) => (
+        <small>{activity.filter(r => r.live).length} 项进行中 · {activity.filter(r => r.check).length} 项待核实</small>
+        {activity.map(row => <ProgressLine key={row.id} row={row} open={disabled ? undefined : select} />)}
+        {!chats.length && !activity.length && <p className="muted">还没有对话。点击“新对话”开始。</p>}
+        {chats.filter(t => !activity.some(r => r.task.id === t.id)).map((t) => (
           <button key={t.id} className="ac-history" onClick={() => select(t.id)}>
             <MessageSquare /><span className="grow">{t.title}</span>
             <small>{!a.enabled || t.chat?.agent?.version !== a.version ? '仅查看' : mark(t).text || when(t.events.at(-1)?.at ?? 0)}</small><ArrowUpRight />

@@ -4,7 +4,9 @@ import { draftSkills, saveDraftSkills, type Pick } from './skills'
 
 // 重新输入同一段文字或重新选入同名技能，也属于新草稿。
 type Draft = { text: string }
-type Sending = { id: string; bind: string; draft?: Draft; picks: Pick[] }
+export type Recipient = { id: string; rev: number; name: string }
+export const recipients = new Map<string, Recipient[]>()
+type Sending = { id: string; bind: string; draft?: Draft; picks: Pick[]; consult?: { id: string; to: Recipient[] } }
 export const drafts = new Map<string, Draft>()
 export const sending = new Map<string, Sending>()
 
@@ -13,6 +15,15 @@ export function settleDraft(data: Data, id: string, error?: string) {
     if (sent.id !== id) continue
     sending.delete(task)
     if (error) return
+    if (sent.consult) {
+      const batch = sent.consult.id
+      if (!data.tasks.find(t => t.id === task)?.consults?.some(b => b.id === batch)) return
+      if (drafts.get(task) === sent.draft && recipients.get(task) === sent.consult.to) {
+        drafts.delete(task)
+        recipients.delete(task)
+      }
+      return
+    }
     const recorded = data.chat?.task === task && data.chat.items.some(x => x.id === id)
     const queued = data.tasks.find(t => t.id === task)?.op?.queued?.some(q => q.id === id)
     if (!recorded && !queued) return
