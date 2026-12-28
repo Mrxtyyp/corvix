@@ -457,3 +457,13 @@
   .plan-setup > .actions { padding: 9px 0 12px }
   .plan-path li { min-height: 50px; padding-block: 5px }
 }
+
+/* 首次使用只提供进入已有设置的捷径，窄窗口可折行，避免挤掉需求输入框。 */
+.first-use { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 14px; margin-top: 12px }
+.first-use .link { font-size: 13px; padding: 3px 0; color: var(--pick-text) }
+.shell .models li .row { flex-wrap: wrap }
+.shell .models li .row code { min-width: 0; flex: 1 1 8em }
+@media (max-height: 620px) {
+  .desk-greeting:has(.first-use) .desk-avatar { display: none }
+  .first-use { margin-top: 6px }
+}

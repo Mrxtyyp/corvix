@@ -726,3 +726,18 @@ for (const native of [false, true]) {
     }
   })
 }
+
+test('检测结果只选用到本对话，拒绝旧绑定、旧检测和失效的选择', async t => {
+  const { w, p, checkModel, api, seen } = await setup(t)
+  const original = w.data.settings.executor
+  const pickHere = () => ({ value: api('other-m'), checkedAt: p().extra[0].check.at, checkBind: p().checkBind })
+  const old = pickHere()
+  await w.command('chat-executor', { ...old, checkBind: 'changed' }, /配置或检测结果已变化/)
+  await checkModel('other-m')
+  await w.command('chat-executor', old, /配置或检测结果已变化/)
+  assert.equal(w.data.chatTarget.model, 'chat-m')
+  await w.command('chat-executor', pickHere())
+  assert.equal(w.data.chatTarget.model, 'other-m')
+  assert.deepEqual(w.data.settings.executor, original)
+  assert.equal(seen.length, 0)
+})

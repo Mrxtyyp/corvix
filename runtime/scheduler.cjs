@@ -1866,6 +1866,12 @@ function chatConfigure(t, req, cmd) {
       ? settingsStore.role(Object.hasOwn(v, 'cliId') ? v : own, settings.profiles, settings.cliCatalog)
       : v?.kind === 'api' && typeof v.model === 'string' ? settingsStore.role(v, settings.profiles) : null
     guard(role, '这个模型已不在设置里，请刷新后重新选择')
+    // 从检测结果直接选用时，不能沿用弹窗打开后已被替换的地址、凭据或检测记录。
+    if (req.checkBind !== undefined || req.checkedAt !== undefined) {
+      const current = role.kind === 'api' && settingsStore.resolve(settings, role)
+      guard(current && profileBind(current.p) === req.checkBind && current.check?.at === req.checkedAt,
+        '模型配置或检测结果已变化，请重新选择')
+    }
     const target = chatTarget(t, role)
     guard(target.ok, target.reason)
     if (req.returnBind !== undefined) {

@@ -118,7 +118,7 @@ async function check(theme, stage) {
         assert.deepEqual(requests.map(r => r.action), ['save-profile'])
         return
       }
-      if (stage === 'catalog') await click('.service-media + p + .service-heading button')
+      if (stage === 'catalog') await click('.service-editor .service-read-chat')
       if (pending) {
         await click(submit)
         await until(() => requests.length > 0)
@@ -166,7 +166,7 @@ async function check(theme, stage) {
       assert.deepEqual(result, { ok: true, blocked: true, disabled: true })
       await input(field, valid)
       if (checkCatalog) {
-        await click('.service-media + p + .service-heading button')
+        await click('.service-editor .service-read-chat')
         assert.equal(await run(() => document.querySelectorAll('dialog[open]').length), 2)
         await click('dialog[open] dialog[open] .actions button')
       }

@@ -65,7 +65,7 @@ async function check(theme) {
     await frame()
   }
   const catalog = async () => {
-    await click('.service-media + p + .service-heading button')
+    await click('.service-editor .service-read-chat')
     assert.equal(reads, 0)
     await click('dialog dialog .actions button.primary')
     await until(() => run(() => !!document.querySelector('.model-catalog input')))
@@ -146,7 +146,7 @@ async function check(theme) {
     await click(first)
     await click(next)
     assert.equal(reads, 1)
-    await click('.service-media + p + .service-heading button')
+    await click('.service-editor .service-read-chat')
     await click('dialog dialog .actions button.primary')
     await until(() => reads === 2)
     await frame()

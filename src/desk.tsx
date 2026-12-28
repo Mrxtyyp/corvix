@@ -117,7 +117,8 @@ function progress(turn: Turn | undefined) {
   return turn.pending ? '待批准' : '进行中'
 }
 
-export function Assistant({ queue, team, value, change, plan, open, visit, blocked }: TeamActions & {
+export function Assistant({ queue, team, value, change, plan, open, visit, blocked, setup }: TeamActions & {
+  setup?: { hint: string; service: () => void; cli: () => void }
   value: string; change: (s: string) => void; plan: () => void; open: (kind: 'task' | 'chat') => void; visit: Visit; blocked: boolean
 }) {
   const input = useRef<HTMLTextAreaElement>(null)
@@ -142,7 +143,12 @@ export function Assistant({ queue, team, value, change, plan, open, visit, block
           <button className="primary end" onClick={() => team(task.id)}>{current.stage === 'accept' ? '核对交付' : '查看任务'}<ArrowUpRight /></button></div>
       </div>
     </div> : <div className="desk-greeting">
-      <Avatar /><h2>今天想一起做什么？</h2><p>描述一个需要团队协作的任务，或打开项目直接对话。</p>
+      <Avatar /><h2>今天想一起做什么？</h2><p>打开项目直接对话，或写下需求，先在本机预览协作计划。</p>
+      {setup && <div className="first-use">
+        <small>{setup.hint}</small>
+        <button className="link" disabled={blocked} onClick={setup.service}>连接模型服务</button>
+        <button className="link" disabled={blocked} onClick={setup.cli}>检查本机 CLI</button>
+      </div>}
     </div>}
     <div className="desk-compose">
       <textarea ref={input} aria-label="协作需求" readOnly={blocked} value={value} aria-invalid={tooLong}

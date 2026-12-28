@@ -1,11 +1,35 @@
 import { useState } from 'react'
 import { Check, ChevronDown, Search } from 'lucide-react'
-import { modelsOf, type CliEntry, type Profile, type Role, type Settings } from './model'
+import { modelsOf, type Data, type CliEntry, type Profile, type Role, type Settings } from './model'
 import { Modal } from './views'
 
 export const cliName = (tool: string) => tool === 'claude' ? 'Claude Code' : 'Codex'
 export const cliLabel = (c: CliEntry) => cliName(c.tool) + (c.id !== c.tool ? ' · 备用路径' : '')
 export const catalog = (s: Settings) => s.cliCatalog ?? [{ id: 'codex', tool: 'codex', models: [] }, { id: 'claude', tool: 'claude', models: [] }] as CliEntry[]
+
+// 打开仓库只检测自动路径。手选路径的结果按工具编号取，旧对话按原路径匹配。
+export function codexCheck(data: Data, role = data.settings?.executor) {
+  const automatic = { manual: false, tools: data.tools }
+  if (role?.kind !== 'cli' || role.tool !== 'codex') return automatic
+  if (!role.cliId && !role.path) return automatic
+  const entries = data.settings ? catalog(data.settings) : []
+  const entry = entries.find((x) => x.tool === 'codex' && (role.cliId ? x.id === role.cliId : x.path === role.path))
+  if (!entry) return { manual: !!role.path, tools: undefined }
+  if (!entry.path) return automatic
+  const found = data.settings?.clis?.[entry.id]
+  // 文件不存在时检测结果只有工具编号。版本与登录状态必须来自同一路径。
+  const matches = found?.tool === 'codex' && (found.path === entry.path || (!found.path && found.status === 'missing'))
+  return { manual: true, tools: matches ? found : undefined }
+}
+
+// 未检测不等于不可用。只有已知的错误才阻止启动，保存配置仍允许稍后补齐。
+export function cliProblem(data: Data, role = data.settings?.executor) {
+  if (role?.kind !== 'cli' || role.tool !== 'codex') return ''
+  const { tools, manual } = codexCheck(data, role)
+  if (tools?.status === 'login-unknown') return 'Codex 尚未登录，请在终端运行 codex login 后重新检测。'
+  if (tools?.status === 'missing') return manual ? '所选 Codex 路径不可用，请核对路径和执行权限。' : '未找到 Codex。请选择本机工具路径，或连接模型服务。'
+  return ''
+}
 
 // 同名时只补主机，不把地址路径带到选择器。主机也相同则和设置列表的顺序对照。
 export function profileLabel(p: Profile, profiles: Profile[]) {
@@ -36,18 +60,33 @@ export function choices(s: Settings, usage: Usage) {
   return [...local, ...api]
 }
 
+function selectedOption(settings: Settings, groups: ReturnType<typeof choices>, value?: Role) {
+  return groups.flatMap((g) => g.choices).find(({ value: v }) => {
+    if (v.kind === 'api' && value?.kind === 'api') return v.profile === value.profile && v.model === (value.model ?? settings.profiles.find((p) => p.id === value.profile)?.model)
+    if (v.kind !== 'cli' || value?.kind !== 'cli' || v.tool !== value.tool || v.model !== value.model) return false
+    const cli = catalog(settings).find((x) => x.id === v.cliId)
+    return value.cliId ? v.cliId === value.cliId : (cli?.path || '') === (value.path || '')
+  })
+}
+
+export function roleOption(data: Data, role: Role) {
+  return data.settings && selectedOption(data.settings, choices(data.settings, 'agent'), role)
+}
+
+export function roleProblem(data: Data, role: Role) {
+  if (!data.settings) return ''
+  const item = roleOption(data, role)
+  if (!item) return '原模型或工具已移除，请重新选择'
+  return item.reason || cliProblem(data, role)
+}
+
 export function ModelPicker({ settings, usage, value, change, disabled, label }: {
   settings: Settings; usage: Usage; value?: Role; change: (r: Role) => void; disabled?: boolean; label: string
 }) {
   const [open, show] = useState(false)
   const [filter, search] = useState('')
   const groups = choices(settings, usage)
-  const selected = groups.flatMap((g) => g.choices).find(({ value: v }) => {
-    if (v.kind === 'api' && value?.kind === 'api') return v.profile === value.profile && v.model === (value.model ?? settings.profiles.find((p) => p.id === value.profile)?.model)
-    if (v.kind !== 'cli' || value?.kind !== 'cli' || v.tool !== value.tool || v.model !== value.model) return false
-    const cli = catalog(settings).find((x) => x.id === v.cliId)
-    return value.cliId ? v.cliId === value.cliId : (cli?.path || '') === (value.path || '')
-  })
+  const selected = selectedOption(settings, groups, value)
   const group = groups.find((g) => g.choices.some((o) => o === selected))
   const current = selected && group ? group.label + ' · ' + selected.label : '选择已配置的模型或工具'
   const query = filter.trim().toLowerCase()

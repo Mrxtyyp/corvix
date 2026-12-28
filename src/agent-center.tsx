@@ -1,7 +1,7 @@
 // 智能体中心。岗位配置与项目对话分开管理，只有调度器确认新任务后才切换页面。
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowUpRight, Bot, Check, ChevronRight, Code2, Compass, Copy, FolderOpen, Layers, MessageSquare, PenTool, Pencil, Plus, Power, Search, ShieldCheck, Sparkles } from 'lucide-react'
-import { choices, ModelPicker, profileLabel } from './model-picker'
+import { cliProblem, ModelPicker, profileLabel, roleOption, roleProblem } from './model-picker'
 import type { AgentProfile, Command, Data, Role, Skill, Task } from './model'
 import { PickRepo } from './repo'
 import * as pick from './open-request'
@@ -16,17 +16,14 @@ const labels = { bot: '助手', code: '开发', check: '审查', compass: '调�
 type Icon = keyof typeof icons
 type Draft = Pick<AgentProfile, 'icon' | 'name' | 'description' | 'prompt' | 'executor' | 'directory' | 'access' | 'commands' | 'skills'> & { plain?: boolean }
 const blank: Draft = { name: '', description: '', icon: 'bot', prompt: '', directory: '', access: 'read', commands: false, skills: [], executor: { kind: 'cli', tool: 'codex', cliId: 'codex' } }
+const developer = { icon: 'code', name: '开发工程师', description: '实现需求并说明改动和验证结果', prompt: '根据需求完成实现与回归测试。先核对项目范围和权限，列出改动和未验证项。' }
 const templates = [
+  developer,
   { icon: 'layers', name: '技术架构师', description: '审查模块边界、依赖和变更风险', prompt: '你是技术架构师。先确认任务目标和约束，再核查代码与测试。按影响排序列出问题，给出文件位置、证据、修复方向和验收方法。区分实测与推测。' },
   { icon: 'check', name: '测试开发工程师', description: '设计回归用例，复现异常路径', prompt: '你是测试开发工程师。先写清输入、预期、失败条件，再检查正常、异常、权限和并发路径。记录已验证和未覆盖的部分，不把模拟结果当成真实服务结论。' },
   { icon: 'compass', name: '用户研究员', description: '整理访谈，提取有依据的需求', prompt: '你是用户研究员。根据提供的访谈和反馈提炼使用场景、痛点和替代方案。区分用户原话、观察和假设，说明样本限制，不编造数据。' },
 ]
 const refOf = (a: AgentProfile) => ({ agentId: a.id, agentRev: a.rev })
-function option(data: Data, executor: Role) {
-  return data.settings && choices(data.settings, 'agent').flatMap((g) => g.choices).find(({ value: v }) =>
-    v.kind === 'cli' && executor.kind === 'cli' ? v.cliId === executor.cliId && v.model === executor.model :
-    v.kind === 'api' && executor.kind === 'api' && v.profile === executor.profile && v.model === executor.model)
-}
 function engine(r: Role, data: Data) {
   if (r.kind === 'cli') return 'Codex CLI · ' + (r.cliId === 'codex-alt' ? '备用路径 · ' : '') + (r.model || '默认模型')
   const profiles = data.settings?.profiles ?? []
@@ -50,13 +47,20 @@ function copyName(source: string, list: AgentProfile[]) {
   }
 }
 
-type Props = { resume?: () => void; data: Data; send: Command; blocked: boolean; notice?: string; menu: ReactNode; chosen: string; choose: (id: string) => void; select: (task: string) => void; started: () => void; settings: () => void }
+type Props = { developerFor?: Task | true; resume?: () => void; data: Data; send: Command; blocked: boolean; notice?: string; menu: ReactNode; chosen: string; choose: (id: string) => void; select: (task: string) => void; started: () => void; settings: (cliId?: string) => void }
 type Editing = { draft: Draft; original?: AgentProfile; copying?: boolean }
 
-export function AgentCenter({ resume, data, send, blocked, notice, menu, chosen, choose, select, started, settings }: Props) {
+export function AgentCenter({ developerFor, resume, data, send, blocked, notice, menu, chosen, choose, select, started, settings }: Props) {
   const list = data.agents ?? []
   const [query, search] = useState('')
-  const [editor, edit] = useState<Editing>()
+  const [editor, edit] = useState<Editing | undefined>(() => {
+    if (!developerFor) return
+    const task = developerFor === true ? undefined : developerFor
+    const selected = task?.chat?.executor ?? data.settings?.executor
+    const executor = selected?.kind === 'api' || selected?.kind === 'cli' && selected.tool === 'codex' ? selected : blank.executor
+    // 只带入项目和已配置的执行者引用，不继承原对话的写入、命令或发送许可。
+    return { draft: { ...blank, ...developer, directory: task?.repo.source ?? '', plain: !!task?.repo.plain, executor } }
+  })
   const [pending, wait] = useState(false)
   const [failure, warn] = useState('')
   const [question, setQuestion] = useState<{ kind: 'disable' | 'dirty'; agentId: string; agentRev: number }>()
@@ -71,7 +75,7 @@ export function AgentCenter({ resume, data, send, blocked, notice, menu, chosen,
   const state = (a: AgentProfile) => {
     const current = activity.get(a.id)?.[0]
     if (current?.check || current?.live) return current.state
-    return !a.enabled ? '已停用' : blocked ? '状态未知' : '空闲'
+    return !a.enabled ? '已停用' : blocked ? '状态未知' : roleProblem(data, a.executor) ? '待配置' : '空闲'
   }
   const chats = (a: AgentProfile) => data.tasks.filter((t) => t.chat?.agent?.id === a.id)
   const running = (a: AgentProfile) => activity.get(a.id)?.some(r => r.live || r.check) ?? false
@@ -182,12 +186,11 @@ export function AgentCenter({ resume, data, send, blocked, notice, menu, chosen,
 
 function Details({ a, data, activity, state, chats, running, disabled, onEdit, copy, toggle, start, select, settings }: {
   a: AgentProfile; data: Data; activity: Progress[]; state: string; chats: Task[]; running: boolean; disabled: boolean
-  onEdit: () => void; copy: () => void; toggle: () => void; start: () => void; select: (id: string) => void; settings: () => void
+  onEdit: () => void; copy: () => void; toggle: () => void; start: () => void; select: (id: string) => void; settings: (cliId?: string) => void
 }) {
   const e = a.executor
   const conversationCount = new Set([...chats.map(t => t.id), ...activity.map(r => r.task.id)]).size
-  const model = option(data, e)
-  const problem = model ? model.reason : '原模型或工具已被移除，请编辑岗位重新选择'
+  const problem = roleProblem(data, e)
   return (
     <div className="ac-scroll"><div className="ac-details">
       <div className="ac-heading">
@@ -201,7 +204,7 @@ function Details({ a, data, activity, state, chats, running, disabled, onEdit, c
         <button disabled={disabled} onClick={copy}><Copy />复制</button>
         <button disabled={disabled || running} onClick={toggle}><Power />{a.enabled ? '停用' : '启用'}</button>
       </div>
-      {problem && <p className="conflict">{problem}。<button className="link" onClick={settings}>管理模型与工具</button></p>}
+      {problem && <p className="conflict">{problem}。<button className="link" onClick={() => settings(e.kind === 'cli' ? e.cliId ?? e.tool : undefined)}>管理模型与工具</button></p>}
       <section>
         <h3>岗位配置</h3>
         <dl className="ac-spec">
@@ -229,7 +232,7 @@ function Details({ a, data, activity, state, chats, running, disabled, onEdit, c
 }
 
 function AgentEditor({ editor, data, send, pending, blocked, cancel, save, settings }: {
-  editor: Editing; data: Data; send: Command; pending: boolean; blocked: boolean; cancel: () => void; save: (profile: Draft) => void; settings: () => void
+  editor: Editing; data: Data; send: Command; pending: boolean; blocked: boolean; cancel: () => void; save: (profile: Draft) => void; settings: (cliId?: string) => void
 }) {
   const busy = pending || blocked
   const [form, set] = useState(editor.draft)
@@ -248,7 +251,8 @@ function AgentEditor({ editor, data, send, pending, blocked, cancel, save, setti
   const change = (values: Partial<Draft>) => set((prev) => ({ ...prev, ...values }))
   const executor = form.executor
   const api = executor.kind === 'api'
-  const selectedModel = option(data, executor)
+  const selectedModel = roleOption(data, executor)
+  const cliIssue = cliProblem(data, executor)
   const permissions = !api ? 'Codex 可在沙箱内运行命令，沙箱不限制读取范围。'
     : access === 'read' ? '此岗位只能读取，不能提交补丁或执行命令。'
     : form.commands ? '补丁和命令必须经你逐次批准。' : '每次补丁都须经你批准，命令已禁用。'
@@ -297,9 +301,9 @@ function AgentEditor({ editor, data, send, pending, blocked, cancel, save, setti
             {limit && <p className="conflict" id="agent-limit" role="alert">{limit}。请缩短后再保存。</p>}
           </section>
           <section>
-            <div className="row"><h3>执行方式与模型</h3><button className="link end" disabled={busy} onClick={settings}>管理模型与工具</button></div>
+            <div className="row"><h3>执行方式与模型</h3><button className="link end" disabled={busy} onClick={() => settings(cliIssue && executor.kind === 'cli' ? executor.cliId ?? executor.tool : undefined)}>管理模型与工具</button></div>
             {data.settings && <ModelPicker settings={data.settings} usage="agent" disabled={busy} value={executor} label="智能体的模型或工具" change={(value) => change({ executor: value })} />}
-            <small>{!selectedModel ? '原模型已不可用，请重新选择。' : api ? selectedModel.reason || '已通过工具调用检测，使用该服务已保存的密钥。' : '使用本机 Codex 登录。工具路径在“模型与工具”统一管理。'}</small>
+            <small>{!selectedModel ? '原模型已不可用，请重新选择。' : api ? selectedModel.reason || '已通过工具调用检测，使用该服务已保存的密钥。' : cliIssue ? cliIssue + ' 可先保存，配置后再启动。' : '使用本机 Codex 登录。工具路径在“模型与工具”统一管理。'}</small>
           </section>
           <section>
             <h3><FolderOpen />工作目录与权限</h3>

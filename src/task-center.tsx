@@ -11,6 +11,7 @@ import { WorkflowEditor, type TemplateSession } from './workflow-editor'
 import type { PlanDraft } from './plan-advice'
 import { WorkflowRun, WorkflowSetup } from './workflow-run'
 import { teamLimits } from './quick-task'
+import { roleProblem } from './model-picker'
 import { taskQueue } from './task-queue'
 import { inboxDescription } from './task-inbox'
 import { partialReply } from './reply-draft'
@@ -58,7 +59,7 @@ type Props = {
   consumed?: () => void; goalCreated?: () => void
   queue?: ReturnType<typeof taskQueue>
   data: Data; chosen: string; blocked: boolean; notice?: string; menu: ReactNode; send: Command
-  choose: (id: string) => void; open: (id: string, destination?: 'chat') => void; agents: (plan?: TemplateSession) => void
+  choose: (id: string) => void; open: (id: string, destination?: 'chat') => void; agents: (launch?: import('./sidebar').Launch, developer?: boolean) => void
 }
 // 只按本机岗位资料给出建议，用户可以更换人选或取消某一项复验。
 function suggest(list: AgentProfile[]) {
@@ -110,6 +111,8 @@ export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, da
   const unsub = useRef<() => void>(() => {})
   useEffect(() => () => unsub.current(), [])
   const list = data.agents?.filter((a) => a.enabled) ?? []
+  const unavailable = new Map(list.map(a => [a.id, roleProblem(data, a.executor)]))
+  const readyAgents = list.filter(a => !unavailable.get(a.id))
   const { tasks, teams, items, pending: ordered, incomplete } = queue ?? taskQueue(data)
   const keywords = query.toLowerCase().split(/\s+/).filter(Boolean)
   const matches = keywords.length ? teams.filter(({ id }) => {
@@ -194,7 +197,7 @@ export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, da
   }
   const finishTemplate = () => openTemplates(undefined)
   const start = () => {
-    if (!list.length) return agents()
+    if (!readyAgents.length) return agents()
     choose('')
     edit(true)
   }
@@ -214,18 +217,18 @@ export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, da
       <div className="wf-setup plan-setup"><WorkflowSetup initialGoal={initialGoal} saved={saved}
         remember={draft => drafts?.set(source, draft)} assistance={{ data, send, source, previous: previous?.receipt }}
         list={list} cancel={cancelQuick} {...creation}
-        agents={() => agents()} notice={creationNotice} create={createQuick} /></div>
+        unavailable={unavailable} agents={dev => agents({ mode: 'quick', source, goal: initialGoal }, dev)} notice={creationNotice} create={createQuick} /></div>
     </Modal>}
     {templates && <WorkflowEditor session={templates} close={finishTemplate} busy={busy} blocked={blocked} onBack={() => setUncertain(false)} setup={(draft, back, suspend) =>
       <WorkflowSetup draft={draft} list={list} cancel={back} {...creation} notice={creationNotice}
         saved={templates.form} changed={!!templates.previous && templates.previous !== draft}
         remember={form => { templates.form = form; templates.previous = draft }}
-        agents={() => agents({ ...templates, editor: suspend() })}
+        unavailable={unavailable} agents={dev => agents({ mode: 'templates', resume: { ...templates, editor: suspend() } }, dev)}
         create={(fields) => submit('create', fields, (d) => { finishTemplate(); showAll(); choose(d.selected!) })} />
     } />}
     {notice && <div role="alert">{notice}{blocked && view?.preview && ' 派发预览已收起。如已确认，请先核实派发结果。'}</div>}
     {incomplete && <div role="alert">部分协作任务信息不完整，已暂时隐藏。请重新打开任务中心核对。</div>}
-    {editing ? <Plan list={list} {...creation} hint={hint} submit={submit} created={(d) => { edit(false); showAll(); choose(d.selected!) }} cancel={cancelPlan} /> :
+    {editing ? <Plan list={readyAgents} {...creation} hint={hint} submit={submit} created={(d) => { edit(false); showAll(); choose(d.selected!) }} cancel={cancelPlan} /> :
       !teams.length ? <div className="ac-scroll"><div className="ac-blank">
         <span className="ac-face"><ListChecks /></span>
         <h2>把第一项工作交给团队</h2>

@@ -14,7 +14,7 @@ import { ConversationProgress } from './role-progress'
 import { DispatchBrief, Verdict, confirmedVerdict, dispatchIndex, type Collaboration } from './dispatch-brief'
 import { useChatEdit } from './chat-edit'
 import { AgentPending, PickRepo, RunActions } from './repo'
-import { ModelPicker } from './model-picker'
+import { cliProblem, ModelPicker } from './model-picker'
 import { activeApproval, time, type ChatItem, type ChatTarget, type Command, type Data, type Live, type Model, type Op, type PlanStep, type Task } from './model'
 import * as pick from './open-request'
 import { drafts, sending } from './chat-drafts'
@@ -104,7 +104,7 @@ function RetryTurn({ m, target, unknown }: { m: Model; target: Extract<ChatTarge
 }
 
 export type ReadingPosition = { top: number; message?: string; offset: number }
-export function ChatTab({ m, data, plan, positions, live, error, mentioned, configure, skills, manage, collaboration, backToTeam }: { collaboration?: Collaboration; backToTeam?: () => void; plan?: (text: string) => void; positions?: Map<string, ReadingPosition>; m: Model; data: Data; live?: Live; error: string; mentioned: number; configure: () => void; skills: Library; manage: () => void }) {
+export function ChatTab({ m, data, plan, positions, live, error, mentioned, configure, skills, manage, collaboration, backToTeam }: { collaboration?: Collaboration; backToTeam?: () => void; plan?: (text: string) => void; positions?: Map<string, ReadingPosition>; m: Model; data: Data; live?: Live; error: string; mentioned: number; configure: (tab?: 'profiles' | 'cli') => void; skills: Library; manage: () => void }) {
   const { t, send, history, failure } = m
   const chat = data.chat?.task === t.id ? data.chat : null
   const items = chat?.items ?? []
@@ -451,7 +451,7 @@ function Switcher({ m, data, disabled }: { m: Model; data: Data; disabled: boole
     value={now.kind === 'invalid' ? undefined : now} change={(value) => m.send('chat-executor', { value })} />
 }
 
-function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked, configure, skills, manage }: { plan?: (text: string) => void; m: Model; data: Data; error: string; mentioned: number; granted: boolean; verifying: boolean; blocked: boolean; configure: () => void; skills: Library; manage: () => void }) {
+function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked, configure, skills, manage }: { plan?: (text: string) => void; m: Model; data: Data; error: string; mentioned: number; granted: boolean; verifying: boolean; blocked: boolean; configure: (tab?: 'profiles' | 'cli') => void; skills: Library; manage: () => void }) {
   const { t, send } = m
   const target = data.chatTarget
   const op = t.op
@@ -548,16 +548,19 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
   const used = totalTokens(spent)
   const cost = totalMoney(spent)
   const switcher = link ? <span className="agent-model" title={target?.ok ? target.model : link.title}>{target?.ok ? target.model : link.title}</span> : <Switcher m={m} data={data} disabled={blocked || !!op} />
-  if (!target?.ok)
+  const role = t.chat?.agent ? agent?.executor : t.chat?.executor ?? data.settings?.executor
+  const cli = role?.kind === 'cli' && role.tool === 'codex'
+  const issue = cliProblem(data, role)
+  if (!target?.ok || issue)
     return (
       <div className="composer">
-        <p className="conflict">{target?.reason ?? '正在读取设置'}</p>
+        <p className="conflict">{issue || (!target?.ok && target?.reason) || '正在读取设置'}</p>
         <div className="actions inline">
           {switcher}
-          <button className="primary" disabled={m.lost} onClick={configure}>
-            <Gear />
-            {link ? '前往智能体中心' : '打开设置'}
+          <button className="primary" disabled={m.lost} onClick={() => configure(cli ? 'cli' : 'profiles')}>
+            <Gear />{link ? '前往智能体中心' : cli ? '检查本机 CLI' : '打开设置'}
           </button>
+          {cli && !link && <button disabled={m.lost} onClick={() => configure('profiles')}>连接模型服务</button>}
         </div>
       </div>
     )
@@ -707,7 +710,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
           ))}
         </div>}
         {switcher}
-        <button className="quiet" aria-label="打开设置" title="在设置里增加或检测模型" disabled={m.lost} onClick={configure}>
+        <button className="quiet" aria-label="打开设置" title="在设置里增加或检测模型" disabled={m.lost} onClick={() => configure()}>
           <Gear />
         </button>
         <span className="grow" />

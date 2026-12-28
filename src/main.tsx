@@ -10,8 +10,8 @@ import { Overview } from './overview'
 import { Boundary } from './boundary'
 import { commandHeader } from './command'
 import { paneList, type Pane } from './panes'
+import { cliProblem } from './model-picker'
 import { SettingsPage } from './settings'
-import type { TemplateSession } from './workflow-editor'
 import type { PlanDraft } from './plan-advice'
 import { TaskCenter, TeamNotice } from './task-center'
 import { inboxTarget, matchesInbox, taskQueue, type InboxTarget } from './task-queue'
@@ -23,7 +23,7 @@ import { Avatar } from './avatar'
 import { settleDraft } from './chat-drafts'
 import { applyPendingPick, pickSkill, SkillsPage, useLibrary, type PendingPick, type Pick } from './skills'
 import { CanvasPage, useBoards } from './canvas'
-import { activeApproval, type Data, type Live, type Model, type Command } from './model'
+import { activeApproval, modelsOf, type Task, type Data, type Live, type Model, type Command } from './model'
 import logo from '../docs/assets/corvix-logo-origami-light.svg'
 import './tokens.css'
 import './themes.css'
@@ -80,13 +80,13 @@ function App() {
   const creatingProject = useRef<{ id: string; previous: Set<string>; chat: boolean } | null>(null)
   // 从某个项目的分组里点“新对话”时，先填好它的路径
   const [from, setFrom] = useState('')
-  const [configuring, configure] = useState<false | 'roles' | 'profiles'>(false)
+  const [configuring, configure] = useState<{ tab: 'profiles' | 'cli'; mediaFirst?: boolean; chat?: string; epoch?: number; cliId?: string }>()
   const [live, setLive] = useState<Live>()
   const [mentioned, bump] = useState(0)
   // Skills 页面：开没开，选中了哪个；carry 是要带进下一个新对话的技能
   const [page, turn] = useState<Page>('')
   // 只有从模板去补岗才提供返回入口。离开成员页即消费，其他入口总是新建。
-  const [resumePlan, suspendPlan] = useState<TemplateSession>()
+  const [resumePlan, suspendPlan] = useState<{ launch: Launch; developer?: true | Task }>()
   useEffect(() => { if (page !== 'agents') suspendPlan(undefined) }, [page])
   const [teamId, chooseTeam] = useState('')
   const [agentId, chooseAgent] = useState('')
@@ -353,7 +353,7 @@ function App() {
     if (dest === 'skills') { if (id) chooseSkill(id); return toSkills() }
     if (dest === 'templates') {
       if (data.parallel && !lost) send('parallel', { action: 'close' })
-      prepare({ mode: 'templates', resume: page === 'agents' ? resumePlan : undefined })
+      prepare({ mode: 'templates', resume: page === 'agents' ? resumePlan?.launch.resume : undefined })
       return toTeams()
     }
     if (dest === 'sessions' || dest === 'home' || dest === 'workspace') foldList(false)
@@ -372,7 +372,18 @@ function App() {
       foldList(false)
     } else foldList(!collapsed)
   }
-  const configureModels = () => { toggle(false); configure('profiles') }
+  const chatSettings = (tab: 'profiles' | 'cli' = 'profiles') => {
+    const local = standard && !workspace && chat && t && !t.team && !t.parentTeam && !t.chat?.agent && !history
+    configure({ tab, chat: local ? t.id : undefined, epoch: data.epoch, cliId: ex?.kind === 'cli' ? ex.cliId : undefined })
+  }
+  const startIssue = cliProblem(data)
+  const apiReady = data.settings?.profiles.some(p => !p.legacyOfficial && p.keySet && modelsOf(p).some(x => x.check?.ok && x.check.tools))
+  const showSetup = !apiReady && (startIssue || (!data.tools && !data.settings?.clis && !tasks.length))
+  const configureModels = () => {
+    toggle(false)
+    if (page === 'canvas') configure({ tab: 'profiles', mediaFirst: true })
+    else chatSettings()
+  }
   const drawerButton = <button className="mobile" aria-label="任务导航" onClick={() => toggle(!drawer)}><Menu /></button>
   const parentId = t?.parentTeam ?? (t?.team ? t.id : undefined)
   const teamView = parentId && queue.teams.find(x => x.id === parentId)
@@ -457,17 +468,21 @@ function App() {
               if (workspace) inspectFile('changes')
               select(id, 0, workspace ? 'workspace' : '', target?.direct && target.task === id ? target : undefined)
               show(false)
-            }} agents={plan => { suspendPlan(plan); toAgents() }} />
+            }} agents={(launch, developer) => {
+              const project = launch?.source && queue.tasks.get(launch.source)
+              suspendPlan(launch && { launch, developer: developer ? project || true : undefined })
+              toAgents()
+            }} />
         </Boundary>
       ) : page === 'agents' ? (
         <Boundary>
-          <AgentCenter resume={resumePlan ? () => visit('templates') : undefined} data={data} send={send} blocked={!!failure} notice={failure || error} menu={drawerButton}
+          <AgentCenter developerFor={resumePlan?.developer} resume={resumePlan ? () => { prepare(resumePlan.launch); toTeams() } : undefined} data={data} send={send} blocked={!!failure} notice={failure || error} menu={drawerButton}
             chosen={agentId} choose={(id) => { warn(''); chooseAgent(id) }} select={select} started={() => { turn(''); show(false) }}
-            settings={() => configure('profiles')} />
+            settings={cliId => configure({ tab: cliId ? 'cli' : 'profiles', cliId })} />
         </Boundary>
       ) : page === 'canvas' ? (
         <Boundary>
-          <CanvasPage profiles={data.settings?.profiles ?? []} blocked={!!failure} lost={lost} notice={failure || undefined} menu={drawerButton} configure={() => configure('profiles')} changed={() => void boards.reload()} />
+          <CanvasPage profiles={data.settings?.profiles ?? []} blocked={!!failure} lost={lost} notice={failure || undefined} menu={drawerButton} configure={configureModels} changed={() => void boards.reload()} />
         </Boundary>
       ) : skilling ? (
         <SkillsPage library={library} task={data.selected ?? null} blocked={!!failure} notice={failure || undefined} chosen={skill} choose={chooseSkill} use={useSkill} menu={drawerButton} />
@@ -477,7 +492,10 @@ function App() {
             <button className="quiet end" aria-label="查看协作记录" onClick={() => toTeams()}>任务记录</button>
           </header>
           {(failure || error) && <div role="alert">{failure || error}</div>}
-          <Assistant value={goal} change={describe} queue={queue} team={toTeams} visit={visit} open={open}
+          <Assistant setup={showSetup ? {
+            hint: startIssue || '首次使用，在这里选一种方式配置即可。',
+            cli: () => configure({ tab: 'cli' }), service: () => configure({ tab: 'profiles' }),
+          } : undefined} value={goal} change={describe} queue={queue} team={toTeams} visit={visit} open={open}
             blocked={!!failure} plan={() => { prepare({ mode: 'quick', goal }); toTeams() }} />
         </main>
       ) : (
@@ -566,7 +584,7 @@ function App() {
                   <ChatTab m={m} data={data} live={live} positions={positions.current}
                     plan={text => { planPage.current = page; prepare({ mode: 'quick', source: m.t.id, goal: text }); toTeams() }} error={error} mentioned={mentioned}
                     collaboration={collaboration} backToTeam={parentId ? () => toTeams(parentId) : undefined}
-                    configure={() => t?.chat?.agent && !data.chatTarget?.ok ? toAgents(t.chat.agent.id) : configure('profiles')} skills={library} manage={toSkills} />
+                    configure={tab => t?.chat?.agent && (!data.chatTarget?.ok || tab) ? toAgents(t.chat.agent.id) : chatSettings(tab)} skills={library} manage={toSkills} />
                 </Boundary>
               </div>
             ) : (
@@ -606,7 +624,10 @@ function App() {
           {...project}
           from={from}
         />}
-      {configuring && <SettingsPage data={data} send={send} lost={lost} initialTab={configuring} error={error} close={() => configure(false)} />}
+      {configuring && <SettingsPage data={data} send={send} lost={lost} initialTab={configuring.tab} cliId={configuring.cliId}
+        mediaFirst={configuring.mediaFirst} error={error} close={() => configure(undefined)}
+        useHere={!!configuring.chat && configuring.chat === t?.id && configuring.epoch === data.epoch && standard && !workspace &&
+          !switching && !failure && !history && !t.op && !t.readOnly && !t.chat?.agent && !t.team && !t.parentTeam} />}
     </div>
   )
 }

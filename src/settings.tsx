@@ -29,7 +29,8 @@ function sameSource(data: Data): string {
 }
 
 type SettingsTab = 'roles' | 'profiles' | 'cli'
-export function SettingsPage({ data, send, error, close, lost = false, initialTab = 'roles' }: { initialTab?: SettingsTab; data: Data; send: Command; error: string; close: () => void; lost?: boolean }) {
+type ServiceContext = { useHere?: boolean; mediaFirst?: boolean; cliId?: string }
+export function SettingsPage({ data, send, error, close, useHere, mediaFirst, cliId, lost = false, initialTab = 'roles' }: ServiceContext & { initialTab?: SettingsTab; data: Data; send: Command; error: string; close: () => void; lost?: boolean }) {
   const s = data.settings
   const [tab, select] = useState(initialTab)
   const [saving, setSaving] = useState(false)
@@ -51,9 +52,9 @@ export function SettingsPage({ data, send, error, close, lost = false, initialTa
       <div className="settings-body">
       <SettingsStatus.Provider value={{ readOnly, serial: data.serial, profiles: s.profiles, uncertain: () => setUnknown(true) }}>
         {tab === 'cli' ? (
-          <CliCatalog data={data} send={send} error={error} close={close} />
+          <CliCatalog cliId={cliId} data={data} send={send} error={error} close={close} />
         ) : tab === 'profiles' ? (
-          <Profiles data={data} send={send} error={error} close={close} saving={saving} setSaving={setSaving} />
+          <Profiles useHere={useHere} mediaFirst={mediaFirst} data={data} send={send} error={error} close={close} saving={saving} setSaving={setSaving} />
         ) : !readOnly && (
           <>
             {error && <p role="alert">{error}</p>}
@@ -72,7 +73,7 @@ export function SettingsPage({ data, send, error, close, lost = false, initialTa
   )
 }
 
-function CliCatalog({ data, send, error, close }: { data: Data; send: Command; error: string; close: () => void }) {
+function CliCatalog({ data, send, error, close, cliId }: ServiceContext & { data: Data; send: Command; error: string; close: () => void }) {
   const { readOnly } = useContext(SettingsStatus)
   const s = data.settings!
   return (
@@ -82,7 +83,7 @@ function CliCatalog({ data, send, error, close }: { data: Data; send: Command; e
       </div>
       <p className="small">重新检测使用已保存的路径，留空自动查找。保存后，所有引用此工具的岗位和对话都从这里读取路径。Claude Code 目前仅用于单次任务与复核。</p>
       {error && <p role="alert">{error}</p>}
-      {catalog(s).map((c) => <CliRow key={c.id} entry={c} data={data} send={send} readOnly={readOnly} />)}
+      {[...catalog(s)].sort((a, b) => Number(b.id === cliId) - Number(a.id === cliId)).map((c) => <CliRow key={c.id} entry={c} data={data} send={send} readOnly={readOnly} />)}
       <div className="actions"><button className="end primary" onClick={close}>完成</button></div>
     </section>
   )
@@ -153,7 +154,7 @@ function describe(r: AnyRole, data: Data): string {
   return '模型服务 · ' + (p ? profileLabel(p, profiles) + (r.model ? ' · ' + r.model : '') : '已删除')
 }
 
-function Profiles({ data, send, error, close, saving, setSaving }: {
+function Profiles({ data, send, error, close, saving, setSaving, mediaFirst, useHere }: ServiceContext & {
   data: Data; send: Command; error: string; close: () => void; saving: boolean; setSaving: (on: boolean) => void
 }) {
   const { profiles, pendingDelete } = data.settings!
@@ -161,15 +162,16 @@ function Profiles({ data, send, error, close, saving, setSaving }: {
   const showList = profiles.length > 0 || !!pendingDelete
   const [editing, edit] = useState<Partial<Profile> | null>(showList ? null : {})
   const [saved, say] = useState(false)
+  const selected = useRef(false)
   const [checking, check] = useState<{ p: Profile; model: string } | null>(null)
   const { readOnly } = useContext(SettingsStatus)
   if (readOnly && !editing) return null
-  if (editing) return <ProfileForm initial={editing} send={send} saving={saving} setSaving={setSaving}
+  if (editing) return <ProfileForm mediaFirst={mediaFirst} initial={editing} send={send} saving={saving} setSaving={setSaving}
     cancel={() => showList ? edit(null) : close()} saved={() => { edit(null); say(true) }} />
   return (
     <section className="form service-list">
       {error && <p role="alert">{error}</p>}
-      {saved && !error && <p className="service-saved" role="status">服务已保存。已有卡片和对话的选择保持不变。</p>}
+      {saved && !error && <p className="service-saved" role="status">服务已保存。{!mediaFirst && '用于对话前，请先点击「远程检测」。'}已有卡片和对话的选择保持不变。</p>}
       <h3>
         <KeyRound />
         我的服务
@@ -209,6 +211,14 @@ function Profiles({ data, send, error, close, saving, setSaving }: {
                   <button className="end" disabled={!p.keySet || c?.stage === '检测中'} onClick={() => check({ p, model })}>
                     远程检测
                   </button>
+                  {useHere && !p.legacyOfficial && p.keySet && p.checkBind && c?.ok && c.tools &&
+                    <button className="primary" disabled={!!data.outage} onClick={() => {
+                      if (selected.current) return
+                      selected.current = true
+                      // 只切换入口所在的会话。首次接收方仍由对话页单独确认。
+                      send('chat-executor', { value: { kind: 'api', profile: p.id, model }, checkBind: p.checkBind, checkedAt: c.at })
+                      close()
+                    }}>用于当前对话</button>}
                 </div>
                 <p className="muted">
                   {c?.stage === '检测中' || c?.stage === '结果未知' ? `${time(c.at)} · ${c.stage} · ${c.message}`

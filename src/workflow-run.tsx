@@ -15,11 +15,12 @@ import { useReplyDraft, type Submit } from './use-reply-draft'
 import { ReviewFiles } from './task-center-files'
 import { quickPlans, recommend, roleOrder, suggestFlow, suggestTitle, teamLimits, usable } from './quick-task'
 
-export function WorkflowSetup({ initialGoal = '', changed, saved, remember, assistance, draft: template, list, off, pending, create, cancel, notice, agents }: {
+export function WorkflowSetup({ unavailable, initialGoal = '', changed, saved, remember, assistance, draft: template, list, off, pending, create, cancel, notice, agents }: {
   changed?: boolean; saved?: PlanDraft; remember?: (state: PlanDraft) => void; assistance?: { data: Data; send: import('./model').Command; source?: string; previous?: PlanDraft['receipt'] }
   initialGoal?: string; draft?: Workflow; list: AgentProfile[]; off: boolean; pending: boolean; create: (fields: Record<string, unknown>) => void
-  cancel: () => void; notice?: string; agents: () => void
+  cancel: () => void; notice?: string; unavailable?: Map<string, string>; agents: (developer?: boolean) => void
 }) {
+  const available = (a: AgentProfile) => usable(a) && !unavailable?.get(a.id)
   const [choice, choose] = useState<Workflow | undefined>(() => quickPlans.find(p => p.name === saved?.choice))
   const [goal, describe] = useState(saved?.goal ?? initialGoal)
   const [edited, rename] = useState<string | undefined>(saved?.edited)
@@ -30,7 +31,7 @@ export function WorkflowSetup({ initialGoal = '', changed, saved, remember, assi
       if (!template.nodes.some(n => n.roles.includes(role))) continue
       const previous = saved?.assigned?.[role]
       // 自动推荐的岗位也可能在补岗期间被换掉。找不到原版本时置空，等待用户重新选择。
-      if (previous) kept[role] = list.some(a => a.id === previous.id && usable(a) && a.rev === previous.rev) ? previous.id : ''
+      if (previous) kept[role] = list.some(a => a.id === previous.id && available(a) && a.rev === previous.rev) ? previous.id : ''
       else if (saved?.manual[role] !== undefined) kept[role] = ''
     }
     return kept
@@ -39,7 +40,7 @@ export function WorkflowSetup({ initialGoal = '', changed, saved, remember, assi
   const draft = template ?? choice ?? suggestFlow(goal)
   const title = edited ?? template?.name ?? suggestTitle(goal)
   const roles = roleOrder.filter((r) => draft.nodes.some((n) => n.roles.includes(r)))
-  const picked = recommend(roles, list, manual)
+  const picked = recommend(roles, list.filter(available), manual)
   const [criteria, setCriteria] = useState(saved?.criteria ?? '')
   const [checksOpen, expandChecks] = useState(!!saved?.criteria)
   const [receipt, submitted] = useState(assistance?.previous)
@@ -49,12 +50,12 @@ export function WorkflowSetup({ initialGoal = '', changed, saved, remember, assi
     // 只保留已提交请求的关联信息。一次性预览、批准和忽略未提交修改的勾选都不恢复。
     const assigned: PlanDraft['assigned'] = {}
     if (template) for (const role of roles) {
-      const agent = list.find(a => a.id === picked[role] && usable(a))
+      const agent = list.find(a => a.id === picked[role] && available(a))
       if (agent) assigned[role] = { id: agent.id, rev: agent.rev }
     }
     remember?.({ goal, original: initialGoal, choice: choice?.name, edited, criteria, manual, limit, receipt, assigned })
   }, [goal, initialGoal, choice, edited, criteria, manual, limit, receipt])
-  const assigned = (r: Job) => list.find((a) => a.id === picked[r] && usable(a))
+  const assigned = (r: Job) => list.find((a) => a.id === picked[r] && available(a))
   const lead = roles.includes('dev') ? assigned('dev') : roles.map(assigned).find((a) => a?.directory)
   const checks = criteria.split('\n').map((c) => c.trim()).filter(Boolean)
   const missing = roles.filter((r) => !assigned(r))
@@ -74,8 +75,8 @@ export function WorkflowSetup({ initialGoal = '', changed, saved, remember, assi
   const bindings = <div className="wf-bind">{roles.map((r) => <label key={r}>{roleNames[r]}
       <select disabled={off} value={assigned(r)?.id ?? ''} onChange={(e) => { pick({ ...manual, [r]: e.target.value }); useHead(false) }}>
         <option value="">选择智能体</option>
-        {list.map((a) => <option key={a.id} value={a.id} disabled={!usable(a) || roles.some((k) => k !== r && picked[k] === a.id)}>
-          {a.name}{!usable(a) ? '（不可用）' : a.directory ? ' · ' + a.directory.split('/').pop() : ''}</option>)}
+        {list.map((a) => <option key={a.id} value={a.id} disabled={!available(a) || roles.some((k) => k !== r && picked[k] === a.id)}>
+          {a.name}{!available(a) ? '（' + (unavailable?.get(a.id) || '不可用') + '）' : a.directory ? ' · ' + a.directory.split('/').pop() : ''}</option>)}
       </select>
       <small>{assigned(r)?.executor.model || (assigned(r)?.executor.kind === 'cli' ? 'Codex CLI' : assigned(r) ? '沿用岗位模型' : '尚未选择')}</small>
     </label>)}</div>
@@ -119,8 +120,11 @@ export function WorkflowSetup({ initialGoal = '', changed, saved, remember, assi
         {nameInput}{bindings}
       </details>
     </> : bindings}
-    {missing.length > 0 && <div className="row"><small>还需选择{missing.map((r) => roleNames[r]).join('、')}。每个岗位使用不同智能体。</small>
-      <button className="quiet end" disabled={off} onClick={agents}>智能体中心<ArrowUpRight /></button></div>}
+    {(missing.length > 0 || noWriter) && <div className="row plan-missing">
+      {!!missing.length && <small>还需选择{missing.map(r => roleNames[r]).join('、')}。每个岗位使用不同智能体。</small>}
+      {missing.includes('dev') && <button disabled={off} onClick={() => agents(true)}>补充开发岗</button>}
+      <button className="quiet end" disabled={off} onClick={() => agents()}>智能体中心<ArrowUpRight /></button>
+    </div>}
     {mismatch && <p role="alert">请选择同一仓库的岗位，其他只读岗位也可使用独立空间。</p>}
     {noWriter && !waitingForDev && <small>开发岗位需要已绑定 Git 仓库的写入权限，也可以改为只读复核。</small>}
     {project}
