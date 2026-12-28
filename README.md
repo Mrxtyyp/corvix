@@ -22,9 +22,10 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 **Light workbench.** The source build now uses a single light interface, including for existing profiles. Your projects and model settings carry over. Earlier installers keep their original interface.
 
 - Enter a goal in 对话 (Chats) to preview a plan, or select 项目对话 to open a local project. Preview is local. Dispatch requires confirmation.
-- Use ⌘K to search loaded conversations, tasks, members, Skills and changed file names. Use ⌘B to toggle the list or the top-left menu on a narrow window.
+- Press **⌘K** and start typing. Use ↑ or ↓ to select a task, conversation, member, Skill or changed file name. Press Return to open it or Esc to cancel. [See search in action](docs/assets/desk-search.png). Use **⌘B** to toggle the list or use the menu at the top left in a narrow window.
 - Browse runs by project in 会话 (Sessions). Inspect files and changes in 工作区 (Workspace), look up versions in 资料库 (Library) and edit templates in 自动化 (Automation).
-- Open the inbox on the right for pending work. Usage distinguishes known charges, estimates and missing data. Check your account for official credit transactions.
+- The inbox separates pending, running, failed and unresolved work. The latest delivery shows formal results. Open the task center to read replies to separate questions.
+- Usage covers local runs, preparation requests and independent reviews. Missing charges are marked unknown. Check each canvas for generation costs and your account for official credit transactions.
 
 ![Inbox beside the latest team delivery](docs/assets/desk-inbox.png)
 
@@ -260,6 +261,10 @@ npm run typecheck
 npm run build
 npm test
 ```
+
+### UI-01 · Light workbench integration
+
+On 2026-12-28 the [UI-01](https://github.com/iquhe/corvix/issues/211) integration build passed type checking, the production build and all 1,016 Node.js tests on an Apple silicon Mac, with no skips. The 11 upgrade scenarios, 29 Electron suites and 10 additional desktop checks also passed. [Scope and reproduction steps](docs/product/acceptance.en.md#ui-01).
 
 ### Integration checks for PRs #147–#210
 

@@ -4,6 +4,44 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="ui-01"></a>
+
+## 2026-12-28 · UI-01 light workbench
+
+[UI-01](https://github.com/iquhe/corvix/issues/211) merged `98055d0` into `ccde961` at `147a7f2` without conflicts. The merge tree matched the reviewed version. Commit `7be891d` only changed shutdown cleanup in the workbench test. Application code, dependencies and the database schema stayed unchanged.
+
+| Check | Result |
+| --- | --- |
+| Type checking and Vite production build | Passed. Vite reported a main chunk larger than 500 kB |
+| Node.js 22.14.0 | 1,016 passed, zero failures and zero skips |
+| Upgrade and restart from earlier sources | 11 scenarios passed with temporary isolated data |
+| Electron 45.8.1 | 29 window suites passed, covering the dedicated Skills entry, ⌘K focus, ⌘B, drafts and delayed task selection |
+| Additional desktop checks | 10 passed, covering canvas interactions, video restart, reopening 10,000 messages and a 10,000-file diff |
+
+**Delivery and permissions.** Testing and architecture reviewers independently verified `98055d0` before the merge. Selection waits for the matching response and version. Users can exit read-only history even for the latest version. Separate questions do not overwrite formal verdicts. A failure or a change after acceptance no longer appears as a completed task. Usage marks missing charges as unknown and omits outgoing request bodies.
+
+**Windows and screenshots.** The integration build replayed isolated demo data at 1536 × 960, 1280 × 810, 1024 × 720 and 720 × 520. See [search](../assets/desk-search.png), the [inbox](../assets/desk-inbox.png), [workspace](../assets/desk-workspace.png) and [Skills](../assets/desk-skills.png). Earlier checks in a visible macOS window covered keyboard navigation, canceling a plan, saving a canvas and reopening it after restart. Screenshots contain demo data.
+
+**Shutdown.** The first external check found that Chromium recreated session files after the new workbench test exited. The test now verifies the isolated storage path and awaits session cleanup after destroying the window. Three consecutive runs, including one with screenshot capture, left no test profiles behind.
+
+**Limits.** No paid model calls, live third-party sign-in, real Keychain operations, installer release or second-Mac installation and rollback tests were part of this integration.
+
+Run these commands in a full checkout with the locked dependencies and Electron installed. The macOS launcher uses the project development host. Each window suite runs in its own temporary directory.
+
+```sh
+npm run build
+node --test --test-concurrency=4 test/*.test.mjs
+node --test scripts/upgrade-check.mjs
+node --test scripts/window-check.mjs
+for scenario in pan-release missing-version box-select drag-link selection-keys drop-position drag-keys
+do
+  node scripts/start.cjs test/canvas-benchmark.electron.cjs "--$scenario" || exit 1
+done
+node scripts/start.cjs test/canvas-receipt.electron.cjs --view-restart
+node scripts/start.cjs test/chat-scale.electron.cjs --reopen
+node scripts/start.cjs test/change-details.electron.cjs --files
+```
+
 <a id="pr-147-210"></a>
 
 ## 2026-12-27 · Integration checks for PRs #147–#210

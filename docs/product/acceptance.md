@@ -4,6 +4,44 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="ui-01"></a>
+
+## 2026-12-28 · UI-01 浅色工作台
+
+[UI-01](https://github.com/iquhe/corvix/issues/211) 将 `98055d0` 合入基线 `ccde961`，得到 `147a7f2`。三方合并没有冲突，合并树与复验版本一致。`7be891d` 仅修改工作台测试退出清理。产品代码、依赖和数据库结构未再变动。
+
+| 检查 | 结果 |
+| --- | --- |
+| 类型检查与 Vite 生产构建 | 通过。主脚本超过 500 kB，保留构建提示 |
+| Node.js 22.14.0 | 1,016 项通过，零失败、零跳过 |
+| 旧源码升级和重启 | 11 组通过，使用隔离的临时数据 |
+| Electron 45.8.1 | 29 组窗口测试通过，包括独立 Skills、⌘K 焦点、⌘B 收放、草稿保留和延迟切换 |
+| 桌面专项 | 10 组通过，包括画布操作、视频重启、万条消息重开和万文件差异 |
+
+**交付与权限。** 测试和架构岗位在合并前分别复验了 `98055d0`。核对过任务切换必须匹配回执和目标版本，资料库可从最新历史版本切回当前，独立咨询不会覆盖正式复验，失败或验收后漂移不计入完成。用量面板保留缺失金额的提示，不展示原始外发正文。
+
+**窗口与截图。** 在合并构建中回放隔离演示数据，核对 1536 × 960、1280 × 810、1024 × 720、720 × 520 四种尺寸。检查[搜索焦点](../assets/desk-search.png)、[收件箱](../assets/desk-inbox.png)、[版本选择](../assets/desk-workspace.png)与[独立 Skills 入口](../assets/desk-skills.png)。此前已在可见的 macOS 窗口验收搜索跳转、计划取消、画布保存和重启恢复。截图只用于演示。
+
+**退出检查。** 首次从进程外检查工作台时，操作断言已通过，但 Chromium 在退出后重新写入了测试档。测试现在核对隔离目录，并在销毁窗口后等待会话存储清理。使用不同临时目录连续复验三次，含截图和普通运行，均未遗留测试档。
+
+**边界。** 本次未调用付费模型、真实第三方登录或系统钥匙串，未验证第二台 Mac 的安装包升级与回滚，也未发布安装包。
+
+完整检出并准备好锁定依赖后可运行以下命令。macOS 使用项目开发宿主。每组窗口测试都使用单独的临时目录。
+
+```sh
+npm run build
+node --test --test-concurrency=4 test/*.test.mjs
+node --test scripts/upgrade-check.mjs
+node --test scripts/window-check.mjs
+for scenario in pan-release missing-version box-select drag-link selection-keys drop-position drag-keys
+do
+  node scripts/start.cjs test/canvas-benchmark.electron.cjs "--$scenario" || exit 1
+done
+node scripts/start.cjs test/canvas-receipt.electron.cjs --view-restart
+node scripts/start.cjs test/chat-scale.electron.cjs --reopen
+node scripts/start.cjs test/change-details.electron.cjs --files
+```
+
 <a id="pr-147-210"></a>
 
 ## 2026-12-27 · PR #147–#210 集成验收
