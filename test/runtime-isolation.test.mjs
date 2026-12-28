@@ -97,7 +97,7 @@ async function desktop({ runtime, install, packaged }, args, hooks = {}) {
   }
   const file = path.join(runtime, 'main.cjs')
   const local = createRequire(file)
-  const load = (id) => id === 'electron' ? electron : id === 'node:child_process' ? transport : id === './account.cjs' && hooks.mock ? hooks.mock : local(id)
+  const load = (id) => id === 'node:os' ? { homedir: () => path.dirname(install) } : id === 'electron' ? electron : id === 'node:child_process' ? transport : id === './account.cjs' && hooks.mock ? hooks.mock : local(id)
   const execPath = path.join(install, 'Example.app/Contents/MacOS/Example')
   const run = compileFunction(read(file), ['require', '__dirname', 'process', 'setTimeout'])
   run(load, runtime, { argv: [execPath, ...args], execPath, env: hooks.env, umask: noop }, hooks.worker ? setTimeout : noop)
@@ -535,7 +535,8 @@ for (const packaged of [false, true]) {
   test('无参数正常下单、检查、验收 ' + (packaged ? 'packaged' : 'development'), async (t) => {
     const f = setup(t, packaged)
     const s = await start(f, [])
-    assert.equal(s.cwd, path.join(f.data, packaged ? 'local' : 'development'))
+    assert.equal(s.cwd, packaged ? path.join(f.dir, 'Library/Application Support/Corvix/local') : path.join(f.data, 'development'))
+    if (packaged) assert.equal(fs.existsSync(f.data), false)
     await s.command('new', { item: 'order' })
     for (const item of ['write', 'C1', 'C2']) await complete(s, item)
     const task = db(s.cwd)

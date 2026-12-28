@@ -4,9 +4,9 @@ const { fork } = require('node:child_process')
 const { pathToFileURL } = require('node:url')
 const path = require('node:path')
 const fs = require('node:fs')
-const { identity } = require('./repository.cjs')
+const { locations, ownDir } = require('./install-data.cjs')
 const media = require('./media-files.cjs')
-const { parse, argsFor, checkDir, checkRoot } = require('./faults.cjs')
+const { parse, argsFor } = require('./faults.cjs')
 const { profile, fault } = parse(process.argv, true)
 const { proxyEnv } = require('./review.cjs')
 const isolated = !!profile
@@ -14,29 +14,28 @@ process.umask(0o077)
 const parent = fs.realpathSync.native(
   app.isPackaged ? path.resolve(process.execPath, '../../../..') : path.resolve(__dirname, '../installs'),
 )
-if (isolated) checkRoot(profile, path.join(parent, 'CorvixData', 'test-' + profile), true)
-function ownDir(parent, name) {
-  const p = path.join(parent, name)
-  const marker = p + '/.corvix-local'
-  try {
-    fs.mkdirSync(p, { mode: 0o700 })
-    fs.writeFileSync(marker, identity(p), { flag: 'wx' })
-  } catch (e) {
-    if (e.code !== 'EEXIST') throw e
+const installed = app.isPackaged && !isolated
+let storage, pendingLocation
+try {
+  if (installed && (parent.includes('/AppTranslocation/') ||
+      (parent.startsWith('/Volumes/') && fs.existsSync(path.join(parent, '.corvix-dmg'))))) {
+    dialog.showErrorBox('请先安装 Corvix', '将 Corvix 拖到“应用程序”，推出磁盘映像后，从“应用程序”打开。')
+    return app.exit(1)
   }
-  checkDir(p)
-  return p
+  storage = locations({ packaged: app.isPackaged, parent, profile, home: require('node:os').homedir() })
+  const chrome = ownDir(storage.root, 'profile')
+  ownDir(storage.root, 'samples')
+  app.setPath('userData', chrome)
+  app.setPath('sessionData', chrome)
+  app.setPath('crashDumps', ownDir(storage.root, 'crashes'))
+  app.setAppLogsPath(storage.logs)
+} catch (error) {
+  if (!installed) throw error
+  dialog.showErrorBox('无法打开 Corvix 本机数据',
+    '请检查原数据目录的位置、磁盘和访问权限。若使用旧版数据，请恢复原来的 CorvixData 目录后重开。请勿用空目录替换。\n\n' + error.message)
+  return app.exit(1)
 }
-const root = ownDir(
-  ownDir(parent, 'CorvixData'),
-  isolated ? 'test-' + profile : app.isPackaged ? 'local' : 'development',
-)
-const chrome = ownDir(root, 'profile')
-ownDir(root, 'samples')
-app.setPath('userData', chrome)
-app.setPath('sessionData', chrome)
-app.setPath('crashDumps', ownDir(root, 'crashes'))
-app.setAppLogsPath(ownDir(root, 'logs'))
+const { root, logs } = storage
 for (const flag of [
   'disable-background-networking',
   'disable-component-update',
@@ -55,7 +54,7 @@ let win,
   lost = false
 const log = (event, detail = {}) =>
   fs.appendFileSync(
-    root + '/logs/desktop.ndjson',
+    path.join(logs, 'desktop.ndjson'),
     JSON.stringify({ at: Date.now(), event, pid: process.pid, ...detail }) + '\n',
     {
       flag: fs.constants.O_APPEND | fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW,
@@ -84,6 +83,45 @@ function forward(req, fail = () => {}) {
     closed()
   }
 }
+function dataMenu() {
+  if (!installed) return []
+  function choose(data) {
+    if (!data) return
+    try {
+      const apply = storage.prepare(data)
+      const choice = dialog.showMessageBoxSync(win, {
+        type: 'question', buttons: ['下次启动时切换', '取消'], defaultId: 1, cancelId: 1,
+        message: '下次启动时使用这份数据？',
+        detail: data + '\n\n仅选择你自己的本机数据。两份记录各自保留，不合并、不搬动。请先结束任务，再退出并重新打开 Corvix。',
+      })
+      if (choice === 0) {
+        pendingLocation = apply
+        Menu.setApplicationMenu(buildMenu())
+      }
+    } catch (error) {
+      dialog.showErrorBox('无法接续这份数据', '请选择原有的 CorvixData 文件夹，不要选择副本或快捷方式。\n\n' + error.message)
+    }
+  }
+  return [
+    { label: '显示当前数据文件夹', click: () => shell.showItemInFolder(root) },
+    { label: '接续旧版数据…', click: () => choose(dialog.showOpenDialogSync(win, {
+      title: '选择旧版应用旁的 CorvixData 文件夹', buttonLabel: '核对位置', properties: ['openDirectory'],
+    })?.[0]) },
+    ...(storage.standard ? [{ label: '切回标准数据目录…', click: () => choose(storage.standard) }] : []),
+    ...(pendingLocation ? [{ label: '取消下次启动切换', click: () => {
+      pendingLocation = null
+      Menu.setApplicationMenu(buildMenu())
+    } }] : []),
+    { type: 'separator' },
+  ]
+}
+function buildMenu() {
+  return Menu.buildFromTemplate([
+    { label: 'Corvix', submenu: [...dataMenu(), { role: 'hide' }, { role: 'quit' }] },
+    { role: 'editMenu' },
+  ])
+}
+
 async function start() {
   nativeTheme.themeSource = 'light'
   const ses = session.defaultSession
@@ -97,12 +135,7 @@ async function start() {
     cb({ cancel: deny })
   })
   protocol.handle(media.SCHEME, (req) => media.serve(path.join(root, 'canvases'), req))
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate([
-      { label: 'Corvix', submenu: [{ role: 'hide' }, { role: 'quit' }] },
-      { role: 'editMenu' },
-    ]),
-  )
+  Menu.setApplicationMenu(buildMenu())
   win = new BrowserWindow({
     title: 'Corvix 鸦序',
     width: 1280,
@@ -358,6 +391,13 @@ else {
   app.on('window-all-closed', () => app.quit())
   app.on('will-quit', () => {
     if (worker?.connected) worker.disconnect()
+    if (pendingLocation) {
+      try {
+        pendingLocation()
+      } catch (error) {
+        dialog.showErrorBox('未切换数据目录', '保留原来的位置。请重新核对。\n\n' + error.message)
+      }
+    }
   })
   app.whenReady().then(start)
 }
