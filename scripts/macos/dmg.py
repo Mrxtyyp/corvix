@@ -39,6 +39,7 @@ def digest(file):
 
 def manifest(folder):
     # 允许 Electron 框架原有的内部相对链接，任何越过应用边界的链接都阻断出包。
+    folder = folder.resolve(strict=True)
     result = {}
     for f in folder.rglob('*'):
         rel = f.relative_to(folder).as_posix()
@@ -89,6 +90,11 @@ def rename(contents, name, identifier, **extra):
     old = info.get('CFBundleExecutable', info['CFBundleName'])
     (contents / 'MacOS' / old).rename(contents / 'MacOS' / name)
     info.pop('ElectronAsarIntegrity', None)
+    # 桌面工作台没有采集设备功能，无需继承 Electron 模板的敏感权限说明和全局网络例外。
+    for key in ['NSAudioCaptureUsageDescription', 'NSBluetoothAlwaysUsageDescription',
+                'NSBluetoothPeripheralUsageDescription', 'NSCameraUsageDescription',
+                'NSMicrophoneUsageDescription', 'NSAppTransportSecurity']:
+        info.pop(key, None)
     info.update(CFBundleIdentifier=identifier, CFBundleName=name, CFBundleDisplayName=name,
                 CFBundleExecutable=name, **extra)
     plist.write_bytes(plistlib.dumps(info))
@@ -147,15 +153,25 @@ def build_app(temp, src, commit, build, archive):
     return bundle
 
 
-def verify_dmg(dmg, temp, expected):
+def verify_volume(volume, commit):
+    names = {'.DS_Store', '.background.tiff', '.corvix-dmg', 'Applications', 'Corvix.app'}
+    check({f.name for f in volume.iterdir()} == names, '映像顶层文件不符')
+    for name in names - {'Applications', 'Corvix.app'}:
+        f = volume / name
+        check(not f.is_symlink() and f.is_file(), '映像元数据不符')
+    check(not (volume / 'Corvix.app').is_symlink(), '应用不能是快捷方式')
+    check(os.readlink(volume / 'Applications') == '/Applications', '快捷方式目标错误')
+    check((volume / '.corvix-dmg').read_text() == commit, '构建标记不符')
+
+
+def verify_dmg(dmg, temp, expected, commit):
     from ds_store import DSStore
     run('hdiutil', 'verify', dmg)
     volume = temp / 'mounted'
     volume.mkdir()
     run('hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', volume, dmg)
     try:
-        check(os.readlink(volume / 'Applications') == '/Applications', '快捷方式目标错误')
-        check((volume / '.corvix-dmg').is_file() and (volume / '.background.tiff').is_file(), '安装引导不完整')
+        verify_volume(volume, commit)
         with DSStore.open(str(volume / '.DS_Store'), 'r') as layout:
             for name, point in POSITIONS.items():
                 check(tuple(layout[name]['Iloc']) == point, '访达图标位置不符')
@@ -205,7 +221,7 @@ def main():
             'window_rect': ((180, 140), (640, 412)), 'icon_locations': POSITIONS,
             'icon_size': 110, 'text_size': 14,
         })
-        verify_dmg(dmg, temp, expected)
+        verify_dmg(dmg, temp, expected, commit)
         line = digest(dmg) + '  ' + dmg.name + '\n'
         os.link(dmg, final)
         with checksum.open('x') as f:

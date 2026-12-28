@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from dmg import manifest, payload, verify_payload
+from dmg import manifest, payload, verify_payload, verify_volume
 
 
 class DmgChecks(unittest.TestCase):
@@ -62,6 +62,24 @@ class DmgChecks(unittest.TestCase):
     def test_escaping_link(self):
         (self.app / 'external').symlink_to('../../src')
         self.assertRaises(ValueError, manifest, self.app)
+
+
+    def test_manifest_through_directory_alias(self):
+        (self.app / 'link').symlink_to('runtime/main.cjs')
+        alias = self.resources / 'alias'
+        alias.symlink_to('app')
+        self.assertEqual(manifest(self.app), manifest(alias))
+
+    def test_volume_commit_and_unexpected_files(self):
+        volume = self.resources
+        self.app.rename(volume / 'Corvix.app')
+        (volume / 'Applications').symlink_to('/Applications')
+        for name in ['.DS_Store', '.background.tiff', '.corvix-dmg']:
+            (volume / name).write_text('a' * 40)
+        verify_volume(volume, 'a' * 40)
+        self.assertRaises(ValueError, verify_volume, volume, 'b' * 40)
+        (volume / 'private.log').touch()
+        self.assertRaises(ValueError, verify_volume, volume, 'a' * 40)
 
 
 if __name__ == '__main__':
