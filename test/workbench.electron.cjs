@@ -253,6 +253,12 @@ async function check() {
   } catch (e) {
     if (!wc.isDestroyed()) await shot('failure')
     throw e
-  } finally { win.destroy() }
+  } finally {
+    win.destroy()
+    // 等这个测试档的存储操作结束再退出，避免 Chromium 在清理之后重建会话目录。
+    const storage = session.defaultSession.storagePath
+    assert.ok(storage && fs.realpathSync(storage) === fs.realpathSync(dir), '工作台测试会话目录不匹配')
+    await session.defaultSession.clearStorageData()
+  }
 }
 app.whenReady().then(check).then(() => app.exit(0), e => { console.error(e); app.exit(1) })
