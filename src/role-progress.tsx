@@ -20,6 +20,7 @@ export function operationState(op: Op, live: boolean, lost: boolean) {
   return '待核实'
 }
 
+const unresolved = (item: ConsultationItem) => item.status === 'sending' || (item.status === 'unknown' && !item.checked)
 export function consultationState(item: ConsultationItem, lost: boolean) {
   if (item.status === 'unknown') return item.checked ? '已核实 · 未获答复' : '待核实'
   if (item.status === 'sending') return lost ? '待核实' : '咨询中'
@@ -55,7 +56,8 @@ export function memberActivity(tasks: Task[], lost: boolean) {
     for (const batch of t.consults ?? []) {
       for (const item of batch.items) {
         const prev = newest.get(item.agentId)
-        if (!prev || item.at >= prev.at) newest.set(item.agentId, item)
+        // 时钟回拨时，在途或待核实的请求仍优先于已经结束的记录。
+        if (!prev || unresolved(item) || (!unresolved(prev) && item.at >= prev.at)) newest.set(item.agentId, item)
       }
     }
     for (const item of newest.values()) add(item.agentId, askProgress(t, item, lost))

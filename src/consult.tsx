@@ -55,7 +55,9 @@ export function useMentions(m: Model, agents: AgentProfile[], box: RefObject<HTM
     reset(null)
     box.current?.focus()
   }
-  const remove = (id: string) => update(picks.filter(p => p.id !== id))
+  const remove = (id: string) => {
+    if (!disabled) update(picks.filter(p => p.id !== id))
+  }
   const display = (replace?: string) => {
     const el = box.current
     if (!el || disabled) return
@@ -94,14 +96,15 @@ export function useMentions(m: Model, agents: AgentProfile[], box: RefObject<HTM
   </div>
   const chips = !!picks.length && <div className="consult-chips">
     {picks.map(p => <span key={p.id}>
-      <button className="quiet" aria-label={'替换' + p.name} onClick={() => display(p.id)}>${p.name}<ChevronDown /></button>
-      <button className="quiet" aria-label={'移除' + p.name} onClick={() => remove(p.id)}><X /></button>
+      <button className="quiet" disabled={disabled} aria-label={'替换' + p.name} onClick={() => display(p.id)}>{'@' + p.name}<ChevronDown /></button>
+      <button className="quiet" disabled={disabled} aria-label={'移除' + p.name} onClick={() => remove(p.id)}><X /></button>
     </span>)}
     {picks.length < 6 && <button className="quiet" disabled={disabled} onClick={() => display()}><AtSign />添加岗位</button>}
   </div>
   // 粘贴整段含收件人的文字或点到发送按钮时，不能把未选定的 @ 岗位静默交给普通对话。
-  const names = draft.split(/(?:^|[\s，。！？、：])[@＠]/).slice(1)
-  const unchosen = !disabled && ((open && target.from !== target.to) || names.some(s => agents.some(a => s.startsWith(a.name))))
+  const names = draft.toLowerCase().split(/(?:^|[\s，。！？、：])[@＠]/).slice(1)
+  const unchosen = !m.t.chat?.agent && ((open && target.from !== target.to) ||
+    names.some(s => agents.some(a => s.startsWith(a.name.toLowerCase()))))
   return { picks, unchosen, invalid, menu, chips, open, active, follow, onKey, close: () => reset(null), display }
 }
 
@@ -129,8 +132,9 @@ export function ConsultPreview({ m, preview }: { m: Model; preview: Consultation
   return <Modal title={retry ? '核对单岗补问' : '核对岗位咨询'} close={busy ? undefined : close}>
     <div className="consult-preview">
       <p>只发送以下问题和各自的岗位说明。每人一次请求，可能产生费用。<br />不附带文件、历史、Skills 或其他岗位的回复。</p>
+      {preview.changed && <p role="alert">岗位或服务配置已变更。请重新核对接收地址、岗位说明和计费方式。</p>}
       <blockquote>{preview.text}</blockquote>
-      {preview.packets.map(p => <details key={p.agentId}>
+      {preview.packets.map(p => <details key={p.agentId} open={preview.changed || undefined}>
         <summary><b>{p.title}</b> · {p.billing}<small>{p.detail}</small></summary>
         <pre>{packetText(p.body)}</pre>
       </details>)}
@@ -142,12 +146,13 @@ export function ConsultPreview({ m, preview }: { m: Model; preview: Consultation
   </Modal>
 }
 
-export function ConsultResult({ m, batch }: { m: Model; batch: Consultation }) {
+export function ConsultResult({ m, batch, agents }: { m: Model; batch: Consultation; agents?: AgentProfile[] }) {
   const [check, ask] = useState<ConsultationItem>()
   const { t, send, failure, history } = m
   const items = Array.from(new Map(batch.items.map(item => [item.agentId, item])).values())
   const stale = batch.version !== t.versions.length || batch.hash !== t.versions.at(-1)?.hash
   const blocked = !!failure || history || t.readOnly || !!t.op
+  const enabled = (id: string) => !agents || agents.some(a => a.id === id && a.enabled)
   const ref = (item: ConsultationItem) => ({ batch: batch.id, attempt: item.id, agentId: item.agentId })
   return <div className="consult-result" role="article" data-message={batch.id}>
     <header>岗位咨询 <small>v1.{batch.version} · {stale ? '历史版本' : '仅供参考'} · 已答复 {items.filter(x => x.status === 'ready').length}/{items.length}</small></header>
@@ -159,7 +164,9 @@ export function ConsultResult({ m, batch }: { m: Model; batch: Consultation }) {
       {item.status === 'unknown' && !item.checked &&
         <button disabled={!!failure || history} onClick={() => ask(item)}>核实请求</button>}
       {!stale && (item.status === 'failed' || item.checked) &&
-        <button disabled={blocked} onClick={() => send('consult', { action: 'prepare', retry: ref(item) })}><RotateCcw />只补问{item.title}</button>}
+        (enabled(item.agentId) ?
+          <button disabled={blocked} onClick={() => send('consult', { action: 'prepare', retry: ref(item) })}><RotateCcw />只补问{item.title}</button> :
+          <p className="consult-error">原岗位已停用或不存在，请先在成员中核对。</p>)}
     </section>)}
     {check && <Modal title="核实咨询结果" close={() => ask(undefined)}>
       <p>{check.title} · {check.detail}</p><p>请先核实服务方账单或官方积分流水。确认后才可以另行预览补问。</p>

@@ -132,7 +132,7 @@ export type ConsultationItem = {
 export type Consultation = { id: string; version: number; hash: string; text: string; items: ConsultationItem[] }
 export type ConsultationPreview = {
   id: string; task: string; version: number; hash: string; text: string
-  retry?: { batch: string; attempt: string; agentId: string }
+  changed?: boolean; retry?: { batch: string; attempt: string; agentId: string }
   packets: { agentId: string; title: string; detail: string; billing: string; body: string }[]
 }
 export type ChatItem = {

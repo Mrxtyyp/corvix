@@ -160,7 +160,7 @@ export function ChatTab({ m, data, plan, positions, live, error, mentioned, conf
         {!!chat?.earlier && <p className="muted middle">更早的 {chat.earlier} 条记录没有显示，全文保存在本机</p>}
         {!items.length && <Welcome t={t} />}
         {foldNotes(items, (x) => ends.has(x.id)).map((group) =>
-          group[0].consult ? <ConsultResult key={group[0].id} m={m} batch={group[0].consult} /> :
+          group[0].consult ? <ConsultResult key={group[0].id} m={m} batch={group[0].consult} agents={data.agents} /> :
           group.length > 1 ? (
             <details className="notes" key={group[0].id}>
               <summary>

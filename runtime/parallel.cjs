@@ -3,6 +3,7 @@ const path = require('node:path')
 const { Worker } = require('node:worker_threads')
 const { requireThat: guard } = require('./repository.cjs')
 
+const { unresolved } = require('./consult.cjs')
 const managed = (t) => t.type === 'repo' && !t.repo.plain && !t.parentTeam
 function closed(t) {
   const last = t.team ? t.team.closed : t.decisions?.at(-1)
@@ -33,6 +34,7 @@ function project(result, all, leases, pending, outage) {
       if (busyParents.has(t.id)) reasons.push('关联岗位仍占用工作树')
       if (t.preview || t.op?.pending || pending.has(t.id)) reasons.push('仍有待确认的操作')
       if (t.reviews?.some((r) => ['sending', 'unknown'].includes(r.status))) reasons.push('复核尚未结束或结果未知')
+      if (t.consults?.some(b => b.items.some(unresolved))) reasons.push('岗位咨询尚未结束或结果未知，请在原会话核实')
       if (t.preparations?.some((r) => r.items.some((x) => x.status === 'sending' || (x.status === 'unknown' && !x.archived))))
         reasons.push('提前准备尚未结束或结果未知，请在任务中心核实')
       if (['sending', 'unknown', 'ready'].includes(t.handoffs?.at(-1)?.status)) reasons.push('交接尚未核实或交回')

@@ -16,6 +16,7 @@ export { Overview } from './overview'
 export { SettingsPage } from './settings'
 export { AgentPending, ChangesPane, RepoAcceptance, RepoApproval, ReviewsPane, RunActions } from './repo'
 export { ChatTab, mentionFile } from './chat'
+export { drafts as chatDrafts, recipients } from './chat-drafts'
 export { mentionAt, choices as mentionChoices, ConsultResult } from './consult'
 export { memberActivity, operationState, consultationState, askProgress } from './role-progress'
 export { TaskCenter } from './task-center'
@@ -1550,4 +1551,42 @@ test('旧批次晚于新批次补问，成员详情仍优先显示最新尝试�
   assert.equal(rows[0].id,'retry')
   assert.equal(rows[0].state,'咨询中')
   assert.equal(ui.memberActivity([t],true).get('qa')[0].state,'待核实')
+})
+
+test('收件人显示 @ 名称，失联时不可改选，粘贴不同大小写的岗位名不能误发给对话模型', () => {
+  const id = 'consult-guard'
+  const member = { id:'qa', rev:1, name:'QA', enabled:true, executor:{kind:'api'} }
+  const page = (failure = '') => render(ui.ChatTab, { m:model({id},{failure}), data:{...data(),agents:[member]}, error:'' })
+  try {
+    for (const text of ['@qa 请核对','＠Qa 检查空值','麻烦 @QA 看看']) {
+      ui.chatDrafts.set(id,{text})
+      assert.match(page(), /disabled="" aria-label="发送"/)
+    }
+    ui.chatDrafts.set(id,{text:'核对订单'})
+    ui.recipients.set(id,[member])
+    assert.ok(button(page(),'@QA'))
+    const blocked = page('调度失联')
+    for (const label of ['替换QA','移除QA']) assert.match(blocked, new RegExp('disabled="" aria-label="' + label + '"'))
+  } finally {
+    ui.chatDrafts.delete(id)
+    ui.recipients.delete(id)
+  }
+})
+
+test('时钟回拨后在途及未核实咨询仍优先，已核实与拒绝项保留明细且不污染已知用量', () => {
+  const ok = { id:'ok', title:'测试', agentId:'qa', status:'ready', at:60, ended:70, usage:{ input:123, output:45, requests:1 } }
+  const fail = { id:'refused', title:'测试', agentId:'qa', status:'failed', at:5, ended:6 }
+  const lost = { id:'lost', title:'测试', agentId:'qa', status:'unknown', at:9 }
+  const task = row => model({ consults:[{items:[ok]},{items:[fail,row]}] }).t
+  const panel = row => plainText(render(ui.UsagePanel,{tasks:[task(row)]}))
+  for (const item of [lost, {...lost,status:'sending'}]) {
+    const row = ui.memberActivity([task(item)],false).get('qa')[0]
+    assert.equal(row.id,'lost')
+    assert.ok(row.live || row.check)
+    assert.match(panel(item),/另有 1 项在途或待核实/)
+  }
+  const checked = panel({...lost,checked:12})
+  assert.match(checked,/输入 123.*输出 45/)
+  assert.match(checked,/2 项咨询被拒绝或已核实/)
+  assert.doesNotMatch(checked,/项在途或待核实/)
 })

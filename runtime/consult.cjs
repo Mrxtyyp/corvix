@@ -29,12 +29,17 @@ function create({ store, roster, destination, unsafe, finish, refresh, row }) {
     guard(!t.issue && !t.scanError && !t.op && !t.preview && !t.readOnly && t.versions.length, '请先核实项目状态或等待当前操作结束')
     const retry = input.retry
     const b = retry && t.consults?.find(x => x.id === retry.batch)
-    let text, refs
+    const all = roster.all()
+    let text, refs, prior
     if (retry) {
       guard(b && same(t, b), '咨询版本已变化，请按新版本重新提问')
       const item = latest(b, retry.agentId)
       guard(item && item.id === retry.attempt && (item.status === 'failed' || (item.status === 'unknown' && item.checked)), '该岗位无需补问，或请先核实账单')
-      refs = [{ id: item.agentId, rev: item.agentRev }]
+      // 固定原岗位身份，允许修正配置后补问。新版配置和正文仍须与这次预览逐项相符。
+      const current = all.find(a => a.id === item.agentId)
+      guard(current?.enabled, '原岗位已停用或不存在，请先在成员中核对')
+      prior = item
+      refs = [{ id: item.agentId, rev: current.rev }]
       text = b.text
     } else {
       guard(!pending(t), '请先等待已有咨询结束，或核实结果未知的请求')
@@ -43,14 +48,13 @@ function create({ store, roster, destination, unsafe, finish, refresh, row }) {
     }
     guard(typeof text === 'string' && text.trim() && text.length <= 2000, '请输入不超过 2000 字的咨询内容')
     guard(Array.isArray(refs) && refs.length && refs.length <= 6 && new Set(refs.map(a => a?.id)).size === refs.length, '一次请选择 1 至 6 个不同岗位')
-    const all = roster.all()
     const targets = []
     const packets = refs.map(ref => {
       const a = roster.checked(ref?.id, ref?.rev)
       guard(!t.consults?.some(batch => batch.items.some(i => i.agentId === a.id && unresolved(i))), '该岗位仍有咨询待核实或正在发送')
       guard(a.enabled && a.executor?.kind === 'api', '请选择启用的文字 API 岗位。CLI 岗位请通过协作计划安排。')
       guard(all.filter(x => x.name.toLowerCase() === a.name.toLowerCase()).length === 1, '存在同名岗位，请先在成员中改名')
-      guard(!a.directory || a.directory === t.repo.source, '所选岗位属于其他项目，请重新选择')
+      guard(!a.directory || (a.directory === t.repo.source && a.sourceId === t.repo.sourceId), '所选岗位属于其他项目，请重新选择')
       if (a.directory && inspectDirectory) roster.sourceFor(a)
       const dest = destination(a.executor, sending)
       guard(dest.ok, dest.reason)
@@ -67,7 +71,8 @@ function create({ store, roster, destination, unsafe, finish, refresh, row }) {
       guard(!unsafe(JSON.stringify(packet)), '咨询材料包含敏感内容')
       return packet
     })
-    return { targets, draft: { task: t.id, version: t.versions.length, hash: t.versions.at(-1).hash, text, packets, retry } }
+    const changed = !!prior && (prior.agentRev !== packets[0].agentRev || prior.fingerprint !== packets[0].fingerprint)
+    return { targets, draft: { task: t.id, version: t.versions.length, hash: t.versions.at(-1).hash, text, packets, retry, changed } }
   }
 
   function complete(task, batch, id, result) {

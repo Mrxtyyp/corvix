@@ -153,6 +153,10 @@ test('回收预览要求明确结束、无占用、无审批和有效快照；�
   const reasons = (changes = {}, leases = [lease], pending = [], others = []) =>
     project(snap, [{...main,...changes}, ...others], leases, new Set(pending), '').trees[0].reasons
   assert.deepEqual(reasons(), [])
+  const consults = (...items) => ({ consults: [{ items }] })
+  for (const status of ['sending','unknown'])
+    assert.ok(reasons(consults({status})).some(x => x.includes('岗位咨询')))
+  assert.deepEqual(reasons(consults({status:'ready'},{status:'failed'},{status:'unknown',checked:2})), [])
   const prep = (...items) => ({ preparations: [{ items }] })
   assert.ok(reasons(prep({ status: 'sending', archived: 1 })).length)
   assert.ok(reasons(prep({ status: 'unknown' }, { status: 'unknown', archived: 2 })).length)

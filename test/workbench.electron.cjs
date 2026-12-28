@@ -318,6 +318,7 @@ async function check() {
     await key('ArrowDown')
     await key('Enter')
     await see('[aria-label=替换测试工程师]')
+    assert.equal(await js(() => document.querySelector('[aria-label=替换测试工程师]').textContent), '@测试工程师')
     await wc.insertText('＠')
     await see('#person-options')
     await shot('consult-picker')

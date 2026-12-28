@@ -212,23 +212,27 @@ export function InboxPanel({ queue, team, close, blocked }: TeamActions & { clos
 
 type UsageRow = {
   id: string; task: string; kind: string; status: string
-  usage?: Usage | null; consumed?: number; ended?: number
+  usage?: Usage | null; consumed?: number; ended?: number; consult?: 'pending' | 'unreported'
 }
 
 // 仅投影用量所需字段，不把提示词、文件内容和原始请求带入明细。
 function usageRows(t: Task): UsageRow[] {
   const runs: UsageRow[] = []
   const seen = new Set<string>()
-  const record = (key: string, kind: string, status: string, consumed?: number, ended?: number, usage?: Usage | null) => {
+  const record = (key: string, kind: string, status: string, consumed?: number, ended?: number, usage?: Usage | null, consult?: UsageRow['consult']) => {
     if (seen.has(key) || (!consumed && !usage) || usage?.requests === 0) return
     seen.add(key)
-    runs.push({ id: t.id + '/' + key, task: t.title, kind, status, consumed, ended, usage })
+    runs.push({ id: t.id + '/' + key, task: t.title, kind, status, consumed, ended, usage, consult })
   }
   for (const op of [...t.operations, t.op]) {
     if (op) record(op.id, op.tool?.name || op.kind, op.phase, op.consumed, op.ended, op.usage)
   }
   for (const batch of t.consults ?? []) {
-    for (const item of batch.items) record(item.id, '咨询 · ' + item.title, consultationState(item, false), item.at, item.ended, item.usage)
+    for (const item of batch.items) {
+      const pending = item.status === 'sending' || (item.status === 'unknown' && !item.checked)
+      const separate = pending ? 'pending' : item.status !== 'ready' && !item.usage ? 'unreported' : undefined
+      record(item.id, '咨询 · ' + item.title, consultationState(item, false), item.at, item.ended, item.usage, separate)
+    }
   }
   for (const batch of t.preparations ?? []) {
     for (const item of batch.items) {
@@ -245,16 +249,20 @@ function usageRows(t: Task): UsageRow[] {
 
 export function UsagePanel({ tasks, close }: { tasks: Task[]; close: () => void }) {
   const runs = tasks.flatMap(usageRows).sort((a, b) => (b.consumed ?? 0) - (a.consumed ?? 0))
-  const total = totalTokens(runs)
-  const cost = totalMoney(runs)
-  const unresolved = runs.filter(r => !r.ended && r.usage?.usd == null).length
+  // 服务明确拒绝或已手工核实的未知回复没有可累计的用量，保留明细，不按零计费。
+  const included = runs.filter(r => !r.consult)
+  const total = totalTokens(included)
+  const cost = totalMoney(included)
+  const unresolved = runs.filter(r => r.consult === 'pending' || (!r.consult && !r.ended && r.usage?.usd == null)).length
+  const unreported = runs.filter(r => r.consult === 'unreported').length
   return <aside className="panel desk-usage" aria-label="用量与费用">
     <div className="desk-heading"><ChartNoAxesColumn /><h1>用量与费用</h1><button className="quiet end" aria-label="关闭用量" onClick={close}><X /></button></div>
     <div className="desk-scroll">
-      <p>统计本机已记录的任务、提前准备和独立复核，不含画布生成与官方积分。订阅折算与实际扣费请对照服务账单。</p>
+      <p>统计本机已记录的任务、岗位咨询、提前准备和独立复核，不含画布生成与官方积分。订阅折算与实际扣费请对照服务账单。</p>
       {total && <div className="desk-totals"><span>输入<b>{tokens(total.input, total.estimated)}</b></span><span>输出<b>{tokens(total.output, total.estimated)}</b></span></div>}
       {cost && <p title={cost.title}>{cost.text}</p>}
       {!!unresolved && <p>另有 {unresolved} 项在途或待核实，金额未知，未计入合计。</p>}
+      {!!unreported && <p>另有 {unreported} 项咨询被拒绝或已核实但无用量，未计入合计。</p>}
       <h3>最近运行{runs.length > 80 ? ' · 显示最近 80 项' : ''}</h3>
       {!runs.length && <p>还没有用量记录</p>}
       {runs.slice(0, 80).map(op => {
