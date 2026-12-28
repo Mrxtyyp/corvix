@@ -68,10 +68,12 @@ export function inboxTarget(queue: ReturnType<typeof taskQueue>, id: string, vie
     label === '待核实' ? active.find(t => /未知|核实|失联/.test(t.phase)) : undefined
   const op = focus && queue.tasks.get(focus.task)?.op
   const roles = focus ? [focus.role] : view.roles?.length ? view.roles : (view.next ?? []).map(n => n.role)
-  const people = task.team.people.filter(p => roles.includes(p.role)).map(p => p.title)
+  const members = task.team.people.filter(p => roles.includes(p.role))
+  const people = members.map(p => p.title)
   const version = task.versions.length
   const signature = JSON.stringify([id, view.rev, view.round, version, task.versions.at(-1)?.hash,
-    label, view.stage, view.gate, view.preview?.id, roles, focus?.id, focus?.task, op?.generation, op?.pending?.id])
+    label, view.stage, view.gate, view.preview?.id, roles, members.map(p => [p.id, p.version]),
+    focus?.id, focus?.task, focus?.version, focus?.hash, op?.generation, op?.pending?.id, op?.masked, op?.phase])
   return { id, signature, task: focus?.task ?? id, direct: !!focus, people, version, round: view.round }
 }
 

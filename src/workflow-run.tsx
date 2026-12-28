@@ -13,7 +13,7 @@ import { ReviewFiles } from './task-center-files'
 import { quickPlans, recommend, roleOrder, suggestFlow, suggestTitle, teamLimits, usable } from './quick-task'
 
 export function WorkflowSetup({ initialGoal = '', saved, remember, assistance, draft: template, list, off, pending, create, cancel, notice, agents }: {
-  saved?: PlanDraft; remember?: (state: PlanDraft) => void; assistance?: { data: Data; send: import('./model').Command }
+  saved?: PlanDraft; remember?: (state: PlanDraft) => void; assistance?: { data: Data; send: import('./model').Command; source?: string; previous?: PlanDraft['receipt'] }
   initialGoal?: string; draft?: Workflow; list: AgentProfile[]; off: boolean; pending: boolean; create: (fields: Record<string, unknown>) => void
   cancel: () => void; notice?: string; agents: () => void
 }) {
@@ -27,12 +27,13 @@ export function WorkflowSetup({ initialGoal = '', saved, remember, assistance, d
   const picked = recommend(roles, list, manual)
   const [criteria, setCriteria] = useState(saved?.criteria ?? '')
   const [checksOpen, expandChecks] = useState(!!saved?.criteria)
+  const [receipt, submitted] = useState(assistance?.previous)
   const [clean, useHead] = useState(false)
   const [limit, setLimit] = useState(saved?.limit ?? 1)
   useEffect(() => {
-    // 草稿不含授权、一次性预览或忽略工作区修改的勾选。
-    remember?.({ goal, original: initialGoal, choice: choice?.name, edited, criteria, manual, limit })
-  }, [goal, initialGoal, choice, edited, criteria, manual, limit])
+    // 只保留已提交请求的关联信息。一次性预览、批准和忽略未提交修改的勾选都不恢复。
+    remember?.({ goal, original: initialGoal, choice: choice?.name, edited, criteria, manual, limit, receipt })
+  }, [goal, initialGoal, choice, edited, criteria, manual, limit, receipt])
   const assigned = (r: Job) => list.find((a) => a.id === picked[r] && usable(a))
   const lead = roles.includes('dev') ? assigned('dev') : roles.map(assigned).find((a) => a?.directory)
   const checks = criteria.split('\n').map((c) => c.trim()).filter(Boolean)
@@ -68,7 +69,7 @@ export function WorkflowSetup({ initialGoal = '', saved, remember, assistance, d
     {template && nameInput}
     <label>{template ? '任务需求' : '想让团队完成什么？'}<textarea aria-label="任务需求" readOnly={off} value={goal} {...lengths.field('goal')} rows={3}
       placeholder="例如，给订单导出新增备注列，保留原列顺序" onChange={(e) => { describe(e.target.value); useHead(false) }} /></label>
-    {quick && assistance && <PlanAdvice {...assistance} goal={goal} disabled={off || !!assistance.data.history}
+    {quick && assistance && <PlanAdvice {...assistance} goal={goal} disabled={off} submitted={submitted}
       apply={text => {
         setCriteria(prev => [...new Set([...prev.split('\n'), ...text.split('\n')].map(s => s.trim()).filter(Boolean))].join('\n'))
         expandChecks(true)

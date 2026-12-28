@@ -2489,6 +2489,11 @@ function action(req) {
     guard(prior === cmd.digest, '请求编号已被占用')
     return
   }
+  // 账单核实只清除匹配的本机记录。切换会话或查看历史不应导致核实入口失效。
+  if (type === 'plan-advice' && (req.action === 'cancel' || req.action === 'acknowledge')) {
+    guard(!outage || req.action === 'cancel', '数据库不可用')
+    return planner.action(req)
+  }
   guard(req.epoch === epoch, '视图已切换')
   if (type === 'parallel') {
     guard(!outage || req.action === 'close', '数据库不可用')
@@ -2500,9 +2505,11 @@ function action(req) {
     return handoffs.action(req, cmd, epoch)
   }
   if (type === 'plan-advice') {
-    if (req.action === 'cancel') return planner.action(req)
-    guard(!outage && !history, '当前为只读或不可用，不能申请建议')
-    guard((req.task ?? null) === (selected ?? null), '需求来源已切换')
+    guard(!outage, '数据库不可用')
+    if (req.source !== 'home' && req.source !== 'center') {
+      guard(!history, '历史版本只能查阅，不能申请建议')
+      guard((req.task ?? null) === (selected ?? null), '需求来源已切换')
+    }
     return planner.action(req)
   }
   if (type === 'team') {
@@ -2804,9 +2811,12 @@ const planner = require('./plan-advice.cjs').create({
     return { ...target, baseUrl: p.baseUrl }
   },
   unsafe: value => !redaction.intact(value, knownSecrets()),
-  source() {
+  source(key) {
+    // 首页和任务中心的文字草稿没有关联任务。对话草稿只绑定来源和版本，不绑定后台事件计数。
+    if (key === 'home' || key === 'center') return [key]
+    guard(!history && (key === undefined || key === selected), '需求来源已切换')
     const t = selected ? store.get(selected) : undefined
-    return [epoch, selected, history, t?.rev, t?.versions.length, t?.versions.at(-1)?.hash]
+    return [epoch, selected, t?.versions.length, t?.versions.at(-1)?.hash]
   },
 })
 const parallel = require('./parallel.cjs').create({ store, root, publish: wrap })

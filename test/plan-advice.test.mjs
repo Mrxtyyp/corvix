@@ -1,7 +1,7 @@
 // 只向本机回环替身发送虚构需求。验证建议许可不等同于执行、读文件或创建协作。
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { openChat } from './helpers/chat.mjs'
@@ -72,8 +72,11 @@ test('重启后拒绝旧许可，已发未回只保留编号，核实前不重�
   await next.ready()
   assert.equal(next.data.advice.status, 'unknown')
   await next.command('plan-advice', { ...source, action: 'preview' }, /先核实/)
+  await next.command('select', { task: next.data.tasks[0].id, history: 1 })
+  assert.equal(next.data.history, 1)
   await next.command('plan-advice', { action: 'acknowledge', preview: randomUUID(), confirm: true }, /已变化/)
-  await next.command('plan-advice', { action: 'acknowledge', preview: p.id, confirm: true })
+  await next.command('plan-advice', { action: 'acknowledge', preview: p.id, confirm: true, task: randomUUID(), epoch: -1 })
+  await next.command('select', { task: next.data.tasks[0].id, history: 0 })
   await next.command('plan-advice', { ...source, action: 'approve', preview: p.id, confirm: true }, /失效/)
   assert.equal(seen.length, 1)
   assert.equal(existsSync(file), false)
@@ -99,5 +102,72 @@ test('编辑器在预览回执前关闭只取消对应来源，迟到的取消�
   await w.command('plan-advice', { action: 'cancel', scope: source.scope })
   assert.equal(w.data.advice, undefined)
   await approve(p.id, {}, /失效/)
+  assert.equal(seen.length, 0)
+})
+
+test('规划的材料提示明确修改方式，路径和补丁仍不会随需求发送', async t => {
+  const { w, source, seen, add, agent } = await setup(t)
+  for (const goal of ['支持 CSV / JSON', '- 新增备注列\n- 保留顺序', '/tmp/notes']) {
+    await w.command('plan-advice', { ...source, goal, action: 'preview' }, /规划材料.*需求.*编号列表.*斜杠/)
+  }
+  await w.command('agent-profile', { action: 'save', agentId: agent.id, agentRev: agent.rev, profile: { ...add, prompt: '- 只审查' } })
+  await w.command('plan-advice', { ...source, agentRev: w.data.agents[0].rev, action: 'preview' }, /规划材料.*岗位提示词/)
+  assert.equal(seen.length, 0)
+})
+
+test('只讨论最多三个问题，四条建议可用于验收但不能冒充讨论', async t => {
+  const { w, seen, preview, approve } = await setup(t, () => ({ content: '1. 备注\n2. 顺序\n3. 上限\n4. 空值' }))
+  const first = await preview()
+  assert.match(first.body, /本次规划只读/)
+  await approve(first.id)
+  await until(() => w.data.advice?.status === 'ready')
+  const mode = 'discuss'
+  const second = await preview({ mode })
+  await approve(second.id, { mode })
+  await until(() => w.data.advice?.status === 'unknown')
+  assert.equal(w.data.advice.summary, undefined)
+  assert.equal(seen.length, 2)
+})
+
+test('按统一官网地址规则提示积分来源，带参数、用户信息或不同路径的地址不能冒充官方', async () => {
+  const { modelEndpoint, OFFICIAL } = await import('../runtime/official-site.cjs')
+  assert.equal(modelEndpoint('https://CORVIX.CC:443/v1/', OFFICIAL), true)
+  for (const url of ['https://example@corvix.cc/v1', OFFICIAL + '/v1?x=1', OFFICIAL + '/v1#x', OFFICIAL + '/v10']) {
+    assert.equal(modelEndpoint(url, OFFICIAL), false)
+  }
+})
+
+test('首页文字规划不受后台任务版本变化影响，历史页返回后可用独立计划，原对话历史仍只读', async t => {
+  const held = Promise.withResolvers()
+  const { w, seen, preview, approve, source } = await setup(t, () => held.promise)
+  const chat = w.data.selected
+  const home = { source: 'home' }
+  const p = await preview(home)
+  await approve(p.id, home)
+  try {
+    await until(() => seen.length === 1)
+    const before = w.task().rev
+    writeFileSync(path.join(w.task().repo.workspace, 'note.txt'), '后台更新')
+    await w.command('refresh')
+    assert.ok(w.task().rev > before)
+  } finally { held.resolve({ content: '1. 保留列顺序' }) }
+  await until(() => w.data.advice.status === 'ready')
+  assert.match(w.data.advice.summary, /保留列顺序/)
+  await w.command('select', { task: chat, history: 1 })
+  await w.command('plan-advice', { ...source, source: chat, action: 'preview' }, /历史版本/)
+  const next = await preview({ source: 'center' })
+  assert.equal(next.status, 'preview')
+  await approve(next.id, home, /需求或接收方/)
+  assert.equal(seen.length, 1)
+})
+
+test('项目草稿仍绑定任务与实际版本，切换后旧预览失效', async t => {
+  const { w, preview, approve, seen, repo } = await setup(t)
+  const input = { source: w.data.selected }
+  const p = await preview(input)
+  await w.command('new', { item: 'chat', path: repo })
+  assert.equal(w.data.advice.status, 'expired')
+  await w.command('select', { task: input.source, history: 0 })
+  await approve(p.id, input, /失效/)
   assert.equal(seen.length, 0)
 })

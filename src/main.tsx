@@ -61,6 +61,7 @@ function App() {
   const [switching, switchTask] = useState(false)
   const [launch, prepare] = useState<Launch>()
   const [goal, describe] = useState('')
+  const planPage = useRef<Page>('')
   const plans = useRef(new Map<string, PlanDraft>())
   const [workPane, inspectFile] = useState<Pane>('changes')
   const [narrow, resize] = useState(window.innerWidth <= NARROW)
@@ -439,7 +440,7 @@ function App() {
         <Boundary>
           <TaskCenter key={landing} launch={launch} drafts={plans.current} canceled={(source, goal) => {
               if (source === 'home') { describe(goal); turn('home') }
-              else if (source === t?.id) turn('')
+              else if (source === t?.id) turn(planPage.current)
             }} consumed={() => prepare(undefined)} goalCreated={() => describe('')} data={data} queue={queue} send={send} blocked={!!failure || switching} notice={failure || error} menu={drawerButton}
             chosen={teamId} choose={(id) => { warn(''); chooseTeam(id) }} open={(id) => {
               const workspace = !!queue.tasks.get(id)?.team
@@ -553,7 +554,7 @@ function App() {
               <div className="center chat" key={t?.id}>
                 <Boundary>
                   <ChatTab m={m} data={data} live={live} positions={positions.current}
-                    plan={text => { prepare({ mode: 'quick', source: m.t.id, goal: text }); toTeams() }} error={error} mentioned={mentioned}
+                    plan={text => { planPage.current = page; prepare({ mode: 'quick', source: m.t.id, goal: text }); toTeams() }} error={error} mentioned={mentioned}
                     collaboration={collaboration} backToTeam={parentId ? () => toTeams(parentId) : undefined}
                     configure={() => t?.chat?.agent && !data.chatTarget?.ok ? toAgents(t.chat.agent.id) : configure('profiles')} skills={library} manage={toSkills} />
                 </Boundary>

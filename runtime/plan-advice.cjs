@@ -5,7 +5,7 @@ const { randomUUID } = require('node:crypto')
 const { requireThat: guard } = require('./repository.cjs')
 const { receive } = require('./handoff.cjs')
 const { request, answers } = require('./handoff-packet.cjs')
-const { OFFICIAL } = require('./official-site.cjs')
+const { OFFICIAL, modelEndpoint } = require('./official-site.cjs')
 
 const prompts = {
   discuss: '仅讨论需求，提出最多三条需要用户明确的问题。不要输出计划、命令或操作结论。',
@@ -41,13 +41,19 @@ function create({ root, roster, destination, unsafe, finish, source }) {
     guard(typeof goal === 'string' && goal.trim() && goal.length <= 2000, '请输入不超过 2000 字的需求')
     const target = destination(agent.executor, send)
     guard(target.ok, target.reason)
-    const body = request(target.model, prompts[mode] + '\n岗位说明：' + agent.prompt, goal, unsafe)
-    const base = new URL(target.baseUrl)
-    const official = base.origin === OFFICIAL && base.pathname.replace(/\/+$/, '') === '/v1'
+    let body
+    try {
+      body = request(target.model, prompts[mode] + '\n岗位说明：\n' + agent.prompt, goal, unsafe, [], { planning: true })
+    } catch (cause) {
+      // 与交接共用防泄露校验，提示用户如何保留本机计划并修改外发材料。
+      const part = cause.field === 'prompt' ? '岗位提示词' : '需求或模型名称'
+      throw new Error('规划材料无法发送。请检查' + part + '，移除敏感内容或路径，改用编号列表，将分隔斜杠改为“或”。仍可在本机编辑。', { cause })
+    }
+    const official = modelEndpoint(target.baseUrl, OFFICIAL)
     const detail = { agent: agent.name, service: target.name, host: target.host, baseUrl: target.baseUrl,
       model: target.model, body, billing: official ? 'Corvix 官方积分' : '自备 API' }
     guard(!unsafe(JSON.stringify(detail)), '规划材料包含敏感信息')
-    const signature = JSON.stringify([source(), agentId, agentRev, mode, target.bind, detail])
+    const signature = JSON.stringify([source(input.source), agentId, agentRev, mode, target.bind, detail])
     return { target, detail, signature }
   }
   function invalidate() {
@@ -74,7 +80,7 @@ function create({ root, roster, destination, unsafe, finish, source }) {
     let unchanged = false
     try { unchanged = resolve(job.input, false).signature === job.signature } catch { /* 接收方失效后禁止采用回复 */ }
     if (!unchanged) {
-      state = { ...job.identity, status: 'expired', error: '请求已发出，但来源或接收方已变化。请核对费用，不采用本次回复。' }
+      state = { ...job.identity, status: 'expired', usage: result.usage, error: '请求已发出，但来源或接收方已变化。请核对费用，不采用本次回复。' }
       return
     }
     state = { ...job.identity, status: result.status, summary: result.summary, usage: result.usage,
@@ -101,7 +107,7 @@ function create({ root, roster, destination, unsafe, finish, source }) {
       pending = undefined
       state = undefined
       guard(typeof req.scope === 'string' && /^[a-f0-9-]{36}$/.test(req.scope), '无效的预览来源')
-      const input = { agentId: req.agentId, agentRev: req.agentRev, mode: req.mode, goal: req.goal }
+      const input = { source: req.source, agentId: req.agentId, agentRev: req.agentRev, mode: req.mode, goal: req.goal }
       const { detail, signature } = resolve(input, false)
       const identity = { id: randomUUID(), scope: req.scope, mode: input.mode, agentId: input.agentId, agentRev: input.agentRev }
       pending = { input, identity, signature, until: Date.now() + 600000 }
@@ -112,7 +118,7 @@ function create({ root, roster, destination, unsafe, finish, source }) {
       req.scope === pending.identity.scope, '建议预览已失效，请重新核对')
     const job = pending
     invalidate()
-    guard(job.until > Date.now() && req.goal === job.input.goal && req.agentId === job.input.agentId &&
+    guard(job.until > Date.now() && req.source === job.input.source && req.goal === job.input.goal && req.agentId === job.input.agentId &&
       req.agentRev === job.input.agentRev && req.mode === job.input.mode, '需求或接收方已变化，请重新预览')
     const { target, detail, signature } = resolve(job.input, true)
     guard(job.signature === signature, '规划预览已变化，请重新预览')
@@ -122,7 +128,8 @@ function create({ root, roster, destination, unsafe, finish, source }) {
     state = { ...job.identity, status: 'sending' }
     receive(target, detail.body, detail.model, unsafe, lifetime.signal, (text, check) => {
       const lines = answers(text, check)
-      guard(lines.length <= 5 && lines.every(r => r.text.length <= 300), '建议超过上限')
+      const discuss = job.input.mode === 'discuss'
+      guard(lines.length <= (discuss ? 3 : 5) && lines.every(r => r.text.length <= (discuss ? 300 : 200)), '建议超过上限')
       return lines
     }).then(result => finish(() => done(job, result)))
   }

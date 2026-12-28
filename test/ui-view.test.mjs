@@ -1459,6 +1459,8 @@ test('收件箱一个协作只计一次，优先定位活动审批，迟到回�
   for (const changed of [{ selected: 'design' }, { history: 2 }, { outage: '失联' }, { teams: [] },
     { teams: [{ ...view, round: 3 }] }, { teams: [{ ...view, rev: 'later' }] },
     { tasks: tasks.map(t => t.id === 'parent' ? { ...t, versions: [version(7)] } : t) },
+    { tasks: tasks.map(t => t.op?.pending ? { ...t, op: { ...t.op, masked: 'p' } } : t) },
+    { tasks: tasks.map(t => t.op?.pending ? { ...t, op: { ...t.op, phase: '正在停止' } } : t) },
     { tasks: tasks.map(t => t.op?.pending ? { ...t, op: { ...t.op, pending: { id: 'replaced' } } } : t) }]) {
     assert.equal(ui.matchesInbox({ ...data, ...changed }, target), false)
   }
@@ -1471,4 +1473,23 @@ test('收件箱一个协作只计一次，优先定位活动审批，迟到回�
   const html = render(ui.InboxPanel, { queue, blocked: true })
   assert.ok(html.includes('回归测试') && html.includes('v1.2'))
   assert.match(html, /<section>.*?<button disabled=""/)
+})
+
+test('账单核实独立于后台历史版本，恢复已发送结果时保留提示且不能套用到另一份需求', () => {
+  const agent = { id: 'test', rev: 2, name: '测试岗', enabled: true, executor: { kind: 'api' } }
+  const previous = { scope: 'submitted', goal: '检查导出', mode: 'suggest', agentId: agent.id, agentRev: 1 }
+  const setup = (advice, off = false) => render(ui.WorkflowSetup, {
+    list: [], off, initialGoal: '新任务', create: assert.fail,
+    assistance: { data: { history: 1, agents: [agent], advice }, send: assert.fail, previous },
+  })
+  const unknown = { status: 'unknown', id: 'record', error: '请核实账单' }
+  assert.doesNotMatch(button(setup(unknown), '已核实上次请求，不重发')[1], /disabled/)
+  assert.match(button(setup(unknown, true), '已核实上次请求，不重发')[1], /disabled/)
+  const old = { scope: previous.scope, mode: 'suggest', status: 'ready', summary: '检查首行' }
+  const html = setup(old)
+  assert.match(plainText(html), /仅供核对.*检查首行.*金额未知/)
+  assert.equal(button(html, '添加到验收条件'), undefined)
+  for (const status of ['expired', 'failed']) assert.match(plainText(setup({ ...old, status, error: '已变化' })), /已变化/)
+  assert.doesNotMatch(plainText(setup({ ...old, scope: 'different' })), /检查首行/)
+  assert.equal(button(setup({ ...old, status: 'preview' }), '确认发送一次'), undefined)
 })

@@ -22,4 +22,4 @@ function upgradeTarget(profiles, name, model) {
     !p.extra?.length && !p.imageModel && !p.videoModel) return p.id
 }
 
-module.exports = { OFFICIAL, LEGACY, legacyOfficial, upgradeTarget }
+module.exports = { OFFICIAL, LEGACY, modelEndpoint, legacyOfficial, upgradeTarget }

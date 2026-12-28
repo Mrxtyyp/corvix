@@ -103,7 +103,7 @@ async function check() {
       else if (req.action === 'approve') {
         assert.equal(req.preview, 'advice-id')
         assert.equal(req.confirm, true)
-        data.advice = { ...data.advice, status: 'ready', summary: '验证空值和引号\n检查列顺序' }
+        data.advice = { ...data.advice, status: 'sending' }
       } else forbidden.push(req.action)
       return update(req.id)
     }
@@ -309,7 +309,28 @@ async function check() {
     assert.deepEqual(plans, ['preview','cancel'])
     await click('.plan-prepare')
     await click('.advice-review .primary')
+    await see('.plan-advice [role=status]')
+    await close()
+    await see('.composer textarea')
+    data.advice = { ...data.advice, status: 'ready', summary: '验证空值和引号\n检查列顺序' }
+    update()
+    await frame()
+    await click('.plan-from-chat')
     await see('.plan-response')
+    assert.match(await js(() => document.querySelector('.advice-review').innerText), /金额未知/)
+    // 回复不会因改稿而消失，但过期建议也不能直接应用。
+    const revise = async value => {
+      await js(text => {
+        const el = document.querySelector('[aria-label=任务需求]')
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,text)
+        el.dispatchEvent(new Event('input',{bubbles:true}))
+      }, value)
+      await frame()
+    }
+    await revise('改为只读核查')
+    assert.match(await js(() => document.querySelector('.advice-review').innerText), /仅供核对/)
+    assert.ok(await js(() => !document.querySelector('.advice-review button')))
+    await revise(goal)
     await click('.advice-review .row button.end')
     await see('textarea[aria-label=验收条件]')
     assert.match(await js(() => document.querySelector('[aria-label=验收条件]').value), /检查列顺序/)
@@ -318,6 +339,8 @@ async function check() {
     await click('.plan-from-chat')
     await see('textarea[aria-label=验收条件]')
     assert.equal(await js(() => document.querySelector('[aria-label=验收条件]').value), '验证空值和引号\n检查列顺序')
+    await see('.plan-response')
+    await click('.plan-advice summary')
     await shot('plan-draft')
     await close()
     await see('.composer textarea')

@@ -194,7 +194,7 @@ export function TaskCenter({ launch, consumed, goalCreated, drafts, canceled, da
     {launchHint && (editing || quick || templates || busy) && <p role="status">{launchHint}</p>}
     {quick && <Modal title="一句话新建" close={() => { if (!busy) cancelQuick() }}>
       <div className="wf-setup plan-setup"><WorkflowSetup initialGoal={initialGoal} saved={saved}
-        remember={draft => drafts?.set(source, draft)} assistance={{ data, send }}
+        remember={draft => drafts?.set(source, draft)} assistance={{ data, send, source, previous: previous?.receipt }}
         list={list} cancel={cancelQuick} {...creation}
         agents={agents} notice={creationNotice} create={createQuick} /></div>
     </Modal>}
