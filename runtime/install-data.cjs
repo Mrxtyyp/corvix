@@ -37,9 +37,10 @@ function fileSize(file) {
 }
 
 // 只迁移位置登记。移动目录或复制旧库会改变 Git 工作树路径或 inode，使历史任务失联。
-function inspect(data) {
+function inspect(data, integrity = false) {
   checkDir(data)
   const root = path.join(data, 'local')
+  guard(stat(root), '缺少正式数据子目录 local，请确认选择的是原安装版的 CorvixData。')
   checkDir(root)
   checkDir(path.join(root, 'samples'))
   for (const name of ['profile', 'crashes']) {
@@ -56,24 +57,26 @@ function inspect(data) {
   try {
     check.prepare('SELECT id,workspace,body FROM tasks LIMIT 0').all()
     check.prepare('SELECT workspace,generation,owner FROM leases LIMIT 0').all()
+    // 仅在接续时额外检查页损坏。日常重开由调度器开库时检查，避免主进程重复扫描。
+    if (integrity) guard(check.prepare('PRAGMA quick_check(1)').get().quick_check === 'ok', '数据库完整性检查失败')
   } finally {
     check.close()
   }
   return { data, id: identity(data), local: identity(root), db: fs.lstatSync(db, { bigint: true }).ino.toString() }
 }
 
-function verify(ref) {
+function verify(ref, integrity = false) {
   guard(path.isAbsolute(ref.data) && path.normalize(ref.data) === ref.data)
-  const actual = inspect(ref.data)
+  const actual = inspect(ref.data, integrity)
   guard(actual.id === ref.id && actual.local === ref.local && actual.db === ref.db, '数据目录已更换')
 }
 
 function installed(home, parent) {
   const library = directory(fs.realpathSync.native(home), 'Library')
-  const base = directory(directory(library, 'Application Support'), 'Corvix')
+  const support = directory(library, 'Application Support')
+  const base = path.join(support, 'Corvix')
   const logs = directory(directory(library, 'Logs'), 'Corvix')
   const file = path.join(base, 'location.json')
-  const standard = path.join(base, 'local')
   const adjacent = path.join(parent, 'CorvixData')
   const read = () => {
     checkDir(base)
@@ -85,31 +88,37 @@ function installed(home, parent) {
     verify(record.active)
     return record
   }
-  function save(record, initial) {
-    const tmp = path.join(base, '.location-' + randomUUID())
-    fs.writeFileSync(tmp, JSON.stringify(record), { flag: 'wx', mode: 0o600, flush: true })
-    if (initial) {
-      // 首次启动可能有两个进程，独占发布，任何一方都不能覆盖另一方选定的库。
-      try {
-        fs.linkSync(tmp, file)
-      } finally {
-        fs.unlinkSync(tmp)
-      }
-    } else fs.renameSync(tmp, file)
+  function write(file, record) {
+    fs.writeFileSync(file, JSON.stringify(record), { flag: 'wx', mode: 0o600, flush: true })
   }
-  if (!stat(file)) {
-    guard(!stat(path.join(base, '.corvix-local')) && !stat(standard), '找不到已有数据的位置记录')
+  if (!stat(base)) {
+    // 在同一卷准备好整套初始目录再发布。磁盘满、校验中断或并发首启都不能留下半套正式数据。
     const legacy = stat(adjacent)
     const inherited = legacy && (parent !== '/Applications' || legacy.uid === process.getuid())
-      ? inspect(adjacent) : null
-    fs.writeFileSync(path.join(base, '.corvix-local'), identity(base), { flag: 'wx', mode: 0o600 })
-    if (!inherited) {
-      const local = ownDir(base, 'local')
-      ownDir(local, 'samples')
-      require('./state.cjs').open(local).db.close()
+      ? inspect(adjacent, true) : null
+    const stage = fs.mkdtempSync(path.join(support, '.corvix-init-'))
+    let published = false
+    try {
+      fs.writeFileSync(path.join(stage, '.corvix-local'), identity(stage), { flag: 'wx', mode: 0o600 })
+      if (!inherited) {
+        const local = ownDir(stage, 'local')
+        ownDir(local, 'samples')
+        require('./state.cjs').open(local).db.close()
+      }
+      const active = inherited ?? { ...inspect(stage), data: base }
+      write(path.join(stage, 'location.json'), {
+        version: 1, base: identity(stage), active, standard: inherited ? null : active,
+      })
+      try {
+        fs.renameSync(stage, base)
+        published = true
+      } catch (error) {
+        // 另一进程已抢先发布完整目录时，只能读回并核验胜出的那份记录。
+        if (!['EEXIST', 'ENOTEMPTY'].includes(error.code)) throw error
+      }
+    } finally {
+      if (!published) fs.rmSync(stage, { recursive: true, force: true })
     }
-    const active = inherited ?? inspect(base)
-    save({ version: 1, base: identity(base), active, standard: inherited ? null : active }, true)
   }
   const record = read()
   const root = path.join(record.active.data, 'local')
@@ -117,13 +126,19 @@ function installed(home, parent) {
   function prepare(data) {
     guard(data === base ? record.standard?.data === base : path.basename(data) === 'CorvixData',
       '请选择旧应用旁的 CorvixData 文件夹')
-    const next = data === base ? record.standard : inspect(data)
-    verify(next)
+    const next = data === base ? record.standard : inspect(data, true)
+    if (data === base) verify(next, true)
     guard(next.local !== record.active.local, '这已经是正在使用的数据')
     return () => {
       guard(JSON.stringify(read()) === JSON.stringify(record), '数据位置已变化，请重新核对')
-      verify(next)
-      save({ ...record, active: next }, false)
+      verify(next, true)
+      const tmp = path.join(base, '.location-' + randomUUID())
+      try {
+        write(tmp, { ...record, active: next })
+        fs.renameSync(tmp, file)
+      } finally {
+        fs.rmSync(tmp, { force: true })
+      }
     }
   }
   return { root, logs, prepare, standard: record.standard && record.active.data !== base ? base : null }
@@ -136,4 +151,11 @@ function locations({ packaged, parent, profile, home }) {
   return { root, logs: ownDir(root, 'logs') }
 }
 
-module.exports = { locations, ownDir }
+// 菜单确认和退出之间仍可能派发新任务，因此两个时点都核对一次。
+function maySwitch(latest, lost) {
+  const sending = batch => batch.items?.some(item => item.status === 'sending')
+  return !lost && !latest?.outage && Array.isArray(latest?.tasks) && latest.advice?.status !== 'sending' &&
+    !latest.tasks.some(t => t.op || t.consults?.some(sending) || t.preparations?.some(sending))
+}
+
+module.exports = { locations, ownDir, maySwitch }

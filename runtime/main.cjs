@@ -4,7 +4,7 @@ const { fork } = require('node:child_process')
 const { pathToFileURL } = require('node:url')
 const path = require('node:path')
 const fs = require('node:fs')
-const { locations, ownDir } = require('./install-data.cjs')
+const { locations, ownDir, maySwitch } = require('./install-data.cjs')
 const media = require('./media-files.cjs')
 const { parse, argsFor } = require('./faults.cjs')
 const { profile, fault } = parse(process.argv, true)
@@ -83,10 +83,15 @@ function forward(req, fail = () => {}) {
     closed()
   }
 }
+function allowSwitch() {
+  if (maySwitch(latest, lost)) return true
+  dialog.showErrorBox('暂不能切换数据目录', '还有任务在处理，或无法核实运行状态。请等待任务结束并确认调度器正常，再选择数据目录。')
+  return false
+}
 function dataMenu() {
   if (!installed) return []
   function choose(data) {
-    if (!data) return
+    if (!data || !allowSwitch()) return
     try {
       const apply = storage.prepare(data)
       const choice = dialog.showMessageBoxSync(win, {
@@ -390,8 +395,9 @@ else {
   })
   app.on('window-all-closed', () => app.quit())
   app.on('will-quit', () => {
+    const apply = pendingLocation && allowSwitch()
     if (worker?.connected) worker.disconnect()
-    if (pendingLocation) {
+    if (apply) {
       try {
         pendingLocation()
       } catch (error) {

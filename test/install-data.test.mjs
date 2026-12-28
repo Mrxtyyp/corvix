@@ -142,3 +142,80 @@ test('拒绝副本、错误层级和链接指向的旧版目录，拒绝链接�
   assert.throws(() => f.launch())
   assert.deepEqual(fs.readdirSync(outside), [])
 })
+
+test('首次发布前磁盘写满，释放空间后可重新启动，不接管残缺目录', t => {
+  const f = fixture(t)
+  const rename = fs.renameSync
+  const mock = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === f.base) throw Object.assign(new Error('磁盘空间不足'), { code: 'ENOSPC' })
+    return rename(from, to)
+  })
+  assert.throws(() => f.launch(), { code: 'ENOSPC' })
+  mock.mock.restore()
+  assert.equal(fs.existsSync(f.base), false)
+  assert.equal(f.launch().root, path.join(f.base, 'local'))
+})
+
+test('两个首次启动竞争时，各自核对同一份完整位置记录，不改写先到者', t => {
+  const f = fixture(t)
+  const legacy = f.legacy()
+  const rename = fs.renameSync
+  let other
+  const hook = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === f.base) {
+      hook.mock.restore()
+      other = f.launch(legacy.old)
+    }
+    return rename(from, to)
+  })
+  const current = f.launch()
+  assert.equal(other.root, legacy.root)
+  assert.equal(current.root, other.root)
+  assert.equal(fs.existsSync(path.join(f.base, 'local')), false)
+})
+
+test('旧版只有测试档时不降级成正式档，也不写入空库', t => {
+  const f = fixture(t)
+  const target = ownDir(f.parent, 'CorvixData')
+  ownDir(target, 'test-trial')
+  assert.throws(() => f.launch(), /缺少正式数据子目录/)
+  assert.equal(fs.existsSync(f.record), false)
+})
+
+test('页损坏的旧库在接续前即拒绝，取消切换后原库继续可用', t => {
+  const f = fixture(t)
+  const current = f.launch()
+  const legacy = f.legacy()
+  const db = open(legacy.root).db
+  db.exec("INSERT INTO tasks VALUES('t','workspace',zeroblob(32000))")
+  const size = db.prepare('PRAGMA page_size').get().page_size
+  db.close()
+  const pending = current.prepare(legacy.data)
+  const file = path.join(legacy.root, 'state.db')
+  const fd = fs.openSync(file, 'r+')
+  try {
+    // 保留表结构，破坏承载正文的溢出页。
+    fs.writeSync(fd, Buffer.alloc(size, 0xff), 0, size, fs.statSync(file).size - size)
+  } finally {
+    fs.closeSync(fd)
+  }
+  assert.throws(() => current.prepare(legacy.data))
+  assert.throws(pending)
+  assert.equal(f.launch().root, current.root)
+})
+
+test('在途任务或调度状态不明时，禁止预约及退出切库', () => {
+  const { maySwitch } = require('../runtime/install-data.cjs')
+  assert.equal(maySwitch(undefined, false), false)
+  assert.equal(maySwitch({ tasks: [] }, true), false)
+  assert.equal(maySwitch({ tasks: [], outage: '断开' }, false), false)
+  assert.equal(maySwitch({ tasks: [], advice: { status: 'sending' } }, false), false)
+  assert.equal(maySwitch({ tasks: [{ op: { id: 'busy' } }] }, false), false)
+  for (const key of ['consults', 'preparations']) {
+    const item = { status: 'sending' }
+    const latest = { tasks: [{ [key]: [{ items: [item] }] }] }
+    assert.equal(maySwitch(latest, false), false)
+    item.status = 'done'
+    assert.equal(maySwitch(latest, false), true)
+  }
+})
