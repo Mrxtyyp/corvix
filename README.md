@@ -13,7 +13,7 @@
 Corvix is a local-first desktop workbench. Set up a service or CLI once and pick a compatible model for each agent, conversation, task, review or canvas card. Coding tasks use separate Git worktrees, with reviews and acceptance records tied to each version. The canvas works without a repository.
 
 > **Alpha · macOS on Apple silicon · Chinese interface**
-> Development takes place on `alpha/integration`. The app version is `0.1.4-rc.5`. You can run it from source. The private test DMG is distributed separately. See the [release notes](CHANGELOG.md).
+> Source on `alpha/integration` is at `0.2.0-beta.1` (unreleased). The [Apple silicon prerelease 104.5.11](https://github.com/iquhe/corvix/releases/tag/v0.1.4-rc.5-build.104.5.11) is an earlier build. See the [release notes](CHANGELOG.md).
 
 [Quick start](#quick-start) · [Task center](#task-center) · [Install and upgrade](docs/product/install-checklist.en.md) · [Project board](https://github.com/users/iquhe/projects/1/views/1) · [Available tasks](https://github.com/users/iquhe/projects/1/views/5)
 
@@ -49,7 +49,7 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 
 ## Quick start
 
-### If you received the private test DMG
+### Installing the test DMG
 
 Apple silicon test build `104.5.11` is Developer ID signed and notarized by Apple. It declares macOS 13 as its minimum. Verify the source, filename and [SHA-256 digest](docs/product/acceptance.en.md#a22-notary). Share only the final `-notarized.dmg`. Keep intermediate and ad hoc builds local. If macOS blocks the app, stop, record the message and see [Apple’s guidance](https://support.apple.com/en-us/102445).
 
@@ -60,6 +60,16 @@ Apple silicon test build `104.5.11` is Developer ID signed and notarized by Appl
 ![Drag Corvix into Applications in the private DMG](docs/assets/mac-install-notarized.png)
 
 Finish reviews, handoffs, model checks and canvas generation before switching. Corvix records the location and keeps both stores separate. Leave the original data and parent folders in place to preserve worktree paths. Avoid downgrading until compatibility has been verified. [Upgrade checklist](docs/product/install-checklist.en.md) · [Build, sign and notarize the DMG](scripts/macos/README.md)
+
+### Check for updates
+
+Open **Corvix → 关于 Corvix** (About) or use the same tab in Settings. Choose a channel and click **检查更新**. Stable is the default. Enable periodic checks to check at startup and every 24 hours while running. No sign-in is required. Downloading and restarting each require your approval.
+
+Save drafts first. If work is running or its outcome is uncertain, finish it or verify the result before restarting. Switching channels clears the pending update and never downgrades the app. Build `104.5.11` needs a manual upgrade when the first updater-enabled DMG becomes available. The update service has to be enabled separately.
+
+![Update panel with a simulated beta release](docs/assets/desk-updates.png)
+
+[Verification and limitations](docs/product/acceptance.en.md#a22-update) · [Small window](docs/assets/desk-updates-small.png)
 
 ### Run from source
 

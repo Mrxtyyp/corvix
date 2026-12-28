@@ -13,7 +13,7 @@
 Corvix 是本地优先的桌面工作台。模型服务和本机工具只需配置一次，智能体、项目对话、执行、复核和画布按用途选用。开发任务在独立的 Git 工作树中进行，复核和验收记录跟随代码版本。画布可以脱离代码仓库单独使用。
 
 > **Alpha · macOS（Apple 芯片）· 中文界面**
-> 开发分支为 `alpha/integration`，应用版本为 `0.1.4-rc.5`。可从源码启动。内测 DMG 单独提供，尚未公开发布。参见[更新记录](CHANGELOG.zh-CN.md)。
+> `alpha/integration` 源码版本为 `0.2.0-beta.1`，尚未发包。[Apple 芯片 Mac 预发布版 104.5.11](https://github.com/iquhe/corvix/releases/tag/v0.1.4-rc.5-build.104.5.11) 为上一版。参见[更新记录](CHANGELOG.zh-CN.md)。
 
 [快速上手](#快速上手) · [任务中心](#任务中心) · [安装与升级](docs/product/install-checklist.md) · [开发看板](https://github.com/users/iquhe/projects/1/views/1) · [可认领任务](https://github.com/users/iquhe/projects/1/views/5)
 
@@ -60,6 +60,16 @@ Apple 芯片 Mac 的内测构建 `104.5.11` 已使用 Developer ID 签名并通�
 ![内测 DMG 中把 Corvix 拖入应用程序的访达窗口](docs/assets/mac-install-notarized.png)
 
 切换前请先结束独立复核、交接、模型检测和画布生成。接续只记录位置，保留各自的数据和工作树。不要移动、改名或覆盖原数据及上级目录。没有兼容性记录时不要用旧版打开新库。[安装与升级核查表](docs/product/install-checklist.md) · [构建、签名与 Apple 公证](scripts/macos/README.md)
+
+### 检查更新
+
+点菜单栏 **Corvix → 关于 Corvix**，也可以从设置进入同名页签。默认查稳定版，需要试用新功能时选「内测版」，再点「检查更新」。无需登录。开启「定期检查更新」后会在启动时和运行期间每 24 小时检查一次。下载、安装都由你决定。
+
+下载时可以关闭设置继续工作。安装前请先保存草稿，结束任务并核实未知结果。切换通道会放弃当前候选，不会降级。旧版 `104.5.11` 需要等首个带更新功能的安装包发布后手动升级一次。检查更新还需要服务端单独上线。
+
+![关于 Corvix 面板，使用模拟的内测版本信息](docs/assets/desk-updates.png)
+
+[验收记录与限制](docs/product/acceptance.md#a22-update) · [小窗口示例](docs/assets/desk-updates-small.png)
 
 ### 从源码启动
 

@@ -4,6 +4,22 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a22-update"></a>
+
+## Desktop updates · 2026-12-29
+
+[#230](https://github.com/iquhe/corvix/issues/230) · [API example](releases.md) · [Standard window](../assets/desk-updates.png) · [Small window](../assets/desk-updates-small.png)
+
+Both isolated Apple silicon builds, `200.4.98` and `200.4.99`, came from commit `3cb9682` at version `0.2.0-beta.1`. Both passed Developer ID signing, Apple notarization, stapling and Gatekeeper assessment. Screenshots use sample versions.
+
+1. Using Computer Use, we saved a two-card canvas in the older build. The stable channel had no candidate. Beta offered the higher build of the same version. Closing Settings during verification did not interrupt the update. Deferring left the original build in place.
+2. After confirmation the scheduler reported idle, the apps exchanged places on the same volume and Electron relaunched the signed app. We verified a new process before inspecting the window. About showed the new build, the beta channel and periodic checks off. The saved name, both cards, canvas checksum and database file identity were unchanged. No old app remained in the install directory.
+3. A separate isolated copy exchanged back to the original directory and build after a simulated synchronous relaunch error. Tests also cover offline conditions, redirects, digest mismatches, cancellation, late replies, withdrawn releases, historical records and active work.
+
+The development host used the same runtime and UI as the signed app. Tests directed requests to a local service and targeted an isolated installation and relaunch path. GitHub metadata and transport were fixtures, with real notarized DMG bytes. No production rollout, public release, system app replacement, second Mac or asynchronous OS launch failure was tested.
+
+Passed 1,125 Node tests, 11 upgrade checks, 29 packaging tests and 43 Electron scenarios including two window sizes. The release tool ran in preview mode.
+
 <a id="a22-notary"></a>
 
 ## Developer ID and Apple notarization · 2026-12-28

@@ -22,12 +22,12 @@ node --test test/install-data.test.mjs test/runtime-isolation.test.mjs
 
 ## 选择构建模式
 
-每次交付选择新的三段构建号。默认输出目录 `release/` 可用 `--output` 指定。两个命令二选一。
+默认省略 `--build` 时，按完整历史的 `git rev-list --count HEAD` 生成三段构建号，首段从 200 起，后两段逢 100 进位。浅克隆不能自动编号。同一提交复用原编号。仅在兼容旧构建或隔离验收时显式指定 `--build "$BUILD"`。源码版本取自 package.json，须与锁文件一致，允许三段正式版、beta.N 或 rc.N。正式发包先核对上次发布的版本及构建号。默认输出目录 `release/` 可用 `--output` 指定。两个命令二选一。
 
 **本机测试**仅使用临时签名。文件名以 `-local.dmg` 结尾，无法通过正式公证入口。不要把本机启动成功当成下载分发已通过。
 
 ```sh
-"$PYTHON" -B scripts/macos/dmg.py --build "$BUILD" --electron-zip "$ELECTRON_ZIP"
+"$PYTHON" -B scripts/macos/dmg.py --electron-zip "$ELECTRON_ZIP"
 ```
 
 **正式签名**需有团队自己的 [Developer ID Application 证书和配对私钥](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)。Xcode 的 Apple Distribution 或 Apple Development 不能用于此流程。若由账户持有人在网页签发，在构建 Mac 的登录钥匙串生成 CSR，只上传 CSR，下载后在同一台 Mac 安装证书。不要将私钥、密码、证书、签名身份或钥匙串内容提交到仓库。
@@ -36,7 +36,7 @@ node --test test/install-data.test.mjs test/runtime-isolation.test.mjs
 security find-identity -v -p codesigning
 COMMIT=$(git rev-parse HEAD)
 "$PYTHON" -B scripts/macos/dmg.py --signing developer-id --team "$TEAM_ID" \
-  --build "$BUILD" --electron-zip "$ELECTRON_ZIP"
+  --electron-zip "$ELECTRON_ZIP"
 ```
 
 `TEAM_ID` 为所选开发者团队的 10 位编号。若同一团队有多张证书，使用 `--identity` 指定其有效身份的 40 位十六进制指纹。找不到准确身份时会停止。私钥操作由 macOS 授权，签名时需要连接 Apple 时间戳服务。
@@ -75,3 +75,22 @@ xcrun notarytool store-credentials "$PROFILE" --apple-id "$APPLE_ID" --team-id "
 打开最终映像，检查图标、目标、箭头和底部提示。先确认没有未经授权替换的同名应用。安装并推出映像后，核对真实程序路径、签名与构建号。测试首次启动、保存、退出重开和旧库接续。保持系统保护。使用非计费的本机示例，不触发真实模型。
 
 [另一台 Mac 的核查表](../../docs/product/install-checklist.md) 另列实际浏览器下载、首次系统确认、升级、兼容性和回退边界。
+
+## 发布预览
+
+仅使用最终装订后的 DMG 和相邻的 `.dmg.sha256`。将 `NOTES` 指向包含两种语言的 JSON 文件。说明使用简短纯文本，每种语言 1 至 10 条，每条最长 200 字。
+
+```json
+{"releaseNotes":["安装前核对运行中的任务。"],"releaseNotesEn":["Check for active tasks before installing."]}
+```
+
+```sh
+"$PYTHON" -B scripts/macos/github_release.py "$FINAL_DMG" \
+  --team "$TEAM_ID" --commit "$COMMIT" --notes "$NOTES"
+```
+
+默认在本机核对签名、公证、文件名、摘要和包内版本，打印完整标签、双语说明及登记用的元数据。此命令不会发布。标签形如 `v0.2.0-beta.1-build.200.5.10`，示例仅供说明。
+
+收到针对本次对外发布的明确授权后，确认目标提交已合入并推送。在上述命令末尾增加 `--publish "$APPROVED_TAG"`，使用有权限的 GitHub CLI 身份操作。脚本检查同名标签及草稿，创建草稿并核对两份资产的名称、字节数、摘要和版本后才转为公开。内测标为预发布。若中途失败先查 GitHub 状态，禁止盲目重传、覆盖或直接公开残缺草稿。
+
+另行确认后再在服务端登记版本。客户端与官网只消费[已批准的版本信息](../../docs/product/releases.md)。暂停分发不会撤回 GitHub 上已经公开的资产。
