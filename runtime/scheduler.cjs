@@ -356,8 +356,9 @@ function applySettings(req) {
     guard(!inUse, '有对话正在使用这个配置，请先停止它，或等这一轮结束再改')
   }
   if (a === 'set-theme') {
-    guard(settingsStore.THEMES.includes(req.theme), '没有这个主题')
-    settings.theme = req.theme
+    // 兼容旧窗口发来的切换指令，不再把旧主题写回设置。
+    guard(settingsStore.THEMES.includes(req.theme) || req.theme === 'ink' || req.theme === 'blade', '没有这个主题')
+    settings.theme = settingsStore.DEFAULTS.theme
     return commitSettings()
   }
   if (a === 'detect') {

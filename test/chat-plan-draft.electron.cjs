@@ -108,7 +108,7 @@ async function check(theme) {
     }) } }
     if (stage === 'kept') task.plan = [{ ...step, id: 'S1', status: 'doing' }, { ...step, id: 'S2', status: 'todo' }]
     await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
-    if (small) await click('[aria-label=展开右栏]')
+    await click('[aria-label=展开右栏]')
     await until(() => run(() => !!document.querySelector('.panel nav button')))
     await frame()
     if (stage === 'direct') {

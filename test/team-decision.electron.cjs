@@ -80,7 +80,7 @@ async function check(theme, action, stage) {
   try {
     await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
     if (small) await click('.mobile', '')
-    await click('.sidebar button', '任务中心')
+    await click('[data-section=teams]', '任务')
     await click('.tc-detail button', actions[action])
     await until(() => run(() => !!document.querySelector('dialog[open]')))
     if (action === 'restart-flow') {

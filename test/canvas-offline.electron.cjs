@@ -126,7 +126,7 @@ async function check(theme, dirty) {
     await js(() => {
       const back = document.querySelector('.entry [title*=失联]')
       if (back) back.click()
-      else document.querySelector('.sidebar .skills-entry:nth-of-type(2)').click()
+      else document.querySelector('.sidebar [data-section=agents]').click()
     })
     await see(() => !document.querySelector('.board'))
     await click(canvas)

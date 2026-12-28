@@ -11,12 +11,12 @@ import { when } from './sidebar'
 import { ReviewFiles } from './task-center-files'
 import { quickPlans, recommend, roleOrder, suggestFlow, suggestTitle, teamLimits, usable } from './quick-task'
 
-export function WorkflowSetup({ draft: template, list, off, pending, create, cancel, notice, agents }: {
-  draft?: Workflow; list: AgentProfile[]; off: boolean; pending: boolean; create: (fields: Record<string, unknown>) => void
+export function WorkflowSetup({ initialGoal = '', draft: template, list, off, pending, create, cancel, notice, agents }: {
+  initialGoal?: string; draft?: Workflow; list: AgentProfile[]; off: boolean; pending: boolean; create: (fields: Record<string, unknown>) => void
   cancel: () => void; notice?: string; agents: () => void
 }) {
   const [choice, choose] = useState<Workflow>()
-  const [goal, describe] = useState('')
+  const [goal, describe] = useState(initialGoal)
   const [edited, rename] = useState<string>()
   const [manual, pick] = useState<Partial<Record<Job, string>>>({})
   const draft = template ?? choice ?? suggestFlow(goal)

@@ -87,12 +87,12 @@ async function check(theme) {
   try {
     await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
     for (let i = 0; i < 160; i++) {
-      if (await run(t => document.documentElement.dataset.theme === t && !!document.querySelector('.sidebar .skills-entry'), theme)) break
+      if (await run(t => document.documentElement.dataset.theme === 'light' && !!document.querySelector('.sidebar [data-section=teams]'), theme)) break
       await wait(25)
     }
     await run(() => {
       localStorage.removeItem('corvix.workflow.v1')
-      document.querySelector('.sidebar .skills-entry').click()
+      document.querySelector('.sidebar [data-section=teams]').click()
     })
     await frame()
     await click('流程模板')

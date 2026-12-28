@@ -10,21 +10,21 @@ import { harness, tempDir } from './helpers/harness.mjs'
 const store = createRequire(import.meta.url)('../runtime/settings.cjs')
 const css = (f) => fs.readFileSync(path.resolve(import.meta.dirname, '../src', f), 'utf8')
 
-test('默认锋刃；切到水墨后写入设置，重启仍在，其他设置不受影响', async (t) => {
+test('旧版切换请求保留兼容，统一浅色且重启后其他设置不受影响', async (t) => {
   const h = harness(t)
   const w = h.launch()
   await w.ready()
-  assert.equal(w.data.settings.theme, 'blade')
+  assert.equal(w.data.settings.theme, 'light')
   const { theme, ...before } = w.data.settings
   await w.command('settings', { action: 'set-theme', theme: 'ink' })
   const { theme: now, ...after } = w.data.settings
-  assert.equal(now, 'ink')
+  assert.equal(now, 'light')
   assert.deepEqual(after, before)
-  assert.equal(store.readTheme(h.root), 'ink')
+  assert.equal(store.load(h.root).theme, 'light')
   await w.close()
   const w2 = h.launch()
   await w2.ready()
-  assert.equal(w2.data.settings.theme, 'ink')
+  assert.equal(w2.data.settings.theme, 'light')
 })
 
 test('没有的主题被拒绝，原来的选择不变', async (t) => {
@@ -33,22 +33,20 @@ test('没有的主题被拒绝，原来的选择不变', async (t) => {
   await w.ready()
   await w.command('settings', { action: 'set-theme', theme: 'ink' })
   for (const bad of ['corvix-dark', '', null, { toString: 'ink' }]) await w.command('settings', { action: 'set-theme', theme: bad }, /没有这个主题/)
-  assert.equal(w.data.settings.theme, 'ink')
+  assert.equal(w.data.settings.theme, 'light')
 })
 
-test('开窗前读主题：没有文件、内容损坏或值不认识时用默认，也不改动文件', (t) => {
+test('旧主题升级只在内存中归一化，不覆盖原始设置和 CLI 信息', (t) => {
   const dir = tempDir(t, 'corvix-theme-')
-  assert.equal(store.readTheme(dir), 'blade')
   const file = path.join(dir, store.FILE)
-  for (const raw of ['{坏了', 'null', '[]', '{"theme":"x"}', '{"theme":["ink"]}']) {
+  for (const theme of ['blade', 'ink', 'light', '未知', null, ['ink']]) {
+    const raw = JSON.stringify({ ...store.DEFAULTS, theme })
     fs.writeFileSync(file, raw)
-    assert.equal(store.readTheme(dir), 'blade', raw)
+    assert.deepEqual(store.load(dir), store.normalize(store.DEFAULTS))
     assert.equal(fs.readFileSync(file, 'utf8'), raw)
   }
-  assert.deepEqual(fs.readdirSync(dir), [store.FILE])
 })
 
-// 同一个主题的变量：先取深色基础，再用主题里的覆盖。
 function vars(theme) {
   const out = {}
   const take = (text, want) => {

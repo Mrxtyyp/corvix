@@ -15,13 +15,14 @@ import { TaskCenter, TeamNotice } from './task-center'
 import { taskQueue } from './task-queue'
 import { HandoffButton, HandoffCenter } from './handoff'
 import { AgentCenter } from './agent-center'
-import { mark, Sidebar } from './sidebar'
+import { mark, Sidebar, type Destination, type Page, type Launch } from './sidebar'
+import { Assistant, DeliveryLibrary, InboxPanel, Palette, TitleBar, Tools, UsagePanel, type Inspector } from './desk'
+import { Avatar } from './avatar'
 import { settleDraft } from './chat-drafts'
 import { applyPendingPick, pickSkill, SkillsPage, useLibrary, type PendingPick, type Pick } from './skills'
 import { CanvasPage, useBoards } from './canvas'
 import { activeApproval, type Data, type Live, type Model, type Command } from './model'
-import logo from './logo.svg'
-import logoInk from './logo-ink.svg'
+import logo from '../docs/assets/corvix-logo-origami-light.svg'
 import './tokens.css'
 import './themes.css'
 import './style.css'
@@ -31,11 +32,10 @@ import './agent-center.css'
 import './task-center.css'
 import './parallel.css'
 import './handoff.css'
+import './desk.css'
 
 // 窄窗口里右栏默认收起，需要时盖在对话上面。
 const NARROW = 940
-// 首次绘制前就用上次选的主题，不先闪一下别的颜色。
-if (window.workbench?.theme) document.documentElement.dataset.theme = window.workbench.theme
 
 // Alpha 起，主流程只显示真实仓库任务。订单样例任务仍由调度器支持，只用于测试和演示，不在这里展示。
 function App() {
@@ -49,7 +49,20 @@ function App() {
   const handoff = lost ? lastHandoff : data?.handoff
   const [error, warn] = useState('')
   const [drawer, toggle] = useState(false)
-  const [side, show] = useState(window.innerWidth > NARROW)
+  const [side, show] = useState(false)
+  const [collapsed, foldList] = useState(false)
+  const [inspector, inspect] = useState<Inspector>()
+  const [searching, search] = useState(false)
+  const [launch, prepare] = useState<Launch>()
+  const [goal, describe] = useState('')
+  const [workPane, inspectFile] = useState<Pane>('changes')
+  const [narrow, resize] = useState(window.innerWidth <= NARROW)
+  useEffect(() => {
+    const media = window.matchMedia(`(max-width: ${NARROW}px)`)
+    const sync = () => { resize(media.matches); toggle(false) }
+    media.addEventListener('change', sync)
+    return () => media.removeEventListener('change', sync)
+  }, [])
   const [pane, setPane] = useState<Pane>('info')
   const [creating, create] = useState<'' | 'task' | 'chat'>('')
   const [creation, setCreation] = useState<'' | 'pending' | 'unknown'>('')
@@ -60,11 +73,14 @@ function App() {
   const [live, setLive] = useState<Live>()
   const [mentioned, bump] = useState(0)
   // Skills 页面：开没开，选中了哪个；carry 是要带进下一个新对话的技能
-  const [page, turn] = useState<'' | 'skills' | 'canvas' | 'agents' | 'teams'>('')
+  const [page, turn] = useState<Page>('')
   const [teamId, chooseTeam] = useState('')
   const [agentId, chooseAgent] = useState('')
   const skilling = page === 'skills'
   const showSkills = (on: boolean) => turn(on ? 'skills' : '')
+  const standard = page === '' || page === 'sessions' || page === 'workspace'
+  const workspace = page === 'workspace'
+  const hasList = standard || page === 'home'
   const [skill, chooseSkill] = useState('')
   const [carry, setCarry] = useState<PendingPick>()
   const library = useLibrary(data?.selected ?? null, !!data && !lost)
@@ -72,20 +88,23 @@ function App() {
   const latest = useRef({ serial: 0, epoch: 0, request: '' })
   // 只消费本次创建命令的成功回执，其他任务的切换和刷新不能接走技能。
   const creatingWith = useRef<{ id: string; pick: PendingPick } | null>(null)
-  const tasks = data?.tasks.filter((r) => r.type === 'repo').map(taskForDisplay) ?? []
+  const tasks = useMemo(() => data?.tasks.filter(r => r.type === 'repo').map(taskForDisplay) ?? [], [data?.tasks])
   const t = tasks.find((r) => r.id === data?.selected)
-  const queue = useMemo(() => data ? taskQueue(data) : undefined, [data?.tasks, data?.teams])
+  const queue = useMemo(() => taskQueue(data ?? { tasks: [] }), [data?.tasks, data?.teams])
   const draftBind = data?.chatTarget?.ok ? data.chatTarget.bind : ''
   // 换了任务（包括刚建好的新任务）就回到“概况”。
   useEffect(() => setPane('info'), [t?.id])
-  const theme = data?.settings?.theme ?? 'blade'
-  useEffect(() => {
-    if (data) document.documentElement.dataset.theme = theme
-  }, [theme, !data])
   // 0 回到对话，1 变更，2 验收，3 复核。对话一直在中间，所以回到对话只需在窄窗口里收起右栏。
   const go = (i: number) => {
-    if (!i) return void (window.innerWidth <= NARROW && show(false))
-    setPane(i === 1 ? 'changes' : i === 2 ? 'accept' : 'reviews')
+    if (!i) {
+      if (workspace) turn('sessions')
+      if (workspace || window.innerWidth <= NARROW) show(false)
+      return
+    }
+    inspect(undefined)
+    const next = i === 1 ? 'changes' : i === 2 ? 'accept' : 'reviews'
+    if (workspace) return inspectFile(next)
+    setPane(next)
     show(true)
   }
   useEffect(() => {
@@ -115,6 +134,8 @@ function App() {
         setCreation(created || (current && msg.error) ? '' : 'unknown')
         if (created) {
           create('')
+          inspect(undefined)
+          show(false)
           turn('')
           setCarry(undefined)
         }
@@ -163,7 +184,7 @@ function App() {
   if (!data)
     return (
       <div className="empty">
-        <img src={theme === 'ink' ? logoInk : logo} />
+        <img src={logo} />
         {lost ? '调度失联，已禁止操作。请检查本机日志并重开。' : '正在读取本机任务…'}
       </div>
     )
@@ -189,11 +210,12 @@ function App() {
     },
   }
   const chat = t?.mode === 'chat'
-  const select = (task: string, h = 0) => {
+  const select = (task: string, h = 0, dest: Page = '') => {
     // 失联后只能返回窗口里已打开的任务，不能再请求切换或重读。
     if (lost && task !== t?.id) return
     toggle(false)
-    showSkills(false)
+    turn(dest)
+    inspect(undefined)
     setCarry(undefined)
     if (lost) return go(0)
     send('select', { task, history: h })
@@ -223,25 +245,30 @@ function App() {
   // 标题栏地方够，写完整状态；左栏里只写前半截。
   const label = activeApproval(t?.op) && !failure ? now?.text : state
   const panes = m ? paneList(m) : []
-  const at = panes.some(([k]) => k === pane) ? pane : 'info'
+  const requested = workspace ? workPane : pane
+  const at = panes.some(([k]) => k === requested) ? requested : workspace && t?.repo.plain ? 'files' : 'info'
   const toSkills = () => {
+    inspect(undefined)
     toggle(false)
     showSkills(true)
     void library.reload()
   }
   const toTeams = (id?: string) => {
+    inspect(undefined)
     toggle(false)
     warn('')
     if (id) chooseTeam(id)
     turn('teams')
   }
   const toAgents = (id?: string) => {
+    inspect(undefined)
     toggle(false)
     warn('')
     if (id) chooseAgent(id)
     turn('agents')
   }
   const toCanvas = () => {
+    inspect(undefined)
     toggle(false)
     turn('canvas')
     void boards.reload()
@@ -261,20 +288,108 @@ function App() {
     setCarry({ skill: s, bind: draftBind })
     open('chat')
   }
-  const drawerButton = (
-    <button className="mobile" aria-label="任务导航" onClick={() => toggle(!drawer)}>
-      <Menu />
-    </button>
+  const visit = (dest: Destination, id?: string) => {
+    toggle(false)
+    inspect(undefined)
+    prepare(undefined)
+    if (dest === 'teams') return toTeams(id)
+    if (dest === 'agents') return toAgents(id)
+    if (dest === 'canvas') return toCanvas()
+    if (dest === 'skills') { if (id) chooseSkill(id); return toSkills() }
+    if (dest === 'templates') {
+      if (data.parallel && !lost) send('parallel', { action: 'close' })
+      prepare({ mode: 'templates' })
+      return toTeams()
+    }
+    if (dest === 'sessions' || dest === 'home' || dest === 'workspace') foldList(false)
+    show(false)
+    turn(dest)
+  }
+  const openInspector = (key: Inspector) => {
+    toggle(false)
+    inspect(inspector === key ? undefined : key)
+  }
+  const toggleList = () => {
+    if (narrow) return toggle(!drawer)
+    if (window.innerWidth <= 1170 && (inspector || (side && !workspace))) {
+      show(false)
+      inspect(undefined)
+      foldList(false)
+    } else foldList(!collapsed)
+  }
+  const configureModels = () => { toggle(false); configure('profiles') }
+  const drawerButton = <button className="mobile" aria-label="任务导航" onClick={() => toggle(!drawer)}><Menu /></button>
+  const assistant = page === 'home' || (page === '' && !m)
+  const hasPanel = !!m && standard && side && !workspace
+  const wide = hasPanel && !inspector && ['changes', 'reviews', 'accept'].includes(at)
+  const split = inspector || hasPanel || (skilling && library.list.some(s => s.id === skill))
+  const shell = ['shell', hasList && !collapsed && 'with-list', split && 'aside', wide && 'wide',
+    inspector && !hasList && 'floating', workspace && 'workspace', page === 'canvas' && 'drawing'].filter(Boolean).join(' ')
+  const panel = m && standard && (workspace || side) && (
+        <aside className="panel" hidden={!!inspector && !workspace} aria-label="右栏">
+          <nav>
+            {panes.map(([k, name, count]) => (
+              <button key={k} className={at === k ? 'active' : ''} aria-current={at === k || undefined} onClick={() => workspace ? inspectFile(k) : setPane(k)}>
+                {name}
+                {count !== undefined && <span className="small">{count}</span>}
+              </button>
+            ))}
+            <button className="quiet close" aria-label="收起右栏" onClick={() => workspace ? turn('sessions') : show(false)}>
+              <PanelRight />
+            </button>
+          </nav>
+          <div className="pane" key={[t?.id, at === 'info' || at === 'files' || at === 'accept' ? '' : [n, history, unverified].join('-'), at].join(' ')}>
+            <Boundary>
+            {at === 'info' && (
+              <Overview
+                m={m}
+                data={data}
+                reviewer={reviewerName}
+                go={go}
+                plan={chat && !t?.team && !t?.repo.plain && <PlanPanel m={m} data={data} go={go} />}
+                goal={chat && !t?.team && !t?.repo.plain && <ChatGoal m={m} />}
+              />
+            )}
+            {at === 'files' && (
+              <Files
+                m={m}
+                masks={data.masks}
+                go={go}
+                mention={(path) => {
+                  mentionFile(m.t.id, path)
+                  go(0)
+                  bump((n) => n + 1)
+                }}
+              />
+            )}
+            {at === 'changes' && <ChangesPane m={m} go={go} />}
+            {at === 'reviews' && <ReviewsPane m={m} go={go} />}
+            {at === 'accept' && <RepoAcceptance m={m} go={go} serial={data.serial} />}
+            </Boundary>
+          </div>
+        </aside>
   )
   return (
-    <div className={'shell ' + (page === 'canvas' || page === 'teams' || page === 'agents' ? '' : skilling ? (library.list.some((s) => s.id === skill) ? 'aside' : '') : t && side ? (['changes', 'reviews', 'accept'].includes(at) ? 'wide' : 'aside') : '')}>
+    <div className={shell}>
+      <TitleBar lost={!!failure} search={() => search(true)} inbox={() => openInspector('inbox')}
+        collapse={narrow || hasList ? toggleList : undefined}
+        back={t && !standard ? () => { turn(''); inspect(undefined); toggle(false); show(false) } : undefined} />
       {drawer && <button className="shade" aria-label="关闭任务导航" onClick={() => toggle(false)} />}
-      <TeamNotice data={{ ...data, teams: queue?.teams }} show={toTeams} visible={page !== 'teams' && !failure && !drawer && !configuring} />
-      <Sidebar tasks={tasks} chosen={t} state={state} lost={lost} failure={failure} theme={theme} opened={drawer} teams={{ count: queue?.items.size ?? 0, on: page === 'teams', show: () => toTeams() }} agents={{ count: data.agents?.length ?? 0, on: page === 'agents', show: toAgents }} skills={{ count: library.list.length, on: skilling, show: toSkills }} boards={{ count: boards.count, active: boards.active, on: page === 'canvas', show: toCanvas }} select={(id) => select(id)} open={open} configure={() => configure('profiles')} send={send} />
-      {page === 'teams' ? (
+      <TeamNotice data={{ ...data, teams: queue.teams }} show={toTeams} visible={page !== 'teams' && !failure && !drawer && !configuring && !inspector} />
+      <Sidebar page={page} opened={drawer} tasks={tasks} agents={data.agents ?? []} chosen={t} state={state}
+        lost={lost} failure={failure} count={queue.items.size} generating={boards.active > 0} open={open} configure={configureModels}
+        visit={visit} select={id => select(id, 0, standard ? page : '')} />
+      {page === 'library' ? (
+        <DeliveryLibrary queue={queue} tasks={tasks} team={toTeams} select={select} menu={drawerButton} />
+      ) : page === 'teams' ? (
         <Boundary>
-          <TaskCenter data={data} queue={queue} send={send} blocked={!!failure} notice={failure || error} menu={drawerButton}
-            chosen={teamId} choose={(id) => { warn(''); chooseTeam(id) }} open={(id) => { select(id); show(false) }} agents={() => toAgents()} />
+          <TaskCenter launch={launch} consumed={() => prepare(undefined)} goalCreated={() => describe('')} data={data} queue={queue} send={send} blocked={!!failure} notice={failure || error} menu={drawerButton}
+            chosen={teamId} choose={(id) => { warn(''); chooseTeam(id) }} open={(id) => {
+              const workspace = !!queue.tasks.get(id)?.team
+              if (workspace) inspectFile('changes')
+              select(id, 0, workspace ? 'workspace' : '')
+              show(false)
+            }} agents={() => toAgents()} />
         </Boundary>
       ) : page === 'agents' ? (
         <Boundary>
@@ -288,13 +403,23 @@ function App() {
         </Boundary>
       ) : skilling ? (
         <SkillsPage library={library} task={data.selected ?? null} blocked={!!failure} notice={failure || undefined} chosen={skill} choose={chooseSkill} use={useSkill} menu={drawerButton} />
+      ) : assistant ? (
+        <main>
+          <header>{drawerButton}<Avatar /><div><h1>Corvix 助手</h1><small>协调开发、测试与复核</small></div>
+            <button className="quiet end" aria-label="查看协作记录" onClick={() => toTeams()}>任务记录</button>
+          </header>
+          {(failure || error) && <div role="alert">{failure || error}</div>}
+          <Assistant value={goal} change={describe} queue={queue} team={toTeams} visit={visit} open={open}
+            blocked={!!failure} plan={() => { prepare({ mode: 'quick', goal }); toTeams() }} />
+        </main>
       ) : (
       <main>
         <header>
           {drawerButton}
           {(t?.team || t?.parentTeam) && <button className="quiet agent-return" onClick={() => toTeams(t.parentTeam ?? t.id)}>返回任务中心</button>}
           {t?.chat?.agent && <button className="quiet agent-return" onClick={() => toAgents(t.chat!.agent!.id)} title="返回智能体中心">{t.chat.agent.title}</button>}
-          <h1 title={t?.title}>{t?.title || 'Corvix 鸦序'}</h1>
+          {m && <Avatar icon={data.agents?.find(a => a.id === t?.chat?.agent?.id)?.icon} />}
+          <h1 title={t?.title}>{t?.title || (workspace ? '工作区' : '执行会话')}</h1>
           {t && (
             <>
               {!t.chat?.agent && <span className="small project">{t.repo.source?.split('/').pop()}</span>}
@@ -321,9 +446,9 @@ function App() {
                   <RefreshCw />
                 </button>
               )}
-              <button className="quiet" aria-label={side ? '收起右栏' : '展开右栏'} title={side ? '收起右栏' : '展开右栏'} aria-pressed={side} onClick={() => show(!side)}>
+              {!workspace && <button className="quiet" aria-label={side ? '收起右栏' : '展开右栏'} title={side ? '收起右栏' : '展开右栏'} aria-pressed={side} onClick={() => { inspect(undefined); show(!side) }}>
                 <PanelRight />
-              </button>
+              </button>}
             </>
           )}
         </header>
@@ -343,9 +468,9 @@ function App() {
             </button>
           </div>
         )}
-        {!m ? (
+        {workspace && m ? panel : !m ? (
           <div className="empty">
-            <img src={theme === 'ink' ? logoInk : logo} />
+            <img src={logo} alt="" />
             <h2>打开一个本地项目，开始工作</h2>
             <p>
               Corvix 会在仓库里建一个独立的工作树给执行者实施，你的工作区保持原样。改完先交给另一个模型复核，再由你逐条验收。
@@ -384,50 +509,21 @@ function App() {
         )}
       </main>
       )}
-      {!page && m && side && (
-        <aside className="panel" aria-label="右栏">
-          <nav>
-            {panes.map(([k, name, count]) => (
-              <button key={k} className={at === k ? 'active' : ''} aria-current={at === k || undefined} onClick={() => setPane(k)}>
-                {name}
-                {count !== undefined && <span className="small">{count}</span>}
-              </button>
-            ))}
-            <button className="quiet close" aria-label="收起右栏" onClick={() => show(false)}>
-              <PanelRight />
-            </button>
-          </nav>
-          <div className="pane" key={[t?.id, at === 'info' || at === 'files' || at === 'accept' ? '' : [n, history, unverified].join('-'), at].join(' ')}>
-            <Boundary>
-            {at === 'info' && (
-              <Overview
-                m={m}
-                data={data}
-                reviewer={reviewerName}
-                go={go}
-                plan={chat && !t?.team && !t?.repo.plain && <PlanPanel m={m} data={data} go={go} />}
-                goal={chat && !t?.team && !t?.repo.plain && <ChatGoal m={m} />}
-              />
-            )}
-            {at === 'files' && (
-              <Files
-                m={m}
-                masks={data.masks}
-                go={go}
-                mention={(path) => {
-                  mentionFile(m.t.id, path)
-                  go(0)
-                  bump((n) => n + 1)
-                }}
-              />
-            )}
-            {at === 'changes' && <ChangesPane m={m} go={go} />}
-            {at === 'reviews' && <ReviewsPane m={m} go={go} />}
-            {at === 'accept' && <RepoAcceptance m={m} go={go} serial={data.serial} />}
-            </Boundary>
-          </div>
-        </aside>
-      )}
+      {hasPanel && panel}
+      {inspector === 'inbox' && <InboxPanel queue={queue} team={toTeams} close={() => inspect(undefined)} blocked={!!failure} />}
+      {inspector === 'usage' && <UsagePanel tasks={tasks} close={() => inspect(undefined)} />}
+      <Tools current={inspector} toggle={openInspector} visit={visit} count={queue.items.size}
+        panes={standard ? panes : []} pane={hasPanel || workspace ? at : undefined}
+        display={key => {
+          inspect(undefined)
+          if (workspace) inspectFile(key)
+          else { setPane(key); show(!hasPanel || !!inspector || key !== at) }
+        }} />
+      {searching && <Palette data={data} tasks={tasks} skills={library.list} queue={queue} visit={visit}
+        close={() => search(false)} configure={configureModels} select={(id, file) => {
+          if (file) inspectFile('changes')
+          select(id, 0, file ? 'workspace' : '')
+        }} />}
       {handoff && <HandoffCenter key={handoff.task} h={handoff} send={send} error={failure || error} blocked={!!failure}
         dismiss={lost ? () => keepHandoff(undefined) : undefined} />}
       {creating === 'task' && (

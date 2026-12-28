@@ -17,7 +17,8 @@ export { SettingsPage } from './settings'
 export { AgentPending, ChangesPane, RepoAcceptance, RepoApproval, ReviewsPane, RunActions } from './repo'
 export { ChatTab, mentionFile } from './chat'
 export { TaskCenter } from './task-center'
-export { mark } from './sidebar'
+export { mark, sections } from './sidebar'
+export { Assistant, DeliveryLibrary, InboxPanel, UsagePanel } from './desk'
 export { taskQueue } from './task-queue'
 export { ReviewFiles } from './task-center-files'
 export { WorkflowEditor } from './workflow-editor'
@@ -1199,4 +1200,43 @@ test('任务搜索：排除跨任务组合、未分配岗位、对话、路径�
     assert.match(html, /未找到匹配的任务，请检查任务标题或岗位名称/, query)
     assert.doesNotMatch(html, /<h2>|终止任务|核对派发/, query)
   }
+})
+
+test('浅色工作台保留独立 Skills，收件箱、首页和资料库不将残缺的协作投影当成交付', () => {
+  assert.deepEqual(ui.sections.map(([key]) => key), ['home', 'sessions', 'teams', 'library', 'workspace', 'agents', 'skills', 'templates', 'canvas'])
+  const tasks = [model({ team: { people: [], at: 1 }, title: '残缺交付' }).t]
+  const queue = ui.taskQueue({ tasks, teams: [{ id: 't1', turns: [{ task: 'missing' }] }] })
+  assert.equal(queue.incomplete, true)
+  assert.equal(queue.items.size, 0)
+  const home = plainText(render(ui.Assistant, { queue, value: '', blocked: false }))
+  const inbox = plainText(render(ui.InboxPanel, { queue, blocked: true }))
+  const records = plainText(render(ui.DeliveryLibrary, { queue, tasks }))
+  assert.match(home, /今天想一起做什么/)
+  assert.match(inbox, /部分协作记录不完整/)
+  assert.match(records, /还没有项目记录/)
+  assert.doesNotMatch(home + inbox + records, /残缺交付/)
+})
+
+test('浅色用量工具不把缺失的回执计成零，不展示命令、提示词和服务地址', () => {
+  const base = { consumed: 1, ended: 2, kind: 'chat', prompt: '隐藏的输入', url: 'https://internal.invalid', lastMessage: '隐藏的输出' }
+  const tasks = [model({ operations: [
+    { ...base, id: 'a', usage: { model: 'demo', input: 15, output: 6, usd: 0, priced: 'billed' } },
+    { ...base, id: 'b' },
+  ] }).t]
+  const page = plainText(render(ui.UsagePanel, { tasks }))
+  assert.match(page, /输入 未知 输出 未知/)
+  assert.match(page, /扣费 \$0，另有 1 轮未知/)
+  assert.match(page, /金额未知/)
+  assert.doesNotMatch(page, /隐藏的输入|隐藏的输出|internal\.invalid/)
+})
+
+test('浅色交付摘要只显示本轮未跳过的岗位结果，不复用旧轮通过结论', () => {
+  const rows = [{ id: 'first', task: 't1', role: 'qa', round: 1, verdict: '通过', summary: '旧验收通过' },
+    { id: 'second', task: 't1', role: 'qa', round: 2, skipped: true, summary: '未派发检查' }]
+  const people = [{ id: 'test', title: '测试岗', role: 'qa' }]
+  const tasks = [model({ team: { people, at: 1 }, operations: rows.map(({ id }) => ({ id, ended: 2 })) }).t]
+  const queue = ui.taskQueue({ tasks, teams: [{ id: 't1', round: 2, turns: rows, status: '待开始' }] })
+  const page = plainText(render(ui.Assistant, { queue, value: '', blocked: false }))
+  assert.match(page, /测试岗 等待安排/)
+  assert.doesNotMatch(page, /旧验收通过|未派发检查/)
 })

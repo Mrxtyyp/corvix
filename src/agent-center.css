@@ -1,4 +1,4 @@
-/* 智能体沿用工作台的双主题，导航、岗位列表和详情各自滚动。 */
+/* 智能体沿用工作台的样式，导航、岗位列表和详情各自滚动。 */
 .ac { background: var(--base); }
 /* 保留编辑区和底部操作，连续的错误码也能完整查看。 */
 .ac > [role='alert'] { display: block; overflow-wrap: anywhere; max-height: 25vh; overflow: auto; }

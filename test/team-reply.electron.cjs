@@ -61,7 +61,7 @@ async function check(theme, stage) {
   try {
     await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
     if (small) await click('.mobile', '')
-    await click('.sidebar button', '任务中心')
+    await click('[data-section=teams]', '任务')
     const edit = async value => {
       await run(() => { const f = document.querySelector('.tc-compose textarea'); f.focus(); f.select() })
       await wc.insertText(value)

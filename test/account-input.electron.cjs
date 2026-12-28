@@ -61,7 +61,7 @@ async function check(theme) {
     assert.fail('等待界面状态超时')
   }
   async function open() {
-    await until(() => run(t => document.documentElement.dataset.theme === t && !!document.querySelector('.account-entry'), theme))
+    await until(() => run(t => document.documentElement.dataset.theme === 'light' && !!document.querySelector('.account-entry'), theme))
     if (small) {
       await run(() => { if (!document.querySelector('.sidebar.opened')) document.querySelector('.mobile').click() })
       await until(() => run(() => !!document.querySelector('.sidebar.opened')))

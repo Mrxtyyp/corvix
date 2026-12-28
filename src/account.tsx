@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CircleUserRound, ExternalLink, RefreshCw } from 'lucide-react'
 import { Modal } from './views'
+import logo from '../docs/assets/corvix-logo-origami-light.svg'
 import './account.css'
 
 type Offer = { id: string; points: number }
@@ -27,7 +28,7 @@ function LoginForm({ loading, submit }: { loading: boolean; submit: (input: { lo
     fields.password.value = ''
     submit({ login: fields.login.value, password })
   }}>
-    <label>用户名或邮箱<input autoFocus required name="login" autoComplete="username" placeholder="请输入官网注册的用户名或邮箱"
+    <label>用户名或邮箱<input data-initial-focus required name="login" autoComplete="username" placeholder="请输入官网注册的用户名或邮箱"
       aria-invalid={invalid.login || undefined} aria-describedby={invalid.login ? 'login-limit' : undefined} /></label>
     {invalid.login && <p role="alert" id="login-limit">用户名或邮箱最多 254 个字符，请核对后再登录。</p>}
     <label>密码<input required name="password" autoComplete="current-password" type="password" placeholder="请输入密码"
@@ -91,10 +92,16 @@ export function AccountEntry() {
   // 不在应用启动时查询远端账号，保留离线工作能力。
   if (!window.workbench.account) return null
   return <>
-    <button className="account-entry" title="账号与积分" onClick={() => { show(true); select(undefined); void call('status') }}>
+    <button className="account-entry" aria-label={user ? user.name + ' · 账号与积分' : '登录 / 注册'} title={user ? user.name + ' · ' + user.credits + ' 积分' : '登录 / 注册'} onClick={() => { show(true); select(undefined); void call('status') }}>
       <CircleUserRound /><span>{user?.name || '登录 / 注册'}</span><small>{user ? user.credits + ' 积分' : 'Corvix 账号'}</small>
     </button>
     {opened && <Modal title={user ? '账号与积分' : code ? '浏览器授权' : '登录 Corvix'} close={() => show(false)}>
+      {!user && !code && <div className="login-intro">
+        <strong><img src={logo} alt="" />Corvix 鸦序</strong>
+        <h2>项目和画布<br />始终留在你的 Mac 上。</h2>
+        <p>登录后可使用官方模型。使用本机工具或自备服务，无需登录。</p>
+        <button className="quiet" onClick={() => show(false)}>暂不登录，继续本地使用</button>
+      </div>}
       <div className="account-box">
         {site && <small>官网 · {site}</small>}
         {(error || result.error) && <p role="alert">{error || result.error}</p>}

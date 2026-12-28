@@ -54,7 +54,7 @@ async function check(theme, stage) {
   try {
     await win.loadFile(path.resolve(__dirname, '../dist/index.html'))
     if (small) await click('.mobile')
-    await click('.sidebar .skills-entry:nth-of-type(2)')
+    await click('.sidebar [data-section=agents]')
     const disable = stage.startsWith('disable')
     if (disable) await click('.ac-actions button:last-child')
     else {

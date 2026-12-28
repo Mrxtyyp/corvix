@@ -1,11 +1,10 @@
-// 左栏：按项目分组，一行一条对话或任务。状态需要你处理时直接写在右边，否则显示最近活动时间。
 import { useState } from 'react'
-import { Bot, ListChecks, ChevronRight, FolderOpen, MessageSquare, Plus, Settings as Gear, Sparkles, SquareDashedMousePointer } from 'lucide-react'
+import { Bot, ListChecks, ChevronRight, FolderOpen, FolderGit2, MessagesSquare, Plus, Settings as Gear, Sparkles, SquareDashedMousePointer, SquareTerminal, LibraryBig, Workflow, Search, MessageSquare } from 'lucide-react'
 import { tone } from './views'
-import { activeApproval, type Command, type Task, type Theme } from './model'
-import logo from './logo.svg'
-import logoInk from './logo-ink.svg'
+import { activeApproval, type AgentProfile, type Task } from './model'
 import { AccountEntry } from './account'
+import logo from '../docs/assets/corvix-logo-origami-light.svg'
+import { Avatar } from './avatar'
 
 // 最近一次有动静的时间。
 const activeAt = (t: Task) => Math.max(t.events.at(-1)?.at ?? 0, t.op?.approved ?? 0, t.operations.at(-1)?.ended ?? 0)
@@ -29,7 +28,7 @@ export function mark(t: Task, state = t.state): { text: string; tone: string } {
 }
 
 type Group = { agentId?: string; key: string; name: string; tasks: Task[]; at: number }
-function grouped(tasks: Task[]): Group[] {
+export function grouped(tasks: Task[]): Group[] {
   const map = new Map<string, Group>()
   for (const t of tasks) {
     if (t.team || t.parentTeam) continue
@@ -44,97 +43,108 @@ function grouped(tasks: Task[]): Group[] {
   return [...map.values()].sort((a, b) => b.at - a.at)
 }
 
-export function Sidebar({ tasks, chosen, state, lost, failure, theme, opened, teams, agents, skills, boards, select, open, configure, send }: { tasks: Task[]; chosen?: Task; state: string; lost: boolean; failure: string; theme: Theme; opened: boolean; teams?: { on: boolean; count: number; show: () => void }; agents?: { on: boolean; count: number; show: (id?: string) => void }; skills: { count: number; on: boolean; show: () => void }; boards: { count: number; active: number; on: boolean; show: () => void }; select: (id: string) => void; open: (kind: 'task' | 'chat', path?: string) => void; configure: () => void; send: Command }) {
+
+export const sections = [
+  ['home', '对话', MessagesSquare, '对话与 Corvix 助手'],
+  ['sessions', '会话', SquareTerminal, '按项目查看执行会话'],
+  ['teams', '任务', ListChecks, '任务中心'],
+  ['library', '资料库', LibraryBig, '交付记录与版本'],
+  ['workspace', '工作区', FolderGit2, '查看工作树和变更'],
+  ['agents', '成员', Bot, '智能体管理'],
+  ['skills', 'Skills', Sparkles, '管理技能与安装来源'],
+  ['templates', '自动化', Workflow, '编辑工作流模板'],
+  ['canvas', '画布', SquareDashedMousePointer, '用卡片和连线生成图片、视频'],
+] as const
+export type Destination = typeof sections[number][0]
+export type Page = Exclude<Destination, 'templates'> | ''
+export type Launch = { mode: 'templates' | 'quick'; goal?: string }
+
+type Props = {
+  page: Page; opened: boolean; tasks: Task[]; agents: AgentProfile[]; chosen?: Task; state: string
+  lost: boolean; failure: string; count: number; generating: boolean
+  open: (kind: 'task' | 'chat', path?: string) => void; configure: () => void
+  select: (id: string) => void; visit: (dest: Destination, id?: string) => void
+}
+
+export function Sidebar({ page, opened, tasks, agents, chosen, state, lost, failure, count, generating, open, configure, select, visit }: Props) {
   const [folded, fold] = useState<Set<string>>(new Set())
-  const groups = grouped(tasks)
-  const back = lost && (skills.on || boards.on || agents?.on || teams?.on) ? chosen : undefined
+  const [term, search] = useState('')
+  const query = term.trim().toLowerCase()
+  const matches = (text: string) => text.toLowerCase().includes(query)
+  const area = page || 'home'
+  const chat = area === 'home'
+  const title = chat ? '对话' : area === 'workspace' ? '工作区' : '会话'
+  const groups = grouped(tasks).map(g => matches(g.name) ? g : { ...g, tasks: g.tasks.filter(t => matches(t.title)) }).filter(g => g.tasks.length)
+  const people = agents.filter(a => matches(a.name + ' ' + a.description))
   const flip = (key: string) => {
     const next = new Set(folded)
     if (!next.delete(key)) next.add(key)
     fold(next)
   }
-  return (
-    <aside className={'sidebar ' + (opened ? 'opened' : '')}>
-      <div className="brand">
-        <img src={theme === 'ink' ? logoInk : logo} alt="" />
-        <strong>{theme === 'ink' ? '鸦序' : 'CORVIX'}</strong>
-      </div>
-      <div className="entry">
-        {back ? (
-          <button title="返回失联前打开的内容，仅在当前窗口查看" onClick={() => select(back.id)}>
-            <MessageSquare />
-            {back.mode === 'chat' ? '返回对话' : '返回任务'}
-          </button>
-        ) : (
-          <button disabled={!!failure} title="打开项目，用多轮对话完成较大的任务" onClick={() => open('chat')}>
-            <MessageSquare />
-            项目对话
-          </button>
-        )}
-        <button disabled={!!failure} title="目标和验收条件已经清楚的小任务" onClick={() => open('task')}>
-          <Plus />
-          新建任务
-        </button>
-      </div>
-      {teams && <button className={'item skills-entry ' + (teams.on ? 'chosen' : '')} aria-current={teams.on || undefined} onClick={teams.show}>
-        <ListChecks /><span className="name">任务中心</span><span className="mark" title="待我处理">{teams.count ? '待办 ' + teams.count : ''}</span>
-      </button>}
-      {agents && <button className={'item skills-entry ' + (agents.on ? 'chosen' : '')} aria-current={agents.on || undefined} onClick={() => agents.show()}>
-        <Bot /><span className="name">智能体</span><span className="mark">{agents.count || ''}</span>
-      </button>}
-      <button className={'item skills-entry ' + (skills.on ? 'chosen' : '')} aria-current={skills.on || undefined} title="把常用的做法写成技能，在对话里选用，也能分享给别人" onClick={skills.show}>
-        <Sparkles />
-        <span className="name">Skills</span>
-        <span className="mark">{skills.count || ''}</span>
-      </button>
-      <button className={'item skills-entry ' + (boards.on ? 'chosen' : '')} aria-current={boards.on || undefined} title="用卡片和连线生成图片、视频" onClick={boards.show}>
-        <SquareDashedMousePointer />
-        <span className="name">画布</span>
-        {boards.active ? <span className={lost ? 'mark' : 'mark run'}>{lost ? '待核实' : '生成中'}</span> : <span className="mark">{boards.count || ''}</span>}
-      </button>
-      <nav className="tasks" aria-label="对话与任务">
-        {!groups.length && <p className="muted">{tasks.length ? '协作记录请到任务中心查看' : '还没有对话和任务'}</p>}
-        {groups.map((g) => (
-          <section key={g.key}>
-            <div className="group">
-              <button className="fold" aria-expanded={!folded.has(g.key)} title={g.key} onClick={() => flip(g.key)}>
-                <ChevronRight />
-                {g.agentId && <Bot />}<span>{g.name}</span>
-              </button>
-              {g.agentId ? <button className="quiet" title="管理智能体" aria-label={'管理 ' + g.name} onClick={() => agents?.show(g.agentId)}><Gear /></button> :
-              <button className="quiet" aria-label={'在 ' + g.name + ' 里开始新对话'} title="在这个项目里开始新对话" disabled={!!failure} onClick={() => open('chat', g.key)}>
-                <Plus />
-              </button>}
-            </div>
-            {!folded.has(g.key) &&
-              g.tasks.map((t) => {
-                const on = t === chosen && !agents?.on && !teams?.on
-                const m = failure ? { text: '失联', tone: 'red' } : mark(t, on ? state : t.state)
-                return (
-                  <button key={t.id} className={'item ' + (on && !skills.on && !boards.on ? 'chosen' : '')} aria-current={(on && !skills.on && !boards.on) || undefined} disabled={lost} title={t.title + ' · ' + (on ? state : t.state)} onClick={() => select(t.id)}>
-                    {t.repo.plain && <FolderOpen />}
-                    <span className="name">{t.title}</span>
-                    <span className={'mark ' + m.tone}>{m.text}</span>
-                  </button>
-                )
-              })}
-          </section>
-        ))}
+  const back = lost && chosen && !['', 'sessions', 'workspace'].includes(page)
+  return <aside className={'sidebar' + (opened ? ' opened' : '')}>
+    <div className="desk-rail">
+      <button className="desk-logo" aria-label="回到 Corvix 助手" onClick={() => visit('home')}><img src={logo} alt="" /></button>
+      <nav aria-label="工作台导航">
+        {sections.map(([key, name, Icon, tip]) =>
+          <button key={key} className="skills-entry" data-section={key} aria-label={tip} title={tip}
+            aria-current={key === area ? 'page' : undefined} onClick={() => { search(''); visit(key) }}>
+            <Icon /><span>{name}</span>
+            {key === 'teams' && !!count && <small title="待我处理">{count}</small>}
+            {key === 'canvas' && generating && <small className="desk-running">{lost ? '待核实' : '生成中'}</small>}
+          </button>)}
       </nav>
-      <AccountEntry />
       <div className="foot">
-        <div className="segment" role="group" aria-label="界面主题">
-          {(['blade', 'ink'] as const).map((k) => (
-            <button key={k} className={theme === k ? 'active' : ''} aria-pressed={theme === k} disabled={lost} onClick={() => theme !== k && send('settings', { action: 'set-theme', theme: k })}>
-              {k === 'blade' ? '锋刃' : '水墨'}
-            </button>
-          ))}
-        </div>
-        <button className="quiet" disabled={lost} onClick={configure}>
-          <Gear />
-          模型与工具
-        </button>
+        <button className="quiet" aria-label="模型与工具" title="模型与工具" disabled={lost} onClick={configure}><Gear /></button>
+        <AccountEntry />
       </div>
-    </aside>
-  )
+    </div>
+    <div className="desk-list">
+      <div className="desk-heading"><h1>{title}</h1>
+        <button className="end" title="新建项目对话" aria-label="新建项目对话" disabled={!!failure} onClick={() => open('chat')}><Plus /></button>
+      </div>
+      <label className="desk-search"><Search /><input type="search" aria-label={'搜索' + title} value={term} onChange={e => search(e.target.value)} placeholder={'搜索' + title} /></label>
+      <nav className="tasks" aria-label="对话与任务">
+        {chat && matches('Corvix 助手') && <>
+          <div className="desk-group">置顶</div>
+          <button className="desk-person" aria-current={page === 'home' || !chosen || undefined} onClick={() => visit('home')}>
+            <Avatar /><span><b>Corvix 助手</b><small>协调开发、测试与复核</small></span>
+          </button>
+        </>}
+        {chat && (!query || people.length > 0) && <>
+          <div className="desk-group">我的智能体<button className="quiet end" onClick={() => visit('agents')} aria-label="管理智能体"><Plus /></button></div>
+          {people.map(a => {
+            const last = groups.find(g => g.agentId === a.id)?.tasks[0]
+            return <button key={a.id} className="desk-person" aria-current={chosen?.chat?.agent?.id === a.id && page === '' || undefined}
+              title={a.name} onClick={() => last && !lost ? select(last.id) : visit('agents', a.id)}>
+              <Avatar icon={a.icon} /><span><b>{a.name}</b><small>{a.enabled ? last?.title || a.description || '查看岗位' : '已停用'}</small></span>
+            </button>
+          })}
+          {!people.length && <button className="quiet desk-add" onClick={() => visit('agents')}><Plus />添加智能体</button>}
+        </>}
+        {!groups.length && (!chat || query && !people.length && !matches('Corvix 助手')) && <p className="muted middle">{query ? '没有匹配的结果' : '还没有项目会话'}</p>}
+        {groups.map(g => <section key={g.key}>
+          <div className="desk-group">
+            <button className="quiet fold" aria-expanded={!folded.has(g.key) || !!query} title={g.name} onClick={() => flip(g.key)}>
+              <ChevronRight />{g.agentId ? <Bot /> : <FolderOpen />}<span>{g.name}</span>
+            </button>
+            {g.agentId ? <button className="quiet end" title="管理智能体" aria-label={'管理 ' + g.name} onClick={() => visit('agents', g.agentId)}><Gear /></button> :
+              <button className="quiet end" aria-label={'在 ' + g.name + ' 里开始新对话'} disabled={!!failure} onClick={() => open('chat', g.key)}><Plus /></button>}
+          </div>
+          {(!folded.has(g.key) || !!query) && g.tasks.map(t => {
+            const on = chosen?.id === t.id && page !== 'home'
+            const m = failure ? { text: '失联', tone: 'red' } : mark(t, on ? state : t.state)
+            return <button key={t.id} className="item" aria-current={on || undefined} disabled={lost} title={t.title + ' · ' + (on ? state : t.state)} onClick={() => select(t.id)}>
+              <span className="name">{t.title}</span><span className={'mark ' + m.tone}>{m.text}</span>
+            </button>
+          })}
+        </section>)}
+      </nav>
+      <div className="entry">
+        {back ? <button onClick={() => select(chosen.id)}><MessageSquare />{chosen.mode === 'chat' ? '返回对话' : '返回任务'}</button> :
+          <button disabled={!!failure} onClick={() => open('chat')}><MessageSquare />项目对话</button>}
+        <button disabled={!!failure} onClick={() => open('task')}><Plus />新建任务</button>
+      </div>
+    </div>
+  </aside>
 }
