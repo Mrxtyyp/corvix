@@ -61,12 +61,12 @@ export type Launch = { resume?: import('./workflow-editor').TemplateSession; mod
 
 type Props = {
   page: Page; opened: boolean; tasks: Task[]; agents: AgentProfile[]; chosen?: Task; state: string
-  lost: boolean; failure: string; count: number; generating: boolean
+  hasUpdate?: boolean; lost: boolean; failure: string; count: number; generating: boolean
   open: (kind: 'task' | 'chat', path?: string) => void; configure: () => void
   select: (id: string) => void; visit: (dest: Destination, id?: string) => void
 }
 
-export function Sidebar({ page, opened, tasks, agents, chosen, state, lost, failure, count, generating, open, configure, select, visit }: Props) {
+export function Sidebar({ hasUpdate, page, opened, tasks, agents, chosen, state, lost, failure, count, generating, open, configure, select, visit }: Props) {
   const [folded, fold] = useState<Set<string>>(new Set())
   const [term, search] = useState('')
   const query = term.trim().toLowerCase()
@@ -95,7 +95,7 @@ export function Sidebar({ page, opened, tasks, agents, chosen, state, lost, fail
           </button>)}
       </nav>
       <div className="foot">
-        <button className="quiet" aria-label="模型与工具" title="模型与工具" disabled={lost} onClick={configure}><Gear /></button>
+        <button className={hasUpdate ? "quiet update-dot" : "quiet"} aria-label="模型与工具" title={hasUpdate ? "有新版本 · 关于 Corvix" : "模型与工具"} disabled={lost} onClick={configure}><Gear /></button>
         <AccountEntry />
       </div>
     </div>

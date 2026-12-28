@@ -4,7 +4,7 @@ const { fork } = require('node:child_process')
 const { pathToFileURL } = require('node:url')
 const path = require('node:path')
 const fs = require('node:fs')
-const { locations, ownDir, maySwitch } = require('./install-data.cjs')
+const { locations, ownDir, maySwitch, mayRestart } = require('./install-data.cjs')
 const media = require('./media-files.cjs')
 const { parse, argsFor } = require('./faults.cjs')
 const { profile, fault } = parse(process.argv, true)
@@ -15,7 +15,9 @@ const parent = fs.realpathSync.native(
   app.isPackaged ? path.resolve(process.execPath, '../../../..') : path.resolve(__dirname, '../installs'),
 )
 const installed = app.isPackaged && !isolated
-let storage, pendingLocation
+let storage, pendingLocation, updater
+let swapping = false
+let mediaBusy = false
 try {
   if (installed && (parent.includes('/AppTranslocation/') ||
       (parent.startsWith('/Volumes/') && fs.existsSync(path.join(parent, '.corvix-dmg'))))) {
@@ -84,7 +86,7 @@ function forward(req, fail = () => {}) {
   }
 }
 function allowSwitch() {
-  if (maySwitch(latest, lost)) return true
+  if (!swapping && !mediaBusy && maySwitch(latest, lost)) return true
   dialog.showErrorBox('暂不能切换数据目录', '还有任务在处理，或无法核实运行状态。请等待任务结束并确认调度器正常，再选择数据目录。')
   return false
 }
@@ -109,7 +111,7 @@ function dataMenu() {
   }
   return [
     { label: '显示当前数据文件夹', click: () => shell.showItemInFolder(root) },
-    { label: '接续旧版数据…', click: () => choose(dialog.showOpenDialogSync(win, {
+    { label: '接续旧版数据…', click: () => allowSwitch() && choose(dialog.showOpenDialogSync(win, {
       title: '选择旧版应用旁的 CorvixData 文件夹', buttonLabel: '核对位置', properties: ['openDirectory'],
     })?.[0]) },
     ...(storage.standard ? [{ label: '切回标准数据目录…', click: () => choose(storage.standard) }] : []),
@@ -122,9 +124,40 @@ function dataMenu() {
 }
 function buildMenu() {
   return Menu.buildFromTemplate([
-    { label: 'Corvix', submenu: [...dataMenu(), { role: 'hide' }, { role: 'quit' }] },
+    { label: 'Corvix', submenu: [
+      { label: '关于 Corvix', click: () => win?.webContents.send('update', { open: true }) },
+      { type: 'separator' }, ...dataMenu(), { role: 'hide' }, { role: 'quit' }] },
     { role: 'editMenu' },
   ])
+}
+
+// 用户确认后先冻结入口。已排队的请求由调度器核实，超时、失联和缺少回执都不允许替换。
+async function commitUpdate(stage) {
+  const { requireThat: guard } = require('./repository.cjs')
+  const reason = '请先结束运行中的任务、生成与检测，核实未知结果后再更新。'
+  const safe = () => !pendingLocation && worker?.connected && !mediaBusy && mayRestart(latest, lost)
+  guard(!swapping && safe(), reason)
+  swapping = true
+  try {
+    const id = require('node:crypto').randomUUID()
+    const idle = await new Promise(resolve => {
+      function finish(value) {
+        clearTimeout(timer)
+        worker.off('message', receive)
+        resolve(value)
+      }
+      function receive(m) { if (m.updateIdle === id) finish(m.idle === true) }
+      const timer = setTimeout(() => finish(false), 5000)
+      worker.on('message', receive)
+      forward({ type: 'update-idle', id }, () => finish(false))
+    })
+    guard(idle && safe(), reason)
+    stage.apply(() => app.relaunch({ execPath: process.execPath, args: [] }))
+    app.quit()
+  } catch (error) {
+    swapping = false
+    throw error
+  }
 }
 
 async function start() {
@@ -204,6 +237,23 @@ async function start() {
   ])
   const localFrame = (event) => event.sender === win.webContents &&
     event.senderFrame === win.webContents.mainFrame && event.senderFrame.url === pathToFileURL(entry).href
+  const updateAPI = require('./updates.cjs')
+  updater = updateAPI.desktop({
+    bundle: installed && process.platform === 'darwin' ? path.resolve(process.execPath, '../../..') : null,
+    root, version: app.getVersion(),
+    notify: value => { if (win && !win.isDestroyed()) win.webContents.send('update', value) },
+    confirm: release => dialog.showMessageBoxSync(win, {
+      type: 'question', buttons: ['更新并重启', '稍后'], defaultId: 1, cancelId: 1,
+      message: '安装 Corvix ' + release.version + '（' + release.build + '）？',
+      detail: '请先保存草稿。应用将退出并重新打开，项目和本机数据保留在原处。',
+    }) === 0,
+    commit: commitUpdate,
+  })
+  ipcMain.handle('update', async (event, op, input) => {
+    if (!localFrame(event) || swapping) return
+    try { return await updater.action(op, input) }
+    catch { return { ...updater.view(), message: '操作未完成，请检查本机目录权限。' } }
+  })
   const account = createAccount({
     root, isolated,
     site: isolated ? process.env?.CORVIX_TEST_ACCOUNT_SITE : undefined,
@@ -237,9 +287,9 @@ async function start() {
         profile: { ...profile, id: upgradeFrom ?? prior?.id }, key }, disconnected)
     }),
   })
-  ipcMain.handle('account', (event, op, input) => localFrame(event) ? account(op, input) : { error: '拒绝非本机窗口请求' })
+  ipcMain.handle('account', (event, op, input) => localFrame(event) && !swapping ? account(op, input) : { error: '拒绝非本机窗口请求' })
   ipcMain.on('command', async (event, req) => {
-    if (!localFrame(event)) return
+    if (!localFrame(event) || swapping) return
     // 真实任务要带目标和验收条件，上限 8 KB；对话消息最长 2 万字，单独放宽。
     if (!req || !allowed.has(req.type) || JSON.stringify(req).length > (req.type === 'canvas' ? (req.kind === 'paste' ? 36 * 1024 * 1024 : 4.5 * 1024 * 1024) : req.type === 'skills' ? 600000 : ['chat-send', 'next-turn', 'chat-plan', 'agent-profile', 'team', 'plan-advice', 'consult', 'handoff', 'settings'].includes(req.type) ? 65536 : 8192)) return
     if (lost) return post({ lost })
@@ -294,7 +344,7 @@ async function start() {
         req = { ...req, to: picked.filePath }
       }
     }
-    forward(req)
+    if (!swapping) forward(req)
   })
   // 调度器自身仍以数据档为 HOME。Codex 需要用户真实的 HOME 和 PATH 才能找到登录信息，单独传入。
   // 测试档允许显式隔离用户目录，正式档始终使用宿主 HOME，避免测试凭据或技能目录串入正式运行。
@@ -345,6 +395,13 @@ async function start() {
   })
   worker.on('message', (msg) => {
     // 逐字显示的片段、目录和文件内容不是完整投影，直接转给界面。
+    if (msg.updateIdle) return
+    if ('canvasBusy' in msg) {
+      mediaBusy = msg.canvasBusy
+      if (latest) latest.canvasBusy = mediaBusy
+      if (!msg.canvas) return
+    }
+    if (msg.data) mediaBusy = !!msg.data.canvasBusy
     if (msg.live || msg.files || msg.skills || msg.canvas) return post(msg)
     latest = msg.data
     post(msg)
@@ -395,6 +452,7 @@ else {
   })
   app.on('window-all-closed', () => app.quit())
   app.on('will-quit', () => {
+    updater?.close()
     const apply = pendingLocation && allowSwitch()
     if (worker?.connected) worker.disconnect()
     if (apply) {

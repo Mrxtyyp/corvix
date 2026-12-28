@@ -11,6 +11,7 @@ import { Boundary } from './boundary'
 import { commandHeader } from './command'
 import { paneList, type Pane } from './panes'
 import { cliProblem } from './model-picker'
+import { useUpdates } from './updates'
 import { SettingsPage } from './settings'
 import { PlanAdvice, type PlanDraft } from './plan-advice'
 import { TaskCenter, TeamNotice } from './task-center'
@@ -82,7 +83,12 @@ function App() {
   const creatingProject = useRef<{ id: string; previous: Set<string>; chat: boolean } | null>(null)
   // 从某个项目的分组里点“新对话”时，先填好它的路径
   const [from, setFrom] = useState('')
-  const [configuring, configure] = useState<{ tab: 'profiles' | 'cli'; mediaFirst?: boolean; chat?: string; epoch?: number; cliId?: string }>()
+  const [configuring, configure] = useState<{ tab: 'profiles' | 'cli' | 'about'; mediaFirst?: boolean; chat?: string; epoch?: number; cliId?: string }>()
+  const updates = useUpdates(() => {
+    // 不替换正在填写的弹窗，避免丢失未提交内容。
+    if (!document.querySelector('dialog[open]')) configure({ tab: 'about' })
+  })
+  const hasUpdate = updates?.phase === 'ready' || updates?.phase === 'available'
   const [live, setLive] = useState<Live>()
   const [mentioned, bump] = useState(0)
   // Skills 页面：开没开，选中了哪个；carry 是要带进下一个新对话的技能
@@ -463,8 +469,8 @@ function App() {
         back={t && !standard ? () => { turn(''); inspect(undefined); toggle(false); show(false) } : undefined} />
       {drawer && <button className="shade" aria-label="关闭任务导航" onClick={() => toggle(false)} />}
       <TeamNotice queue={queue} show={openInbox} visible={page !== 'teams' && !failure && !drawer && !configuring && !inspector} />
-      <Sidebar page={page} opened={drawer} tasks={tasks} agents={data.agents ?? []} chosen={t} state={state}
-        lost={lost} failure={failure} count={queue.items.size} generating={boards.active > 0} open={open} configure={configureModels}
+      <Sidebar hasUpdate={hasUpdate} page={page} opened={drawer} tasks={tasks} agents={data.agents ?? []} chosen={t} state={state}
+        lost={lost} failure={failure} count={queue.items.size} generating={boards.active > 0} open={open} configure={hasUpdate ? () => configure({tab: 'about'}) : configureModels}
         visit={visit} select={id => select(id, 0, standard ? page : '')} />
       {page === 'library' ? (
         <DeliveryLibrary queue={queue} tasks={tasks} team={toTeams} blocked={!!failure} menu={drawerButton}
@@ -643,7 +649,7 @@ function App() {
           {...project}
           from={from}
         />}
-      {configuring && <SettingsPage data={data} send={send} lost={lost} initialTab={configuring.tab} cliId={configuring.cliId}
+      {configuring && <SettingsPage updates={updates} data={data} send={send} lost={lost} initialTab={configuring.tab} cliId={configuring.cliId}
         mediaFirst={configuring.mediaFirst} error={error} close={() => configure(undefined)}
         useHere={!!configuring.chat && configuring.chat === t?.id && configuring.epoch === data.epoch && standard && !workspace &&
           !switching && !failure && !history && !t.op && !t.readOnly && !t.chat?.agent && !t.team && !t.parentTeam} />}

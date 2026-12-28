@@ -160,6 +160,10 @@ def build_app(temp, src, commit, build, archive, identity=None):
     shutil.copyfile(vendor / 'LICENSES.chromium.html', licenses / 'LICENSES.chromium.html')
     expected = payload(src, resources / 'app', commit)
     verify_payload(resources, expected)
+    helpers = contents / 'Helpers'
+    helpers.mkdir(exist_ok=True)
+    run('/usr/bin/xcrun', 'swiftc', '-O', '-target', 'arm64-apple-macos13.0',
+        src / 'scripts/macos/swap.swift', '-o', helpers / 'CorvixSwap')
     signing.sign_app(bundle, identity)
     return bundle
 

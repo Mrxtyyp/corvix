@@ -732,7 +732,7 @@ function send(id, error, refused) {
   const teams = shown(center.list(all))
   const exchange = redaction.deepScrub(handoffs.view(all, epoch), redaction.cleaner(knownSecrets()))
   const parallelView = redaction.deepScrub(parallel.view(all, teams, exchange, outage), redaction.cleaner(knownSecrets()))
-  const data = { tasks, agents, teams, nextPreview: nextTurns.view(all, epoch, selected, outage), consult: consultations.view(all, epoch, selected, outage), advice: shown(planner.view()), handoff: exchange, parallel: parallelView, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
+  const data = { tasks, agents, teams, canvasBusy: canvasBusy(), nextPreview: nextTurns.view(all, epoch, selected, outage), consult: consultations.view(all, epoch, selected, outage), advice: shown(planner.view()), handoff: exchange, parallel: parallelView, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
   try {
     process.send({ id, data, error, refused }, (e) => {
       if (e) closeIPC('callback', e)
@@ -3032,10 +3032,15 @@ async function viewSkills(req) {
   }
 }
 // 图像视频画布。和任务无关，不进投影；生成的进展主动推给界面。
+let canvasPending = 0
+let restoreFailed = false
+function canvasBusy() {
+  return restoreFailed || canvasPending > 0 || boards.running()
+}
 function sendCanvas(msg) {
   if (closing || !process.connected) return
   try {
-    process.send({ canvas: redaction.deepScrub(msg, redactAll()) }, (e) => {
+    process.send({ canvasBusy: canvasBusy(), canvas: redaction.deepScrub(msg, redactAll()) }, (e) => {
       if (e) closeIPC('callback', e)
     })
   } catch (e) {
@@ -3063,24 +3068,39 @@ const boards = canvasRuns.create({
 async function viewCanvas(req) {
   if (closing || !process.connected) return
   const head = { id: String(req.id).slice(0, 64), kind: String(req.kind).slice(0, 20) }
+  let reply
+  canvasPending++
   try {
     guard(req.protocol === 1, '无效请求')
     if (req.kind === 'chat-catalog') {
       const ids = await require('./model-catalog.cjs').list(req, { profile: boards.connect, known: knownSecrets })
-      return sendCanvas({ ...head, ids })
-    }
-    sendCanvas({ ...(await boards.handle(req)), ...head })
+      reply = { ...head, ids }
+    } else reply = { ...(await boards.handle(req)), ...head }
   } catch (e) {
-    sendCanvas({ ...head, error: e.code && !/[\u4e00-\u9fff]/.test(e.message) ? '操作失败 · ' + e.code : e.message })
+    reply = { ...head, error: e.code && !/[\u4e00-\u9fff]/.test(e.message) ? '操作失败 · ' + e.code : e.message }
+  } finally {
+    canvasPending--
   }
+  sendCanvas(reply)
 }
 try {
   boards.restore()
 } catch (e) {
   // 画布读不了不能挡住任务和对话。
+  restoreFailed = true
   audit(root, { event: 'canvas-restore-error', code: e.code ?? 'ERROR' })
 }
-process.on('message', (req) => (req?.type === 'files' ? viewFiles(req) : req?.type === 'canvas' ? void viewCanvas(req) : req?.type === 'skills' ? void viewSkills(req) : wrap(() => action(req), req.id)))
+// 安装前用同一条 IPC 队列做最后一次检查，页面不能直接发送内部探测命令。
+process.on('message', req => {
+  if (req?.type === 'update-idle') {
+    const idle = !closing && !outage && !running.size && !checks.size && !canvasBusy() &&
+      require('./install-data.cjs').mayRestart({ tasks: store.all(), advice: planner.view() }, false)
+    if (process.connected) process.send({ updateIdle: req.id, idle }, e => { if (e) closeIPC('callback', e) })
+    return
+  }
+  if (req?.type === 'canvas') return void viewCanvas(req)
+  return req?.type === 'files' ? viewFiles(req) : req?.type === 'skills' ? void viewSkills(req) : wrap(() => action(req), req.id)
+})
 process.once('disconnect', () => closeIPC())
 // 停止超时：仍在运行、已请求停止、超过期限的真实仓库任务，标为状态未知并保留占用。
 function stopTimeouts() {

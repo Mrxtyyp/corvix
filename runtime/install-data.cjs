@@ -154,8 +154,20 @@ function locations({ packaged, parent, profile, home }) {
 // 菜单确认和退出之间仍可能派发新任务，因此两个时点都核对一次。
 function maySwitch(latest, lost) {
   const sending = batch => batch.items?.some(item => item.status === 'sending')
+  const probing = profile => profile.check?.stage === '检测中' || profile.extra?.some(p => p.check?.stage === '检测中')
   return !lost && !latest?.outage && Array.isArray(latest?.tasks) && latest.advice?.status !== 'sending' &&
-    !latest.tasks.some(t => t.op || t.consults?.some(sending) || t.preparations?.some(sending))
+    !latest.canvasBusy && !latest.settings?.profiles?.some(probing) &&
+    !latest.handoff?.records?.some(r => r.status === 'sending') &&
+    !latest.tasks.some(t => t.op || t.handoffStatus === 'sending' || t.handoffs?.at(-1)?.status === 'sending' ||
+      t.reviews?.some(r => r.status === 'sending') || t.consults?.some(sending) || t.preparations?.some(sending))
 }
 
-module.exports = { locations, ownDir, maySwitch }
+function mayRestart(data, lost) {
+  const unknown = r => r.status === 'unknown' && !r.checked && !r.archived
+  return maySwitch(data, lost) && !['unknown', 'blocked'].includes(data.advice?.status) &&
+    !data.tasks.some(t => t.handoffStatus === 'unknown' || t.handoffs?.at(-1)?.status === 'unknown' ||
+      t.reviews?.some(unknown) || t.consults?.some(b => b.items?.some(unknown)) ||
+      t.preparations?.some(b => b.items?.some(unknown)))
+}
+
+module.exports = { locations, ownDir, maySwitch, mayRestart }

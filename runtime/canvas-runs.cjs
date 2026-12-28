@@ -534,6 +534,7 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
     },
     runs: (id) => store.runs(id).runs.map(view),
     active: (id) => store.runs(id).runs.some(busy),
+    running: () => !!(live.size || pending.size || later.size || unsaved.size),
     // 调度器要退出：不结束正在生成的进程，只放开它们，让它们自己收尾。
     close() {
       closed = true

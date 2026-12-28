@@ -1,7 +1,8 @@
 // 设置页：开发执行者、独立复核者各自选接入方式（本机 CLI / 模型服务），以及模型服务列表。
 // API Key 只在输入框里停留到保存为止：保存后立刻清空，界面只显示“已设置 / 未设置”。
 import { useContext, useEffect, useRef, useState } from 'react'
-import { Bot, KeyRound, Plus, RefreshCw, Terminal, ShieldCheck, Trash2 } from 'lucide-react'
+import { About, type Update } from './updates'
+import { Info, Bot, KeyRound, Plus, RefreshCw, Terminal, ShieldCheck, Trash2 } from 'lucide-react'
 import { catalog, cliLabel, ModelPicker, profileLabel } from './model-picker'
 import { ProfileForm } from './model-service'
 import { Badge, Modal } from './views'
@@ -28,9 +29,9 @@ function sameSource(data: Data): string {
   return ''
 }
 
-type SettingsTab = 'roles' | 'profiles' | 'cli'
+type SettingsTab = 'roles' | 'profiles' | 'cli' | 'about'
 type ServiceContext = { useHere?: boolean; mediaFirst?: boolean; cliId?: string }
-export function SettingsPage({ data, send, error, close, useHere, mediaFirst, cliId, lost = false, initialTab = 'roles' }: ServiceContext & { initialTab?: SettingsTab; data: Data; send: Command; error: string; close: () => void; lost?: boolean }) {
+export function SettingsPage({ data, send, error, close, useHere, mediaFirst, cliId, lost = false, initialTab = 'roles', updates }: ServiceContext & { updates?: Update; initialTab?: SettingsTab; data: Data; send: Command; error: string; close: () => void; lost?: boolean }) {
   const s = data.settings
   const [tab, select] = useState(initialTab)
   const [saving, setSaving] = useState(false)
@@ -42,16 +43,17 @@ export function SettingsPage({ data, send, error, close, useHere, mediaFirst, cl
   if (!s) return null
   const warn = sameSource(data)
   return (
-    <Modal title="模型与工具" close={() => { if (!saving || readOnly) close() }}>
+    <Modal title={tab === 'about' ? '关于 Corvix' : '模型与工具'} close={() => { if (!saving || readOnly) close() }}>
       {readOnly && <p role="alert">{lost ? '调度失联' : '保存结果未知'}，请先复制需要保留的设置，重开后核实。</p>}
       <div className="service-tabs" role="group" aria-label="设置分类">
         <button disabled={saving || readOnly} aria-pressed={tab === 'profiles'} onClick={() => select('profiles')}><KeyRound />模型服务</button>
         <button disabled={saving || readOnly} aria-pressed={tab === 'cli'} onClick={() => select('cli')}><Terminal />本机 CLI</button>
         <button disabled={saving || readOnly} aria-pressed={tab === 'roles'} onClick={() => select('roles')}><Bot />执行与复核</button>
+        <button disabled={saving} aria-pressed={tab === 'about'} onClick={() => select('about')}><Info />关于 Corvix</button>
       </div>
       <div className="settings-body">
       <SettingsStatus.Provider value={{ readOnly, serial: data.serial, profiles: s.profiles, uncertain: () => setUnknown(true) }}>
-        {tab === 'cli' ? (
+        {tab === 'about' ? <About state={updates} /> : tab === 'cli' ? (
           <CliCatalog cliId={cliId} data={data} send={send} error={error} close={close} />
         ) : tab === 'profiles' ? (
           <Profiles useHere={useHere} mediaFirst={mediaFirst} data={data} send={send} error={error} close={close} saving={saving} setSaving={setSaving} />

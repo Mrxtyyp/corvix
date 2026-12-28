@@ -477,6 +477,8 @@ declare global {
   interface Window {
     workbench: {
       command: (msg: object) => void
+      update?: (op: string, value?: unknown) => Promise<import('./updates').Update | undefined>
+      onUpdate?: (receive: (state: import('./updates').Update | {open: true}) => void) => () => void
       account?: (op: string, input?: unknown) => Promise<import('./account').AccountReply>
       subscribe: (
         cb: (msg: { id?: string; data?: Data; error?: string; lost?: boolean; live?: Live; files?: FileReply; skills?: SkillReply; canvas?: CanvasReply }) => void,
