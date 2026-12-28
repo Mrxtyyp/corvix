@@ -180,6 +180,12 @@ def verify_dmg(dmg, temp, expected, commit, team=None, assess=False):
         check(info['CFBundleIdentifier'] == IDENTIFIER and info['CorvixCommit'] == commit, '应用身份不符')
         if team:
             signing.verify_app(installed, team)
+        if expected is None:
+            # 公证前与装订后是独立进程，也要拒绝仅有 Electron 默认入口的候选。
+            resources = installed / 'Contents/Resources'
+            verify_payload(resources, manifest(resources / 'app'))
+            package = json.loads((resources / 'app/package.json').read_bytes())
+            check(package.get('buildCommit') == commit, '应用清单与构建标记不符')
         actual = manifest(installed)
         if expected is not None:
             check(actual == expected, '映像与签名前后核验的副本不一致')

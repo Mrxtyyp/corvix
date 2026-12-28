@@ -55,8 +55,10 @@ def submit_once(image, profile, record, request):
 
 def validate_result(job, report, sha):
     check(str(UUID(report['jobId'])) == job, '公证报告编号不匹配')
-    check(report['status'] == 'Accepted' and report.get('statusCode') == 0, 'Apple 未接受此构建')
-    check(report.get('sha256', '').lower() == sha, '公证报告中的 SHA-256 与候选包不一致')
+    code = report.get('statusCode')
+    check(report.get('status') == 'Accepted' and type(code) is int and code == 0, 'Apple 未接受此构建')
+    value = report.get('sha256')
+    check(isinstance(value, str) and value.lower() == sha, '公证报告中的 SHA-256 与候选包不一致')
 
 
 def finish(image, profile, record, request, recover_id=None):
@@ -115,8 +117,13 @@ def finish_locked(image, profile, record, request, recover_id):
         verify_dmg(candidate, temp, None, request['commit'], request['team'], assess=True)
         value = digest(candidate)
         line = value + '  ' + final.name + '\n'
-        with checksum.open('x') as f:
+        # 在临时目录完成写入和刷盘，再独占发布，写入中断不会留下半份校验文件。
+        staged_checksum = temp / checksum.name
+        with staged_checksum.open('x') as f:
             f.write(line)
+            f.flush()
+            os.fsync(f.fileno())
+        os.link(staged_checksum, checksum)
         try:
             os.link(candidate, final)
         except OSError:

@@ -169,10 +169,19 @@ class NotaryTests(unittest.TestCase):
 
     def test_report_must_match_id_digest_and_status(self):
         self.sent()
-        for delta in ({'jobId': str(uuid4())}, {'sha256': '0' * 64}, {'statusCode': 1}):
+        for delta in ({'jobId': str(uuid4())}, {'sha256': '0' * 64}, {'statusCode': 1},
+                      {'statusCode': False}, {'sha256': None}):
             self.call.side_effect = [self.info, {**self.report, **delta}]
             self.assertRaises(ValueError, self.finish)
         self.run.assert_not_called()
+
+    def test_checksum_disk_full_leaves_no_partial_output(self):
+        self.sent()
+        self.call.side_effect = [self.info, self.report]
+        with patch('notarize.os.fsync', side_effect=[None, OSError('模拟磁盘写满')]):
+            self.assertRaises(OSError, self.finish)
+        self.assertEqual(json.loads(self.receipt.read_text())['status'], 'Accepted')
+        self.assertFalse(list(self.image.parent.glob('*-notarized.dmg*')))
 
     def test_local_tamper_and_failed_assessment_keep_output_empty(self):
         self.sent()
