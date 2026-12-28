@@ -53,7 +53,6 @@ function vars(theme) {
     for (const [, sel, body] of text.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g))
       if (want(sel)) for (const [, k, v] of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) out[k] = v.trim()
   }
-  take(css('tokens.css'), (s) => s.includes('corvix-dark'))
   take(css('themes.css'), (s) => s.includes(`'${theme}'`))
   return out
 }
@@ -80,9 +79,9 @@ for (const theme of store.THEMES)
       const c = contrast(read(fg), read(bg))
       if (!(c >= 4.5)) low.push(`${fg} / ${bg} = ${c.toFixed(2)}`)
     }
-    // 批准按钮的常态和悬停。水墨用朱印底图，按底图的颜色算。
-    for (const bg of theme === 'ink' ? ['#b0261c'] : [v['--cx-accent-500'], v['--cx-accent-600']]) {
-      const c = contrast(theme === 'ink' ? '#fbf7f2' : '#ffffff', bg)
+    // 批准按钮的常态和悬停。
+    for (const bg of [v['--cx-accent-500'], v['--cx-accent-600']]) {
+      const c = contrast('#ffffff', bg)
       if (!(c >= 4.5)) low.push(`批准按钮 / ${bg} = ${c.toFixed(2)}`)
     }
     assert.deepEqual(low, [])

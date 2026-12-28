@@ -48,10 +48,12 @@ async function check(theme) {
   const saves = []
   const win = new BrowserWindow({ show: false, width: 720, height: 520, useContentSize: true, titleBarStyle: 'hiddenInset', webPreferences })
   const wc = win.webContents
+  let currentChat
   const decisions = []
   const command = (e, req) => {
     if (e.sender !== wc) return
     if (req.type === 'select' || req.type === 'chat-send') decisions.push(req.type)
+    if (req.type === 'select') wc.send('projection', { id: req.id, data: { ...currentChat, serial: 4, selected: req.task, history: req.history } })
     if (req.type === 'read') wc.send('projection', { data })
     if (req.type === 'reject') wc.send('projection', { data: { ...data, serial: 2, tasks: [{ ...task, preview: null }] } })
     if (req.type === 'agent-profile') saves.push(req)
@@ -234,8 +236,9 @@ async function check(theme) {
 
     // 带着草稿去查技能，失联后应能仅在窗口内回到上一个对话，复制未发送的文字。
     const chat = { ...task, preview: null, mode: 'chat', chat: { access: 'read' }, title: '对话甲' }
-    wc.send('projection', { data: { ...data, serial: 3, tasks: [chat, { ...chat, id: 'other', title: '对话乙' }],
-      chat: { task: chat.id, items: [] }, chatTarget: { ok: true, kind: 'codex', name: '替身', model, bind: 'demo', granted: true } } })
+    currentChat = { ...data, serial: 3, tasks: [chat, { ...chat, id: 'other', title: '对话乙' }],
+      chat: { task: chat.id, items: [] }, chatTarget: { ok: true, kind: 'codex', name: '替身', model, bind: 'demo', granted: true } }
+    wc.send('projection', { data: currentChat })
     await click('.mobile')
     await see(() => document.querySelectorAll('.tasks .item').length === 2)
     await click('.tasks .item[title^=对话甲]')

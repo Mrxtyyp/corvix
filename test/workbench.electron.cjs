@@ -77,13 +77,14 @@ async function check() {
   const forbidden = []
   let serial = 0
   let data = { tasks: [], agents, settings, epoch: 1, history: 0 }
-  const update = () => wc.send('projection', { data: { ...data, serial: ++serial } })
+  const update = (id, error) => wc.send('projection', { id, error, data: { ...data, serial: ++serial } })
   const accountReads = []
   ipcMain.handle('account', (_, action) => {
     if (['status', 'providers'].includes(action)) accountReads.push(action)
     else forbidden.push('account')
     return {}
   })
+  let hold = false, held
   ipcMain.on('command', (event, req) => {
     if (event.sender !== wc) return
     if (req.type === 'read') return update()
@@ -91,11 +92,12 @@ async function check() {
     if (req.type === 'canvas' && req.kind === 'list') return wc.send('projection', { canvas: { id: req.id, kind: req.kind, list: [{ id: 'sample', title: board.title, at: now, cards: 4 }] } })
     if (req.type === 'canvas' && req.kind === 'open') return wc.send('projection', { canvas: { id: req.id, kind: req.kind, doc: board, runs: [] } })
     if (req.type === 'select') {
+      if (hold) { held = req; return }
       data.selected = req.task
       data.history = req.history
       data.chat = { task: task.id, items: [{ id: 'one', kind: 'user', text: goal, at: now }, { id: 'two', kind: 'assistant', text: '我会先对照现有的 CSV 导出格式，核对默认关闭时的列顺序。', at: now }], earlier: 0 }
-      data.chatTarget = { ok: true, granted: true, kind: 'codex', name: 'Codex', model: 'demo', bind: 'demo' }
-      return update()
+      data.chatTarget = { ok: true, granted: true, kind: 'codex', name: 'Codex', host: 'OpenAI', model: 'demo', bind: 'demo' }
+      return update(req.id)
     }
     forbidden.push(req.type + '/' + req.kind)
   })
@@ -194,6 +196,7 @@ async function check() {
     await shot('search')
     await click('.desk-palette button')
     await see('.composer textarea')
+    assert.ok(await js(() => document.querySelector('.composer').innerText.includes('OpenAI')))
     await shot('chat')
     await click('.composer textarea')
     await wc.insertText('保留草稿')
@@ -206,6 +209,32 @@ async function check() {
     await see('.workspace main > .panel')
     await see('.workspace .layer')
     await shot('workspace')
+    await rail('library')
+    await click('.desk-record .ac-history')
+    await see('.workspace main > .panel')
+    const versionPicker = '[aria-label=切换版本]'
+    assert.equal(await js(s => document.querySelector(s).value, versionPicker), '1')
+    await js(s => {
+      const pick = document.querySelector(s)
+      pick.value = '0'
+      pick.dispatchEvent(new Event('change', { bubbles: true }))
+    }, versionPicker)
+    await frame()
+    await see('.workspace main > .panel')
+    assert.equal(await js(s => document.querySelector(s).value, versionPicker), '0')
+    await rail('library')
+    await click('.ac-list .ac-person:last-child')
+    hold = true
+    await click('.desk-record .ac-history')
+    await see('dialog[aria-label=正在打开任务]')
+    assert.equal(held.task, parent.id)
+    update('other')
+    await frame()
+    assert.ok(await js(() => !!document.querySelector('dialog[aria-label=正在打开任务]') && !document.querySelector('.composer')))
+    update(held.id, '模拟选择失败')
+    await see('main [role=alert]')
+    assert.ok(await js(() => !document.querySelector('.composer') && document.body.innerText.includes('模拟选择失败')))
+    hold = false
     await rail('home')
     for (const [width, height] of [[1280,810],[1024,720],[720,520]]) {
       win.setContentSize(width, height)

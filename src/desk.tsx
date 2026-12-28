@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, ArrowUpRight, ChartNoAxesColumn, ChevronRight, CircleCheck, CodeXml, FileCheck2, Files, FolderGit2, FolderSearch, GitBranch, Inbox, ListChecks, Monitor, PanelLeft, PanelRight, PlusCircle, Search, ShieldCheck, Sparkles, SquareTerminal, Users, X } from 'lucide-react'
-import type { Data, Skill, Task } from './model'
+import type { Data, Skill, Task, Turn } from './model'
 import type { Pane } from './panes'
 import { sections, when, type Destination } from './sidebar'
 import { Avatar } from './avatar'
 import { Modal } from './views'
 import type { taskQueue } from './task-queue'
-import { money, tokens, totalMoney, totalTokens } from './usage'
+import { money, tokens, totalMoney, totalTokens, type Usage } from './usage'
 
 type Queue = ReturnType<typeof taskQueue>
 export type Inspector = 'inbox' | 'usage'
@@ -57,9 +57,9 @@ export function Tools({ current, toggle, panes, pane, display, count, visit }: {
   </nav>
 }
 
-export function Palette({ tasks, data, queue, skills, visit, select, configure, close }: {
+export function Palette({ tasks, data, queue, skills, visit, select, configure, close, blocked }: {
   tasks: Task[]; data: Data; queue: Queue; skills: Skill[]; visit: Visit; select: (id: string, file?: boolean) => void
-  configure: () => void; close: () => void
+  configure: () => void; close: () => void; blocked: boolean
 }) {
   const [q, query] = useState('')
   const [cursor, point] = useState(0)
@@ -69,13 +69,13 @@ export function Palette({ tasks, data, queue, skills, visit, select, configure, 
     if (entries.length < 80 && (name + ' ' + group).toLowerCase().includes(text)) entries.push({ group, name, go })
   }
   for (const [dest, name, , label] of sections) add('前往', name + ' · ' + label, () => visit(dest))
-  add('设置', '模型与工具', configure)
+  if (!blocked) add('设置', '模型与工具', configure)
   for (const t of queue.teams) add('协作任务', queue.tasks.get(t.id)!.title, () => visit('teams', t.id))
   for (const a of data.agents ?? []) add('成员', a.name, () => visit('agents', a.id))
-  for (const t of tasks) if (!t.team && !t.parentTeam) add(t.mode ? '对话' : '任务', t.title, () => select(t.id))
+  for (const t of tasks) if (!t.team && !t.parentTeam && (!blocked || t.id === data.selected)) add(t.mode ? '对话' : '任务', t.title, () => select(t.id))
   for (const s of skills) add('Skills', s.name, () => visit('skills', s.id))
   // 只查当前投影已公开的变更文件名，搜索不触发文件扫描或模型请求。
-  if (text) for (const t of tasks) {
+  if (text && !blocked) for (const t of tasks) {
     if (entries.length >= 80) break
     const version = t.versions.at(-1)
     if (!version?.diff || t.team || t.parentTeam || t.repo.plain) continue
@@ -88,6 +88,7 @@ export function Palette({ tasks, data, queue, skills, visit, select, configure, 
   function run(a: Action) { close(); a.go() }
   return <Modal title="全局搜索" close={close}>
     <div className="desk-palette">
+      {blocked && <p role="status">连接异常，已隐藏设置和其他会话入口。</p>}
       <label><Search /><input data-initial-focus type="search" placeholder="搜索会话、任务、成员、技能或变更文件" aria-label="搜索工作台"
         value={q} onChange={e => { query(e.target.value); point(0) }}
         onKeyDown={e => {
@@ -104,6 +105,14 @@ export function Palette({ tasks, data, queue, skills, visit, select, configure, 
 }
 
 type TeamActions = { queue: Queue; team: (id?: string) => void }
+const formal = (turn: Turn) => !turn.skipped && turn.kind !== 'ask'
+function progress(turn: Turn | undefined) {
+  if (!turn) return ''
+  if (!turn.active) return turn.verdict ?? ''
+  if (/未知|失联|核实/.test(turn.phase)) return '待核实'
+  return turn.pending ? '待批准' : '进行中'
+}
+
 export function Assistant({ queue, team, value, change, plan, open, visit, blocked }: TeamActions & {
   value: string; change: (s: string) => void; plan: () => void; open: (kind: 'task' | 'chat') => void; visit: Visit; blocked: boolean
 }) {
@@ -118,11 +127,11 @@ export function Assistant({ queue, team, value, change, plan, open, visit, block
       <div className="desk-delivery">
         <div><ListChecks /><b>{task.title}</b><span className="end badge">{queue.items.get(task.id)?.label || current.status}</span></div>
         {task.team!.people.map(person => {
-          const turn = current.turns.filter(x => x.role === person.role && x.round === current.round && !x.skipped).at(-1)
+          const turn = current.turns.filter(x => x.role === person.role && x.round === current.round && formal(x)).at(-1)
           return <button key={person.role} onClick={() => team(task.id)}>
             <Avatar icon={person.role} /><b>{person.title}</b>
             <span>{turn?.summary || turn?.phase || '等待安排'}</span>
-            <small>{turn?.verdict || (turn?.active ? '进行中' : '')}</small><ChevronRight />
+            <small>{progress(turn)}</small><ChevronRight />
           </button>
         })}
         <div><GitBranch /><small>第 {current.round} 轮 · v1.{task.versions.length}</small>
@@ -161,10 +170,15 @@ export function Assistant({ queue, team, value, change, plan, open, visit, block
 export function InboxPanel({ queue, team, close, blocked }: TeamActions & { close: () => void; blocked: boolean }) {
   const [todo, filter] = useState(false)
   const rows = queue.teams
+  const rest = rows.filter(t => !queue.items.has(t.id))
   const groups = [
     { title: '需要你处理', list: rows.filter(t => queue.items.has(t.id)).sort((a,b) => queue.items.get(a.id)!.priority - queue.items.get(b.id)!.priority) },
-    { title: '进行中', list: rows.filter(t => !queue.items.has(t.id) && !queue.tasks.get(t.id)?.team?.closed && !['已完成', '已关闭'].includes(t.status)) },
-    { title: '最近完成', list: rows.filter(t => ['已完成', '已关闭'].includes(t.status) || queue.tasks.get(t.id)?.team?.closed).slice(0,10) },
+    // 以调度器的当前状态为准。已验收的工作树仍可能漂移并转入失败。
+    { title: '失败与待核实', list: rest.filter(t => t.status === '失败') },
+    { title: '进行中', list: rest.filter(t => t.status === '执行中') },
+    { title: '已关闭', list: rest.filter(t => t.status === '已关闭') },
+    { title: '其他任务', list: rest.filter(t => !['失败', '执行中', '已完成', '已关闭'].includes(t.status)) },
+    { title: '最近完成', list: rest.filter(t => t.status === '已完成').slice(0,10) },
   ]
   return <aside className="panel desk-inbox" aria-label="协作收件箱">
     <div className="desk-heading"><Inbox /><h1>收件箱</h1><button className="quiet end" aria-label="关闭收件箱" onClick={close}><X /></button></div>
@@ -173,14 +187,14 @@ export function InboxPanel({ queue, team, close, blocked }: TeamActions & { clos
     <div className="desk-scroll">
       {blocked && <p role="alert">当前仅显示已保存状态，运行结果请重新核实。</p>}
       {queue.incomplete && <p role="alert">部分协作记录不完整，请到任务中心核实。</p>}
-      {groups.slice(0, todo ? 1 : 3).map(group => group.list.length > 0 && <section key={group.title}>
+      {groups.slice(0, todo ? 1 : groups.length).map(group => group.list.length > 0 && <section key={group.title}>
         <h3>{group.title}</h3>
         {group.list.map(view => {
           const t = queue.tasks.get(view.id)!
           const action = queue.items.get(t.id)
           return <button key={t.id} onClick={() => team(t.id)}>
-            <div><span className={'badge ' + (action ? 'yellow' : view.status === '已完成' ? 'green' : '')}>{action?.label || view.status}</span><small>{when(t.team!.at)}</small></div>
-            <b>{t.title}</b><span>第 {view.round} 轮 · {view.label || view.status}</span>
+            <div><span className={'badge ' + (action ? 'yellow' : view.status === '已完成' ? 'green' : '')}>{action?.label || view.status}</span><small>{when(t.team!.closed?.at ?? view.turns.at(-1)?.at ?? t.team!.at)}</small></div>
+            <b>{t.title}</b><span>第 {view.round} 轮 · {action?.label === '待答复' && view.status === '失败' ? '等待你答复' : view.label || view.status}</span>
           </button>
         })}
       </section>)}
@@ -190,24 +204,54 @@ export function InboxPanel({ queue, team, close, blocked }: TeamActions & { clos
   </aside>
 }
 
+type UsageRow = {
+  id: string; task: string; kind: string; status: string
+  usage?: Usage | null; consumed?: number; ended?: number
+}
+
+// 仅投影用量所需字段，不把提示词、文件内容和原始请求带入明细。
+function usageRows(t: Task): UsageRow[] {
+  const runs: UsageRow[] = []
+  const seen = new Set<string>()
+  const record = (key: string, kind: string, status: string, consumed?: number, ended?: number, usage?: Usage | null) => {
+    if (seen.has(key) || (!consumed && !usage) || usage?.requests === 0) return
+    seen.add(key)
+    runs.push({ id: t.id + '/' + key, task: t.title, kind, status, consumed, ended, usage })
+  }
+  for (const op of [...t.operations, t.op]) {
+    if (op) record(op.id, op.tool?.name || op.kind, op.phase, op.consumed, op.ended, op.usage)
+  }
+  for (const batch of t.preparations ?? []) {
+    for (const item of batch.items) {
+      const label = { sending: '进行中', unknown: '待核实', failed: '失败', ready: '完成' }[item.status]
+      record(batch.id + '/' + item.role, '提前准备', label, item.consumed, item.ended, item.usage)
+    }
+  }
+  for (const r of t.reviews ?? []) {
+    const label = { sending: '进行中', unknown: '待核实', failed: '失败', unparsed: '未解析', done: '完成' }[r.status]
+    record(r.id, '独立复核', label, r.at, r.ended, r.usage)
+  }
+  return runs
+}
+
 export function UsagePanel({ tasks, close }: { tasks: Task[]; close: () => void }) {
-  const runs = tasks.flatMap(t => t.operations.filter(o => o.consumed || o.usage).map(o => ({ task: t.title, op: o })))
-    .sort((a, b) => (b.op.consumed ?? 0) - (a.op.consumed ?? 0))
-  const ops = runs.map(r => r.op)
-  const total = totalTokens(ops)
-  const cost = totalMoney(ops)
+  const runs = tasks.flatMap(usageRows).sort((a, b) => (b.consumed ?? 0) - (a.consumed ?? 0))
+  const total = totalTokens(runs)
+  const cost = totalMoney(runs)
+  const unresolved = runs.filter(r => !r.ended && r.usage?.usd == null).length
   return <aside className="panel desk-usage" aria-label="用量与费用">
     <div className="desk-heading"><ChartNoAxesColumn /><h1>用量与费用</h1><button className="quiet end" aria-label="关闭用量" onClick={close}><X /></button></div>
     <div className="desk-scroll">
-      <p>本机任务已记录的运行，不含画布生成和官方积分流水。订阅折算与实际扣费请对照服务账单。</p>
+      <p>统计本机已记录的任务、提前准备和独立复核，不含画布生成与官方积分。订阅折算与实际扣费请对照服务账单。</p>
       {total && <div className="desk-totals"><span>输入<b>{tokens(total.input, total.estimated)}</b></span><span>输出<b>{tokens(total.output, total.estimated)}</b></span></div>}
       {cost && <p title={cost.title}>{cost.text}</p>}
-      <h3>最近运行</h3>
+      {!!unresolved && <p>另有 {unresolved} 项在途或待核实，金额未知，未计入合计。</p>}
+      <h3>最近运行{runs.length > 80 ? ' · 显示最近 80 项' : ''}</h3>
       {!runs.length && <p>还没有用量记录</p>}
-      {runs.slice(0, 80).map(({ task, op }) => {
+      {runs.slice(0, 80).map(op => {
         const fee = money(op.usage)
         return <div className="desk-run" key={op.id}>
-          <b>{task}</b><small>{when(op.consumed || 0)}　{op.usage?.model || op.tool?.name || op.kind}</small>
+          <b>{op.task}</b><small>{when(op.consumed || 0)}　{op.kind} · {op.status} {op.usage?.model}</small>
           <span title={fee?.title}>{fee?.text || '金额未知'}</span>
         </div>
       })}
@@ -216,8 +260,8 @@ export function UsagePanel({ tasks, close }: { tasks: Task[]; close: () => void 
 }
 
 // 资料库只是已保存投影的只读索引，不另建一份可写的交付状态。
-export function DeliveryLibrary({ queue, team, tasks, select, menu }: TeamActions & {
-  tasks: Task[]; select: (id: string, history: number) => void; menu: React.ReactNode
+export function DeliveryLibrary({ queue, team, tasks, select, menu, blocked }: TeamActions & {
+  blocked: boolean; tasks: Task[]; select: (id: string, history: number) => void; menu: React.ReactNode
 }) {
   const [q, query] = useState('')
   const [picked, pick] = useState('')
@@ -228,6 +272,7 @@ export function DeliveryLibrary({ queue, team, tasks, select, menu }: TeamAction
   const view = queue.teams.find(v => v.id === t?.id)
   return <main className="ac">
     <header>{menu}<h1>资料库</h1></header>
+    {blocked && <div role="alert">连接异常，只能查看当前已加载的资料。</div>}
     <div className="ac-body">
       <div className="ac-list">
         <label className="ac-search"><Search /><input value={q} placeholder="搜索记录" aria-label="搜索记录" onChange={e => query(e.target.value)} /></label>
@@ -240,14 +285,14 @@ export function DeliveryLibrary({ queue, team, tasks, select, menu }: TeamAction
           <small>{view ? '协作记录' : '项目记录'}　/　{t.repo.source?.split('/').pop()}</small>
           <h2>{t.title}</h2>
           <div className="row"><span className="badge">{view?.status || t.state}</span>
-            <button className="primary end" onClick={() => view ? team(t.id) : select(t.id, 0)}>打开原任务<ArrowUpRight /></button></div>
+            <button className="primary end" disabled={blocked} onClick={() => view ? team(t.id) : select(t.id, 0)}>打开原任务<ArrowUpRight /></button></div>
           {t.goal && <><h3>需求</h3><p>{t.goal}</p></>}
           {t.conditions?.length ? <><h3>验收条件</h3>{t.conditions.map(c => <p key={c.id}>{c.text}</p>)}</> : null}
-          {view?.turns.map(turn => <div className="desk-run" key={turn.id}>
+          {view?.turns.filter(formal).map(turn => <div className="desk-run" key={turn.id}>
             <b>{t.team?.people.find(p => p.role === turn.role)?.title} · 第 {turn.round} 轮 · {turn.verdict || turn.phase}</b>
-            <p>{turn.summary || turn.text}</p></div>)}
+            <p>{turn.summary || (turn.active ? progress(turn) : "暂无交付摘要")}</p></div>)}
           <h3>版本记录</h3>
-          {t.versions.map((v, i) => <button key={i} className="ac-history" onClick={() => select(t.id, i + 1)}>
+          {t.versions.map((v, i) => <button key={i} className="ac-history" disabled={blocked} onClick={() => select(t.id, i + 1)}>
             <GitBranch /><b>v1.{i+1}</b><span>{v.head?.slice(0, 9)}</span><small>{(v.diff?.length || 0) + (v.untracked?.length || 0)} 项变更</small><span className="end">只读回看</span>
           </button>).reverse()}
         </div> : <div className="ac-blank"><FolderGit2 /><h2>{q ? '没有匹配的记录' : '还没有项目记录'}</h2><p>项目对话、协作任务及其版本将在这里显示。</p></div>}

@@ -72,8 +72,15 @@ export function TaskCenter({ launch, consumed, goalCreated, data, queue, chosen,
   const [templates, openTemplates] = useState(false)
   const [quick, openQuick] = useState(false)
   const [initialGoal, seed] = useState('')
+  const [launchHint, explain] = useState('')
   useEffect(() => {
     if (!launch || data.parallel) return
+    if (editing || quick || templates || sending.current) {
+      explain('请先完成或取消当前操作，再打开其他流程。')
+      consumed?.()
+      return
+    }
+    explain('')
     if (launch.mode === 'quick') {
       seed(launch.goal || '')
       openQuick(true)
@@ -167,6 +174,7 @@ export function TaskCenter({ launch, consumed, goalCreated, data, queue, chosen,
       {!editing && teams.length > 0 && <button className="quiet" aria-label="新建协作" disabled={off} onClick={start}>新建协作</button>}
       {!editing && teams.length > 0 && <button className="primary" disabled={off} onClick={() => openQuick(true)}><Plus />一句话新建</button>}
     </header>
+    {launchHint && (editing || quick || templates || busy) && <p role="status">{launchHint}</p>}
     {quick && <Modal title="一句话新建" close={() => { if (!busy) cancelQuick() }}>
       <div className="wf-setup"><WorkflowSetup initialGoal={initialGoal} list={list} cancel={cancelQuick} {...creation}
         agents={agents} notice={creationNotice} create={createQuick} /></div>

@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AlertTriangle, Menu, MessageSquare, PanelRight, Plus, RefreshCw } from 'lucide-react'
-import { tone } from './views'
+import { Modal, tone } from './views'
 import { ChangesPane, NewTask, RepoAcceptance, RepoApproval, RepoTask, ReviewsPane, staleBanner, taskForDisplay } from './repo'
 import { ChatGoal, ChatTab, mentionFile, NewChat, PlanPanel } from './chat'
 import { liveReplies } from './chat-live'
@@ -53,6 +53,8 @@ function App() {
   const [collapsed, foldList] = useState(false)
   const [inspector, inspect] = useState<Inspector>()
   const [searching, search] = useState(false)
+  const picking = useRef<{ id: string; task: string; history: number; dest: Page } | null>(null)
+  const [switching, switchTask] = useState(false)
   const [launch, prepare] = useState<Launch>()
   const [goal, describe] = useState('')
   const [workPane, inspectFile] = useState<Pane>('changes')
@@ -115,6 +117,8 @@ function App() {
         creatingWith.current = null
         creatingProject.current = null
         setCreation((state) => state === 'pending' ? 'unknown' : state)
+        picking.current = null
+        switchTask(false)
         disconnect(true)
         return
       }
@@ -124,6 +128,20 @@ function App() {
       const request = creatingProject.current
       const reply = request?.id === msg.id ? request : null
       const current = d && d.serial > latest.current.serial && !d.outage
+      const pick = picking.current
+      // 等选择命令自己的新投影，不能把旧任务的输入框和批准按钮当成目标任务。
+      const picked = pick && (pick.id === msg.id || d?.outage)
+      const matches = picked && current && !msg.error && d.selected === pick.task &&
+        (d.history ?? 0) === pick.history && d.tasks.some(t => t.id === pick.task && t.type === 'repo')
+      if (picked) {
+        picking.current = null
+        switchTask(false)
+        if (matches) turn(pick.dest)
+        else {
+          turn('home')
+          warn(msg.error || '未确认切换结果，请重新选择任务。')
+        }
+      }
       // 刷新、切换任务或迟到的回执都不能收走草稿。结果不明时只允许复制和关闭。
       const created = reply && current && !msg.error && d.selected && !reply.previous.has(d.selected) &&
         d.tasks.some((task) => task.id === d.selected && task.type === 'repo' && !task.team &&
@@ -142,7 +160,7 @@ function App() {
       }
       if (!d || d.serial <= latest.current.serial) return
       if (msg.id) settleDraft(d, msg.id, msg.error)
-      if (latest.current.epoch !== d.epoch || !msg.id) warn('')
+      if ((!picked || matches) && (latest.current.epoch !== d.epoch || !msg.id)) warn('')
       latest.current.serial = d.serial
       latest.current.epoch = d.epoch
       stream.update(d)
@@ -212,13 +230,15 @@ function App() {
   const chat = t?.mode === 'chat'
   const select = (task: string, h = 0, dest: Page = '') => {
     // 失联后只能返回窗口里已打开的任务，不能再请求切换或重读。
-    if (lost && task !== t?.id) return
+    if (picking.current || (lost && task !== t?.id)) return
     toggle(false)
-    turn(dest)
     inspect(undefined)
     setCarry(undefined)
-    if (lost) return go(0)
-    send('select', { task, history: h })
+    if (lost) { turn(''); show(false); return }
+    const id = crypto.randomUUID()
+    picking.current = { id, task, history: h, dest }
+    switchTask(true)
+    send('select', { id, task, history: h })
   }
   const n = (history ? data.history : 0) || t?.versions.length || 0
   const v = t?.versions[n - 1]
@@ -380,7 +400,8 @@ function App() {
         lost={lost} failure={failure} count={queue.items.size} generating={boards.active > 0} open={open} configure={configureModels}
         visit={visit} select={id => select(id, 0, standard ? page : '')} />
       {page === 'library' ? (
-        <DeliveryLibrary queue={queue} tasks={tasks} team={toTeams} select={select} menu={drawerButton} />
+        <DeliveryLibrary queue={queue} tasks={tasks} team={toTeams} blocked={!!failure} menu={drawerButton}
+          select={(id, history) => { inspectFile('changes'); select(id, history, 'workspace') }} />
       ) : page === 'teams' ? (
         <Boundary>
           <TaskCenter launch={launch} consumed={() => prepare(undefined)} goalCreated={() => describe('')} data={data} queue={queue} send={send} blocked={!!failure} notice={failure || error} menu={drawerButton}
@@ -427,12 +448,12 @@ function App() {
                 aria-label="切换版本"
                 disabled={lost}
                 value={data.history}
-                onChange={(e) => select(t.id, Number(e.target.value))}
+                onChange={(e) => select(t.id, Number(e.target.value), page)}
               >
                 <option value={0}>{t.scanError || failure ? '当前待核实' : '当前 v1.' + t.versions.length}</option>
                 {t.versions.map(
                   (_, i) =>
-                    (i < t.versions.length - 1 || t.scanError || failure) && (
+                    (i < t.versions.length - 1 || data.history === i + 1 || t.scanError || failure) && (
                       <option value={i + 1} key={i}>
                         历史 v1.{i + 1}
                       </option>
@@ -504,7 +525,7 @@ function App() {
                 </Boundary>
               </div>
             )}
-            {m.t.preview && !m.locked && <RepoApproval m={m} />}
+            {!switching && m.t.preview && !m.locked && <RepoApproval m={m} />}
           </>
         )}
       </main>
@@ -519,11 +540,12 @@ function App() {
           if (workspace) inspectFile(key)
           else { setPane(key); show(!hasPanel || !!inspector || key !== at) }
         }} />
-      {searching && <Palette data={data} tasks={tasks} skills={library.list} queue={queue} visit={visit}
+      {searching && <Palette blocked={!!failure} data={data} tasks={tasks} skills={library.list} queue={queue} visit={visit}
         close={() => search(false)} configure={configureModels} select={(id, file) => {
           if (file) inspectFile('changes')
           select(id, 0, file ? 'workspace' : '')
         }} />}
+      {switching && <Modal title="正在打开任务" close={undefined}><p role="status">正在核对选中的任务和版本…</p></Modal>}
       {handoff && <HandoffCenter key={handoff.task} h={handoff} send={send} error={failure || error} blocked={!!failure}
         dismiss={lost ? () => keepHandoff(undefined) : undefined} />}
       {creating === 'task' && (
