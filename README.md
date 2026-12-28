@@ -106,6 +106,14 @@ For a unique match on the same account and model, choose 更新旧版授权 (Upd
 3. **Approve changes.** With a model service, you approve every patch and every command. Codex edits the task worktree directly inside its sandbox and asks only when it needs network access or wants to write elsewhere.
 4. **Review and accept.** Request a review under 变更 (Changes) in the right panel, then record your evidence for each criterion under 验收 (Acceptance).
 
+**Resume after an interruption**
+
+- A model check interrupted by shutdown may already have been billed. Check the provider’s usage history, then [open model settings](docs/assets/desk-recovery-check.png) to confirm another check if needed. Restarting never resumes a check automatically.
+- If a process exited with an unknown result, inspect the worktree and usage first. Review the destination and possible charge before retrying. Cancel sends nothing.
+- Retrying the original turn keeps returned steering text separate. Edit and send it yourself, save it in 下一轮, or select 已处理，不发送 to release the return marker. Ordinary drafts live in the current window.
+
+![The retry dialog shows the recipient and keeps the returned text separate](docs/assets/desk-recovery-retry.png)
+
 **Steer now or save for later**
 
 - Use 插话 to send a correction to the running executor. Once handed to the executor, it cannot be withdrawn from the draft queue.
