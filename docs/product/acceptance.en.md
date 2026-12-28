@@ -4,6 +4,16 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a21-inbox-focus"></a>
+
+## Inbox answers and usage details · 2026-12-28
+
+[#223](https://github.com/iquhe/corvix/issues/223) was verified at `50ec9aa`. Corvix was used to implement current-question selection in an isolated copy. One development run and two read-only runs checked the same delivery. Acceptance persisted after restart.
+
+- The inbox was tested with both a standard collaboration and a workflow at 720×520, 1024×720, 1280×810, 1359×810, 1360×810, 1366×768, 1440×900 and 1536×960. Both tasks included three criteria, a real change in a temporary worktree and multiline questions from two roles. All 32 measurements across empty and 840-character drafts showed the question, editor and preview button inside the initial viewport without horizontal overflow. A long answer survived preview cancellation and a round trip to the agent conversation. Normal navigation did not force a scroll.
+- Two consecutive HTTP 429 responses from a loopback service produced a single expandable message with timestamps and redacted details. The usage panel states the scope of its totals. An unknown amount does not imply free use. Returning to verify an interrupted planning request neither resends it nor acknowledges it automatically.
+- Computer Use covered a visible, isolated Mac window. Electron replay separately covered eight sizes, Tab navigation and simulated composition events. Independent testing and architecture review passed. Node 22.14 ran 1,092 automated tests, 11 upgrade scenarios, 32 desktop scripts and 10 extra modes. No metered provider was used.
+
 <a id="a21-first-use"></a>
 
 ## First use and missing roles · 2026-12-28

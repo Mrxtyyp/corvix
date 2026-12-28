@@ -110,6 +110,10 @@ For a unique match on the same account and model, choose 更新旧版授权 (Upd
 
 If a plan needs a developer, select [补充开发岗](docs/assets/desk-fill-role.png). From a project conversation the editor can reuse its project and model reference. Roles start read-only. Verify the directory and explicitly enable isolated worktree edits when needed. Save, then select 返回计划 and review the assignments and permissions before dispatch. Canvas shares the same service list and shows image and video fields first.
 
+**Review costs and rate limits**
+
+Consecutive HTTP 429 errors show a count. Expand the notice for times, redacted details and exit status. Retries are manual. [Usage and costs](docs/assets/desk-usage.png) covers local tasks, consultations, preparation and independent reviews. Expand 最近运行 for individual entries. Unknown amounts may still be billed. The total excludes planning assistance, remote checks, canvas generation and the official credits ledger. If a planning request has an unknown result, open its verification section from Home, Inbox or Usage and check the provider’s records first.
+
 **Resume after an interruption**
 
 - A model check interrupted by shutdown may already have been billed. Check the provider’s usage history, then [open model settings](docs/assets/desk-recovery-check.png) to confirm another check if needed. Restarting never resumes a check automatically.
@@ -196,6 +200,12 @@ A collaboration chat opens with the goal, acceptance criteria, round, version an
 After closing the plan dialog, reopen it from the same place in the current window to check the latest reply and cost. Editing the goal leaves the old reply available for reference only. If the outcome is unknown, check your provider bill or credit history before selecting 已核实上次请求，不重发. Restarting the app will never resend the request automatically.
 
 **Dispatch separately.** 创建并预览 saves the task locally and opens a preview of the first batch. Cancel to keep the task without sending work. Each batch needs its own approval.
+
+**Answer a collaboration question**
+
+Choose 待答复 in the inbox to see who asked, the round, the version and the question first. Select the role to check its conversation and return to continue typing. Expand the task background and acceptance criteria as needed. Opening a task normally preserves its usual layout. Preview sends nothing. Check the recipients, material and potential cost before confirming. Approvals and uncertain actions from ordinary chats remain in those chats.
+
+[Standard answer in a small window](docs/assets/desk-reply-small.png) · [Workflow answer in a small window](docs/assets/desk-node-reply-small.png)
 
 **Keep writing after checking context**
 
