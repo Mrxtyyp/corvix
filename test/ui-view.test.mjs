@@ -1328,3 +1328,55 @@ test('任务中心只在普通复验再次派发时提示接收方和计费，�
   assert.match(plainText(skipped), /未派发.*预览内容/)
   assert.doesNotMatch(skipped, /发出的内容|tokens|金额未知|再次计费/)
 })
+
+test('新版工作台：普通复验的待答复与待核实在首页、收件箱和任务中心一致', () => {
+  const people = ['dev','qa','arch'].map(role => ({ id: role, role, title: role, access: 'read' }))
+  const team = { people, limit: 2, at: 1 }
+  const tasks = [model({ team, operations: ['qa','arch','ask'].map(id => ({ id, ended: 4 })) }).t]
+  const turn = { id: 'qa', kind: 'check', task: 't1', role: 'qa', round: 1, phase: '正常退出', verdict: '提问' }
+  for (const question of [true, false]) {
+    const turns = [
+      { ...turn, role: 'arch', id: 'arch', verdict: '通过' },
+      question ? turn : { ...turn, phase: '执行超时', verdict: undefined },
+      { ...turn, id: 'ask', kind: 'ask', summary: '别把咨询当成正式复验' },
+    ]
+    const teams = [{ id: 't1', turns, status: '待审批', stage: 'check', roles: ['qa'], round: 1, label: '复验缺少结论' }]
+    const queue = ui.taskQueue({ tasks, teams })
+    const home = plainText(render(ui.Assistant, { queue, value: '' }))
+    const inbox = plainText(render(ui.InboxPanel, { queue }))
+    const center = plainText(render(ui.TaskCenter, { data: { ...data(), tasks, teams }, queue, chosen: 't1', send: assert.fail }))
+    for (const page of [home, inbox, center]) assert.match(page, question ? /待答复/ : /待核实/)
+    for (const page of [inbox, center]) {
+      assert.match(page, question ? /等待你答复/ : /复验缺少结论/)
+      if (question) assert.doesNotMatch(page, /复验缺少结论/)
+    }
+    assert.doesNotMatch(home + inbox, /别把咨询当成正式复验/)
+    assert.match(center, /本次复验仅发给测试。.*再次计费/)
+  }
+})
+
+test('协作会话按原派发记录展示简报，正式结论只能来自同一操作，普通消息不被识别为派发', () => {
+  const agent = { id: 'architect', title: '技术架构师' }
+  const hash = 'a'.repeat(64)
+  const task = model({ id: 'parent', title: '订单导出', goal: '请验证原有列顺序', conditions: [{ id: 'C1', text: '空值仍可导出' }],
+    team: { at: 1, people: [{ ...agent, role: 'arch' }] } }).t
+  const text = '订单导出\n\n需求\n请验证原有列顺序\n\n验收条件\nC1 空值仍可导出\n\n第 1 轮 · v1.2 · ' + hash + '\n\n内部派发正文'
+  const op = { id: 'op2', kind: 'chat', phase: '正常退出', consumed: 3, ended: 4 }
+  const turn = { ...op, role: 'arch', kind: 'check', task: 'child', round: 1, version: 2, hash, text, verdict: '通过', summary: '检查完成。\n[通过]' }
+  const messages = [{ id: 'q', at: 1, kind: 'user', text }, { id: 'r', op: op.id, at: 3, kind: 'assistant', text: turn.summary }]
+  const show = (changes = {}, linked = true) => {
+    const m = model({ id: 'child', chat: { agent }, operations: [op], parentTeam: linked ? task.id : undefined })
+    return render(ui.ChatTab, { m, data: { ...data(), chat: { task: m.t.id, items: messages }, tasks: [task,m.t] },
+      collaboration: linked ? { task, view: { id: task.id, turns: [{ ...turn, ...changes }] } } : undefined, error: '', mentioned: 0 })
+  }
+  const page = show()
+  assert.match(page, /class="dispatch-brief"/)
+  assert.match(page, /<details[^>]*>[\s\S]+?内部派发正文[\s\S]+?<\/details>/)
+  assert.doesNotMatch(page.replace(/<details[\s\S]*?<\/details>/g, ''), /内部派发正文|a{64}|\[通过\]/)
+  assert.match(page, /class="turn-verdict good"/)
+  for (const changes of [{ skipped: true }, { active: true }, { kind: 'ask' }, { id: 'another' }, { task: 'other' }, { phase: '非零退出' }, { summary: '不同的回复' }]) {
+    assert.doesNotMatch(show(changes), /class="turn-verdict good"/)
+  }
+  assert.doesNotMatch(show({}, false), /class="dispatch-brief"|class="turn-verdict/)
+  assert.match(show({}, false), /内部派发正文/)
+})

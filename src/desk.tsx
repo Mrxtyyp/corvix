@@ -6,6 +6,7 @@ import { sections, when, type Destination } from './sidebar'
 import { Avatar } from './avatar'
 import { Modal } from './views'
 import type { taskQueue } from './task-queue'
+import { inboxDescription } from './task-inbox'
 import { money, tokens, totalMoney, totalTokens, type Usage } from './usage'
 
 type Queue = ReturnType<typeof taskQueue>
@@ -194,7 +195,7 @@ export function InboxPanel({ queue, team, close, blocked }: TeamActions & { clos
           const action = queue.items.get(t.id)
           return <button key={t.id} onClick={() => team(t.id)}>
             <div><span className={'badge ' + (action ? 'yellow' : view.status === '已完成' ? 'green' : '')}>{action?.label || view.status}</span><small>{when(t.team!.closed?.at ?? view.turns.at(-1)?.at ?? t.team!.at)}</small></div>
-            <b>{t.title}</b><span>第 {view.round} 轮 · {action?.label === '待答复' && view.status === '失败' ? '等待你答复' : view.label || view.status}</span>
+            <b>{t.title}</b><span>第 {view.round} 轮 · {inboxDescription(view, action?.label)}</span>
           </button>
         })}
       </section>)}

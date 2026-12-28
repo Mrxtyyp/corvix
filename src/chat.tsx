@@ -7,6 +7,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type R
 import { ArrowDown, ArrowUp, Check, ListChecks, ListOrdered, Loader, MessageSquare, Play, Plus, RotateCcw, Settings as Gear, ShieldCheck, Square, Trash2 } from 'lucide-react'
 import { Modal } from './views'
 import { Avatar } from './avatar'
+import { DispatchBrief, Verdict, confirmedVerdict, dispatchIndex, type Collaboration } from './dispatch-brief'
 import { useChatEdit } from './chat-edit'
 import { AgentPending, PickRepo, RunActions } from './repo'
 import { ModelPicker } from './model-picker'
@@ -64,10 +65,11 @@ export function mentionFile(task: string, path: string) {
 }
 const returned = new Map<string, string>()
 
-export function ChatTab({ m, data, live, error, mentioned, configure, skills, manage }: { m: Model; data: Data; live?: Live; error: string; mentioned: number; configure: () => void; skills: Library; manage: () => void }) {
+export function ChatTab({ m, data, live, error, mentioned, configure, skills, manage, collaboration, backToTeam }: { collaboration?: Collaboration; backToTeam?: () => void; m: Model; data: Data; live?: Live; error: string; mentioned: number; configure: () => void; skills: Library; manage: () => void }) {
   const { t, send, history, failure } = m
   const chat = data.chat?.task === t.id ? data.chat : null
   const items = chat?.items ?? []
+  const dispatches = useMemo(() => dispatchIndex(t, collaboration), [t, collaboration])
   const target = data.chatTarget
   const op = t.op
   const unknown = !!op && /状态未知|失联|待核实/.test(op.phase)
@@ -120,7 +122,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
   return (
     <>
       <div
-        className="talk"
+        className={collaboration ? 'talk team-talk' : 'talk'}
         ref={list}
         onScroll={(e) => {
           const el = e.currentTarget
@@ -144,7 +146,7 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
             </details>
           ) : (
             <Fragment key={group[0].id}>
-              <Item x={group[0]} results={results} live={running(group[0])} m={m} latest={!t.team && !t.parentTeam && group[0].id === lastPlan} />
+              <Item dispatches={dispatches} parent={collaboration?.task} completed={ends.has(group[0].id)} x={group[0]} results={results} live={running(group[0])} m={m} latest={!t.team && !t.parentTeam && group[0].id === lastPlan} />
               {ends.has(group[0].id) && <Usage op={ends.get(group[0].id)!} />}
             </Fragment>
           ),
@@ -181,7 +183,8 @@ export function ChatTab({ m, data, live, error, mentioned, configure, skills, ma
       {history ? (
         <p className="muted middle">正在查看历史版本。切回当前版本后才能继续对话。</p>
       ) : t.team || t.parentTeam ? (
-        <div className="tc-back">{op && !unknown && <RunActions m={m} />}<span>协作对话 · 请在任务中心派发或回复</span></div>
+        <div className="tc-back">{op && !unknown && <RunActions m={m} />}<span>协作记录 · 在任务中心回复或派发</span>
+          {backToTeam && <button className="quiet" onClick={backToTeam}>查看任务</button>}</div>
       ) : (
         <Composer key={t.id + ':' + (target?.ok ? target.bind : '')} m={m} data={data} error={error} mentioned={mentioned} granted={granted} verifying={unknown} blocked={!!failure || unknown || t.readOnly === true} configure={configure} skills={skills} manage={manage} />
       )}
@@ -228,8 +231,15 @@ function Usage({ op }: { op: Op }) {
   )
 }
 
-function Item({ x, results, live, m, latest }: { x: ChatItem; results: Map<string, string | undefined>; live: boolean; m: Model; latest: boolean }) {
+function Item({ x, results, live, m, latest, dispatches, parent, completed }: {
+  dispatches?: ReturnType<typeof dispatchIndex>; parent?: Task; completed?: boolean; x: ChatItem; results: Map<string, string | undefined>; live: boolean; m: Model; latest: boolean }) {
   if (x.kind === 'tool') return null
+  if (x.kind === 'user' && parent && dispatches) {
+    const packet = dispatches.sent.get(x.text)
+    if (packet && packet.kind !== 'ask' && (!x.op || packet.id === x.op) && !x.skills?.length) {
+      return <DispatchBrief item={x} task={parent} turn={packet} />
+    }
+  }
   if (x.kind === 'user')
     return (
       <div className="bubble mine">
@@ -249,10 +259,16 @@ function Item({ x, results, live, m, latest }: { x: ChatItem; results: Map<strin
     )
   if (x.kind === 'step') return <CodexStep x={x} />
   if (x.kind === 'note') return <p className={'note ' + (x.tone ?? '')}>{x.text}</p>
+  const turn = x.op ? dispatches?.operations.get(x.op) : undefined
+  const verdict = completed ? confirmedVerdict(x, turn) : undefined
+  const content = verdict ? x.text.trimEnd().slice(0, -(verdict.length + 2)).trimEnd() : x.text
   return (
     <div className="bubble">
-      <div className="desk-author"><Avatar /><b>{m.t.chat?.agent?.title || m.executor}</b><time>{time(x.at)}</time></div>
-      {x.text && <Rich text={x.text} />}
+      <div className="desk-author"><Avatar icon={turn?.role} /><b>{m.t.chat?.agent?.title || m.executor}</b>
+        {verdict && <Verdict value={verdict} />}
+        <time title={time(x.at)}>{time(x.at).slice(0, 5)}</time>
+      </div>
+      {content && <Rich text={content} />}
       {x.plan && <PlanCard plan={x.plan} from={x.id} m={m} latest={latest} />}
       {x.tone === 'partial' && <span className="small warn">这条回复没有说完</span>}
       {bundle(x, results).map((g) =>

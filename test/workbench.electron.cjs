@@ -82,7 +82,7 @@ async function check() {
   ipcMain.handle('account', (_, action) => {
     if (['status', 'providers'].includes(action)) accountReads.push(action)
     else forbidden.push('account')
-    return {}
+    return action === 'status' ? { site: 'https://corvix.cc' } : {}
   })
   let hold = false, held
   ipcMain.on('command', (event, req) => {
@@ -140,6 +140,50 @@ async function check() {
     assert.equal(await js(() => document.querySelector('.desk-list').offsetWidth), 0)
     await click('[aria-label=切换列表]')
     await see('.desk-list')
+    // 模拟从任务中心打开只读复验会话，原文只能按需展开，伪造的标记不能替代调度结论。
+    const checks = ['列顺序与原始订单一致', '检查空值和重复行'].map((text, i) => ({ id: 'C' + (i + 1), text }))
+    const origin = { ...parent, conditions: checks, goal: '复验导出结果，确保新增备注列后仍保留原始行序。' }
+    const header = [title, '需求\n' + origin.goal, '验收条件\n' + checks.map(x => x.id + ' ' + x.text).join('\n')]
+    const text = [...header, '第 1 轮 · v1.1 · ' + version.hash, '只读复验。核对接口兼容性。'].join('\n\n')
+    const summary = '已核对字段与兼容性。未开启备注时，导出列与旧模板一致。\n[通过]'
+    const op = { id: 'check-arch', kind: 'chat', phase: '正常退出', approved: now - 2000, consumed: now - 1900,
+      ended: now, usage: { input: 100, output: 20 }, tool: { name: 'agent', model: 'official/chat' } }
+    const child = { ...task, id: 'arch-check', parentTeam: parent.id, operations: [op],
+      chat: { access: 'read', agent: { id: 'arch', title: '技术架构师' } } }
+    const turn = { ...view.turns[2], id: op.id, task: child.id, kind: 'check', text, summary }
+    const previous = data
+    data = { ...data, selected: child.id, tasks: [origin, child], teams: [{ ...view, turns: [turn] }],
+      chat: { task: child.id, earlier: 0, items: [
+        { id: 'packet', kind: 'user', text, at: now - 2000 },
+        { id: 'reply', kind: 'assistant', text: summary, at: now, op: op.id },
+      ] } }
+    update()
+    await see('.dispatch-brief')
+    await see('.turn-verdict.good')
+    const checkBrief = () => js(() => {
+      const list = document.querySelector('.team-talk')
+      return [list.innerText.includes('只读复验。核对接口'), list.scrollWidth <= list.clientWidth + 1,
+        list.innerText.includes('检查空值和重复行'), list.innerText.includes('[通过]')]
+    })
+    assert.deepEqual(await checkBrief(), [false, true, true, false])
+    await shot('team-chat')
+    await click('.dispatch-brief summary')
+    assert.equal(await js(() => document.querySelector('.dispatch-brief pre').innerText), text)
+    await click('.dispatch-brief summary')
+    win.setContentSize(720, 520)
+    await frame()
+    assert.deepEqual(await checkBrief(), [false, true, true, false])
+    assert.ok(await js(() => {
+      const bounds = document.querySelector('.team-talk').getBoundingClientRect()
+      const top = document.querySelector('.dispatch-meta').getBoundingClientRect().top
+      const end = document.querySelector('.turn-verdict').getBoundingClientRect().bottom
+      return top >= bounds.top && end <= bounds.bottom
+    }), '窄窗口首屏可见派发轮次及回复结论')
+    await shot('team-chat-narrow')
+    win.setContentSize(1536, 960)
+    data = previous
+    update()
+    await see('.desk-greeting')
     const proposal = '新增订单导出备注'
     await click('.desk-compose textarea')
     await wc.insertText(proposal)
@@ -158,8 +202,27 @@ async function check() {
     await click('.desk-inbox section button')
     await see('.tc-item')
     await shot('teams')
+    // 同一份调度投影在答复与超时之间切换，不让收件箱沿用上一次的副标题。
+    for (const question of [true, false]) {
+      const turns = view.turns.map(t => t.role === 'qa' ? { ...t, kind: 'check', summary: '',
+        phase: question ? '正常退出' : '执行超时', verdict: question ? '提问' : undefined } : t)
+      data.teams = [{ ...view, turns, status: '待审批', label: '复验缺少结论', stage: 'check', roles: ['qa'] }]
+      update()
+      await frame()
+      await click('[aria-label=收件箱]')
+      await see('.desk-inbox section button')
+      const [inbox, detail] = await js(() => ['.desk-inbox', '.tc-next'].map(s => document.querySelector(s).innerText))
+      assert.match(inbox, question ? /待答复[\s\S]*等待你答复/ : /待核实[\s\S]*复验缺少结论/)
+      assert.match(detail, question ? /预览复验答复/ : /预览复验重试/)
+      assert.match(detail, /本次复验仅发给测试。/)
+      await click('[aria-label=关闭收件箱]')
+    }
+    data.teams = [view]
+    update()
+    await frame()
     await rail('agents')
     await see('.ac-person')
+    assert.equal(await js(() => !!document.querySelector('.tc-notice')), false, '不补弹已在任务中心看过的消息')
     await shot('agents')
     await rail('templates')
     await see('.wf-node')
@@ -185,6 +248,7 @@ async function check() {
     assert.deepEqual(accountReads, [])
     await click('.account-entry')
     await see('.account-login')
+    assert.ok(await js(() => document.querySelector('.account-box').innerText.includes('https://corvix.cc')))
     await shot('login')
     await close()
     assert.ok(accountReads.includes('status'))
@@ -200,6 +264,13 @@ async function check() {
     await shot('chat')
     await click('.composer textarea')
     await wc.insertText('保留草稿')
+    data.teams = [{ ...view, status: '待审批', stage: 'check', roles: ['qa'], label: '复验缺少结论',
+      turns: view.turns.map(t => t.role === 'qa' ? { ...t, kind: 'check', verdict: '提问' } : t) }]
+    update()
+    await see('.tc-notice')
+    assert.match(await js(() => document.querySelector('.tc-notice').innerText), /等待你答复/)
+    // 通知显示时右侧收件箱仍需可点击。
+
     await click('[aria-label=收件箱]')
     await click('[aria-label=关闭收件箱]')
     await click('[aria-label=用量与费用]')

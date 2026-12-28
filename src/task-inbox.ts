@@ -21,6 +21,12 @@ function isFinalGate(view: TeamView, task: Task) {
   return !task.team?.flow?.nodes?.some((node) => node.id !== view.gate && !done.has(node.id))
 }
 
+// 问题待答复时，调度器仍可能标为“复验缺少结论”。收件箱和各处通知要明确下一步。
+export function inboxDescription(view: TeamView, action?: string) {
+  if (action === '待答复' && (view.stage === 'check' || view.status === '失败')) return '等待你答复'
+  return view.label || view.status
+}
+
 export function inboxItem(view: TeamView, task: Task): { label: string; priority: number } | null {
   if (task.team?.closed || view.status === '已完成' || view.status === '已关闭') return null
 

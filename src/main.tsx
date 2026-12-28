@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import { AlertTriangle, Menu, MessageSquare, PanelRight, Plus, RefreshCw } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Menu, MessageSquare, PanelRight, Plus, RefreshCw } from 'lucide-react'
 import { Modal, tone } from './views'
 import { ChangesPane, NewTask, RepoAcceptance, RepoApproval, RepoTask, ReviewsPane, staleBanner, taskForDisplay } from './repo'
 import { ChatGoal, ChatTab, mentionFile, NewChat, PlanPanel } from './chat'
@@ -339,6 +339,10 @@ function App() {
   }
   const configureModels = () => { toggle(false); configure('profiles') }
   const drawerButton = <button className="mobile" aria-label="任务导航" onClick={() => toggle(!drawer)}><Menu /></button>
+  const parentId = t?.parentTeam ?? (t?.team ? t.id : undefined)
+  const teamView = parentId && queue.teams.find(x => x.id === parentId)
+  const collaboration = teamView ? { task: queue.tasks.get(teamView.id)!, view: teamView } : undefined
+  const speaker = collaboration?.task.team?.people.find(p => p.id === t?.chat?.agent?.id)
   const assistant = page === 'home' || (page === '' && !m)
   const hasPanel = !!m && standard && side && !workspace
   const wide = hasPanel && !inspector && ['changes', 'reviews', 'accept'].includes(at)
@@ -395,7 +399,7 @@ function App() {
         collapse={narrow || hasList ? toggleList : undefined}
         back={t && !standard ? () => { turn(''); inspect(undefined); toggle(false); show(false) } : undefined} />
       {drawer && <button className="shade" aria-label="关闭任务导航" onClick={() => toggle(false)} />}
-      <TeamNotice data={{ ...data, teams: queue.teams }} show={toTeams} visible={page !== 'teams' && !failure && !drawer && !configuring && !inspector} />
+      <TeamNotice queue={queue} show={toTeams} visible={page !== 'teams' && !failure && !drawer && !configuring && !inspector} />
       <Sidebar page={page} opened={drawer} tasks={tasks} agents={data.agents ?? []} chosen={t} state={state}
         lost={lost} failure={failure} count={queue.items.size} generating={boards.active > 0} open={open} configure={configureModels}
         visit={visit} select={id => select(id, 0, standard ? page : '')} />
@@ -437,10 +441,12 @@ function App() {
       <main>
         <header>
           {drawerButton}
-          {(t?.team || t?.parentTeam) && <button className="quiet agent-return" onClick={() => toTeams(t.parentTeam ?? t.id)}>返回任务中心</button>}
-          {t?.chat?.agent && <button className="quiet agent-return" onClick={() => toAgents(t.chat!.agent!.id)} title="返回智能体中心">{t.chat.agent.title}</button>}
-          {m && <Avatar icon={data.agents?.find(a => a.id === t?.chat?.agent?.id)?.icon} />}
-          <h1 title={t?.title}>{t?.title || (workspace ? '工作区' : '执行会话')}</h1>
+          {parentId && <button className="quiet agent-return" aria-label="返回任务中心" title="返回任务中心" onClick={() => toTeams(parentId)}><ArrowLeft /></button>}
+          {m && <Avatar icon={speaker?.role ?? data.agents?.find(a => a.id === t?.chat?.agent?.id)?.icon} />}
+          <div className="conversation-heading">
+            <h1 title={t?.title}>{collaboration?.task.title || t?.title || (workspace ? '工作区' : '执行会话')}</h1>
+            {t?.chat?.agent && <button className="quiet agent-return" onClick={() => toAgents(t.chat!.agent!.id)} title="查看智能体">{t.chat.agent.title}</button>}
+          </div>
           {t && (
             <>
               {!t.chat?.agent && <span className="small project">{t.repo.source?.split('/').pop()}</span>}
@@ -515,6 +521,7 @@ function App() {
               <div className="center chat" key={t?.id}>
                 <Boundary>
                   <ChatTab m={m} data={data} live={live} error={error} mentioned={mentioned}
+                    collaboration={collaboration} backToTeam={parentId ? () => toTeams(parentId) : undefined}
                     configure={() => t?.chat?.agent && !data.chatTarget?.ok ? toAgents(t.chat.agent.id) : configure('profiles')} skills={library} manage={toSkills} />
                 </Boundary>
               </div>

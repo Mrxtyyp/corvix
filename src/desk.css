@@ -341,3 +341,64 @@
   .shell .tc-next .tc-compose select { max-width: 100%; width: 100% }
   .shell .tc-next .tc-compose textarea { min-height: 120px }
 }
+
+/* 协作投递按本轮材料展示，长正文仍可在原位置展开、选择和复制。 */
+.conversation-heading { min-width: 0 }
+.conversation-heading .agent-return { min-height: 18px; max-width: 100%; display: block; text-align: left; padding: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis }
+.shell .team-talk { padding: 30px max(24px, (100% - 746px) / 2) 40px; gap: 12px }
+.dispatch-brief {
+  flex: none; min-width: 0; margin: 0 0 16px; padding: 22px 24px 0; border: 1px solid #e0e0eb;
+  border-radius: 15px; background: linear-gradient(#faf9ff, #fff 100px); box-shadow: 0 2px 5px #25213a05;
+  overflow-wrap: anywhere; color: var(--cx-text-primary);
+}
+.dispatch-meta, .dispatch-brief summary, .dispatch-brief summary small, .turn-verdict { display: flex; align-items: center; gap: 8px }
+.dispatch-meta { flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--cx-text-muted) }
+.dispatch-meta > b, .dispatch-meta svg { color: var(--violet) }
+.dispatch-meta > b { font-size: 13px; font-weight: 600; margin-right: 3px }
+.dispatch-meta > span + span { border-left: 1px solid #d9dae4; padding-left: 10px; line-height: 13px }
+.dispatch-meta time { margin-left: auto }
+.shell .dispatch-brief h3 { display: block; font-size: 19px; line-height: 1.45; letter-spacing: -.3px; margin: 17px 0 6px }
+.dispatch-brief p { margin: 0; white-space: pre-wrap; font-size: 15px; line-height: 1.7; color: #414253 }
+.dispatch-checks { margin: 16px 0 0; font-size: 14px }
+.dispatch-checks b { font-size: 13px; font-weight: 600; color: var(--muted) }
+.dispatch-checks ol { margin: 7px 0 0; padding: 0; display: grid; gap: 6px }
+.dispatch-checks li { list-style: none; line-height: 1.65; display: grid; grid-template-columns: 21px minmax(0,1fr); gap: 9px; white-space: pre-wrap }
+.dispatch-checks li span { color: #6453b2; background: #f0edff; font-size: 12px; font-weight: 550; text-align: center; line-height: 20px; height: 20px; margin-top: 2px; border-radius: 6px }
+.dispatch-brief details { margin: 19px 0 0; border-top: var(--line) }
+.dispatch-brief summary { cursor: pointer; padding: 12px 0; font-size: 13px; color: var(--muted) }
+.dispatch-brief summary:hover { color: var(--violet) }
+.dispatch-brief summary svg { width: 15px; height: 15px }
+.shell .dispatch-brief summary::before { content: none }
+.dispatch-brief summary small { margin-left: auto; color: var(--cx-text-muted); gap: 5px; font-size: 12px }
+.dispatch-brief details[open] summary > svg { transform: rotate(180deg) }
+.dispatch-brief details[open] .dispatch-more, .dispatch-brief details:not([open]) .dispatch-less { display: none }
+.dispatch-brief pre { padding: 16px; margin: 0 0 18px; user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 44vh; overflow: auto; background: var(--card); font: 13px/1.7 var(--cx-font-sans) }
+.shell .team-talk .desk-author { line-height: 23px; font-size: 15px; flex-wrap: wrap; gap: 10px }
+.shell .team-talk .desk-author b { font-weight: 600 }
+.shell .team-talk .desk-author .desk-avatar { width: 35px; height: 35px; top: 0 }
+.turn-verdict { display: inline-flex; border-radius: 6px; font-size: 12px; gap: 4px; padding: 0 7px; line-height: 22px; font-weight: 550 }
+.turn-verdict.good { color: var(--cx-success-text); background: var(--cx-success-bg) }
+.turn-verdict.attention { color: var(--cx-warning-text); background: var(--cx-warning-bg) }
+.shell .turn-verdict svg { width: 13px; height: 13px; stroke-width: 2.2 }
+.team-talk .usage { margin: 0 0 15px 47px; gap: 0 12px; font-size: 12px }
+.team-talk .usage span { white-space: normal; overflow-wrap: anywhere }
+.team-talk + .tc-back { padding: 9px max(18px, (100% - 746px) / 2); background: #fafafd; color: var(--cx-text-muted); font-size: 13px; justify-content: flex-start }
+.team-talk + .tc-back > button.quiet { margin-left: auto; color: var(--violet) }
+@media (max-width: 940px) {
+  .shell .team-talk { padding: 18px 16px 24px }
+  .dispatch-brief { padding: 15px 16px 0 }
+  .dispatch-brief details { margin-top: 14px }
+  .shell .dispatch-brief h3 { margin-top: 10px; font-size: 17px }
+}
+
+@media (max-height: 630px) {
+  .shell .team-talk { padding-block: 12px; gap: 6px }
+  .team-talk .dispatch-brief { padding-top: 11px; margin-bottom: 8px }
+  .shell .team-talk .dispatch-brief h3 { margin: 7px 0 3px; font-size: 17px }
+  .team-talk .dispatch-checks { margin-top: 8px }
+  .team-talk .dispatch-checks ol { margin-top: 4px; gap: 3px }
+  .team-talk .dispatch-brief details { margin-top: 9px }
+  .team-talk .dispatch-brief summary { padding-block: 8px }
+  .team-talk .usage { margin-bottom: 2px }
+  .team-talk + .tc-back { padding-block: 5px }
+}

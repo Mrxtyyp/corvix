@@ -89,6 +89,8 @@ For a unique match on the same account and model, choose 更新旧版授权 (Upd
 
 ![Sign in, authorize a device or continue locally.](docs/assets/desk-login.png)
 
+![An example user reviews the new authorization before updating the saved service. No model request is sent.](docs/assets/desk-account-migration.png)
+
 ### Try the canvas
 
 ![Local canvas and connected cards](docs/assets/desk-canvas.png)
@@ -143,6 +145,12 @@ Each chat starts read-only and requires recipient consent. Use a private space, 
 ![Member settings and recent role activity.](docs/assets/desk-agents.png)
 
 ### Task center
+
+A collaboration chat opens with the goal, acceptance criteria, round and version. Select 查看派发原文 to inspect the original instructions and version fingerprint. Verdicts come from the recorded run. A separate question cannot replace a formal review. Select 查看任务 to return to the task.
+
+![Collaboration brief with numbered checks and the architect’s verdict](docs/assets/desk-team-chat.png)
+
+[See the 720 × 520 window](docs/assets/desk-team-chat-narrow.png)
 
 **Start with one sentence.** Open 一句话新建 in the task center and describe the job. Corvix suggests a title, a workflow and existing agents locally. Check the project and switch roles or workflows as needed. 创建并预览 creates one local task and opens the first dispatch preview. Canceling keeps the task. Only explicit approval sends work to a model. Use 新建协作 or 流程模板 for more control.
 

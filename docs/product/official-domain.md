@@ -2,7 +2,7 @@
 
 [中文说明](../../README.zh-CN.md) · [English](../../README.md) · [任务 #39](https://github.com/iquhe/corvix/issues/39)
 
-新版固定使用 `https://corvix.cc`。在桌面端点击「登录 / 注册」，可以使用已有账号。无需重新注册。未登录仍可使用本地项目、自备模型和 CLI。
+新版固定使用 `https://corvix.cc`。在浅色工作台点击左下角头像打开「登录 / 注册」，可以使用已有账号。无需重新注册。未登录仍可使用本地项目、自备模型和 CLI。
 
 ## 入口核对
 

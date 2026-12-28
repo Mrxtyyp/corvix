@@ -10,6 +10,7 @@ import { WorkflowEditor } from './workflow-editor'
 import { WorkflowRun, WorkflowSetup } from './workflow-run'
 import { teamLimits } from './quick-task'
 import { taskQueue } from './task-queue'
+import { inboxDescription } from './task-inbox'
 import { ReviewFiles } from './task-center-files'
 import { when } from './sidebar'
 
@@ -21,27 +22,29 @@ const filters = ['全部', '待开始', '执行中', '待审批', '已完成', '
 const color = (v: string) => v === '已完成' ? 'green' : v === '失败' ? 'red' : v === '待审批' ? 'yellow' : ''
 
 // 只提示状态变化，首次载入和重复投影不会重放旧通知。
-export function TeamNotice({ data, show, visible }: { data: Data; show: (id: string) => void; visible: boolean }) {
+export function TeamNotice({ queue, show, visible }: { queue: ReturnType<typeof taskQueue>; show: (id: string) => void; visible: boolean }) {
   const before = useRef(new Map<string, string>())
   const [id, notify] = useState('')
   useEffect(() => {
+    // 用户正在看任务、收件箱或弹窗时，只吸收最新状态，不在离开页面后补弹旧通知。
+    if (!visible) notify('')
     const next = new Map<string, string>()
-    for (const t of data.teams ?? []) {
-      const key = [t.round, t.status, t.label].join('-')
+    for (const t of queue.teams) {
+      const key = [t.round, t.status, inboxDescription(t, queue.items.get(t.id)?.label)].join('-')
       next.set(t.id, key)
-      if (before.current.has(t.id) && before.current.get(t.id) !== key && ['待审批', '失败', '已完成'].includes(t.status)) notify(t.id)
+      if (visible && before.current.has(t.id) && before.current.get(t.id) !== key && ['待审批', '失败', '已完成'].includes(t.status)) notify(t.id)
     }
     before.current = next
-  }, [data.teams])
+  }, [queue, visible])
   useEffect(() => {
     if (!id) return
     const timer = setTimeout(() => notify(''), 6500)
     return () => clearTimeout(timer)
   }, [id])
-  const current = data.teams?.find((x) => x.id === id)
+  const current = queue.teams.find((x) => x.id === id)
   if (!visible || !current || current.status === '执行中') return null
   return <button className="tc-notice" onClick={() => { show(id); notify('') }}>
-    <ListChecks /><span role="status">{data.tasks.find((t) => t.id === id)?.title} · {current.label}</span><ChevronRight />
+    <ListChecks /><span role="status">{queue.tasks.get(id)?.title} · {inboxDescription(current, queue.items.get(id)?.label)}</span><ChevronRight />
   </button>
 }
 type Props = {
@@ -215,10 +218,9 @@ export function TaskCenter({ launch, consumed, goalCreated, data, queue, chosen,
                 const t = tasks.get(x.id)!
                 const action = items.get(x.id)?.label
                 const label = filter === '待我处理' ? action : x.status
-                const replying = action === '待答复' && (x.status === '失败' || x.stage === 'check')
                 return <button className="tc-item" key={x.id} aria-current={x === view || undefined} onClick={() => choose(x.id)}>
                   <span><small className={'mark ' + color(x.status)}>{label}</small><small>{when(t.team!.closed?.at ?? x.turns.at(-1)?.at ?? t.team!.at)}</small></span>
-                  <b>{t.title}</b><small>第 {x.round} 轮 · {replying ? '等待你答复' : x.label}</small>
+                  <b>{t.title}</b><small>第 {x.round} 轮 · {inboxDescription(x, action)}</small>
                 </button>
               })}</div>
               {tasks.get(view.id)?.team?.flow
@@ -430,7 +432,7 @@ function Detail({ view, tasks, data, submit, open, off, send, action }: {
         <small>{p.access === 'write' ? '可写' : '只读'} · {last?.verdict ?? last?.phase ?? '等待派发'}</small></div>
     })}</div>
     <div className="tc-next">
-      <div className="row" role="status"><b>{replying ? '等待你答复' : view.label}</b><small className="end" title={v.hash}>v1.{parent.versions.length} · {v.hash.slice(0, 8)}</small></div>
+      <div className="row" role="status"><b>{inboxDescription(view, action)}</b><small className="end" title={v.hash}>v1.{parent.versions.length} · {v.hash.slice(0, 8)}</small></div>
       {parent.issue && <p>{parent.issue}</p>}
       {live.some((x) => x.phase === '等待进程组退出') && <small>回执已保存。进程全部退出后，系统会自动核对交付版本。</small>}
       {live.map((x) => <button key={x.id} disabled={off} onClick={() => open(x.task)}>{member(x.role).title} · {

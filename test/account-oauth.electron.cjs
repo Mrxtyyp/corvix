@@ -79,6 +79,10 @@ app.whenReady().then(async () => {
     for (let i = 0; i < 300 && !(await js('!!document.querySelector(".account-entry")')); i++) await wait(25)
     await js('document.querySelector(".account-entry").click()')
     await see(/官网已迁移至 corvix.cc/)
+    assert.equal(await js('document.documentElement.dataset.theme'), 'light')
+    assert.equal(await js('document.activeElement?.name'), 'login')
+    assert.ok(await js('!!document.querySelector(".login-intro")?.offsetWidth'))
+    assert.doesNotMatch(await text(), /103\.171\.35\.27|p-aabb1122/)
     await click('前往官网注册')
     assert.equal(opened.at(-1), 'https://corvix.cc/register')
 

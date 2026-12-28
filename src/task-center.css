@@ -48,7 +48,7 @@
 .tc-line > div::before { content: ''; position: absolute; top: 8px; left: -5px; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
 .tc-line > div:first-child::before { background: var(--cx-accent-400); }
 .tc-back { padding: 12px 18px; border-top: var(--line); color: var(--muted); flex-wrap: wrap; }
-.tc-notice { position: fixed; z-index: 12; top: 60px; right: 18px; max-width: min(430px,90vw); background: var(--raise); border: var(--line); padding: 12px; }
+.tc-notice { position: fixed; z-index: 12; top: calc(var(--bar) + 68px); right: calc(var(--tools) + 12px); max-width: min(430px,90vw); background: var(--raise); border: var(--line); padding: 12px; }
 .tc-notice span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tc dialog:has(.tc-consent) { width: min(700px,94vw); }
 .tc-consent { margin: 14px 0; overflow-y: auto; max-height: 58vh; overflow-wrap: anywhere; }
