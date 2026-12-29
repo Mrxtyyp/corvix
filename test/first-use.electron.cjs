@@ -68,6 +68,22 @@ async function run() {
       await frame()
     }
     await shown('.first-use')
+    await w.command('settings', { action: 'toggle-cli', cliId: 'codex', enabled: false })
+    await click('智能体管理')
+    await click('从空白开始')
+    await until(() => js(() => document.querySelector('.ac-editor')?.innerText.includes('在终端智能体中启用 Codex')), '停用后未预填')
+    await click('管理模型与工具')
+    await shown('[data-cli=codex] .cli-path')
+    await click('启用 Codex')
+    await until(() => js(() => document.querySelector('[data-cli=codex] [role=switch]:enabled')?.getAttribute('aria-checked') === 'true'), '启用后检测结束')
+    await click('关闭', 'dialog')
+    await until(() => js(() => {
+      const editor = document.querySelector('.ac-editor')
+      return editor && !editor.innerText.includes('在终端智能体中启用 Codex') &&
+        editor.querySelector('.model-choice')?.innerText.includes('选择已配置的模型或工具')
+    }), '恢复后指引已更新，不替用户选择')
+    await click('取消', '.ac-footer')
+    await click('对话与 Corvix 助手')
     await click('连接模型服务', '.first-use')
     await shown('.service-editor')
     const order = () => js(() => [...document.querySelectorAll('.service-heading h3')].map(x => x.textContent))

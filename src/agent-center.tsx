@@ -268,6 +268,8 @@ function AgentEditor({ editor, data, send, pending, blocked, cancel, save, setti
   const api = executor?.kind === 'api'
   const selectedModel = executor && roleOption(data, executor)
   const cliIssue = cliProblem(data, executor ?? blank.executor)
+  const chooseHint = cliDisabled(data.settings, blank.executor)
+    ? '请选择已配置的模型，或在终端智能体中启用 Codex。' : '请选择已配置的模型或工具。'
   const permissions = !executor ? '' : !api ? 'Codex 可在沙箱内运行命令，沙箱不限制读取范围。'
     : access === 'read' ? '此岗位只能读取，不能提交补丁或执行命令。'
     : form.commands ? '补丁和命令必须经你逐次批准。' : '每次补丁都须经你批准，命令已禁用。'
@@ -320,7 +322,7 @@ function AgentEditor({ editor, data, send, pending, blocked, cancel, save, setti
           <section>
             <div className="row"><h3>执行方式与模型</h3><button className="link end" disabled={busy} onClick={() => settings(cliIssue && !executor ? 'codex' : cliIssue && executor?.kind === 'cli' ? executor.cliId ?? executor.tool : undefined)}>管理模型与工具</button></div>
             {data.settings && <ModelPicker settings={data.settings} usage="agent" disabled={busy} value={executor} label="智能体的模型或工具" change={(value) => change({ executor: value })} />}
-            <small>{!executor ? '请选择已配置的模型，或在终端智能体中启用 Codex。' : !selectedModel ? cliIssue || '原模型已不可用，请重新选择。' : api ? selectedModel.reason || '已通过工具调用检测，使用该服务已保存的密钥。' : cliIssue ? cliIssue + ' 可先保存，配置后再启动。' : '使用本机 Codex 登录。工具路径在“模型与工具”统一管理。'}</small>
+            <small>{!executor ? chooseHint : !selectedModel ? cliIssue || '原模型已不可用，请重新选择。' : api ? selectedModel.reason || '已通过工具调用检测，使用该服务已保存的密钥。' : cliIssue ? cliIssue + ' 可先保存，配置后再启动。' : '使用本机 Codex 登录。工具路径在“模型与工具”统一管理。'}</small>
           </section>
           <section>
             <h3><FolderOpen />工作目录与权限</h3>
