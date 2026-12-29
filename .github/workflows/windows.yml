@@ -32,6 +32,8 @@ jobs:
           npm run runtime
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run build
+      - name: 核对 Windows 安装清单
+        run: python -B -m unittest discover -s scripts/windows -v
       - name: 校验本机路径、数据目录和 Git 工作树
         run: node --test test/desktop-platform.test.mjs
       - name: 打开工作台并在新进程重开画布
@@ -59,12 +61,12 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 3
         run: node --test --test-name-pattern="只读实测：同源路径交集" test/parallel.test.mjs
-      - name: 构建 Windows 预览包并两次启动
+      - name: 构建 Windows MSI 和 ZIP 并两次启动
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: |
           $zip = Get-ChildItem $env:ELECTRON_CONFIG_CACHE -Recurse -Filter 'electron-v*-win32-x64.zip' | Select-Object -First 1
           if (!$zip) { throw '缺少锁定的 Electron 归档' }
-          python -B scripts/windows/package.py --electron-zip $zip.FullName
+          python -B scripts/windows/package.py --electron-zip $zip.FullName --msi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./scripts/windows/check-package.ps1

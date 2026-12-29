@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
+     xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+  <!-- 版本、包身份和文件清单由 installer.py 生成。目录不允许用户改到数据目录。 -->
+  <Product Name="Corvix" Language="2052" Codepage="936" Manufacturer="Corvix"
+           UpgradeCode="72BE7318-86C4-42D1-A2F9-52594E4838C1">
+    <Package InstallerVersion="500" InstallScope="perUser" InstallPrivileges="limited"
+             Platform="x64" Compressed="yes" SummaryCodepage="936" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="mszip"/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+    <Property Id="ARPURLINFOABOUT" Value="https://corvix.cc/"/>
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="DisableShutdown"/>
+    <Property Id="MSIDISABLERMRESTART" Value="1"/>
+    <Condition Message="请在当前用户下安装 Windows x64 版本。">VersionNT64 AND NOT ALLUSERS</Condition>
+    <Condition Message="已安装相同或更高版本，不能降级。">Installed OR NOT CXNEWER</Condition>
+
+    <!-- 只查询进程，禁止发关闭消息、终止或主动重启。检测和拒绝均早于卸载旧版。 -->
+    <util:CloseApplication Id="CheckDesktop" Target="Corvix.exe" Property="CXDESKTOP"
+        CloseMessage="no" ElevatedCloseMessage="no" RebootPrompt="no"/>
+    <util:CloseApplication Id="CheckTask" Target="CorvixHost.exe" Property="CXWORKER"
+        CloseMessage="no" ElevatedCloseMessage="no" RebootPrompt="no"/>
+    <CustomAction Id="RequireIdle" Error="Corvix 或后台任务仍在运行。请先保存工作、结束任务并退出应用，再重试。"/>
+    <InstallExecuteSequence>
+      <Custom Action="WixCloseApplications" Before="InstallValidate">1</Custom>
+      <Custom Action="RequireIdle" After="WixCloseApplications">CXDESKTOP OR CXWORKER</Custom>
+      <RemoveExistingProducts After="InstallInitialize"/>
+    </InstallExecuteSequence>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="DesktopFolder"/>
+      <Directory Id="ProgramMenuFolder"/>
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="UserPrograms" Name="Programs">
+          <Directory Id="AppFolder" Name="Corvix"/>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Desktop" Title="Corvix" Level="1" Absent="disallow" />
+
+    <UI>
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Microsoft YaHei UI" Size="9"/>
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Microsoft YaHei UI" Size="13"/>
+      <TextStyle Id="WixUI_Font_Title" FaceName="Microsoft YaHei UI" Size="10" Bold="yes"/>
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal"/>
+      <DialogRef Id="ErrorDlg"/>
+      <DialogRef Id="FatalError"/>
+      <DialogRef Id="FilesInUse"/>
+      <DialogRef Id="MsiRMFilesInUse"/>
+      <DialogRef Id="PrepareDlg"/>
+      <DialogRef Id="ProgressDlg"/>
+      <DialogRef Id="UserExit"/>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999">1</Publish>
+      <Dialog Id="ConfirmDesktop" Width="335" Height="188" Title="Corvix 安装程序">
+        <Control Id="Heading" Type="Text" X="18" Y="15" Width="300" Height="24"
+                 Text="{\WixUI_Font_Bigger}安装 Corvix"/>
+        <Control Id="Info" Type="Text" X="18" Y="48" Width="300" Height="52"
+                 Text="仅为当前用户安装，自动创建桌面和开始菜单快捷方式。已有旧版将原位升级。项目、画布和设置保留在本机。"/>
+        <Control Id="Version" Type="Text" X="18" Y="105" Width="300" Height="22"
+                 Text="Windows x64  ·  构建 [ProductVersion]  ·  开发预览"/>
+        <Control Id="Rule" Type="Line" X="0" Y="136" Width="335" Height="1"/>
+        <Control Id="Install" Type="PushButton" X="177" Y="151" Width="67" Height="21" Default="yes" Text="安装">
+          <Publish Event="EndDialog" Value="Return">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="250" Y="151" Width="67" Height="21" Cancel="yes" Text="取消">
+          <Publish Event="EndDialog" Value="Exit">1</Publish>
+        </Control>
+      </Dialog>
+      <InstallUISequence>
+        <Show Dialog="ConfirmDesktop" Before="ProgressDlg">NOT Installed</Show>
+      </InstallUISequence>
+    </UI>
+    <UIRef Id="WixUI_Common"/>
+  </Product>
+</Wix>

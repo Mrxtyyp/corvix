@@ -1,4 +1,4 @@
-"""只生成 Windows x64 本地预览 ZIP，不签名、不上传。"""
+"""生成 Windows x64 预览 ZIP 和可选 MSI，不签名、不上传。"""
 import argparse
 import json
 import os
@@ -17,6 +17,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--electron-zip', type=Path, required=True)
     parser.add_argument('--output', type=Path, default=PROJECT / 'release')
+    parser.add_argument('--msi', action='store_true', help='另外构建当前用户 MSI')
     args = parser.parse_args()
     check(sys.platform == 'win32' and os.environ.get('PROCESSOR_ARCHITECTURE') == 'AMD64', '需要 Windows x64')
     check(not git('status', '--porcelain'), '请先提交工作树改动')
@@ -67,6 +68,9 @@ def main():
                     z.write(f, f.relative_to(tmp))
         with ZipFile(tmp/name) as z:
             check(z.testzip() is None and 'Corvix/Corvix.exe' in z.namelist(),'预览包不完整')
+        if args.msi:
+            from installer import build_msi
+            build_msi(dist, build, commit, meta['version'], target)
         print(name, publish(tmp/name,target/name))
 
 
