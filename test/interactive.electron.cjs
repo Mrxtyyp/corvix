@@ -9,7 +9,7 @@ const { setTimeout: wait } = require('node:timers/promises')
 assert.ok(process.argv.some(arg=>/^--cx-test=desktop-[a-zA-Z0-9]+$/.test(arg)))
 const dir=fs.realpathSync.native(fs.mkdtempSync(path.join(require('node:os').tmpdir(),'cx-interactive-')))
 const repo=path.join(dir,'demo')
-execFileSync('git',['clone','--quiet','--local','--no-hardlinks','--single-branch',path.resolve(__dirname,'..'),repo])
+execFileSync('git',['clone','--quiet','--local','--no-hardlinks','--config','core.autocrlf=false','--single-branch',path.resolve(__dirname,'..'),repo])
 const gen="import {fixture} from './test/helpers/interactive.mjs'; process.stdout.write(fixture(process.argv[1]))"
 process.env.CORVIX_CODEX_PATH=execFileSync('node',['--input-type=module','-e',gen,dir],{cwd:path.resolve(__dirname,'..'),encoding:'utf8'})
 assert.equal(path.dirname(process.env.CORVIX_CODEX_PATH),dir)

@@ -5,6 +5,7 @@ import path from 'node:path'
 import {harness,makeRepo,tempDir,until} from './helpers/harness.mjs'
 import {fixture} from './helpers/interactive.mjs'
 import pty from '../runtime/interactive.cjs'
+import tools from '../runtime/terminal-chat.cjs'
 
 const win=process.platform==='win32'
 if(!win) await import('../scripts/macos/build-terminal.cjs')
@@ -13,6 +14,8 @@ const start=(w,id=w.data.terminal.id,error)=>w.command('terminal',{action:'start
 const quit=w=>w.command('terminal',{action:'close',session:w.data.terminal.id})
 const mode=(w,cli)=>w.command('settings',{action:'cli-mode',cliId:'codex',cli})
 async function setup(t,plain=false){
+  let current
+  t.after(async()=>current?.close())
   const file=fixture(tempDir(t,'终端 工具-'))
   const h=harness(t,{env:{CORVIX_CODEX_PATH:file,CORVIX_REVIEW_API_KEY:'offline-sentinel',OPENAI_API_KEY:'offline-sentinel'}})
   if(!win){
@@ -21,6 +24,7 @@ async function setup(t,plain=false){
     fs.copyFileSync(pty.helper,path.join(dir,'CorvixTerminal'))
   }
   const w=h.launch(), repo=plain?tempDir(t,'plain-'):makeRepo(t)
+  current=w
   await w.ready()
   await w.command('open-repo',{path:repo,plain})
   await w.command('new',{item:'chat',path:repo})
@@ -32,10 +36,37 @@ async function setup(t,plain=false){
       io('ack',{offset:m.terminalOutput.offset})
     }
   })
-  return {h,w,file,repo,io,read:()=>output}
+  // Windows 退出前不能删除正在运行的 EXE。先停会话，再交给临时目录清理器。
+  const ready=async()=>{
+    try {
+      await until(()=>/TTY READY \d+/.test(output) || w.data.terminal?.phase!=='running',12000)
+      assert.match(output,/TTY READY \d+/)
+    } catch(e) {
+      if (w.data.terminal?.phase==='running') await quit(w)
+      throw Error('未收到演示程序就绪回执，终端状态 '+w.data.terminal?.phase+'，前缀 '+JSON.stringify(output.slice(0,280)),{cause:e})
+    }
+  }
+  return {h,w,file,repo,io,ready,read:()=>output}
 }
+test('交互终端 · 原生宿主直接连接双向 TTY，不依赖包装器',async t=>{
+  const cwd=tempDir(t,'cx-native-')
+  const bin=process.execPath
+  const spec={bin,cwd,tool:'codex',fingerprint:tools.identity(bin,'codex'),args:[path.resolve(import.meta.dirname,'fixtures/interactive.mjs')]}
+  let output='',state
+  const run=pty.launch(spec,80,25,frame=>{output+=frame.text},status=>{state=status})
+  try {
+    await until(()=>state || output.includes('TTY READY'),8000)
+    assert.match(output,/TTY READY/)
+    run.io({op:'write',text:'exit\r'})
+    await until(()=>state,6000)
+    assert.equal(state,'ended')
+  } catch (e) {
+    throw Error('原生终端 '+(state||'running')+' '+JSON.stringify(output.slice(0,280)),{cause:e})
+  } finally { run.stop() }
+})
+
 test('交互终端 · 真 PTY 中文、缩放、按键、授权隔离和自然退出',{timeout:45000},async t=>{
-  const {w,io,read}=await setup(t)
+  const {w,io,read,ready}=await setup(t)
   await open(w)
   const {id,bin,cwd}=w.data.terminal
   assert.equal(cwd,w.task().repo.workspace)
@@ -44,7 +75,7 @@ test('交互终端 · 真 PTY 中文、缩放、按键、授权隔离和自然�
   await start(w,'other',/已切换/)
   await w.command('terminal',{action:'start',session:id},/确认/)
   await start(w)
-  await until(()=>read().includes('TTY READY'),12000)
+  await ready()
   assert.match(read(),/--sandbox workspace-write --ask-for-approval on-request/)
   assert.ok(w.data.settings.cliBusy.codex)
   await w.command('settings',{action:'toggle-cli',cliId:'codex',enabled:false},/终端/)
@@ -97,10 +128,10 @@ test('交互终端 · 普通文件夹不升级为可写执行',async t=>{
   await w.command('terminal',{action:'prepare'},/Git/)
 })
 for(const action of ['stop','disconnect','crash'])test('交互终端 · '+action+' 回收进程且不把退出当成交付',{timeout:32000},async t=>{
-  const {w,io,read}=await setup(t)
+  const {w,io,read,ready}=await setup(t)
   await open(w)
   await start(w)
-  await until(()=>/TTY READY \d+/.test(read()),12000)
+  await ready()
   const pid=+read().match(/TTY READY (\d+)/)[1]
   if(action==='disconnect')await w.close()
   else{
