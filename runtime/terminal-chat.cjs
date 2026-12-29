@@ -40,7 +40,7 @@ function locate(env, explicit, tool) {
   const roots = []
   if (windows) {
     for (const dir of windowsDirs(env.CORVIX_USER_PATH || '')) {
-      if (/\\resources\\runtime\\cli\\bin\\?$/i.test(dir)) roots.push(path.resolve(dir, '../../../..'))
+      if (/\\resources\\runtime\\cli\\bin\\?$/i.test(path.normalize(dir))) roots.push(path.resolve(dir, '../../../..'))
     }
     if (home) roots.push(path.join(home,'AppData','Local','Programs','DeepSeek Harness'))
     if (env.ProgramFiles) roots.push(path.join(env.ProgramFiles,'DeepSeek Harness'))
@@ -83,10 +83,14 @@ function launch(bin, tool, env, args) {
   }
   if (tool !== 'dsh') return {env,args}
   env = {...env,DSH_PERMISSION_MODE:'read-only'}
-  if (windows && desktopFiles(bin)) {
-    if (!localDrive(bin) || !bundled(bin)) throw new AcpError('请核对 DeepSeek Harness 安装目录')
-    const cli = path.join(path.dirname(bin),'resources','app.asar','dsh','node_modules','@deepseek-ai','dsh-desktop-host','lib','cli.js')
-    return {args:['--expose-internals',cli,...args],env:{...env,ELECTRON_RUN_AS_NODE:'1'}}
+  // 用户可能选中桌面 EXE 的别名。识别、指纹和启动必须指向同一个真实文件。
+  if (windows) {
+    const file = fs.realpathSync.native(bin)
+    if (!localDrive(file) || !executable(file)) throw new AcpError('请核对 DeepSeek Harness 安装位置')
+    if (!desktopFiles(file)) return {file,env,args}
+    if (!bundled(file)) throw new AcpError('请核对 DeepSeek Harness 安装目录')
+    const cli = path.join(path.dirname(file),'resources','app.asar','dsh','node_modules','@deepseek-ai','dsh-desktop-host','lib','cli.js')
+    return {file,args:['--expose-internals',cli,...args],env:{...env,ELECTRON_RUN_AS_NODE:'1'}}
   }
   return {env,args}
 }
@@ -145,6 +149,8 @@ function inspectAccount(child, hooks, version) {
       if (raw.length + chunk.length > 65536) return fail()
       raw += chunk
     })
+    // 包装器可能已退出，孙进程却仍握住输出管道。给尾帧短暂排空时间后回收进程组。
+    child.once('exit', () => setTimeout(fail, 300).unref())
     child.once('close', (code, signal) => code === 0 && !signal ? finish() : fail())
     hooks.started?.(child.pid,fail)
     child.stdin.end()
@@ -158,7 +164,7 @@ async function run({ bin, fingerprint, env, tool, model, text, account }, hooks 
   async function execute(argv, callback) {
     if (!fingerprint || identity(bin, tool) !== fingerprint) throw new AcpError('工具已更换，请重新连接')
     const spec = launch(bin, tool, env, argv)
-    const child = start(bin, spec.args, {cwd, env:spec.env, detached:!windows, windowsHide:true, stdio:['pipe','pipe','ignore']})
+    const child = start(spec.file || bin, spec.args, {cwd, env:spec.env, detached:!windows, windowsHide:true, stdio:['pipe','pipe','ignore']})
     const closed = new Promise(resolve => child.once('close', () => resolve(true)))
     let finished = false
     let client = { close: () => child.stdin.end() }

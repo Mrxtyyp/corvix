@@ -41,8 +41,14 @@ async function inspect(c, env) {
   const result = { tool: c.tool, status: 'missing', at: Date.now() }
   if (!bin) return result
   const run = args => new Promise(resolve => {
-    const invocation = terminal.launch(bin, c.tool, c.tool === 'codex' ? codex.env(env) : terminal.environment(env), args)
-    const child = execFile(bin, invocation.args, { windowsHide: true, env: invocation.env, timeout: 10000,
+    let invocation
+    try {
+      invocation = terminal.launch(bin, c.tool, c.tool === 'codex' ? codex.env(env) : terminal.environment(env), args)
+    } catch {
+      // 仅当前工具的安装目录损坏，其余工具仍可完成探测。
+      return resolve(null)
+    }
+    const child = execFile(invocation.file || bin, invocation.args, { windowsHide: true, env: invocation.env, timeout: 10000,
       killSignal: 'SIGKILL', maxBuffer: 65536 }, (error, stdout) => resolve(error ? null : stdout))
     child.stdin?.end()
   })

@@ -112,8 +112,35 @@ test('DeepSeek · 错误实现、模式放宽、模型替换未确认不得发�
   assert.equal(w.task().operations.at(-1).phase,'非零退出')
 })
 
+test('Claude · 跟随默认执行者时，旧写权限会话及已授权待发消息都只能发文字',async t=>{
+  const {w,claude,link}=await setup(t)
+  const change=tool=>set(w,'set-role',{role:'executor',value:{kind:'cli',tool,cliId:tool}})
+  await w.command('chat-access',{access:'write'})
+  await link('claude')
+  await change('claude')
+  await grant(w)
+  assert.equal(w.task().chat.access,'read')
+  await done(w,'第一条')
+  await change('codex')
+  await w.command('chat-access',{access:'write'})
+  await w.command('next-turn',{action:'add',queueRev:0,text:'第二条'})
+  await change('claude')
+  assert.equal(w.data.chatTarget.granted,true)
+  const head={queueRev:w.task().queueRev,item:w.task().nextMessages[0].id}
+  await w.command('next-turn',{action:'prepare',...head})
+  const p=w.data.nextPreview
+  assert.equal(p.access,'read')
+  await w.command('next-turn',{action:'approve',...head,preview:p.id,confirm:true})
+  await idle(w)
+  assert.equal(w.task().chat.access,'read')
+  assert.equal(w.task().operations.at(-1).access,'read')
+  assert.equal(claude.prompts().length,2)
+  assert.match(claude.prompts()[1].prompt,/第二条/)
+})
+
 test('Claude · 未登录、版本过低、API 凭据及账号变化均在发出前拦截',async t=>{
   const {w,claude,link}=await setup(t)
+  await set(w,'save-cli',{cliId:'claude',path:claude.bin,models:['--help']},/模型 ID/)
   for(const m of ['out','old','api']){
     claude.mode(m)
     await link('claude',/登录|版本/)
@@ -136,14 +163,15 @@ test('Claude · 只收本会话成功终态，工具请求、错会话、断流�
   await link('claude')
   await pick(w,'claude')
   await grant(w)
-  for(const mode of ['permission','foreign','lost','exit']){
+  const modes=['permission','tool_use','server_tool_use','mcp_tool_use','assistant-tool','foreign','lost','exit']
+  for(const mode of modes){
     claude.mode(mode)
     await done(w,mode)
     assert.equal(w.data.chat.retryUnknown,w.task().operations.at(-1).id)
     assert.equal(items(w,'assistant').length,0)
     await w.command('chat-send',{retry:true,bind:w.data.chatTarget.bind},/确认/)
   }
-  assert.equal(claude.prompts().length,4)
+  assert.equal(claude.prompts().length,modes.length)
 })
 
 for(const tool of ['dsh','claude'])test(tool+' · 停止与占用保护，退出后可重连',async t=>{
@@ -165,14 +193,38 @@ for(const tool of ['dsh','claude'])test(tool+' · 停止与占用保护，退出
   assert.equal(ctx[tool].prompts().at(-1).prompt,'新问题')
 })
 
+test('macOS · Claude 版本包装器先退出时及时回收仍占管道的同组进程',{skip:win,timeout:8000},async t=>{
+  const c=fixture(t,'claude')
+  c.mode('hold-pipe')
+  const env=terminal.environment({CORVIX_USER_HOME:c.dir})
+  await assert.rejects(terminal.run({tool:'claude',bin:c.bin,fingerprint:terminal.identity(c.bin,'claude'),env}),/版本/)
+  assert.equal(c.prompts().length,0)
+})
+
 test('Windows · 识别桌面附带运行时，使用固定 CLI 入口且不执行 cmd', {skip:!win},async t=>{
   const d=fixture(t,'dsh',true)
+  const {inspect}=await import('../runtime/clis.cjs')
+  const failure=await inspect({tool:'dsh',path:d.bin},{...process.env,CORVIX_USER_HOME:d.dir})
+  assert.equal(failure.status,'missing')
+  assert.equal(failure.reason,'无法运行')
   const p=path.join(d.dir,'resources','runtime','cli','bin')
   fs.mkdirSync(p,{recursive:true})
   fs.writeFileSync(path.join(d.dir,'resources','app.asar'),'fixture')
   fs.writeFileSync(path.join(p,'dsh.cmd'),'exit /b 9')
   const bin=terminal.locate({CORVIX_USER_PATH:p},undefined,'dsh')
   assert.equal(bin,d.bin)
+  assert.equal(terminal.locate({CORVIX_USER_PATH:p.replaceAll('\\','/')},undefined,'dsh'),d.bin)
+  // 无需管理员权限创建链接。模拟系统将别名解析到同一真实文件。
+  const alias=path.join(d.dir,'dsh.exe')
+  fs.copyFileSync(bin,alias)
+  const native=fs.realpathSync.native
+  const redirect=t.mock.method(fs.realpathSync,'native',(file,...args)=>file===alias?bin:native(file,...args))
+  assert.ok(terminal.identity(alias,'dsh'))
+  const spec=terminal.launch(alias,'dsh',{},['--version'])
+  assert.equal(spec.env.ELECTRON_RUN_AS_NODE,'1')
+  assert.equal(spec.file,bin)
+  assert.ok(spec.args[1].startsWith(path.join(d.dir,'resources','app.asar')))
+  redirect.mock.restore()
   const fingerprint=terminal.identity(bin,'dsh')
   const result=await terminal.run({bin,tool:'dsh',env:terminal.environment({...process.env,CORVIX_USER_HOME:d.dir}),fingerprint})
   assert.deepEqual(result.models,[pair('studio'),pair('lab')])

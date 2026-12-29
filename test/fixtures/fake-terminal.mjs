@@ -15,6 +15,10 @@ if (args[0] === '--expose-internals') {
   args.splice(0,2)
 }
 if (args[0]==='--version') {
+  if (mode==='hold-pipe') {
+    const {spawn}=await import('node:child_process')
+    spawn(process.execPath,['-e','setTimeout(()=>{},9000)'],{stdio:['ignore','inherit','ignore']})
+  }
   console.log(tool==='claude' ? (mode==='old' ? '2.1.100' : '2.1.351')+' (Claude Code)' : '0.3.0-rc.2')
   process.exit(0)
 }
@@ -43,6 +47,10 @@ if(tool==='claude'){
     const send=body=>emit({session_id:sid,...body})
     send({type:'system',subtype:'init',tools:[],mcp_servers:[]})
     if(mode==='lost')process.exit(0)
+    if (['tool_use','server_tool_use','mcp_tool_use'].includes(mode)) {
+      send({type:'stream_event',event:{type:'content_block_start',content_block:{type:mode}}})
+    }
+    if (mode==='assistant-tool') send({type:'assistant',message:{content:[{type:'tool_use'}]}})
     if(mode==='permission')send({type:'control_request',request:{subtype:'can_use_tool'}})
     if(mode==='slow'){setInterval(()=>{},1000);break}
     send({type:'stream_event',event:{delta:{type:'text_delta',text:'正在回答'}}})

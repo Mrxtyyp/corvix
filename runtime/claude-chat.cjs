@@ -14,14 +14,17 @@ function account(raw) {
   return createHash('sha256').update(JSON.stringify([user, data.orgId || ''])).digest('hex')
 }
 
+const validModel = model => typeof model === 'string' && /^[a-zA-Z0-9][\w./:+-]{0,199}$/.test(model)
 function args(model, session) {
-  if (model && !/^[a-zA-Z0-9][\w./:+-]{0,199}$/.test(model)) throw new AcpError('Claude 模型 ID 格式不正确')
+  if (model && !validModel(model)) throw new AcpError('Claude 模型 ID 格式不正确')
   return ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--no-session-persistence', '--session-id', session,
     '--tools', '', '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
     '--setting-sources', '', '--strict-mcp-config', '--disable-slash-commands',
     '--settings', JSON.stringify({disableAllHooks:true}), ...(model ? ['--model', model] : [])]
 }
+
+const toolBlock = block => ['tool_use','server_tool_use','mcp_tool_use'].includes(block?.type)
 
 // 一定要同时收到完整 result 与零退出。途中输出仅供显示，不能据此认定成功。
 function exchange(child, { text, session, hooks, timeout = 180000 }) {
@@ -41,6 +44,12 @@ function exchange(child, { text, session, hooks, timeout = 180000 }) {
     const broken = () => finish('Claude 连接中断，未收到完整回执')
     function event(e) {
       if (!e || typeof e.type !== 'string' || (e.session_id !== undefined && e.session_id !== session)) return broken()
+      // 工具块可能先出现在增量帧，不能等最终 assistant 消息才拒绝。
+      if (e.type === 'control_request' || e.subtype === 'permission_denied' ||
+          toolBlock(e.event?.content_block) || e.message?.content?.some?.(toolBlock)) {
+        hooks.onDenied?.()
+        return finish('文字对话禁止使用工具')
+      }
       if (e.type === 'system' && e.subtype === 'init') {
         if (init || e.session_id !== session || !Array.isArray(e.tools) || e.tools.length || e.mcp_servers?.length) {
           return finish('Claude 会话或工具权限与预期不符')
@@ -59,10 +68,6 @@ function exchange(child, { text, session, hooks, timeout = 180000 }) {
           return finish('Claude 未返回可信的完整文字，请核对登录、模型和用量')
         }
         result = e.result
-      } else if (e.type === 'control_request' || e.subtype === 'permission_denied' ||
-          e.event?.content_block?.type === 'tool_use' || e.message?.content?.some?.(x => x.type === 'tool_use')) {
-        hooks.onDenied?.()
-        finish('文字对话禁止使用工具')
       }
     }
     child.on('error',broken)
@@ -102,4 +107,4 @@ function exchange(child, { text, session, hooks, timeout = 180000 }) {
   })
 }
 
-module.exports = { account, args, exchange, newSession: randomUUID }
+module.exports = { account, args, validModel, exchange, newSession: randomUUID }

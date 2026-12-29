@@ -481,6 +481,7 @@ function applySettings(req) {
     guard(!redaction.exposes([bin, ...models].join('\n'), knownSecrets()), '工具路径或模型里不能包含密钥')
     const users = ROLES.filter((k) => settings[k]?.kind === 'cli' && settings[k].cliId === c.id)
     for (const k of users) guard(!settings[k].model || models.includes(settings[k].model), '执行或复核正在使用这个模型，请先更换选择')
+    if (c.tool === 'claude') guard(models.every(require('./claude-chat.cjs').validModel), 'Claude 模型 ID 格式不正确')
     if (settingsStore.acpTool(c.tool)) guard(!models.length, '请连接工具读取模型')
     if (terminal.isText(c.tool) && ((c.path || '') !== bin || settingsStore.acpTool(c.tool))) {
       delete c.fingerprint
@@ -1807,7 +1808,7 @@ function prepareChat(t, req, turnInfo) {
   // 兼容旧客户端无绑定的纯文字。显式指定接收方的请求即使只有文字也不能改投其他服务。
   const acpChat = terminal.isText(target.kind)
   if (acpChat) {
-    guard(!connecting && !turnInfo && !req.skills?.length && !req.step && !req.review && t.chat.access === 'read',
+    guard(!connecting && !turnInfo && !req.skills?.length && !req.step && !req.review,
       '终端对话只接受独立的文字消息，请检查工具连接')
   }
   const needsBind = acpChat || (target.kind === 'api' && !t.chat.agent && req.skills?.length)
@@ -1887,6 +1888,8 @@ function prepareChat(t, req, turnInfo) {
     delete t.chat.unsent
   }
   const v = t.versions.at(-1)
+  // 跟随全局执行者的老对话可能带有写权限和旧授权，重新进入文字通道时也必须收回。
+  if (acpChat) t.chat.access = 'read'
   t.op = { id: uuid(), kind: 'chat', version: t.versions.length, criteria: t.criteria, hash: v.hash, tool, access: t.chat.access, approved: Date.now(), phase: '已批准', fault: '' }
   if (acpChat) t.op.acpUser = acpUser
   if (turnInfo) t.op.turnInfo = turnInfo
@@ -2026,6 +2029,7 @@ function chatConfigure(t, req, cmd) {
     const target = chatTarget(t)
     guard(target.ok, target.reason)
     guard(req.bind === target.bind, '接收方刚刚变了，请重新核对后再同意')
+    if (terminal.isText(target.kind)) t.chat.access = 'read'
     t.chat.grants = [...new Set([...(t.chat.grants ?? []), target.bind])].slice(-50)
     t.chat.grant = { bind: target.bind, host: target.host, model: target.model, at: Date.now() }
     // 跟随默认执行者的对话也要记下实际模型，以便设置变更后能选回。
@@ -3124,7 +3128,7 @@ const nextTurns = require('./next-turn.cjs').create({
     const p = dest.kind === 'api' && settingsStore.resolve(settings, chatRole(t))?.p
     const agent = t.chat.agent && roster.available(t.chat.agent)
     if (agent?.skills.length) guard(!skills.stale(projectOf(t), agent.skills).length, '岗位绑定技能已变化，请先重新核对岗位')
-    return { ...dest, billing: dest.billing || 'Codex 登录账户',
+    return { ...dest, access: terminal.isText(dest.kind) ? 'read' : t.chat.access, billing: dest.billing || 'Codex 登录账户',
       base: p ? p.baseUrl : undefined, agentRev: agent?.rev, commands: agent?.commands,
       skills: agent?.skills.map(s => s.title) }
   },
