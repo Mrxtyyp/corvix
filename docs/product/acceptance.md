@@ -4,6 +4,18 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="claude-agent-teams"></a>
+
+## Claude Agent Teams 可行性评估
+
+[#252](https://github.com/iquhe/corvix/issues/252) · [技术方案](claude-agent-teams.md) · [设置截图](../assets/desk-claude-boundary.png) · [7d6549f](https://github.com/iquhe/corvix/commit/7d6549fee6d83459f860d94ef75420efea3bde3e) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52492531052)
+
+- **决定**　暂缓开放。现有单次执行、复核和文字对话都用 `-p`，交互终端只管理本机程序。Corvix 无法从终端逐一确认队员的权限、支出、停止和版本归属。任务中心保留自己的审批与独立复核。
+- **Mac**　Computer Use 操作隔离的实际客户端。工具列表仍只有四项，验证登录与取消预览均未启动终端。明确启动后，离线程序只收到一次启动，进程环境和会话设置均为 `0`。打印模拟完成、交付、通过、零金额和拒绝停止信号，终端仍在运行。手动结束后原进程消失，聊天仍待同意，任务中心和用量均为空。重开没有重派或自动恢复授权。
+- **真实工具的限制**　Claude Code 2.1.351 使用临时目录、禁止网络和空输入，启动后出现欢迎及连接信息，因离线退出。没有发送问题或真实创建队友。没有核验组织策略、真实团队用量、分屏或远端停止。
+- **离线复现**　安装依赖并准备 Electron 后，Windows 先运行 `node scripts/windows/build-host.cjs`。运行 `node --test --test-name-pattern="Agent Teams" test/terminal-chat.test.mjs test/usage.test.mjs`。Windows CI 的终端专项使用原生 EXE 替身。
+- **结果**　Mac 全量 1,180 项通过、8 项 Windows 专项跳过，21 个 Electron 脚本通过。Windows x64 通过 79 项常规 Node 测试、10 项 ConPTY 测试和 7 项打包测试，另验证桌面重开、MSI 安装升级与回滚。测试与架构两岗独立复核通过。
+
 <a id="interactive-terminal"></a>
 
 ## Git 项目内嵌交互终端

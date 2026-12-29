@@ -6,6 +6,7 @@
 
 Updated 2026-12-29. Source version `0.2.0-beta.1` is unreleased. The published test DMG is still `0.1.4-rc.5` (104.5.11).
 
+- Keep Claude Agent Teams off by default for embedded Claude Code sessions. Continue using Task center for multi-role work. See the [assessment](docs/product/acceptance.en.md#claude-agent-teams).
 - Open an interactive terminal from a Git project chat on macOS or Windows using a configured local tool. Confirm each launch separately and review multiline pastes. See [desktop checks](docs/product/acceptance.en.md#interactive-terminal).
 - Use DeepSeek Harness and Claude Code in multi-turn text chats. Configure once, select a provider and model, and continue after restarting. Previous replies keep their original authors. See [verification notes](docs/product/acceptance.en.md#terminal-chat).
 - Connect Antigravity over ACP in project chats. Read available models, confirm the recipient, stream text, cancel, reconnect and confirm retries after uncertain results.

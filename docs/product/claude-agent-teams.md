@@ -1,8 +1,10 @@
 # Claude Agent Teams 接入评估
 
-[任务 #252](https://github.com/iquhe/corvix/issues/252) · [终端智能体 #244](https://github.com/iquhe/corvix/issues/244) · [交互终端验证记录](acceptance.md#interactive-terminal)
+[任务 #252](https://github.com/iquhe/corvix/issues/252) · [终端智能体 #244](https://github.com/iquhe/corvix/issues/244) · [本轮双端验证记录](acceptance.md#claude-agent-teams)
 
 **暂缓开放 Claude Agent Teams。** 继续使用 Corvix 任务中心做多岗位协作。Claude Code 保留项目文字对话、交互 CLI、单次开发和只读复核。设置页不增加团队工具、队员列表或另一份登录配置。
+
+![现有 Claude 配置和协作入口说明，使用离线演示数据](../assets/desk-claude-boundary.png)
 
 ## 判断依据
 
@@ -28,7 +30,7 @@
 | 主会话和两名队员 | 6,000 | 1,500 | 7,500 |
 | 主会话和四名队员 | 10,000 | 2,500 | 12,500 |
 
-如果已派发的会话缺少用量回执，汇总显示用量未知。没有账单证据时金额未知。现有交互终端不会采信输出中的费用数字，也无法从屏幕证明没有其他队员，因此不能将主会话的用量当作团队总量。订阅余额、超额开关、排队限流和实际费用尚未实测。
+[当前汇总](../../src/usage.ts)对已结束却缺少回执的会话标记用量未知。仍在进行且没有回执的会话暂不计入，此时看到的只是已知小计。没有账单证据时金额未知。现有交互终端不会采信输出中的费用数字，也无法从屏幕证明没有其他队员，因此不能将主会话的用量当作团队总量。订阅余额、超额开关、排队限流和实际费用尚未实测。
 
 ## 现在的保护措施
 

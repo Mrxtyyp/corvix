@@ -221,6 +221,7 @@ npm start
 
 - **DeepSeek Harness**　使用本机已配置的 Harness。点「连接并读取模型」，按服务商和模型名选择。支持独立 `dsh`、Windows 原生 `dsh.exe` 和可识别的桌面版。Windows 手选桌面版时选择 `DeepSeek Harness.exe`。能读取目录不代表已登录或有免费额度，发送前请核对服务商计费。
 - **Claude Code**　需要 2.1.268 或更高版本。用 `claude auth login` 登录后点「验证登录并启用对话」。使用默认模型即可，也可保存常用模型 ID。每次发送前会核对登录账号。更换账号或程序后需重新验证。用量按登录账户的规则计算。
+- **多岗位协作**　请在「任务中心」安排开发、测试和架构复核。Corvix 不接管 Claude Agent Teams。内嵌 Claude CLI 在启动时单独声明关闭该实验功能，原有 Claude 配置保持不变。参阅[评估和使用边界](docs/product/claude-agent-teams.md) · [双端验收](docs/product/acceptance.md#claude-agent-teams) · [设置截图](docs/assets/desk-claude-boundary.png)。
 
 ![从 Claude Code 切到 DeepSeek Harness 后连续追问，回复来自离线替身。](docs/assets/desk-terminal-chat.png)
 

@@ -4,6 +4,18 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="claude-agent-teams"></a>
+
+## Claude Agent Teams feasibility
+
+[#252](https://github.com/iquhe/corvix/issues/252) · [Technical assessment in Chinese](claude-agent-teams.md) · [Settings screenshot](../assets/desk-claude-boundary.png) · [7d6549f](https://github.com/iquhe/corvix/commit/7d6549fee6d83459f860d94ef75420efea3bde3e) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52492531052)
+
+- **Decision** — Keep Agent Teams off. Our task, review and text-chat clients use `-p`. The [vendor documentation](https://code.claude.com/docs/en/agent-teams) limits teammate creation to interactive sessions. The terminal offers no trusted per-member evidence of permissions, costs, shutdown or revision ownership. Use Task center for independent checks and approvals.
+- **Mac desktop** — Computer Use verified four entries, a separate launch confirmation and no launch on login verification or preview cancellation. One approved launch passed `0` in both the process environment and session settings to an offline fixture. Simulated completion, verdicts, zero cost and a shutdown refusal stayed in the terminal. The local process exited on explicit stop. No task or usage appeared. A restart restored neither chat consent nor a running terminal.
+- **Cost and scope** — Each active teammate has its own [token usage](https://code.claude.com/docs/en/costs#agent-team-token-costs). A synthetic 2,500 tokens per session totals 7,500 for a lead and two teammates before coordination. Missing usage or billing remains unknown. Claude Code 2.1.351 showed a welcome screen and a connection message before exiting offline with empty input. No live teammates or model prompts were used. Managed overrides, real charges, split panes and remote cancellation remain unverified.
+- **Reproduce** — After installing dependencies and Electron, run `node scripts/windows/build-host.cjs` first on Windows. Run `node --test --test-name-pattern="Agent Teams" test/terminal-chat.test.mjs test/usage.test.mjs`. Windows CI uses a native executable fixture.
+- **Results** — macOS passed 1,180 tests with eight Windows-specific cases skipped and all 21 Electron scripts passed. Windows x64 passed 79 general Node tests, 10 ConPTY tests and 7 packaging tests, plus desktop reopening, MSI installation, upgrade and rollback. Both independent reviewers approved the assessment.
+
 <a id="interactive-terminal"></a>
 
 ## Embedded terminal in Git projects

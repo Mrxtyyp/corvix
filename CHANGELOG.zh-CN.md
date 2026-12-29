@@ -6,6 +6,7 @@
 
 2026-12-29 更新。源码版本为 `0.2.0-beta.1`，尚未发包。已公开的内测版仍为 `0.1.4-rc.5`（104.5.11）。
 
+- 内嵌 Claude CLI 默认关闭实验性 Agent Teams。多岗位协作继续使用任务中心。详见[接入评估](docs/product/claude-agent-teams.md)。
 - Git 项目对话可在 Mac 和 Windows 上打开独立交互终端。复用终端智能体配置，支持中文、缩放、多行粘贴确认与结束后返回聊天。见[验收记录](docs/product/acceptance.md#interactive-terminal)。
 - 项目对话支持 DeepSeek Harness 与 Claude Code 多轮文字交流。终端智能体中配置一次，按服务商和模型选择，重启后可继续。切换工具后历史回复保留原署名。见[验收记录](docs/product/acceptance.md#terminal-chat)。
 - Antigravity 通过 ACP 接入普通项目文字对话。支持读取模型、明确授权、流式回复、取消、重连和结果未知时的重试确认。

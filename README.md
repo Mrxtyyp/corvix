@@ -222,6 +222,7 @@ Set up each tool once in **模型与工具 → 终端智能体**. In a project c
 
 - **DeepSeek Harness** — Choose 连接并读取模型 and select a provider and model from your local Harness configuration. Corvix recognizes standalone `dsh`, native Windows `dsh.exe` and supported desktop bundles. On Windows, select `DeepSeek Harness.exe` for the desktop app. A catalog can appear even without an active account. Check provider pricing before sending.
 - **Claude Code** — Use version 2.1.268 or later. Sign in with `claude auth login` and choose 验证登录并启用对话. Use the tool default or save preferred model IDs. Corvix checks the account before each send. Verify again after changing the account or executable. Account usage rules apply.
+- **Multi-role work** — Use 任务中心 (Task center) for development, testing and architecture reviews. Corvix does not manage Claude Agent Teams. Its embedded Claude CLI requests that this experiment stay off for the session, leaving your saved settings unchanged. See the [evaluation and verification notes](docs/product/acceptance.en.md#claude-agent-teams) and [settings screenshot](docs/assets/desk-claude-boundary.png).
 
 ![Two follow-up messages in DeepSeek Harness after switching from Claude Code. Replies use an offline fixture.](docs/assets/desk-terminal-chat.png)
 
