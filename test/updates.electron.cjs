@@ -27,7 +27,7 @@ const data={ tasks:[], agents:[], epoch:1, serial:1, history:0, settings:{
   theme:'light',profiles:[],executor:{kind:'cli',tool:'codex'},cliCatalog:[],
 } }
 let service
-app.on('window-all-closed',()=>app.quit())
+app.on('window-all-closed',()=>{ if (visible) app.quit() })
 app.on('will-quit',()=>service?.close())
 process.once('exit',()=>fs.rmSync(dir,{force:true,recursive:true,maxRetries:4}))
 
@@ -100,6 +100,18 @@ async function run() {
   await js(()=>document.querySelector('[role=switch]').click())
   await until(()=>service.view().auto)
   console.log('更新面板：双尺寸、暂停、切换、下载、关闭重开、忙态、放弃与开关通过')
-  app.quit()
 }
-app.whenReady().then(run).catch(e=>{console.error(e);app.exit(1)})
+
+app.whenReady().then(run).then(() => { if (!visible) return finish(0) }, async error => {
+  console.error(error)
+  await finish(1)
+}).catch(error => { console.error(error); app.exit(1) })
+
+async function finish(code) {
+  service?.close()
+  for (const win of BrowserWindow.getAllWindows()) win.destroy()
+  // 先等 Chromium 的会话写入结束，避免测试档在退出清理后又被创建。
+  assert.equal(fs.realpathSync(session.defaultSession.storagePath), fs.realpathSync(dir))
+  await session.defaultSession.clearStorageData()
+  app.exit(code)
+}
