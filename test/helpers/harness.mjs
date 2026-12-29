@@ -14,16 +14,17 @@ export { until }
 
 const require = createRequire(import.meta.url)
 const { identity } = require('../../runtime/repository.cjs')
+const { windows, gitBin, systemEnv } = require('../../runtime/platform.cjs')
 const fake = path.join(import.meta.dirname, '../fixtures/fake-codex.mjs')
 
 // 每次运行随机生成，源码里不出现固定的测试密钥。
 export const KEY = 'sk-test-' + randomUUID()
 
 export function git(dir, ...args) {
-  const r = spawnSync('/usr/bin/git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost.invalid', ...args], {
+  const r = spawnSync(gitBin, ['-c', 'user.name=t', '-c', 'user.email=t@localhost.invalid', ...args], {
     cwd: dir,
     encoding: 'utf8',
-    env: { PATH: '/usr/bin:/bin', HOME: dir, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    env: { ...systemEnv(), PATH: windows ? path.dirname(gitBin) : '/usr/bin:/bin', HOME: dir, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
   })
   assert.equal(r.status, 0, r.stderr)
   return r.stdout.trim()
@@ -60,6 +61,14 @@ export function makeRepo(t) {
 
 // Codex 只拿得到白名单环境变量，所以场景变量要写死在包装脚本里。
 export function fakeCodex(dir, vars = {}) {
+  if (windows) {
+    const file = path.join(dir, 'codex.exe')
+    const csc = path.join(process.env.SystemRoot,'Microsoft.NET','Framework64','v4.0.30319','csc.exe')
+    const r = spawnSync(csc, ['/nologo','/target:exe','/out:'+file,path.join(import.meta.dirname,'../fixtures/WindowsCli.cs')],{encoding:'utf8'})
+    assert.equal(r.status,0,r.stdout)
+    if (vars.FAKE_CODEX_SCENARIO === 'slow') fs.writeFileSync(path.join(dir,'codex.slow'),'')
+    return file
+  }
   const file = path.join(dir, 'codex')
   const lines = Object.entries(vars).map(([k, v]) => `export ${k}='${v}'`)
   fs.writeFileSync(file, ['#!/bin/sh', ...lines, `exec '${process.execPath}' '${fake}' "$@"`, ''].join('\n'), {
@@ -114,6 +123,10 @@ export function harness(t, { vars = {}, env = {} } = {}) {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(tmpdir(), 'cx-h-')))
   const runtime = path.join(dir, 'runtime')
   fs.cpSync(path.join(import.meta.dirname, '../../runtime'), runtime, { recursive: true })
+  if (windows) {
+    fs.mkdirSync(path.join(dir,'.cache'))
+    fs.copyFileSync(path.resolve(import.meta.dirname,'../../.cache/CorvixHost.exe'),path.join(dir,'.cache/CorvixHost.exe'))
+  }
   const data = path.join(dir, 'installs', 'CorvixData')
   const root = path.join(data, 'test-h')
   fs.mkdirSync(path.join(root, 'samples'), { recursive: true })
@@ -127,7 +140,7 @@ export function harness(t, { vars = {}, env = {} } = {}) {
     for (const w of workers) await w.close()
     for (const pid of groups) {
       try {
-        process.kill(-pid, 'SIGTERM')
+        if (!windows) process.kill(-pid, 'SIGTERM')
       } catch {}
       await until(() => !alive(pid), 20000)
     }
@@ -140,9 +153,10 @@ export function harness(t, { vars = {}, env = {} } = {}) {
       execArgv: [],
       silent: true,
       env: {
+        ...systemEnv(),
         HOME: root,
         TMPDIR: root,
-        PATH: '/usr/bin:/bin',
+        PATH: windows ? path.join(process.env.SystemRoot,'System32') : '/usr/bin:/bin',
         CORVIX_USER_HOME: dir,
         CORVIX_USER_PATH: process.env.PATH,
         CORVIX_CODEX_PATH: bin,

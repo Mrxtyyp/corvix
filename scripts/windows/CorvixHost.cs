@@ -95,6 +95,24 @@ static class CorvixHost {
         }
         return text.Append('\\', n * 2).Append('"').ToString();
     }
+    // 无控制台的子进程不会自动得到宿主的管道。按字节转发，保留 UTF-8 与逐行事件边界。
+    static Thread Forward(Stream input, Stream output) {
+        var thread = new Thread(() => {
+            try {
+                var buffer = new byte[8192];
+                int n;
+                while ((n = input.Read(buffer, 0, buffer.Length)) > 0) {
+                    output.Write(buffer, 0, n);
+                    output.Flush();
+                }
+            } catch (IOException) { /* 对端已退出或关闭输入 */ }
+            catch (ObjectDisposedException) { /* 管道已随进程关闭 */ }
+            finally { try { output.Close(); } catch (IOException) {} }
+        });
+        thread.IsBackground = true;
+        thread.Start();
+        return thread;
+    }
     static int Run(string[] args) {
         if (!Regex.IsMatch(args[1], @"\A[A-Za-z]:\\.+\.exe\z", RegexOptions.IgnoreCase)) return 2;
         // 先把自身放入不可继承句柄的作业，再启动子进程，消除启动后再登记的间隙。
@@ -105,9 +123,17 @@ static class CorvixHost {
             || !AssignProcessToJobObject(job, Process.GetCurrentProcess().Handle)) return 125;
         var argv = new StringBuilder();
         for (int i = 2; i < args.Length; i++) argv.Append(Quote(args[i])).Append(' ');
-        var info = new ProcessStartInfo(args[1], argv.ToString()) { UseShellExecute=false, CreateNoWindow=true };
+        var info = new ProcessStartInfo(args[1], argv.ToString()) {
+            UseShellExecute=false, CreateNoWindow=true,
+            RedirectStandardInput=true, RedirectStandardOutput=true, RedirectStandardError=true
+        };
         using (var child = Process.Start(info)) {
+            Forward(Console.OpenStandardInput(), child.StandardInput.BaseStream);
+            var stdout = Forward(child.StandardOutput.BaseStream, Console.OpenStandardOutput());
+            var stderr = Forward(child.StandardError.BaseStream, Console.OpenStandardError());
             child.WaitForExit();
+            stdout.Join();
+            stderr.Join();
             while (true) {
                 Counts counts;
                 if (!QueryInformationJobObject(job, 1, out counts, Marshal.SizeOf(typeof(Counts)), IntPtr.Zero)) return 125;
