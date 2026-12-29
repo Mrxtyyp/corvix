@@ -1,5 +1,5 @@
 # 使用 MSI 的 Shell 关联。仅在 GitHub 临时机器上检查本次启动进程的确认页。
-param([Parameter(Mandatory)][string]$Package)
+param([Parameter(Mandatory)][string]$Package, [switch]$SaveDialog)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
     [IO.Path]::GetExtension($Package) -ne '.msi') { throw '仅供 GitHub Windows CI 验证' }
@@ -12,6 +12,9 @@ using System.Collections.Generic;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class InstallerWindow {
+    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect rect);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
     private delegate bool Visit(IntPtr window, IntPtr arg);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr window, Visit callback, IntPtr arg);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
@@ -50,6 +53,23 @@ public static class InstallerWindow {
     }
 }
 '@
+function Save-TestDialog([IntPtr]$Window) {
+  # 只渲染测试安装器自己的确认页。禁止采集整个桌面，也不在失败时切换截图来源。
+  Add-Type -AssemblyName System.Drawing
+  $rect = [InstallerWindow+Rect]::new()
+  if (![InstallerWindow]::GetWindowRect($Window,[ref]$rect)) { throw '未找到安装窗口' }
+  $image = [Drawing.Bitmap]::new(($rect.Right-$rect.Left),($rect.Bottom-$rect.Top))
+  try {
+    $graphics = [Drawing.Graphics]::FromImage($image)
+    try {
+      $dc = $graphics.GetHdc()
+      try {
+        if (![InstallerWindow]::PrintWindow($Window,$dc,0)) { throw '无法渲染安装窗口' }
+      } finally { $graphics.ReleaseHdc($dc) }
+    } finally { $graphics.Dispose() }
+    $image.Save((Join-Path $env:RUNNER_TEMP 'install-window.png'),[Drawing.Imaging.ImageFormat]::Png)
+  } finally { $image.Dispose() }
+}
 $client = Start-Process -FilePath $Package -PassThru
 if (!$client -or $client.ProcessName -ne 'msiexec') { throw 'MSI 文件关联异常' }
 $approved = $false
@@ -61,6 +81,11 @@ for ($i=0; $i -lt 220 -and !$client.HasExited; $i++) {
   $title = $client.MainWindowTitle
   if ($handle -eq 0 -or $title -notmatch 'Corvix' -or $finished) { continue }
   if (!$approved -and $title -ne 'Corvix 安装程序') { continue }
+  if ($SaveDialog -and !$approved) {
+    if ($i -lt 5) { continue }
+    Save-TestDialog $handle
+    $SaveDialog = $false
+  }
   $clicked = [InstallerWindow]::Click($handle,$client.Id,(!$approved),($i -in @(5,35)))
   if (!$clicked) { continue }
   Write-Host "MSI shell $title $clicked"

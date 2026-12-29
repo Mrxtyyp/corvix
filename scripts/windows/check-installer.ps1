@@ -47,8 +47,9 @@ function Assert-Installed($Package) {
   }
   return $entry[0].PSChildName
 }
-function Start-Installed {
-  $p = Start-Process -FilePath $exe -PassThru
+function Start-Installed([string]$Launch = $exe) {
+  $p = Start-Process -FilePath $Launch -PassThru
+  if (!$p -or $p.Path -ne $exe) { throw '没有启动安装目录中的程序' }
   for ($i=0; $i -lt 120; $i++) {
     Start-Sleep -Milliseconds 250
     $p.Refresh()
@@ -123,7 +124,7 @@ Assert-Retained
 Assert-Canvas
 Invoke-InstallTest '/i' $old.FullName 'downgrade' 1603
 if ((Assert-Installed $new) -ne $newId) { throw '旧构建覆盖了新构建' }
-$app = Start-Installed
+$app = Start-Installed $links[0]
 Invoke-InstallTest '/x' $newId 'busy-uninstall' 1603
 if ($app.HasExited) { throw '卸载中断了应用' }
 Close-Installed $app
@@ -132,7 +133,7 @@ Invoke-InstallTest '/x' $newId 'uninstall'
 Assert-Retained
 foreach ($file in @($exe,$manifest)+$links) { if (Test-Path $file) { throw '受管文件或快捷方式未清理' } }
 if (Get-CorvixEntry) { throw '残留卸载登记' }
-Invoke-InstallTest '/i' $new.FullName 'reinstall'
+& "$PSScriptRoot/check-dialog.ps1" -Package $new.FullName -SaveDialog
 Assert-Retained
 $id = Assert-Installed $new
 Close-Installed (Start-Installed)

@@ -65,6 +65,13 @@ jobs:
           python -B scripts/windows/previous.py $zip.FullName
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./scripts/windows/check-installer.ps1
+      - name: 仅保留测试向导的脱敏截图一天
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installer-screen
+          path: ${{ runner.temp }}/install-window.png
+          retention-days: 1
+          if-no-files-found: error
       - name: 校验本机路径、数据目录和 Git 工作树
         if: ${{ !cancelled() }}
         run: node --test test/desktop-platform.test.mjs
