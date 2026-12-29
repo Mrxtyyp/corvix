@@ -45,7 +45,7 @@ def rollback(root):
     product = xml.find('{*}Product')
     sequence = product.find('{*}InstallExecuteSequence')
     add(product,'CustomAction',Id='TestRollback',Error='Deliberate CI rollback')
-    add(sequence,'Custom',Action='TestRollback',After='RemoveExistingProducts').text = '1'
+    add(sequence,'Custom',Action='TestRollback',After='RemoveExistingProducts').text = 'CXOLDER'
     compile_msi(xml, root/'rollback.msi')
 
 

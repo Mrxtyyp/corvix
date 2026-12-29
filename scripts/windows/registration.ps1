@@ -31,10 +31,11 @@ function Assert-InstallerRollback([string]$Trace) {
   # msiexec 的文件不一定使用 UTF-16。所有待核对的操作名和返回码均为 ASCII。
   $log = [IO.File]::ReadAllText($Trace)
   if ($log.Contains([char]0)) { $log = [IO.File]::ReadAllText($Trace, [Text.Encoding]::Unicode) }
-  $actions = @($log -split '\r?\n' | Where-Object { $_ -match '^Action (start|ended) .*(RemoveExistingProducts|TestRollback)' })
-  $actions | ForEach-Object { Write-Host $_ }
+  # 事件标题随 MSI 语言变化。仅使用稳定的操作名和本轮测试包独有的故障标记。
+  $actions = @($log -split '\r?\n' | Where-Object { $_ -match 'RemoveExistingProducts|TestRollback|Deliberate CI rollback' })
+  $actions | ForEach-Object { Write-Host $_.Substring(0,[Math]::Min(160,$_.Length)) }
   $chain = $actions -join '|'
-  if ($chain -notmatch 'Action ended [^|]*RemoveExistingProducts\. Return value 1.*Action start [^|]*TestRollback.*Action ended [^|]*TestRollback\. Return value 3') {
-    throw '缺少旧版移除成功后触发指定故障的完整回执'
+  if ($chain -notmatch 'RemoveExistingProducts.*TestRollback.*Deliberate CI rollback') {
+    throw '缺少移除旧版后触发指定故障的回执'
   }
 }
