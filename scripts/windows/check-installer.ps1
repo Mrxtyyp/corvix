@@ -44,6 +44,15 @@ function Assert-Installed($Package) {
   }
   return $code
 }
+# 从 Shell 异步启动的进程必须在退出前保留句柄，不能在 PID 已回收后重新查退出码。
+Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class InstallerProcess {
+    [DllImport("kernel32.dll", SetLastError=true)]
+    public static extern bool GetExitCodeProcess(SafeProcessHandle process, out uint exitCode);
+}
+'@
 function Start-Installed([string]$Launch = $exe) {
   # .lnk 经 Shell 转发时，Start-Process 不保证返回目标进程。只认此次启动后
   # 新增的 boot 记录，且进程路径、主窗口、加载完成和调度器必须同时匹配。
@@ -59,6 +68,7 @@ function Start-Installed([string]$Launch = $exe) {
     if ($p.Path -ne $exe) { throw '启动路径不符' }
     if ($events.event -contains 'runtime-error') { throw '运行时异常' }
     if ($p.MainWindowHandle -ne 0 -and ($events | Where-Object { $_.pid -eq $p.Id -and $_.event -eq 'loaded' })) {
+      $script:appHandle = $p.SafeHandle
       $script:worker = Get-Process -Id $boot.scheduler
       $null = $script:worker.Handle
       Write-Host "Installed app opened via $([IO.Path]::GetExtension($Launch))"
@@ -68,7 +78,13 @@ function Start-Installed([string]$Launch = $exe) {
   throw '安装后窗口加载超时'
 }
 function Close-Installed($App) {
-  if (!$App.CloseMainWindow() -or !$App.WaitForExit(15000) -or $App.ExitCode -ne 0 -or !$script:worker.WaitForExit(15000)) { throw '应用没有正常结束' }
+  if (!$App.CloseMainWindow()) { throw '应用主窗口拒绝关闭' }
+  if (!$App.WaitForExit(15000)) { throw '应用退出超时' }
+  [uint32]$status = 0
+  if (![InstallerProcess]::GetExitCodeProcess($script:appHandle,[ref]$status)) { throw '未获取到主进程退出码' }
+  if ($status -ne 0) { throw "主进程异常退出 $status" }
+  if (!$script:worker.WaitForExit(15000)) { throw '调度器退出超时' }
+  Write-Host 'Corvix exit=0, scheduler stopped'
 }
 foreach ($file in @($root,$data,$log)+$links) {
   if (Test-Path $file) { throw '验收目录已存在，拒绝覆盖' }
