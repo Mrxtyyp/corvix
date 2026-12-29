@@ -6,6 +6,8 @@
 
 Updated 2026-12-29. Source version `0.2.0-beta.1` is unreleased. The published test DMG is still `0.1.4-rc.5` (104.5.11).
 
+- Manage local Codex and Claude Code entries under Terminal agents. Reuse model choices across supported workflows and keep bindings when disabling an idle tool.
+- Reduced oversized headings and adjusted the workbench, settings and conversation text while retaining button hit areas.
 - Check the stable or beta channel in About. Periodic checks are optional. Review the notes, download in the background and confirm before restarting.
 - Verify the download against the expected digest, Developer ID team, app identity and Gatekeeper. Pause installation for active or uncertain work.
 - Build numbers now default to a value derived from the commit history. Maintainers can preview the release and checksum before publishing.

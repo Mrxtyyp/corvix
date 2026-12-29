@@ -4,6 +4,19 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="a24"></a>
+
+## 终端智能体 · 统一配置和启停
+
+[#245](https://github.com/iquhe/corvix/issues/245) · [#246](https://github.com/iquhe/corvix/issues/246) · [候选提交](https://github.com/iquhe/corvix/commit/f4cf81af658387baf72f6d054fee1a600feecdb9) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52465425120)
+
+- **macOS arm64**　Computer Use 操作隔离的 Electron 窗口。通过首次使用入口检测两个本机替身。新增模型 ID 后刷新仍保留草稿，保存后可在执行者和成员表单中直接选择。取消文件浏览保留原路径。停用 Codex 后选择器隐藏该入口，重启再启用恢复之前的模型。同步核对首页、对话、任务和设置的字号及窄窗口布局。
+- **Windows x64**　GitHub 标准 Windows Server 2025 运行器通过桌面新建和重开、原生安装器、手选中文路径、占用保护、停用跨重启、旧预览和主备路径测试。使用合成数据与替身，不代表 Windows 11 用户实机或真实工具账号验收。
+- **回归反例**　变更或停用工具后，原协作及工作流派发预览立即撤销。无编号的历史对话不能运行已移出目录的旧程序。保存停用项保留其他工具检测状态。迟到的浏览结果不能覆盖新的模型草稿。
+- **结果**　Mac 全量回归通过 1,142 项，跳过 6 项 Windows 专项。20 个 Electron 脚本通过，其中桌面入口另验一次重开。[Windows 初次运行](https://github.com/iquhe/corvix/actions/runs/52464042862)在安装阶段停滞，结果只采用同提交的完整重跑。58 项 Node 测试、7 项打包测试、MSI 安装升级及两次启动均通过。两位独立复核者对修复版均给出可合入结论。
+- **复现**　构建后运行 `node --test test/terminal-agents.test.mjs`。Windows 先执行 `node scripts/windows/build-host.cjs`。用全新测试档先运行 `node scripts/start.cjs test/desktop.smoke.cjs --cx-test=desktop-a24`，再带 `--reopen` 重开同一档。
+- **范围**　仅管理已支持的工具，未新增 ACP、交互式终端、自动安装、团队会话或真实模型调用。#46、#72 保留各自的兼容性与接入评估要求。旧版客户端无法识别停用标记，不要用旧版继续操作这份配置。
+
 <a id="a23-msi"></a>
 
 ## Windows x64 安装器 · 开发预览

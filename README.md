@@ -189,11 +189,15 @@ Under 模型服务 (Model services), enter the base URL without an endpoint, que
 
 - **Chat models.** Confirm the destination for a single `GET /models` request. This sends no project or conversation content. Corvix reuses a saved key only for the matching base URL. An exact model ID appears first in search results. Each page shows up to 100 matches. Selections persist across pages and searches. You can also enter up to 20 IDs, one per line. The first is the default.
 - **Canvas models.** Set one optional default each for images and videos. Enter model IDs or load the public `/images/models` and `/videos/models` catalogs without a key. Generation requires compatible catalogs and the corresponding `/images` or `/videos` endpoints. Saving a service does not start generation.
-- **Local CLI.** Under 本机 CLI, leave the executable path blank for automatic detection or enter an absolute path. Register up to 20 model IDs per tool or use the tool default. Agents and project chats support Codex and API models. Single tasks and review also support Claude Code. Changing to a new Codex path requires confirmation before sending.
+- **[Terminal agents](docs/assets/desk-terminal-agents.png)** — Open 模型与工具 → 终端智能体. Refresh the list and expand Codex or Claude Code. Leave the path blank for auto-discovery or browse for a trusted executable. Windows accepts local native `.exe` files. Saving checks the version and login state without sending a model request.
+- **Shared choices** — Register up to 20 model IDs per tool or use the tool default. Agents and project chats support Codex and API models. Single tasks and review also support Claude Code. Changing to a new Codex path requires confirmation before sending.
+- **Disable and restore** — Disabling an entry hides it from new selections and keeps its path, models and existing assignments. Active work shows its owner and blocks changes. Wait for completion or resolve uncertain work first. Re-enabling restores the assignment. Stale task previews still require a new confirmation.
 
 If your previous settings used two paths for the same tool, both are preserved. Avoid opening agent conversations or saving the new `cliCatalog` settings with older builds.
 
-![Configure services, CLI tools and roles in one place.](docs/assets/desk-models.png)
+![Terminal agents, supported uses and shared model choices shown with offline test fixtures.](docs/assets/desk-terminal-agents.png)
+
+[Model services screenshot](docs/assets/desk-models.png) · [Desktop checks](docs/product/acceptance.en.md#a24)
 
 [View the service, CLI and role settings overview](docs/assets/corvix-alpha-models.png)
 

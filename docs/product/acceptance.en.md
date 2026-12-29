@@ -4,6 +4,19 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a24"></a>
+
+## Terminal agents · Shared settings and availability
+
+[#245](https://github.com/iquhe/corvix/issues/245) · [#246](https://github.com/iquhe/corvix/issues/246) · [Candidate](https://github.com/iquhe/corvix/commit/f4cf81af658387baf72f6d054fee1a600feecdb9) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52465425120)
+
+- **macOS arm64** — Computer Use exercised an isolated Electron window with two local CLI fixtures. Refresh preserved a model draft. Both the executor picker and the agent form reused the saved ID. Cancelling the file picker preserved the path. Disabling Codex removed it from new choices. Re-enabling it after restart restored the binding. Desktop and narrow window checks also covered typography and layout.
+- **Windows x64** — The standard GitHub Windows Server 2025 runner exercised desktop startup and reopen, MSI installation, Unicode paths, busy tools, persistence, stale previews and alternate paths. Windows 11 hardware and live provider accounts remain unverified.
+- **Regression cases** — Disabling or editing an entry invalidates its pending team and workflow previews. Changing the path blocks unregistered legacy chat targets. Saving a disabled entry preserves other detection results. A late picker result cannot overwrite a newer model draft.
+- **Results** — The Mac regression suite passed 1,142 tests and skipped six Windows-only cases. All 20 Electron scripts passed, including a second launch with the same test profile. The [initial Windows job](https://github.com/iquhe/corvix/actions/runs/52464042862) stalled during installer checks. Only the completed run of the same commit counts here. It passed 58 Node tests, seven packaging tests, the MSI lifecycle and both desktop launches. The two independent reviewers retested the fixes and cleared the candidate.
+- **Reproduce** — After building, run `node --test test/terminal-agents.test.mjs`. On Windows build the host first with `node scripts/windows/build-host.cjs`. Run `node scripts/start.cjs test/desktop.smoke.cjs --cx-test=desktop-a24` with a fresh profile and repeat with `--reopen`.
+- **Scope** — These checks use offline fixtures. ACP, interactive terminals, automatic installation and team sessions remain separate work. Issues #46 and #72 retain their own acceptance criteria. Older clients ignore the disabled flag, so avoid using older builds with these settings.
+
 <a id="a23-msi"></a>
 
 ## Windows x64 installer · Developer preview
