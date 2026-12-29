@@ -227,6 +227,8 @@ async function start() {
     'detect',
     'settings',
     'agent-decide',
+    'terminal',
+    'terminal-io',
     'chat-send',
     'next-turn',
     'chat-executor',
@@ -318,7 +320,7 @@ async function start() {
   ipcMain.on('command', async (event, req) => {
     if (!localFrame(event) || swapping) return
     // 真实任务要带目标和验收条件，上限 8 KB；对话消息最长 2 万字，单独放宽。
-    if (!req || !allowed.has(req.type) || JSON.stringify(req).length > (req.type === 'canvas' ? (req.kind === 'paste' ? 36 * 1024 * 1024 : 4.5 * 1024 * 1024) : req.type === 'skills' ? 600000 : ['chat-send', 'next-turn', 'chat-plan', 'agent-profile', 'team', 'plan-advice', 'consult', 'handoff', 'settings'].includes(req.type) ? 65536 : 8192)) return
+    if (!req || !allowed.has(req.type) || JSON.stringify(req).length > (req.type === 'terminal-io' ? 400000 : req.type === 'canvas' ? (req.kind === 'paste' ? 36 * 1024 * 1024 : 4.5 * 1024 * 1024) : req.type === 'skills' ? 600000 : ['chat-send', 'next-turn', 'chat-plan', 'agent-profile', 'team', 'plan-advice', 'consult', 'handoff', 'settings'].includes(req.type) ? 65536 : 8192)) return
     if (lost) return post({ lost })
     if (req.type === 'read' && latest) return post({ data: latest })
     if (!isolated) delete req.alias
@@ -427,7 +429,17 @@ async function start() {
     version: app.getVersion(),
     arch: process.arch,
   })
+  // 刷新或渲染进程意外退出，旧终端不能接到下一个页面。
+  const detach = () => { if (worker?.connected) forward({type:'terminal-detach'}) }
+  win.webContents.on('render-process-gone', detach)
+  win.webContents.on('did-start-navigation', (_event, _url, inPlace, main) => {
+    if (main && !inPlace && latest?.terminal) detach()
+  })
   worker.on('message', (msg) => {
+    if (msg.terminalOutput) {
+      if (win && !win.isDestroyed()) win.webContents.send('terminal-output', msg.terminalOutput)
+      return
+    }
     // 逐字显示的片段、目录和文件内容不是完整投影，直接转给界面。
     if (msg.updateIdle) return
     if ('canvasBusy' in msg) {

@@ -80,6 +80,10 @@ def payload(src, dest, commit):
         out = dest / f.relative_to(src)
         out.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(f, out)
+    # xterm 已编入前端，两端安装包都随附它和尺寸插件的许可证。
+    for name in ('xterm', 'addon-fit'):
+        if '@xterm/' + name in meta.get('devDependencies', {}):
+            shutil.copyfile(src / 'node_modules/@xterm' / name / 'LICENSE', dest / 'runtime' / (name + '-LICENSE.txt'))
     (dest / 'package.json').write_text(json.dumps(data, indent=2) + '\n')
     return manifest(dest)
 
@@ -164,6 +168,8 @@ def build_app(temp, src, commit, build, archive, identity=None):
     helpers.mkdir(exist_ok=True)
     run('/usr/bin/xcrun', 'swiftc', '-O', '-target', 'arm64-apple-macos13.0',
         src / 'scripts/macos/swap.swift', '-o', helpers / 'CorvixSwap')
+    run('/usr/bin/xcrun', 'clang', '-Wall', '-Werror', '-O2', '-target', 'arm64-apple-macos13.0',
+        src / 'scripts/macos/terminal.c', '-o', helpers / 'CorvixTerminal')
     signing.sign_app(bundle, identity)
     return bundle
 

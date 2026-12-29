@@ -389,7 +389,7 @@ export type Profile = {
   extra?: { model: string; check?: ModelCheck }[]
 }
 export const modelsOf = (p: Profile) => p.model ? [{ model: p.model, check: p.check }, ...(p.extra ?? [])] : []
-export type CliEntry = { id: string; tool: CliTool; path?: string; models: string[]; disabled?: boolean; link?: string }
+export type CliEntry = { id: string; tool: CliTool; path?: string; models: string[]; disabled?: boolean; link?: string; openInCli?: boolean }
 export type CliStatus = Tools & { tool: CliTool; at?: number }
 export type Settings = {
   theme?: 'light'
@@ -435,7 +435,12 @@ export type PlanAdviceState = {
   body?: string; summary?: string; error?: string; usage?: Usage | null
 }
 
+export type TerminalView = {
+  id: string; task: string; tool: CliTool; cliId: string; model?: string; bin: string; cwd: string
+  phase: 'preview' | 'running' | 'stopping' | 'ended' | 'failed'
+}
 export type Data = {
+  terminal?: TerminalView | null
   nextPreview?: NextPreview
   consult?: ConsultationPreview
   advice?: PlanAdviceState
@@ -481,6 +486,7 @@ declare global {
   interface Window {
     workbench: {
       platform?: string
+      onTerminal?: (callback: (chunk: {id:string; text:string; offset:number})=>void) => () => void
       pickCli?: () => Promise<string | undefined>
       command: (msg: object) => void
       update?: (op: string, value?: unknown) => Promise<import('./updates').Update | undefined>

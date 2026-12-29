@@ -42,9 +42,10 @@ def find_identity(team, fingerprint):
 
 def targets(bundle):
     # 从最内层开始。只有运行 V8 的应用进程需要 JIT，框架和辅助命令不继承这个权限。
-    swap = bundle / 'Contents/Helpers/CorvixSwap'
-    if swap.is_file():
-        yield swap, 'tool'
+    for name in ('CorvixSwap', 'CorvixTerminal'):
+        tool = bundle / 'Contents/Helpers' / name
+        if tool.is_file():
+            yield tool, 'tool'
     fw = bundle / 'Contents/Frameworks'
     electron = fw / 'Electron Framework.framework/Versions/A'
     for item in sorted((electron / 'Libraries').glob('*.dylib')):

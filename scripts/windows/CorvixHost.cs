@@ -7,7 +7,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 
-static class CorvixHost {
+static partial class CorvixHost {
     const uint Generic = 1, LocalMachine = 2;
     const int NotFound = 1168, Missing = 44;
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -113,14 +113,18 @@ static class CorvixHost {
         thread.Start();
         return thread;
     }
-    static int Run(string[] args) {
-        if (!Regex.IsMatch(args[1], @"\A[A-Za-z]:\\.+\.exe\z", RegexOptions.IgnoreCase)) return 2;
+    static bool JoinJob() {
         // 先把自身放入不可继承句柄的作业，再启动子进程，消除启动后再登记的间隙。
         // 句柄由宿主一直持有到退出。停止宿主时系统一并回收后代。
-        var job = CreateJobObject(IntPtr.Zero, null);
+        job = CreateJobObject(IntPtr.Zero, null);
         var limits = new Limits { Flags=0x2000 }; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        if (job == IntPtr.Zero || !SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(Limits)))
-            || !AssignProcessToJobObject(job, Process.GetCurrentProcess().Handle)) return 125;
+        return job != IntPtr.Zero && SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(Limits)))
+            && AssignProcessToJobObject(job, Process.GetCurrentProcess().Handle);
+    }
+    static IntPtr job;
+    static int Run(string[] args) {
+        if (!Regex.IsMatch(args[1], @"\A[A-Za-z]:\\.+\.exe\z", RegexOptions.IgnoreCase)) return 2;
+        if (!JoinJob()) return 125;
         var argv = new StringBuilder();
         for (int i = 2; i < args.Length; i++) argv.Append(Quote(args[i])).Append(' ');
         var info = new ProcessStartInfo(args[1], argv.ToString()) {
@@ -144,6 +148,7 @@ static class CorvixHost {
     }
     static int Main(string[] args) {
         try {
+            if (args.Length >= 4 && args[0] == "pty") return Terminal(args);
             if (args.Length >= 2 && args[0] == "run") return Run(args);
             return args.Length == 2 ? Vault(args[0],args[1]) : 2;
         } catch { return 125; } // 不回显参数、凭据或用户路径

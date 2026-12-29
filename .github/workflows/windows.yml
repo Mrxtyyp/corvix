@@ -62,6 +62,12 @@ jobs:
           python -B -m unittest discover -s scripts/windows -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/windows/build-host.cjs
+      - name: 验证交互终端 ConPTY、中文输入、缩放和进程回收
+        timeout-minutes: 4
+        run: |
+          node --test test/interactive.test.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/start.cjs test/interactive.electron.cjs --cx-test=desktop-terminal
       - name: 构建 Windows MSI 和 ZIP 并两次启动
         timeout-minutes: 5
         run: |

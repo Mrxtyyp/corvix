@@ -34,6 +34,7 @@ const settingsStore = require('./settings.cjs')
 const { OFFICIAL, legacyOfficial, upgradeTarget, modelEndpoint } = require('./official-site.cjs')
 const clis_ = require('./clis.cjs')
 const terminal = require('./terminal-chat.cjs')
+const interactive = require('./interactive.cjs')
 const isTextChat = op => op?.kind === 'chat' && terminal.isText(op.tool?.name)
 const acp = require('./acp.cjs')
 const cliReview = require('./cli-review.cjs')
@@ -372,6 +373,8 @@ async function connectTerminal(req) {
 // 来自持久化快照的占用，含已批准待派发、停止中和退出结果待核实的操作。
 function cliUsage(tasks) {
   const used = {}
+  const active = consoleSession.busy()
+  if (active) used[active.cliId] = '交互终端'
   for (const t of tasks) {
     const tool = t.op?.tool
     for (const c of settings.cliCatalog) {
@@ -455,12 +458,18 @@ function applySettings(req) {
     settings.theme = settingsStore.DEFAULTS.theme
     return commitSettings()
   }
-  if (a === 'save-cli' || a === 'toggle-cli') {
+  if (a === 'save-cli' || a === 'toggle-cli' || a === 'cli-mode') {
     guard(!outage && !detectingCli && !connecting, '无法更改工具，请等待检测完成或恢复连接')
     const c = settings.cliCatalog.find((x) => x.id === req.cliId)
     guard(c, '本机工具不存在')
     const usage = cliUsage(store.all())[c.id]
     guard(!usage, '正在使用这个工具，请先停止或等待完成 · ' + (usage ? redaction.deepScrub(usage, redactAll()) : ''))
+    if (a === 'cli-mode') {
+      guard(!c.disabled && (c.tool === 'codex' || (c.tool === 'claude' && c.link && c.account)) &&
+        typeof req.cli === 'boolean', '请先配置支持聊天与 CLI 的工具')
+      c.openInCli = req.cli
+      return commitSettings()
+    }
     if (a === 'toggle-cli') {
       guard(typeof req.enabled === 'boolean', '请选择启用或停用')
       if (req.enabled === !c.disabled) return
@@ -747,6 +756,7 @@ function closeIPC(stage, error) {
   }
   if (closing) return
   closing = true
+  consoleSession.close()
   cancelConnection?.()
   for (const run of checks.values()) run.controller.abort()
   checks.clear()
@@ -840,7 +850,7 @@ function send(id, error, refused) {
   const teams = shown(center.list(all))
   const exchange = redaction.deepScrub(handoffs.view(all, epoch), redaction.cleaner(knownSecrets()))
   const parallelView = redaction.deepScrub(parallel.view(all, teams, exchange, outage), redaction.cleaner(knownSecrets()))
-  const data = { tasks, agents, teams, canvasBusy: canvasBusy(), nextPreview: nextTurns.view(all, epoch, selected, outage), consult: consultations.view(all, epoch, selected, outage), advice: shown(planner.view()), handoff: exchange, parallel: parallelView, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools: redaction.deepScrub(tools, redactAll()), opened, settings: settingsView(all), ...chatData(all) }
+  const data = { tasks, agents, teams, terminal: shown(consoleSession.view() ?? null), canvasBusy: canvasBusy(), nextPreview: nextTurns.view(all, epoch, selected, outage), consult: consultations.view(all, epoch, selected, outage), advice: shown(planner.view()), handoff: exchange, parallel: parallelView, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools: redaction.deepScrub(tools, redactAll()), opened, settings: settingsView(all), ...chatData(all) }
   try {
     process.send({ id, data, error, refused }, (e) => {
       if (e) closeIPC('callback', e)
@@ -1675,6 +1685,35 @@ function chatView(t) {
   }
   return result
 }
+// 终端运行在本对话已验证的独立工作树。授权只针对本次启动，不复用聊天的批准。
+const consoleSession = interactive.create({
+  snapshot(req) {
+    guard(!outage && !history && req.task === selected && req.epoch === epoch && !connecting && !detectingCli,
+      '当前会话已切换或暂时无法启动终端')
+    const t = store.get(selected)
+    guard(t?.type === 'repo' && t.mode === 'chat' && !t.team && !t.parentTeam && !t.chat.agent && !t.repo.plain,
+      '仅普通 Git 项目对话支持交互终端')
+    guard(!t.op && !t.preview && !t.reviews?.some(r=>r.status==='sending') && !t.consults?.some(b=>b.items.some(i=>i.status==='sending')),
+      '有操作正在进行，请先完成或停止')
+    checkRoot(launch.profile, root)
+    refresh(t)
+    guard(!t.issue && !t.scanError && !view(t).readOnly, '请先核实工作树')
+    const role = chatRole(t)
+    const c = settings.cliCatalog.find(c=>c.id===role?.cliId && !c.disabled)
+    guard(c && !cliUsage(store.all())[c.id], '工具不可用或正在使用')
+    const spec = interactive.describe(role,process.env)
+    guard(c.tool === 'codex' || (c.link && chatTarget(t).ok), '请先在终端智能体设置中验证工具')
+    const cwd = resolveWorkspace(t.repo)
+    guard(redaction.intact([spec.bin,spec.model,cwd], knownSecrets()),'程序或目录包含敏感信息')
+    return {...spec,task:t.id,epoch,rev:t.rev,cwd,dir:identity(cwd),link:c.link}
+  },
+  output(chunk) {
+    if (!closing && process.connected) process.send({terminalOutput:chunk},e=>{ if (e) closeIPC('callback',e) })
+  },
+  changed(task) {
+    if (!closing) wrap(()=>refresh(store.get(task)))
+  }
+})
 // 这个对话用谁来做：自己选过就用选的，没选过跟着设置里的开发执行者。
 const chatRole = (t) => settingsStore.resolveCli(settings, t?.chat?.executor ?? settings.executor)
 // 对话的接收方。bind 标明内容会交给谁：换了服务、地址、Key 或执行者就要同意一次，同一个服务里换模型不用。
@@ -2766,6 +2805,11 @@ function createRepoTask(req, cmd, agent, team) {
   selected = id
   if (team) history = 0
   epoch++
+  // 默认方式只在创建普通 Git 对话时生效。仅打开预览，重开、选回、修改设置都不启动进程。
+  if (chat && !team && !agent && !plain && settings.cliCatalog.some(c => c.id === chatRole(t)?.cliId && c.openInCli)) {
+    try { consoleSession.command({action:'prepare',task:id,epoch}) }
+    catch { /* 缺少工具时保留新对话，用户可以重新配置或手动切换。 */ }
+  }
 }
 const openPlain = (p) => checkpoint.openFolder(p, process.env.CORVIX_USER_HOME, path.dirname(root))
 function readConditions(list) {
@@ -2780,6 +2824,9 @@ function action(req) {
   validateRequest(req)
   const { type, item } = req
   if (type === 'read') return
+  if (type === 'terminal') return consoleSession.command(req)
+  guard(!consoleSession.busy(),'请先结束正在使用的交互终端')
+  if (consoleSession.view() && type !== 'settings') consoleSession.close()
   // 设置请求在请求摘要之前处理：请求里可能带着刚输入的密钥，不能进摘要或审计。
   if (type === 'settings') return settingsAction(req)
   const cmd = { id: req.id, digest: sha(JSON.stringify(req)) }
@@ -3321,10 +3368,12 @@ try {
 }
 // 安装前用同一条 IPC 队列做最后一次检查，页面不能直接发送内部探测命令。
 process.on('message', req => {
+  if (req?.type === 'terminal-detach') return wrap(()=>consoleSession.close())
+  if (req?.type === 'terminal-io') return consoleSession.io(req)
   if (req?.type === 'update-idle') {
     let idle = false
     try {
-      idle = !closing && !outage && !detectingCli && !connecting && !running.size && !checks.size && !skillsPending && !canvasBusy() &&
+      idle = !closing && !outage && !consoleSession.view() && !detectingCli && !connecting && !running.size && !checks.size && !skillsPending && !canvasBusy() &&
         require('./install-data.cjs').mayRestart({ tasks: store.all(), advice: planner.view() }, false)
     } catch { /* 读库异常时拒绝更新，不中断现有调度。 */ }
     if (process.connected) process.send({ updateIdle: req.id, idle }, e => { if (e) closeIPC('callback', e) })
@@ -3332,6 +3381,7 @@ process.on('message', req => {
   }
   if (req?.type === 'settings' && ['detect','connect-agy','connect-terminal'].includes(req.action)) {
     try { validateRequest(req) } catch (e) { return fail(e, req.id) }
+    if (consoleSession.busy()) return fail(Error('请先结束正在使用的交互终端'),req.id)
     return req.action === 'detect' ? void detectCatalog(req) : void connectTerminal(req)
   }
   if (req?.type === 'canvas') return void viewCanvas(req)

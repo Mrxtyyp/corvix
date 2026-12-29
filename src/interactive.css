@@ -1,0 +1,27 @@
+.cli-modes { display:inline-flex; gap:2px; padding:2px; border:var(--line); border-radius:8px; background:var(--base); flex:none }
+.cli-modes button { font-size:12px; font-weight:500; line-height:1; min-height:25px; padding:0 10px; border:0; border-radius:6px; background:transparent; color:var(--muted) }
+.cli-modes button[aria-pressed=true] { background:var(--card); color:var(--cx-text-primary); box-shadow:0 1px 3px #18183224 }
+main header .open-terminal { display:inline-flex; align-items:center; gap:5px; font-size:12px; flex:none; padding:3px 9px }
+.tty-dialog { padding:0; overflow:auto; width:min(508px,94vw) }
+.tty-dialog .tty-title, .tty-foot { display:flex; align-items:center; padding:12px 18px; gap:10px; min-width:0 }
+.tty-title { border-bottom:var(--line) }
+.tty-title h2 { font-size:15px; margin:0; white-space:nowrap }
+.tty-title small { color:var(--muted); white-space:nowrap }
+.tty-title small[data-live=true]::before { content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#21ac88;margin-right:6px }
+.tty-model,.tty-foot>span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:12px }
+.tty-title button,.tty-foot button {flex:none}
+.tty-preview section { padding:20px 24px }
+.tty-preview h3 { margin:0 0 15px; font-size:17px }
+.tty-preview dl { display:grid; grid-template-columns:max-content minmax(0,1fr);gap:9px 14px; padding:14px; background:var(--base); border-radius:10px }
+.tty-preview dt,.tty-preview p {color:var(--muted)}
+.tty-preview dd {margin:0;overflow-wrap:anywhere;font:12px/1.55 var(--cx-font-mono,monospace)}
+.tty-dialog.tty-live {width:min(1200px,95vw);height:min(850px,92vh)}
+.tty-dialog.tty-live[open] {display:flex;flex-direction:column}
+.tty-screen {min-width:0;min-height:0;flex:1;padding:14px 8px 12px 16px;background:#171921;overflow:hidden;text-align:left}
+.tty-screen .xterm {height:100%; user-select:text}
+.tty-screen .xterm textarea {min-height:0;padding:0;border:0}
+.tty-foot {padding:9px 16px}
+.tty-foot span {flex:1}
+.tty-foot:has(button+button) span {white-space:normal}
+.tty-error {padding:8px 16px;color:var(--cx-danger-text);margin:0}
+@media (max-width:830px) {main header .open-terminal {padding:3px 6px} main header .open-terminal svg {display:none}}

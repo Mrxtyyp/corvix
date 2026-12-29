@@ -10,7 +10,7 @@ function build() {
   const exe = path.join(dir,'CorvixHost.exe')
   const src = path.join(__dirname,'CorvixHost.cs')
   const compiler = path.join(process.env.SystemRoot,'Microsoft.NET','Framework64','v4.0.30319','csc.exe')
-  execFileSync(compiler, ['/nologo','/optimize+','/platform:x64','/target:exe','/out:' + exe,src],
+  execFileSync(compiler, ['/nologo','/optimize+','/platform:x64','/target:exe','/out:' + exe,src,path.join(__dirname,'Terminal.cs')],
     { stdio:'inherit', windowsHide:true })
 }
 if (require.main === module) build()

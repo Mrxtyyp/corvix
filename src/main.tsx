@@ -11,6 +11,7 @@ import { Boundary } from './boundary'
 import { commandHeader } from './command'
 import { paneList, type Pane } from './panes'
 import { cliProblem } from './model-picker'
+import { TerminalButton, TerminalDialog } from './interactive'
 import { useUpdates } from './updates'
 import { SettingsPage } from './settings'
 import { PlanAdvice, type PlanDraft } from './plan-advice'
@@ -551,6 +552,8 @@ function App() {
                 )}
               </select>
               <span className={'end mark ' + (now?.tone || (label && tone(label) !== 'neutral' ? tone(label) : ''))}>{label}</span>
+              {chat && !history && !workspace && !t.parentTeam && !t.team && !t.chat?.agent && !t.repo.plain &&
+                <TerminalButton data={data} role={ex} send={send} disabled={!!failure || switching || !!t.op || !!t.preview || !!t.readOnly} />}
               {chat && !history && !t.parentTeam && !t.team && <HandoffButton task={t} send={send} disabled={!!failure || !!t.preview} />}
               {!history && !t.op && (
                 <button className="quiet" aria-label="重新读取工作树" title="重新读取工作树" disabled={!!failure} onClick={() => send('refresh')}>
@@ -623,6 +626,7 @@ function App() {
       </main>
       )}
       {hasPanel && panel}
+      {data.terminal && !lost && <TerminalDialog key={data.terminal.id} state={data.terminal} send={send} error={failure || error} />}
       {inspector === 'inbox' && <InboxPanel notice={adviceNotice} queue={queue} team={openInbox} close={() => inspect(undefined)} blocked={!!failure} />}
       {inspector === 'usage' && <UsagePanel notice={adviceNotice} tasks={tasks} close={() => inspect(undefined)} />}
       <Tools current={inspector} toggle={openInspector} visit={visit} count={queue.items.size}
