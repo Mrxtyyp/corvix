@@ -45,21 +45,24 @@ function Assert-Installed($Package) {
   return $code
 }
 function Start-Installed([string]$Launch = $exe) {
-  $p = Start-Process -FilePath $Launch -PassThru
-  if (!$p -or $p.Path -ne $exe) { throw '没有启动安装目录中的程序' }
+  # .lnk 经 Shell 转发时，Start-Process 不保证返回目标进程。只认此次启动后
+  # 新增的 boot 记录，且进程路径、主窗口、加载完成和调度器必须同时匹配。
+  $skip = if (Test-Path $log) { @(Get-Content -LiteralPath $log).Count } else { 0 }
+  Start-Process -FilePath $Launch
   for ($i=0; $i -lt 120; $i++) {
     Start-Sleep -Milliseconds 250
-    $p.Refresh()
-    if ($p.HasExited) { throw '安装后应用提前退出' }
-    if ((Test-Path $log) -and $p.MainWindowHandle -ne 0) {
-      $events = Get-Content $log | ConvertFrom-Json | Where-Object { $_.pid -eq $p.Id }
-      if ($events.event -contains 'runtime-error') { throw '运行时异常' }
-      if ($events.event -contains 'loaded') {
-        $boot = $events | Where-Object event -eq 'boot' | Select-Object -First 1
-        $script:worker = Get-Process -Id $boot.scheduler
-        $null = $script:worker.Handle
-        return $p
-      }
+    if (!(Test-Path $log)) { continue }
+    $events = @(Get-Content -LiteralPath $log | Select-Object -Skip $skip | ConvertFrom-Json)
+    $boot = $events | Where-Object event -eq 'boot' | Select-Object -First 1
+    if (!$boot) { continue }
+    $p = Get-Process -Id $boot.pid -ErrorAction Stop
+    if ($p.Path -ne $exe) { throw '启动路径不符' }
+    if ($events.event -contains 'runtime-error') { throw '运行时异常' }
+    if ($p.MainWindowHandle -ne 0 -and ($events | Where-Object { $_.pid -eq $p.Id -and $_.event -eq 'loaded' })) {
+      $script:worker = Get-Process -Id $boot.scheduler
+      $null = $script:worker.Handle
+      Write-Host "Installed app opened via $([IO.Path]::GetExtension($Launch))"
+      return $p
     }
   }
   throw '安装后窗口加载超时'

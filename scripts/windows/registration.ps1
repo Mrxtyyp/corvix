@@ -35,7 +35,7 @@ function Assert-InstallerRollback([string]$Trace) {
   $actions = @($log -split '\r?\n' | Where-Object { $_ -match 'RemoveExistingProducts|TestRollback|Deliberate CI rollback' })
   $actions | ForEach-Object { Write-Host $_.Substring(0,[Math]::Min(160,$_.Length)) }
   $chain = $actions -join '|'
-  if ($chain -notmatch 'RemoveExistingProducts.*TestRollback.*Deliberate CI rollback') {
+  if ($chain -notmatch 'RemoveExistingProducts(?:。返回值 |\. Return value )1.*TestRollback.*Deliberate CI rollback.*TestRollback(?:。返回值 |\. Return value )3') {
     throw '缺少移除旧版后触发指定故障的回执'
   }
 }
