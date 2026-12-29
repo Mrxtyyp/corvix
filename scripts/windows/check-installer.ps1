@@ -23,6 +23,7 @@ function Get-TestPackage([string]$Folder) {
 function Invoke-InstallTest([string]$Action,[string]$Package,[string]$Stage,[int]$Expected=0) {
   $trace = Join-Path $env:RUNNER_TEMP "installer-$Stage.log"
   $argsLine = "$Action `"$Package`" /qn /norestart /l*v `"$trace`""
+  Write-Host "Testing MSI $Stage"
   $process = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList $argsLine -PassThru
   if (!$process.WaitForExit(90000)) { throw "安装进程超时 $Stage" }
   if ($process.ExitCode -ne $Expected) {
@@ -57,6 +58,7 @@ function Start-Installed([string]$Launch = $exe) {
   # .lnk 经 Shell 转发时，Start-Process 不保证返回目标进程。只认此次启动后
   # 新增的 boot 记录，且进程路径、主窗口、加载完成和调度器必须同时匹配。
   $skip = if (Test-Path $log) { @(Get-Content -LiteralPath $log).Count } else { 0 }
+  Write-Host "Launching via $([IO.Path]::GetExtension($Launch))"
   Start-Process -FilePath $Launch
   for ($i=0; $i -lt 120; $i++) {
     Start-Sleep -Milliseconds 250
@@ -78,6 +80,7 @@ function Start-Installed([string]$Launch = $exe) {
   throw '安装后窗口加载超时'
 }
 function Close-Installed($App) {
+  Write-Host 'Closing verified desktop window'
   if (!$App.CloseMainWindow()) { throw '应用主窗口拒绝关闭' }
   if (!$App.WaitForExit(15000)) { throw '应用退出超时' }
   [uint32]$status = 0

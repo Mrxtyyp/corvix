@@ -70,13 +70,14 @@ jobs:
           python -B scripts/windows/package.py --electron-zip $zip.FullName --msi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./scripts/windows/check-package.ps1
-      - name: 检查当前用户安装、覆盖升级、停止保护和卸载保留
-        timeout-minutes: 6
+      - name: 从固定的旧版提交构建真实基线和回滚样本
+        timeout-minutes: 5
         run: |
           $zip = Get-ChildItem $env:ELECTRON_CONFIG_CACHE -Recurse -Filter 'electron-v*-win32-x64.zip' | Select-Object -First 1
           python -B scripts/windows/previous.py $zip.FullName
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./scripts/windows/check-installer.ps1
+      - name: 检查当前用户安装、覆盖升级、停止保护和卸载保留
+        timeout-minutes: 4
+        run: ./scripts/windows/check-installer.ps1
       - name: 仅保留测试向导的脱敏截图一天
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
