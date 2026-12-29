@@ -73,7 +73,8 @@ test('ConPTY · 区分控制台接入、首屏刷新和输入回执',{skip:!win}
   }finally{
     if(!closed)proc.kill()
     const marker=path.join(cwd,'tty.txt')
-    console.log('ConPTY stages',fs.existsSync(marker)?fs.readFileSync(marker,'utf8'):'none',proc.exitCode,JSON.stringify(output.slice(0,180)))
+    const stages=fs.existsSync(marker)?fs.readFileSync(marker,'utf8'):'none'
+    assert.match(stages,/started tty=true,true,true printed input/,JSON.stringify([stages,proc.exitCode,output.slice(0,180)]))
   }
   assert.equal(proc.exitCode,0)
   assert.match(output,/screen-ready/)

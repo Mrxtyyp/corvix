@@ -63,7 +63,9 @@ static partial class CorvixHost {
         IntPtr read, write, input, output, console;
         if (!CreatePipe(out input, out write, IntPtr.Zero, 0) || !CreatePipe(out read, out output, IntPtr.Zero, 0)
             || CreatePseudoConsole(size, input, output, 0, out console) != 0) return 125;
-        var info = new StartInfo { Size=Marshal.SizeOf(typeof(StartInfo)) };
+        // 父进程的标准流是控制协议管道。显式指定空标准句柄，让 ConPTY 为新进程分配控制台句柄。
+        const int UseStdHandles = 0x100;
+        var info = new StartInfo { Size=Marshal.SizeOf(typeof(StartInfo)), Flags=UseStdHandles };
         var bytes = IntPtr.Zero;
         InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref bytes);
         info.Attributes = Marshal.AllocHGlobal(bytes);
