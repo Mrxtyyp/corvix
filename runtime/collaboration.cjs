@@ -176,7 +176,8 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
       }
       const message = body.filter(Boolean).join('\n\n')
       guard(message.length <= 20000 && !exposed(message), '外发材料过长或包含已保存的密钥')
-      return { role, agentRev: agent.rev, text: message, bytes: Buffer.byteLength(message), access: kind === 'dev' ? p.access : 'read' }
+      const cliId = agent.executor?.kind === 'cli' ? agent.executor.cliId ?? agent.executor.tool : undefined
+      return { role, agentRev: agent.rev, cliId, text: message, bytes: Buffer.byteLength(message), access: kind === 'dev' ? p.access : 'read' }
     })
     const preparation = prep.preview(t, req.prepareRoles, extra, kind)
     return { id: randomUUID(), rev: view.rev, kind, round, packets, preparation, ...pin(t) }
@@ -264,6 +265,12 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
       return { ...view, id: t.id, preview: previews.get(t.id) }
     })
   }
-  return { action, validate, list, close: prep.close }
+  // 接收方停用又恢复后，路径和模型可能完全相同。配置写盘时即撤销相关预览，不能等到批准时只比对最终值。
+  function invalidateCli(cliId) {
+    for (const [id, preview] of previews) {
+      if (preview.packets.some(packet => packet.cliId === cliId)) previews.delete(id)
+    }
+  }
+  return { action, validate, list, invalidateCli, close: prep.close }
 }
 module.exports = { create, record, board }

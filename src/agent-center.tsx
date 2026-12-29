@@ -1,7 +1,7 @@
 // 智能体中心。岗位配置与项目对话分开管理，只有调度器确认新任务后才切换页面。
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowUpRight, Bot, Check, ChevronRight, Code2, Compass, Copy, FolderOpen, Layers, MessageSquare, PenTool, Pencil, Plus, Power, Search, ShieldCheck, Sparkles } from 'lucide-react'
-import { cliProblem, ModelPicker, profileLabel, roleOption, roleProblem } from './model-picker'
+import { cliDisabled, cliProblem, ModelPicker, profileLabel, roleOption, roleProblem } from './model-picker'
 import type { AgentProfile, Command, Data, Role, Skill, Task } from './model'
 import { PickRepo } from './repo'
 import * as pick from './open-request'
@@ -25,7 +25,7 @@ const templates = [
 ]
 const refOf = (a: AgentProfile) => ({ agentId: a.id, agentRev: a.rev })
 function engine(r: Role, data: Data) {
-  if (r.kind === 'cli') return 'Codex CLI · ' + (r.cliId === 'codex-alt' ? '备用路径 · ' : '') + (r.model || '默认模型')
+  if (r.kind === 'cli') return 'Codex CLI · ' + (cliDisabled(data.settings, r) ? '已停用 · ' : '') + (r.cliId === 'codex-alt' ? '备用路径 · ' : '') + (r.model || '默认模型')
   const profiles = data.settings?.profiles ?? []
   const p = profiles.find((x) => x.id === r.profile)
   return (p ? profileLabel(p, profiles) : '服务已移除') + ' · ' + r.model
@@ -48,7 +48,15 @@ function copyName(source: string, list: AgentProfile[]) {
 }
 
 type Props = { developerFor?: Task | true; resume?: () => void; data: Data; send: Command; blocked: boolean; notice?: string; menu: ReactNode; chosen: string; choose: (id: string) => void; select: (task: string) => void; started: () => void; settings: (cliId?: string) => void }
-type Editing = { needsProject?: boolean; draft: Draft; original?: AgentProfile; copying?: boolean }
+function newExecutor(data: Data, preferred?: Role | { kind: 'invalid' }) {
+  if (preferred && preferred.kind !== 'invalid') {
+    const option = roleOption(data, preferred)
+    if (option) return option.value
+  }
+  return cliDisabled(data.settings, blank.executor) ? undefined : blank.executor
+}
+
+type Editing = { needsProject?: boolean; draft: Omit<Draft, 'executor'> & { executor?: Role }; original?: AgentProfile; copying?: boolean }
 
 export function AgentCenter({ developerFor, resume, data, send, blocked, notice, menu, chosen, choose, select, started, settings }: Props) {
   const list = data.agents ?? []
@@ -60,7 +68,7 @@ export function AgentCenter({ developerFor, resume, data, send, blocked, notice,
     const selected = linked ? list.find(a => a.id === linked.id && a.version === linked.version)?.executor :
       task?.chat?.executor ?? data.settings?.executor
     // 将沿用服务默认模型的旧引用解析到明确的模型 ID，避免保存岗位时缺少模型。
-    const executor = selected && selected.kind !== 'invalid' ? roleOption(data, selected)?.value ?? blank.executor : blank.executor
+    const executor = newExecutor(data, selected)
     // 只带入项目和已配置的执行者引用，不继承原对话的写入、命令或发送许可。
     const name = list.some(a => a.name === developer.name) ? copyName(developer.name, list) : developer.name
     // 普通文件夹只能对话，不能作为工作流的交付目录。提示选仓库，不把无效路径预填成已核对。
@@ -116,9 +124,8 @@ export function AgentCenter({ developerFor, resume, data, send, blocked, notice,
   }
   const form = (fields: Partial<Draft> = {}, original?: AgentProfile, copying = false) => {
     warn('')
-    const current = data.settings?.executor
-    const preset = current && current.kind !== 'invalid' ? roleOption(data, current)?.value : undefined
-    edit({ draft: { ...blank, executor: preset ?? blank.executor, ...fields }, original, copying })
+    const draft = { ...blank, ...fields, executor: original ? fields.executor : newExecutor(data, fields.executor ?? data.settings?.executor) }
+    edit({ draft, original, copying })
   }
   const toggle = (a: AgentProfile) => update('agent-profile', { action: 'toggle', ...refOf(a), enabled: !a.enabled }, () => ask(undefined))
   const start = (a: AgentProfile, dirty = false) => update('agent-start', { ...refOf(a), withoutChanges: dirty }, started)
@@ -258,10 +265,10 @@ function AgentEditor({ editor, data, send, pending, blocked, cancel, save, setti
   const access = git ? form.access : 'read'
   const change = (values: Partial<Draft>) => set((prev) => ({ ...prev, ...values }))
   const executor = form.executor
-  const api = executor.kind === 'api'
-  const selectedModel = roleOption(data, executor)
-  const cliIssue = cliProblem(data, executor)
-  const permissions = !api ? 'Codex 可在沙箱内运行命令，沙箱不限制读取范围。'
+  const api = executor?.kind === 'api'
+  const selectedModel = executor && roleOption(data, executor)
+  const cliIssue = cliProblem(data, executor ?? blank.executor)
+  const permissions = !executor ? '' : !api ? 'Codex 可在沙箱内运行命令，沙箱不限制读取范围。'
     : access === 'read' ? '此岗位只能读取，不能提交补丁或执行命令。'
     : form.commands ? '补丁和命令必须经你逐次批准。' : '每次补丁都须经你批准，命令已禁用。'
   // 末尾可能有重要约束。输入时保留全文，保存前按岗位原有上限逐项提示。
@@ -290,7 +297,9 @@ function AgentEditor({ editor, data, send, pending, blocked, cancel, save, setti
   const missing = form.skills.filter((s) => !pool.some((p) => p.id === s.id && p.enabled && p.hash === s.hash && !p.error))
   const matches = pool.filter((s) => [s.name, s.description].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
   const unbind = (id: string) => change({ skills: form.skills.filter((x) => x.id !== id) })
-  const submit = () => save({ ...form, directory: dir, access, commands: api && access === 'write' && form.commands })
+  const submit = () => {
+    if (executor && ready) save({ ...form, executor, directory: dir, access, commands: api && access === 'write' && form.commands })
+  }
   return (
     <>
       <div className="ac-scroll">
@@ -309,9 +318,9 @@ function AgentEditor({ editor, data, send, pending, blocked, cancel, save, setti
             {limit && <p className="conflict" id="agent-limit" role="alert">{limit}。请缩短后再保存。</p>}
           </section>
           <section>
-            <div className="row"><h3>执行方式与模型</h3><button className="link end" disabled={busy} onClick={() => settings(cliIssue && executor.kind === 'cli' ? executor.cliId ?? executor.tool : undefined)}>管理模型与工具</button></div>
+            <div className="row"><h3>执行方式与模型</h3><button className="link end" disabled={busy} onClick={() => settings(cliIssue && !executor ? 'codex' : cliIssue && executor?.kind === 'cli' ? executor.cliId ?? executor.tool : undefined)}>管理模型与工具</button></div>
             {data.settings && <ModelPicker settings={data.settings} usage="agent" disabled={busy} value={executor} label="智能体的模型或工具" change={(value) => change({ executor: value })} />}
-            <small>{!selectedModel ? '原模型已不可用，请重新选择。' : api ? selectedModel.reason || '已通过工具调用检测，使用该服务已保存的密钥。' : cliIssue ? cliIssue + ' 可先保存，配置后再启动。' : '使用本机 Codex 登录。工具路径在“模型与工具”统一管理。'}</small>
+            <small>{!executor ? '请选择已配置的模型，或在终端智能体中启用 Codex。' : !selectedModel ? cliIssue || '原模型已不可用，请重新选择。' : api ? selectedModel.reason || '已通过工具调用检测，使用该服务已保存的密钥。' : cliIssue ? cliIssue + ' 可先保存，配置后再启动。' : '使用本机 Codex 登录。工具路径在“模型与工具”统一管理。'}</small>
           </section>
           <section>
             <h3><FolderOpen />工作目录与权限</h3>

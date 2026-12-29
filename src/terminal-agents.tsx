@@ -45,6 +45,14 @@ export function CliCatalog({ cliId, data, send, error, saving, setSaving, drafts
     groups.get(c.disabled ? '已停用' : found && found.status !== 'missing' ? '已安装' : '待配置')!.push(c)
   }
 
+  function discard(id: string) {
+    editCli(prev => {
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+  }
+
   function change(c: CliEntry, fields?: { path: string; models: string[] }) {
     if (locked || pending.current) return
     const id = crypto.randomUUID()
@@ -62,7 +70,7 @@ export function CliCatalog({ cliId, data, send, error, saving, setSaving, drafts
       if (!entry || (fields
         ? (entry.path || '') !== fields.path || JSON.stringify(entry.models) !== JSON.stringify(fields.models)
         : !!entry.disabled === !!c.disabled)) return uncertain()
-      if (fields) editCli(prev => { const next = { ...prev }; delete next[c.id]; return next })
+      if (fields) discard(c.id)
       report(cliLabel(c) + (fields ? ' 已保存' : entry.disabled ? ' 已停用，原配置已保留' : ' 已启用'))
     })
     send('settings', fields ? { id, action: 'save-cli', cliId: c.id, ...fields }
@@ -77,7 +85,7 @@ export function CliCatalog({ cliId, data, send, error, saving, setSaving, drafts
     const open = expanded === c.id
     const initial = { path: c.path || '', models: c.models.join('\n') }
     const draft = drafts[c.id] ?? initial
-    const edit = (part: Partial<Draft>) => editCli(prev => ({ ...prev, [c.id]: { ...draft, ...part } }))
+    const edit = (part: Partial<Draft>) => editCli(prev => ({ ...prev, [c.id]: { ...(prev[c.id] ?? initial), ...part } }))
     const path = draft.path.trim()
     const models = [...new Set(draft.models.split('\n').map(x => x.trim()).filter(Boolean))]
     const long = draft.path.length > 1024
@@ -122,10 +130,12 @@ export function CliCatalog({ cliId, data, send, error, saving, setSaving, drafts
             <input id={'cli-path-' + c.id} type="text" readOnly={paused} aria-label={name + ' 路径'}
               aria-invalid={long} value={draft.path} placeholder={status?.path || (windows ? '留空查找原生 .exe' : '留空自动查找')}
               onChange={e => edit({ path: e.target.value })} />
-            <button disabled={paused} aria-label={'选择 ' + name + ' 可执行文件'} onClick={async () => {
+            <button disabled={paused} aria-label={'选择 ' + name + ' 可执行文件'} onClick={async event => {
+              const button = event.currentTarget
               try {
                 const value = await window.workbench.pickCli?.()
-                if (value) edit({ path: value })
+                // 原生对话框返回时可能已经换行、失联或有任务占用，按当前控件状态复核。
+                if (value && button.isConnected && !button.disabled && !pending.current) edit({ path: value })
               } catch { report('无法打开文件选择器，请手动填写路径。') }
             }}><FolderOpen />浏览</button>
           </div>
@@ -137,7 +147,7 @@ export function CliCatalog({ cliId, data, send, error, saving, setSaving, drafts
           {invalid && <p role="alert">最多 20 个模型，每个 ID 不超过 200 字。</p>}
           <div className="actions inline">
             <span className="small grow">{c.disabled ? '已停用，启用后才能选用' : '保存后可在其他入口直接选择'}</span>
-            {dirty && <button disabled={paused} onClick={() => edit(initial)}>撤销</button>}
+            {dirty && <button disabled={paused} onClick={() => discard(c.id)}>撤销</button>}
             <button className="primary" disabled={paused || long || invalid || !dirty}
               onClick={() => change(c, { path, models })}>{c.disabled ? '保存' : '保存并检测'}</button>
           </div>

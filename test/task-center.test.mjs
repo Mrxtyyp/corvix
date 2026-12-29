@@ -758,7 +758,7 @@ test('有操作在途时重启保留占用，人工核实也不能据此通过�
   assert.equal(h.calls().filter((x) => x.rpc === 'turn/start').length, 1)
 })
 
-async function cliTeam(t, mode = 'team-drain', workflow) {
+async function cliTeam(t, mode = 'team-drain', workflow, prepareOnly = false) {
   const h = harness(t, { vars: { FAKE_CODEX_APP: mode } })
   const w = h.launch()
   await w.ready()
@@ -775,9 +775,31 @@ async function cliTeam(t, mode = 'team-drain', workflow) {
   const release = (stage) => fs.writeFileSync(path.join(h.dir, 'release-' + stage), '')
   const calls = () => h.calls().filter((x) => x.rpc === 'turn/start').length
   await team(w, 'prepare')
-  await approve(w)
+  if (!prepareOnly) await approve(w)
   return { h, w, release, calls }
 }
+
+for (const flow of [false, true]) test((flow ? '工作流' : '协作') + ' · 终端智能体变更立即撤销关联派发预览，恢复后不可重放', async t => {
+  const { w, calls } = await cliTeam(t, 'team-drain', flow ? delivery() : undefined, true)
+  const toggle = (cliId, enabled) => w.command('settings', { action: 'toggle-cli', cliId, enabled })
+  const preview = board(w).preview.id
+  await toggle('claude', false)
+  assert.equal(board(w).preview.id, preview, '保留未使用此工具的预览')
+  await toggle('codex', false)
+  const disabledPreview = board(w).preview
+  await toggle('codex', true)
+  await team(w, 'approve', { preview }, /失效/)
+  assert.equal(disabledPreview, undefined)
+  assert.equal(board(w).preview, undefined)
+  assert.equal(calls(), 0)
+  assert.equal(board(w).turns.length, 0)
+  await team(w, 'prepare')
+  const second = board(w).preview.id
+  assert.notEqual(second, preview)
+  await w.command('settings', { action: 'save-cli', cliId: 'codex', models: ['demo'] })
+  assert.equal(board(w).preview, undefined)
+  await team(w, 'approve', { preview: second }, /失效/)
+})
 
 test('工作流 · Codex CLI 替身等待开发进程组清空后再启动只读复验', async (t) => {
   const { w, release, calls } = await cliTeam(t, 'team-drain', delivery())

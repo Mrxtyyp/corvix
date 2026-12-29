@@ -342,7 +342,8 @@ function cliUsage(tasks) {
   return used
 }
 function automaticCodex() {
-  return settings.cliCatalog.some(c => c.id === 'codex' && c.disabled) ? null : codex.detect(process.env)
+  // 迁移后自动路径可能在备用项，不能凭主项编号判断。
+  return settings.cliCatalog.some(c => c.tool === 'codex' && !c.path && !c.disabled) ? codex.detect(process.env) : null
 }
 // 同一时间只允许一轮。检测期内禁止修改目录，结果不覆盖其他设置或未保存草稿。
 async function detectCatalog(req) {
@@ -421,9 +422,10 @@ function applySettings(req) {
       if (req.enabled === !c.disabled) return
       c.disabled = !req.enabled
       commitSettings()
+      center.invalidateCli(c.id)
       if (clis) delete clis[c.id]
       if (req.enabled) clis = null
-      if (c.tool === 'codex') tools = null
+      if (c.tool === 'codex' && !c.path) tools = null
       return
     }
     const bin = req.path ? profileText(req.path, 1024, '路径') : ''
@@ -435,11 +437,16 @@ function applySettings(req) {
     guard(!redaction.exposes([bin, ...models].join('\n'), knownSecrets()), '工具路径或模型里不能包含密钥')
     const users = ROLES.filter((k) => settings[k]?.kind === 'cli' && settings[k].cliId === c.id)
     for (const k of users) guard(!settings[k].model || models.includes(settings[k].model), '执行或复核正在使用这个模型，请先更换选择')
+    const wasAutomatic = !c.path
     c.path = bin || undefined
     c.models = models
-    clis = null
-    tools = null
-    return commitSettings()
+    commitSettings()
+    center.invalidateCli(c.id)
+    if (!c.disabled) {
+      clis = null
+      if (c.tool === 'codex' && (wasAutomatic || !c.path)) tools = null
+    }
+    return
   }
   if (a === 'save-profile') {
     const input = req.profile && typeof req.profile === 'object' ? req.profile : {}

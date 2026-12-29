@@ -133,15 +133,18 @@ function normalize(raw) {
 function disabledCli(s, r) {
   if (r?.kind !== 'cli') return false
   // 早期对话只保存了路径，主备路径相同时不能自动借用另一个入口。
-  return s.cliCatalog.some(c => c.disabled && c.tool === r.tool &&
-    (r.cliId ? c.id === r.cliId : (c.path || '') === (r.path || '')))
+  const entries = s.cliCatalog.filter(c => c.tool === r.tool)
+  if (r.cliId) return entries.some(c => c.id === r.cliId && c.disabled)
+  const matches = entries.filter(c => (c.path || '') === (r.path || ''))
+  return (matches.length ? matches : entries).some(c => c.disabled)
 }
 function resolveCli(s, r, restore = false) {
   if (!restore && disabledCli(s, r)) return { kind: 'invalid', disabled: true, tool: r.tool }
-  if (r?.kind !== 'cli' || !r.cliId) return r
-  const c = s.cliCatalog.find((x) => x.id === r.cliId && x.tool === r.tool)
+  if (r?.kind !== 'cli') return r
+  // 没有编号的旧对话不能在目录改动后继续执行已经脱管的路径，也不能自动改用新路径。
+  const c = s.cliCatalog.find(x => x.tool === r.tool && (r.cliId ? x.id === r.cliId : (x.path || '') === (r.path || '')))
   if (!c || (c.path && !path.isAbsolute(c.path)) || (r.model && !c.models.includes(r.model))) return INVALID
-  return { ...r, path: c.path }
+  return { ...r, cliId: c.id, path: c.path }
 }
 
 function role(v, profiles, cliCatalog = [], restore = false) {

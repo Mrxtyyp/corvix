@@ -59,7 +59,9 @@ async function check(theme, stage) {
     await until(() => run((s, v) => document.querySelector(s)?.value === v, selector, value))
   }
   const submit = '.service-editor .actions .primary'
-  const cli = stage === 'cli' || stage === 'long-path'
+  const cli = stage === 'cli' || stage === 'long-path' || stage === 'pick-cli'
+  let picked
+  if (stage === 'pick-cli') ipcMain.handle('pick-cli', () => new Promise(resolve => { picked = resolve }))
   const fields = {
     'long-path': ['.cli-entry input', '/tmp/'.padEnd(1024, 'a')],
     'long-base': ['.service-endpoint label:last-child input', 'https://example.invalid/'.padEnd(500, 'a')],
@@ -81,6 +83,26 @@ async function check(theme, stage) {
     if (cli) {
       await click('.service-tabs button:nth-child(2)')
       await click('.cli-entry .cli-summary')
+      if (stage === 'pick-cli') {
+        await click('.cli-path button')
+        await until(() => !!picked)
+        await input('.cli-entry textarea', '保留模型')
+        picked('/tmp/测试程序')
+        await until(() => run(() => document.querySelector('.cli-entry input').value === '/tmp/测试程序'))
+        assert.equal(await run(() => document.querySelector('.cli-entry textarea').value), '保留模型')
+        await click('.cli-entry .actions button')
+        assert.equal(await run(() => document.querySelector('.cli-entry textarea').value), '')
+        picked = null
+        await click('.cli-path button')
+        await until(() => !!picked)
+        send({ data: { ...data, serial: 2, settings: { ...data.settings, cliBusy: { codex: '开发任务' } } } })
+        await until(() => run(() => document.querySelector('.cli-path button').disabled))
+        picked('/tmp/迟到路径')
+        await frame()
+        assert.equal(await run(() => document.querySelector('.cli-entry input').value), '')
+        assert.equal(requests.length, 0)
+        return
+      }
       await input('.cli-entry input', '/tmp/演示工具')
       await input('.cli-entry textarea', '演示甲\n演示乙')
     } else if (stage === 'roles') {
@@ -221,6 +243,7 @@ async function check(theme, stage) {
     await click('dialog [aria-label=关闭]')
     await until(() => run(() => !document.querySelector('dialog[open]')))
   } finally {
+    if (stage === 'pick-cli') ipcMain.removeHandler('pick-cli')
     ipcMain.off('command', command)
     win.destroy()
   }
@@ -232,7 +255,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('account', () => ({}))
   const failed = []
   for (const theme of ['blade', 'ink']) for (const stage of [
-    'legacy', 'edit', 'catalog', 'check', 'roles', 'cli', 'pending', 'stale', 'duplicate', 'wrong', 'unbound', 'reject', 'success', 'new',
+    'legacy', 'edit', 'catalog', 'check', 'roles', 'cli', 'pick-cli', 'pending', 'stale', 'duplicate', 'wrong', 'unbound', 'reject', 'success', 'new',
     'long-path', 'long-base', 'long-name', 'long-key', 'long-image', 'long-video', 'long-lost', 'long-host',
   ]) {
     try {

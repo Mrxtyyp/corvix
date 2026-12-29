@@ -136,7 +136,8 @@ function packets(t, view, req, { check, text, exposed, materials }) {
         '只读完成本步骤，列出实际结果和依据。另起最后一行写 [通过]、[返工] 或 [提问]。通过仅表示本步骤完成，不代为验收。',
     ].filter(Boolean).join('\n\n')
     guard(message.length <= 20000 && !exposed(message), '材料包含密钥或过长，请减少附件或补充说明')
-    return { role, node, agentRev: agent.rev, access: view.write ? p.access : 'read', text: message, bytes: Buffer.byteLength(message) }
+    const cliId = agent.executor?.kind === 'cli' ? agent.executor.cliId ?? agent.executor.tool : undefined
+    return { role, node, agentRev: agent.rev, cliId, access: view.write ? p.access : 'read', text: message, bytes: Buffer.byteLength(message) }
   })
 }
 module.exports = { snapshot, board, decide, packets }

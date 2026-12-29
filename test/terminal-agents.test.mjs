@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
+import { DatabaseSync } from 'node:sqlite'
 import settings from '../runtime/settings.cjs'
 import { harness, makeRepo, newTask, until } from './helpers/harness.mjs'
 
@@ -44,6 +45,62 @@ test('终端智能体 · 手选路径与模型只配一次，停用跨重启保�
   await toggle(x, true)
   assert.deepEqual(settings.resolveCli(x.data.settings, x.data.settings.executor), { ...cli, path: file })
   assert.equal(x.data.settings.reviewer.model, 'demo')
+})
+
+test('终端智能体 · 旧项目对话没有编号，换路径后停用不得继续调用原工具', async t => {
+  const h = local(t)
+  const w = h.launch()
+  const repo = makeRepo(t)
+  await w.ready()
+  await w.command('open-repo', { path: repo })
+  await w.command('new', { item: 'chat', path: repo })
+  await w.command('chat-grant', { bind: w.data.chatTarget.bind })
+  const id = w.task().id
+  await w.close()
+  const db = new DatabaseSync(path.join(h.root, 'state.db'))
+  try {
+    const task = JSON.parse(db.prepare('SELECT body FROM tasks WHERE id=?').get(id).body)
+    task.chat.executor = { kind: 'cli', tool: 'codex' }
+    db.prepare('UPDATE tasks SET body=? WHERE id=?').run(JSON.stringify(task), id)
+  } finally { db.close() }
+  const x = h.launch()
+  await x.ready()
+  assert.ok(x.data.chatTarget.granted)
+  const bin = path.join(h.dir, win ? 'custom.exe' : 'custom')
+  fs.copyFileSync(path.join(h.dir, win ? 'codex.exe' : 'codex'), bin)
+  const count = h.calls().length
+  await x.command('settings', { action: 'save-cli', cliId: 'codex', path: bin, models: [] })
+  await toggle(x, false)
+  assert.equal(x.data.chatTarget.ok, false)
+  await x.command('chat-send', { text: '不能复用旧入口' }, /已停用|不在设置/)
+  assert.equal(h.calls().length, count)
+  await toggle(x, true)
+  assert.equal(x.data.chatTarget.ok, false, '不得恢复目录之外的旧路径')
+  await x.command('chat-executor', { value: { kind: 'cli', tool: 'codex', cliId: 'codex' } })
+  assert.equal(x.data.chatTarget.cliPath, bin)
+  assert.equal(x.data.chatTarget.granted, false)
+})
+
+test('终端智能体 · 备用自动路径独立检测，保存停用工具不影响其他检测结果', async t => {
+  const h = local(t)
+  const old = { kind: 'cli', tool: 'codex' }
+  fs.writeFileSync(path.join(h.root, 'settings.json'), JSON.stringify({ version: 1, profiles: [],
+    executor: { ...old, path: path.join(h.dir, win ? 'codex.exe' : 'codex') }, reviewer: old }))
+  const w = h.launch()
+  await w.ready()
+  await toggle(w, false)
+  await w.command('detect')
+  assert.equal(w.data.tools?.status, 'runnable')
+  await w.command('settings', { action: 'detect' })
+  const cached = w.data.settings.clis
+  const tools = w.data.tools
+  await w.command('settings', { action: 'save-cli', cliId: 'codex', models: ['demo'], path: w.data.settings.cliCatalog[0].path })
+  assert.deepEqual(w.data.settings.clis, cached)
+  assert.deepEqual(w.data.tools, tools)
+  await toggle(w, true)
+  await w.command('settings', { action: 'toggle-cli', cliId: 'codex-alt', enabled: false })
+  await w.command('detect')
+  assert.equal(w.data.tools, null)
 })
 
 test('终端智能体 · 停用后再启用不能沿用原任务批准', async t => {

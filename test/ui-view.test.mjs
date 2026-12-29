@@ -35,6 +35,7 @@ export { ParallelPage } from './parallel'
 export { HandoffButton, HandoffCenter } from './handoff'
 export { NewTask, executorLabel } from './repo'
 export { SettingsPage as CliSettings } from './settings'
+export { AgentCenter } from './agent-center'
 export { SkillsPage, pickSkill, applyPendingPick, draftSkills } from './skills'
 export { createElement } from 'react'
 export { renderToStaticMarkup } from 'react-dom/server'`,
@@ -318,6 +319,10 @@ test('终端智能体按用途选用，已停用只保留设置和原绑定', ()
   assert.match(html, /role="switch"[^>]+aria-checked="false"/)
   assert.match(plainText(html), /已停用.*执行遵循任务授权.*只读/)
   assert.doesNotMatch(html, /dangerously|dsh-tui|一键更新/)
+  const draft = render(ui.AgentCenter, { data: d, developerFor: true, blocked: false, send: assert.fail })
+  assert.match(plainText(draft), /请选择已配置的模型，或在终端智能体中启用 Codex/)
+  assert.doesNotMatch(draft, /智能体的模型或工具 · Codex/)
+  assert.match(ui.roleProblem(d, { kind: 'cli', tool: 'codex', path: '/moved' }), /已停用|已移除/)
 })
 
 test('仓库任务和项目对话：失效预览只显示原因和恢复入口，新预览仍需批准', () => {

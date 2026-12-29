@@ -8,8 +8,11 @@ export const cliLabel = (c: CliEntry) => cliName(c.tool) + (c.id !== c.tool ? ' 
 export const catalog = (s: Settings) => s.cliCatalog ?? [{ id: 'codex', tool: 'codex', models: [] }, { id: 'claude', tool: 'claude', models: [] }] as CliEntry[]
 
 export function cliDisabled(s: Settings | undefined, role: Settings['executor'] | Settings['reviewer'] | undefined) {
-  return !!s && role?.kind === 'cli' && catalog(s).some(c => c.disabled && c.tool === role.tool &&
-    (role.cliId ? c.id === role.cliId : (c.path || '') === (role.path || '')))
+  if (!s || role?.kind !== 'cli') return false
+  const entries = catalog(s).filter(c => c.tool === role.tool)
+  if (role.cliId) return entries.some(c => c.id === role.cliId && c.disabled)
+  const matches = entries.filter(c => (c.path || '') === (role.path || ''))
+  return (matches.length ? matches : entries).some(c => c.disabled)
 }
 
 // 打开仓库只检测自动路径。手选路径的结果按工具编号取，旧对话按原路径匹配。
