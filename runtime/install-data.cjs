@@ -74,11 +74,14 @@ function verify(ref, integrity = false) {
 
 function installed(home, parent, localAppData) {
   const profile = fs.realpathSync.native(home)
-  const library = windows ? localAppData : directory(profile, 'Library')
+  let library
   if (windows) {
-    guard(localDrive(library) && fs.realpathSync.native(library) === library &&
+    guard(localDrive(localAppData), '请使用当前用户的本地应用数据目录。')
+    const given = path.resolve(localAppData)
+    library = fs.realpathSync.native(given)
+    guard(!fs.lstatSync(given).isSymbolicLink() && !path.relative(given, library) &&
       library.toLowerCase().startsWith(profile.toLowerCase() + path.sep), '请使用当前用户的本地应用数据目录。')
-  }
+  } else library = directory(profile, 'Library')
   const support = windows ? library : directory(library, 'Application Support')
   const base = path.join(support, 'Corvix')
   const logs = windows ? directory(library, 'Corvix Logs') : directory(directory(library, 'Logs'), 'Corvix')

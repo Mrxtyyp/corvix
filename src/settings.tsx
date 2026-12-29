@@ -1,4 +1,4 @@
-import { vaultName } from './platform'
+import { vaultName, windows } from './platform'
 // 设置页：开发执行者、独立复核者各自选接入方式（本机 CLI / 模型服务），以及模型服务列表。
 // API Key 只在输入框里停留到保存为止：保存后立刻清空，界面只显示“已设置 / 未设置”。
 import { useContext, useEffect, useRef, useState } from 'react'
@@ -107,7 +107,7 @@ function CliRow({ entry: c, data, send, readOnly }: { entry: CliEntry; data: Dat
       <div className="row"><h3><Terminal />{cliLabel(c)}</h3>
         <span className="end" /><Badge text={pathChanged ? '路径待保存' : label ? [label, status?.version].filter(Boolean).join(' · ') : '未检测'} />
       </div>
-      <label className="field">可执行文件路径<input readOnly={readOnly} aria-label={cliLabel(c) + ' 路径'} aria-invalid={longPath} value={path} placeholder={status?.path || '留空自动查找'} onChange={(e) => setPath(e.target.value)} />
+      <label className="field">可执行文件路径<input readOnly={readOnly} aria-label={cliLabel(c) + ' 路径'} aria-invalid={longPath} value={path} placeholder={status?.path || (windows ? '留空查找原生 .exe，或填写完整路径' : '留空自动查找')} onChange={(e) => setPath(e.target.value)} />
         {longPath && <span className="conflict" role="alert">路径不能超过 1024 个字符。</span>}
       </label>
       <label className="field">可选模型 ID<textarea readOnly={readOnly} aria-label={cliLabel(c) + ' 可选模型 ID'} rows={2} placeholder="每行一个；不填时使用工具默认模型" value={models} onChange={(e) => setModels(e.target.value)} /></label>

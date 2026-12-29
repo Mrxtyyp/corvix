@@ -27,7 +27,8 @@ foreach ($turn in 1..2) {
       if ($events.event -contains 'loaded') {
         $boot = $events | Where-Object event -eq 'boot' | Select-Object -First 1
         if (!$boot.scheduler -or $boot.arch -ne 'x64') { throw '调度器或架构不符' }
-        Get-Process -Id $boot.scheduler | Out-Null
+        $worker = Get-Process -Id $boot.scheduler
+        $null = $worker.Handle
         $ready = $true
         break
       }
@@ -35,6 +36,7 @@ foreach ($turn in 1..2) {
   }
   if (!$ready) { throw '窗口启动超时' }
   if (!$proc.CloseMainWindow() -or !$proc.WaitForExit(15000) -or $proc.ExitCode -ne 0) { throw '应用未正常退出' }
+  if (!$worker.WaitForExit(15000)) { throw '退出后仍有调度器进程' }
   $current = (Get-FileHash -LiteralPath $location).Hash
   if ($turn -eq 1) { $original = $current }
   if ($original -ne $current) { throw '重开数据登记已变化' }

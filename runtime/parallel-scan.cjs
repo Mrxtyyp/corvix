@@ -30,7 +30,7 @@ function current(dir, file) {
   const full = path.join(dir, file)
   try {
     guard(fs.realpathSync.native(full) === full)
-    const s = fs.lstatSync(full, { bigint: true })
+    const s = require('./platform.cjs').fileStat(full, { bigint: true })
     guard(s.isFile() && s.nlink === 1n && s.size <= BigInt(MAX_BYTES))
     const fd = fs.openSync(full, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
     try {

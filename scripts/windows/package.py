@@ -43,7 +43,10 @@ def main():
         key = 'electron-v' + meta['devDependencies']['electron'] + '-win32-x64.zip'
         with args.electron_zip.open('rb') as source:
             import hashlib
-            check(hashlib.file_digest(source, 'sha256').hexdigest() == checksums[key], 'Windows 运行时摘要不符')
+            hash_value = hashlib.sha256()
+            for block in iter(lambda: source.read(1 << 20), b''):
+                hash_value.update(block)
+            check(hash_value.hexdigest() == checksums[key], 'Windows 运行时摘要不符')
             source.seek(0)
             with ZipFile(source) as z:
                 z.extractall(dist)

@@ -216,8 +216,8 @@ function createTemp(dir, content, mode, nextName) {
       if (e.code === 'EEXIST') continue
       throw e
     }
-    const st = fs.fstatSync(fd)
-    const own = { path: file, dev: st.dev, ino: st.ino }
+    const st = fs.fstatSync(fd, { bigint: true })
+    const own = { path: file, dev: st.dev, ino: st.ino, born: st.birthtimeNs }
     try {
       fs.writeFileSync(fd, content)
       if (mode != null) fs.fchmodSync(fd, mode)
@@ -234,8 +234,9 @@ function createTemp(dir, content, mode, nextName) {
 // 只删除本次创建、且仍是同一个 inode 的临时文件；别的一律不动。
 function removeOwn(own) {
   try {
-    const st = fs.lstatSync(own.path)
-    if (st.dev === own.dev && st.ino === own.ino) fs.unlinkSync(own.path)
+    const st = require('./platform.cjs').fileStat(own.path, { bigint: true })
+    if (st.isFile() && st.dev === own.dev && st.ino === own.ino && st.birthtimeNs === own.born)
+      fs.unlinkSync(own.path)
   } catch {}
 }
 

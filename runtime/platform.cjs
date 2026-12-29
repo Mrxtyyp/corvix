@@ -31,6 +31,16 @@ function commandHome(home) {
   return { USERPROFILE:home, LOCALAPPDATA:home, APPDATA:home, TEMP:home, TMP:home }
 }
 
+// Windows 上按路径查询与按句柄查询的设备标识可能不同。需要和 fstat 比对时
+// 以同种句柄读取文件身份，仍须先拒绝符号链接和重定向的父目录。
+function fileStat(file, options) {
+  const stat = fs.lstatSync(file, options)
+  if (!windows || !stat.isFile()) return stat
+  if (fs.realpathSync.native(file) !== path.resolve(file)) throw Error('文件位置已更换')
+  const fd = fs.openSync(file, 'r')
+  try { return fs.fstatSync(fd, options) } finally { fs.closeSync(fd) }
+}
+
 function executable(file) {
   try {
     const s = fs.statSync(file)
@@ -41,7 +51,9 @@ function executable(file) {
 }
 
 function findTool(name, search) {
-  const dirs = (search || '').split(path.delimiter).filter(d => windows ? localDrive(d) : path.isAbsolute(d))
+  const dirs = (search || '').split(path.delimiter)
+    .map(d => windows && /^"[^"]+"$/.test(d) ? d.slice(1,-1) : d)
+    .filter(d => windows ? localDrive(d) : path.isAbsolute(d))
   return dirs.map(d => path.join(d, windows ? name + '.exe' : name)).find(executable)
 }
 
@@ -66,4 +78,4 @@ const gitEnv = {
   GIT_NO_REPLACE_OBJECTS: '1',
   GIT_NO_LAZY_FETCH: '1',
 }
-module.exports = { windows, localDrive, safeWindowsPath, owned, systemEnv, commandHome, executable, findTool, gitBin, gitEnv }
+module.exports = { windows, localDrive, safeWindowsPath, fileStat, owned, systemEnv, commandHome, executable, findTool, gitBin, gitEnv }

@@ -49,11 +49,16 @@ jobs:
         timeout-minutes: 2
         run: node --test --test-name-pattern="任务树|受控工作|离线派发" test/windows-host.test.mjs
       - name: 离线验证账号授权、对话、返工与验收
+        if: ${{ !cancelled() }}
         timeout-minutes: 3
         run: |
           node --test test/account.test.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --test --test-name-pattern="完整流程：讨论两轮|只读讨论：|授权：没同意|重启后接着聊：" test/chat.test.mjs
+      - name: 检查同仓并行工作树与冲突
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node --test --test-name-pattern="只读实测：同源路径交集" test/parallel.test.mjs
       - name: 构建 Windows 预览包并两次启动
         if: ${{ !cancelled() }}
         timeout-minutes: 5

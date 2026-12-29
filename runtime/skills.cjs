@@ -99,7 +99,7 @@ function slurp(abs, rel) {
     throw e.code === 'ELOOP' ? Error('里面有链接或特殊文件，不能使用：' + rel) : e
   }
   try {
-    const [st, at] = [fs.fstatSync(fd), fs.lstatSync(abs)]
+    const [st, at] = [fs.fstatSync(fd), require('./platform.cjs').fileStat(abs)]
     if (!st.isFile() || st.ino !== at.ino || st.dev !== at.dev || fs.realpathSync.native(abs).normalize() !== abs.normalize()) fail('里面有链接或特殊文件，不能使用：' + rel)
     if (st.size > LIMITS.file) fail('文件超过 5 MB：' + rel)
     const data = fs.readFileSync(fd)

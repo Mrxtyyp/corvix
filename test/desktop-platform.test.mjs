@@ -55,6 +55,15 @@ test('用户数据独立于安装目录，接续数据库和画布，不接受�
   const args = {home, packaged:true,parent:root,localAppData:path.join(home,'AppData','Local')}
   if (windows) fs.mkdirSync(args.localAppData,{recursive:true})
   const first = locations(args)
+  if(windows) {
+    const lower = args.localAppData.toLowerCase() + path.sep
+    assert.equal(locations({...args,localAppData:lower}).root,first.root)
+    const {findTool} = require('../runtime/platform.cjs')
+    const exe = path.join(home,'fixture.exe')
+    fs.writeFileSync(exe,'offline')
+    assert.equal(findTool('fixture','.;"' + home + path.sep + '"'),exe)
+    assert.equal(findTool('fixture','.;"' + home),undefined)
+  }
   assert.equal(first.root, path.join(windows?args.localAppData:path.join(home,'Library','Application Support'),'Corvix','local'))
   const db = path.join(first.root,'state.db')
   const inode = fs.statSync(db,{bigint:true}).ino
@@ -101,4 +110,22 @@ test('Git 中文目录、工作树、变更、联接点和只读文件', t => {
   if (windows) for (const name of ['NUL','a:b','CON.txt','..\\other','D:test','a.']) {
     assert.ok(!resolveIn(workspace,name,{allowMissing:true}).ok, name)
   }
+})
+
+test('新文件提交后无残留硬链接，可再次修改并读取技能附件',t=>{
+  const root=base(t)
+  const tools=require('../runtime/agent-tools.cjs')
+  const file=path.join(root,'备注.txt')
+  for(const action of ['create','modify']){
+    const preview=tools.planPatch(root,[{path:'备注.txt',action,content:action}])
+    assert.ok(preview.plan,preview.error)
+    const applied=tools.applyPatch(root,preview.plan)
+    assert.equal(applied.results[0].status,'written',applied.results[0].reason)
+    assert.deepEqual(fs.readdirSync(root),['备注.txt'])
+    assert.equal(fs.statSync(file).nlink,1)
+    assert.equal(tools.readFile(root,'备注.txt').content,action)
+  }
+  assert.equal(require('../runtime/skills.cjs').snapshot(root)[0].data.toString(),'modify')
+  fs.linkSync(file,path.join(root,'second'))
+  assert.ok(tools.readFile(root,'备注.txt').error)
 })
