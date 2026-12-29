@@ -23,7 +23,11 @@ test('完整流程：讨论两轮 → 允许改代码 → 批准补丁和命令 
     if (last.role === 'user' && last.content.startsWith('加一个')) return { content: '打算新建 notes.txt，可以吗？' }
     if (last.role === 'user' && last.content === '可以，动手吧') return call('propose_patch', { summary: '新建', files: [{ path: 'notes.txt', action: 'create', content: 'hello\n' }] })
     if (last.role === 'user' && last.content.includes('独立复核指出')) return call('propose_patch', { summary: '补一行', files: [{ path: 'notes.txt', action: 'modify', content: 'hello\nworld\n' }] })
-    if (last.role === 'tool' && last.content.includes('written') && !last.content.includes('exit') && reviews === 0) return call('run_command', { cmd: '/bin/cat', args: ['notes.txt'], purpose: '看结果' })
+    if (last.role === 'tool' && last.content.includes('written') && !last.content.includes('exit') && reviews === 0) return call('run_command', {
+      cmd: process.platform === 'win32' ? process.execPath : '/bin/cat',
+      args: process.platform === 'win32' ? ['-p', "require('node:fs').readFileSync('notes.txt','utf8')"] : ['notes.txt'],
+      purpose: '看结果',
+    })
     return { content: '好了 ' + n }
   })
   assert.equal(w.task().mode, 'chat')

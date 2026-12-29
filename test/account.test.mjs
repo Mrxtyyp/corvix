@@ -111,7 +111,7 @@ test('取消后不再轮询，无法保存凭据时撤销而不落明文', async
   cfg.vault.set = () => { throw new Error('simulate') }
   await account('start')
   await account('poll')
-  assert.match((await account('poll')).error, /钥匙串/)
+  assert.match((await account('poll')).error, process.platform === 'win32' ? /Windows 凭据管理器/ : /钥匙串/)
   assert.ok(calls.at(-1)[0].endsWith('/logout'))
 })
 
