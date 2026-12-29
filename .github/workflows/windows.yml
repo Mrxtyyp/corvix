@@ -30,16 +30,27 @@ jobs:
           npm run runtime
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run build
-      - name: 验证凭据管理器和独立任务树
-        run: |
-          node scripts/windows/build-host.cjs
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --test test/windows-host.test.mjs
       - name: 校验本机路径、数据目录和 Git 工作树
         run: node --test test/desktop-platform.test.mjs
       - name: 打开工作台并在新进程重开画布
         timeout-minutes: 3
         run: |
-          node scripts/start.cjs test/desktop.electron.cjs --cx-test=desktop-win
+          node scripts/start.cjs test/desktop.smoke.cjs --cx-test=desktop-win
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node scripts/start.cjs test/desktop.electron.cjs --cx-test=desktop-win --reopen
+          node scripts/start.cjs test/desktop.smoke.cjs --cx-test=desktop-win --reopen
+      - name: 构建 Windows 预览包并两次启动
+        timeout-minutes: 5
+        run: |
+          $zip = Get-ChildItem $env:ELECTRON_CONFIG_CACHE -Recurse -Filter 'electron-v*-win32-x64.zip' | Select-Object -First 1
+          if (!$zip) { throw '缺少锁定的 Electron 归档' }
+          python -B scripts/windows/package.py --electron-zip $zip.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/windows/check-package.ps1
+      - name: 验证 Windows 凭据管理器
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: node --test --test-name-pattern="凭据" test/windows-host.test.mjs
+      - name: 验证独立任务树和停止
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: node --test --test-name-pattern="任务树|受控工作" test/windows-host.test.mjs

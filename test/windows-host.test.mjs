@@ -53,11 +53,16 @@ test('Windows 受控工作进程保持参数和管道，收到退出时后代也
   const strange=['','中文 文件夹','a"b','ab\\','a\\\\"b','&& exit']
   const script="const s=require('node:fs').readFileSync(0,'utf8');console.log(JSON.stringify([s,...process.argv.slice(1)]));const c=require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},400)'],{stdio:'ignore'});c.unref()"
   const child=host.run(process.execPath,['-e',script,...strange],{stdio:['pipe','pipe','pipe']})
+  const watchdog=setTimeout(()=>child.kill(),10000)
+  t.after(()=>{clearTimeout(watchdog);if(child.exitCode===null)child.kill()})
   const started=Date.now()
   let out=''
   child.stdout.on('data',b=>out+=b)
   child.stdin.end('offline')
+  let stderr=''
+  child.stderr.on('data',b=>stderr+=b)
   const [code]=await once(child,'close')
+  if(code!==0) console.error('runner exit',code,stderr.slice(0,300),out.length)
   assert.equal(code,0)
   assert.deepEqual(JSON.parse(out),['offline',...strange])
   assert.ok(Date.now()-started>=400)
