@@ -21,7 +21,16 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./scripts/windows/check-dialog.ps1 -Package (Join-Path $env:RUNNER_TEMP 'dialog.msi')
           . ./scripts/windows/registration.ps1
-          Assert-Registration '200.5.18'
+          $old = Assert-Registration '200.5.18'
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\Corvix\Corvix.exe'
+          if (!(Test-Path -LiteralPath $exe)) { throw '安装路径不符' }
+          $test = Start-Process msiexec.exe -ArgumentList "/i `"$env:RUNNER_TEMP\rollback.msi`" /qn /norestart" -Wait -PassThru
+          if ($test.ExitCode -ne 1603 -or (Assert-Registration '200.5.18') -ne $old) { throw '故障包未恢复旧登记' }
+          $next = Start-Process msiexec.exe -ArgumentList "/i `"$env:RUNNER_TEMP\next.msi`" /qn /norestart" -Wait -PassThru
+          if ($next.ExitCode) { throw "升级失败 $($next.ExitCode)" }
+          $current = Assert-Registration '200.5.19'
+          $remove = Start-Process msiexec.exe -ArgumentList "/x $current /qn /norestart" -Wait -PassThru
+          if ($remove.ExitCode -or (Get-CorvixEntry) -or (Test-Path -LiteralPath $exe)) { throw '卸载登记或文件残留' }
 
   windows:
     runs-on: windows-2025

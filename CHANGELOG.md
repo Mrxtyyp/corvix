@@ -11,6 +11,7 @@ Updated 2026-12-29. Source version `0.2.0-beta.1` is unreleased. The published t
 - Build numbers now default to a value derived from the commit history. Maintainers can preview the release and checksum before publishing.
 
 ### Added
+- Windows x64 developers can build a per-user MSI with desktop and Start menu shortcuts. Newer installers replace the previous build. Uninstall preserves user data.
 - Windows x64 developer preview with local per-user storage, Windows Credential Manager, Ctrl shortcuts and isolated CLI tasks. macOS retains its existing update channel.
 - Test build `104.5.11` has a Developer ID signature and an Apple notarization ticket stapled to the DMG. The distribution digest covers the stapled file. A timed-out request can resume by submission ID.
 - The private macOS DMG supports drag-to-Applications installation. New data and logs live in the user Library. The Corvix menu can reconnect to the original store. Local builds are ad hoc signed and unnotarized.

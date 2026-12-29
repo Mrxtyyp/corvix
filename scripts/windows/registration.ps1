@@ -22,6 +22,7 @@ function Assert-Registration([string]$Version) {
   Write-Host "Corvix registrations $($entries.Count) ARP $($arp.Count) version $($entries.Version) expected $Version scope $($entries.Scope) state $($entries.State)"
   if ($entries.Count -ne 1 -or $entries[0].Version -ne $Version -or $entries[0].Name -ne 'Corvix' -or
       $entries[0].State -ne 5 -or $entries[0].Scope -ne '0') { throw '当前用户的产品登记异常' }
-  if ($arp.Count -gt 0 -and ($arp.Count -ne 1 -or $arp[0].PSChildName -ne $entries[0].Product)) { throw '卸载列表出现冲突条目' }
+  if ($arp.Count -ne 1 -or $arp[0].PSChildName -ne $entries[0].Product -or
+      !$arp[0].UninstallString -or $arp[0].SystemComponent -eq 1) { throw '卸载列表缺失、隐藏或出现冲突条目' }
   return $entries[0].Product
 }

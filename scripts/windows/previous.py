@@ -37,6 +37,10 @@ def main():
     build_msi(dist, build, BASE, '0.2.0-beta.1', root)
 
     # 仅在独立合成包中注入晚失败，正式安装清单没有故障选项。
+    rollback(root)
+
+
+def rollback(root):
     xml = fixture(root, '255.99.99')
     product = xml.find('{*}Product')
     sequence = product.find('{*}InstallExecuteSequence')
@@ -60,5 +64,7 @@ if __name__ == '__main__':
         check(os.getenv('RUNNER_ENVIRONMENT') == 'github-hosted', '仅供一次性 Windows CI')
         temp = Path(os.environ['RUNNER_TEMP'])
         compile_msi(fixture(temp, '200.5.18'), temp/'dialog.msi')
+        compile_msi(fixture(temp, '200.5.19'), temp/'next.msi')
+        rollback(temp)
     else:
         main()

@@ -51,7 +51,9 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 
 ### Windows x64 developer preview
 
-Use Git for Windows, Node.js 22.14 or later, npm 11 or later and .NET Framework 4.x. In PowerShell, open the source directory and run the following commands.
+**Test installer.** Verify the source and checksum, exit Corvix and double-click the preview MSI. It adds desktop and Start menu shortcuts for the current user. To upgrade, quit Corvix and open a newer MSI. Uninstalling from Windows Settings keeps your projects, canvases, settings and system credentials. Keep extracted ZIP files outside the MSI installation folder.
+
+**From source.** Use Git for Windows, Node.js 22.14 or later, npm 11 or later and .NET Framework 4.x. In PowerShell, open the source directory and run the following commands.
 
 ```powershell
 npm.cmd ci --ignore-scripts
@@ -59,7 +61,7 @@ npm.cmd run runtime
 npm.cmd start
 ```
 
-Source builds keep data under `installs` in the repository. When testing the preview ZIP, extract it first and start `Corvix.exe`. Data stays in `%LOCALAPPDATA%\Corvix\local`. Select native `.exe` files for local CLIs. The signed installer and Windows updates are pending. [Build and test](scripts/windows/README.md) · [Verification](docs/product/acceptance.en.md#a23)
+Source builds keep data under `installs` in the repository. When testing the preview ZIP, extract it first and start `Corvix.exe`. Data stays in `%LOCALAPPDATA%\Corvix\local`. Select native `.exe` files for local CLIs. MSI and ZIP builds are unsigned and for local testing only. No public Windows release or online updates are available. Stop if Windows blocks the package. [Build and test](scripts/windows/README.md) · [Verification](docs/product/acceptance.en.md#a23)
 
 ### Installing the macOS test DMG
 
