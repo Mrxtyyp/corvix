@@ -1,17 +1,13 @@
-// 本机编程 CLI 的查找与检测：Codex、Claude Code。
+// 本机工具发现。ACP 工具只探测版本，连接和模型读取由用户显式触发。
 // 只读检测：运行 --version 和登录状态命令，不发起任何会话。环境沿用 codex.env（用户真实 HOME 和 PATH）。
-const { executable, findTool } = require('./platform.cjs')
-const path = require('node:path')
 const { spawnSync, execFile } = require('node:child_process')
 const codex = require('./codex.cjs')
 
-const agy = require('./antigravity.cjs')
-const NAMES = { codex: 'Codex', claude: 'Claude Code', agy: 'Antigravity' }
+const terminal = require('./terminal-chat.cjs')
+const NAMES = { codex: 'Codex', claude: 'Claude Code', agy: 'Antigravity', dsh: 'DeepSeek Harness' }
 
 function locateClaude(env, explicit) {
-  const own = explicit || env.CORVIX_CLAUDE_PATH
-  if (own) return path.isAbsolute(own) && executable(own) ? own : null
-  return findTool('claude', env.CORVIX_USER_PATH) ?? null
+  return terminal.locate(env, explicit, 'claude')
 }
 
 function detectClaude(env, explicit) {
@@ -41,11 +37,12 @@ function detect(tool, env = process.env, explicit) {
 // 列表检测不阻塞调度器，防止一个慢工具拖住其他任务的停止和审批。只检测已启用的目录项。
 async function inspect(c, env) {
   const claude = c.tool === 'claude'
-  const bin = c.tool === 'agy' ? agy.locate(env, c.path) : claude ? locateClaude(env, c.path) : codex.locate(c.path ? { ...env, CORVIX_CODEX_PATH: c.path } : env)
+  const bin = terminal.isText(c.tool) ? terminal.locate(env, c.path, c.tool) : codex.locate(c.path ? { ...env, CORVIX_CODEX_PATH: c.path } : env)
   const result = { tool: c.tool, status: 'missing', at: Date.now() }
   if (!bin) return result
   const run = args => new Promise(resolve => {
-    const child = execFile(bin, args, { windowsHide: true, env: c.tool === 'agy' ? agy.environment(env) : codex.env(env), timeout: 10000,
+    const invocation = terminal.launch(bin, c.tool, c.tool === 'codex' ? codex.env(env) : terminal.environment(env), args)
+    const child = execFile(bin, invocation.args, { windowsHide: true, env: invocation.env, timeout: 10000,
       killSignal: 'SIGKILL', maxBuffer: 65536 }, (error, stdout) => resolve(error ? null : stdout))
     child.stdin?.end()
   })
@@ -54,7 +51,8 @@ async function inspect(c, env) {
   if (v === null) return { ...result, reason: '无法运行' }
   result.version = (claude ? 'claude ' : '') + v.trim().split('\n')[0].slice(0, claude ? 60 : 80)
   // 不在刷新列表时登录、联网取模型或建立会话。
-  if (c.tool === 'agy') return { ...result, status: 'login-unknown' }
+  if (c.tool === 'dsh' && !/^\d+\.\d+\.\d+[-.\w]*$/.test(result.version)) return { ...result, reason: '无法运行' }
+  if (c.tool === 'agy' || c.tool === 'dsh') return { ...result, status: 'login-unknown' }
   const reply = await run(claude ? ['auth', 'status', '--json'] : ['login', 'status'])
   let ok = reply !== null
   if (claude && ok) {

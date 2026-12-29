@@ -278,7 +278,7 @@ function App() {
   // 设置里的执行者与复核者，用于界面文字。
   // 项目对话可以自己选模型，没选才跟着设置。
   const ex = (chat && t?.chat?.executor) || data.settings?.executor
-  const executor = ex?.kind === 'invalid' ? '执行者待重选' : ex?.kind === 'api' ? '内置智能体' : ex?.tool === 'agy' ? 'Antigravity' : ex?.tool === 'claude' ? 'Claude Code' : 'Codex'
+  const executor = ex?.kind === 'invalid' ? '执行者待重选' : ex?.kind === 'api' ? '内置智能体' : ex?.tool === 'dsh' ? 'DeepSeek Harness' : ex?.tool === 'agy' ? 'Antigravity' : ex?.tool === 'claude' ? 'Claude Code' : 'Codex'
   const rv = data.settings?.reviewer
   const reviewerName = !rv ? '未设置' : rv.kind === 'invalid' ? '待重选' : rv.kind === 'cli' && 'tool' in rv ? (rv.tool === 'claude' ? 'Claude Code' : 'Codex') + ' 只读' : rv.model || ('profile' in rv && data.settings?.profiles.find((p) => p.id === rv.profile)?.model) || '模型服务'
   const results = !history && uncertain ? (t?.conditions ?? []).map((c) => ({ item: c.id, text: c.text, status: '待核实' })) : t?.results || []

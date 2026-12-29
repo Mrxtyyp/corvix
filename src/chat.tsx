@@ -14,7 +14,7 @@ import { ConversationProgress } from './role-progress'
 import { DispatchBrief, Verdict, confirmedVerdict, dispatchIndex, type Collaboration } from './dispatch-brief'
 import { useChatEdit } from './chat-edit'
 import { AgentPending, PickRepo, RunActions } from './repo'
-import { cliProblem, ModelPicker } from './model-picker'
+import { cliName, cliProblem, modelLabel, ModelPicker } from './model-picker'
 import { activeApproval, time, type ChatItem, type ChatTarget, type Command, type Data, type Live, type Model, type Op, type PlanStep, type Task } from './model'
 import * as pick from './open-request'
 import { drafts, sending } from './chat-drafts'
@@ -297,7 +297,7 @@ function groupLimits(groups: ChatItem[][]) {
 function Usage({ op }: { op: Op }) {
   // Codex 会报实际用的模型；旧记录没有，就写设置里指定的。
   const model = op.usage?.models?.join(' → ') || op.usage?.model || op.tool?.model
-  const who = op.tool?.name === 'agent' ? op.tool.model : (op.tool?.name === 'agy' ? 'Antigravity' : 'Codex') + (model ? ' ' + model : '')
+  const who = op.tool?.name === 'agent' ? op.tool.model : cliName(op.tool?.name || 'codex') + (model ? ' ' + modelLabel(op.tool?.name || '', model) : '')
   const hit = hitRate([op.usage])
   const used = totalTokens([op])
   const cost = money(op.usage) ?? totalMoney([op])
@@ -501,7 +501,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
   const [slash, setSlash] = useState<ReturnType<typeof slashAt>>(null)
   const [at, setAt] = useState(0)
   const link = t.chat?.agent
-  const acp = target?.ok && target.kind === 'agy'
+  const acp = target?.ok && (target.kind === 'agy' || target.kind === 'dsh' || target.kind === 'claude')
   const mention = useMentions(m, data.agents ?? [], box, draft, setDraft, !!acp || !!link || !!op || blocked)
   const consulting = mention.picks.length > 0
   const waiting = t.consults?.some(b => b.items.some(i => i.status === 'sending' || (i.status === 'unknown' && !i.checked)))
@@ -515,7 +515,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
     : verifying ? '请先核实进程与磁盘'
     : op?.stopping ? '正在停止，暂时无法发送'
     : op && t.chat?.unsent ? '退回的补充仍在草稿里，本轮结束后可发送'
-    : acp ? (op ? '等待本轮结束或停止' : '发消息给 Antigravity')
+    : acp ? (op ? '等待本轮结束或停止' : '发消息给 ' + target.name)
     : op ? '它正在工作，可以随时补充或纠正'
     : consulting ? '写下想问的问题，可继续输入 @ 添加岗位' :
       agent ? '发消息给' + agent.name : '说说想做什么，输入 @ 咨询岗位，/ 选用技能'
@@ -577,7 +577,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
   const cost = totalMoney(spent)
   const switcher = link ? <span className="agent-model" title={target?.ok ? target.model : link.title}>{target?.ok ? target.model : link.title}</span> : <Switcher m={m} data={data} disabled={blocked || !!op} />
   const role = t.chat?.agent ? agent?.executor : t.chat?.executor ?? data.settings?.executor
-  const cli = role?.kind === 'cli' && role.tool !== 'claude'
+  const cli = role?.kind === 'cli'
   const issue = cliProblem(data, role)
   if (!target?.ok || issue)
     return (
@@ -603,7 +603,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
           {agent.skills.map((s) => <code key={s.id}>{s.title} </code>)}
           <p>工作目录 · {agent.directory || '独立对话空间'}。首次发送附上绑定技能正文，附件按需读取。</p>
         </details>}
-        {acp ? <p>使用本机 <strong>Antigravity</strong> 的 <code>{target.model}</code>，用量按 Google 账号计算。请确认程序路径 <code>{target.cliPath}</code>。</p> : target.kind === 'codex' ? (
+        {acp ? <p>使用本机 <strong>{target.name}</strong> 的 <code>{target.model}</code>，接收方为 {target.host}。{target.kind === 'dsh' ? '模型目录不代表有免费额度，服务商可能按量收费。' : '用量按登录账户的规则计算。'}请确认程序路径 <code>{target.cliPath}</code>。</p> : target.kind === 'codex' ? (
           <p>
             {target.cliPath && <>本机工具 <code>{target.cliPath}</code>。<br /></>}
             你的消息，以及 Codex 读到的项目文件，会由本机 Codex 用你自己的登录发给 OpenAI，用量计入你的订阅。同意后，这个对话里的消息直接发送。

@@ -4,7 +4,7 @@ const readline = require('node:readline')
 const { scrubber } = require('./redact.cjs')
 const { holdBack } = require('./stream.cjs')
 const { errorMessage } = require('./acp.cjs')
-const agy = require('./antigravity.cjs')
+const terminal = require('./terminal-chat.cjs')
 
 const output = obj => process.stdout.write(JSON.stringify(obj) + '\n')
 const lines = readline.createInterface({ input: process.stdin })
@@ -23,8 +23,8 @@ async function execute(cfg) {
   let denied = false, tool = false, last = 0
   const hide = text => scrubber(secrets)(text)
   secrets = cfg.secrets
-  if (process.argv[3] !== 'worker' || !cfg.model || !cfg.text) throw Error('invalid input')
-  const reply = await agy.run(cfg, {
+  if (process.argv[3] !== 'worker' || (!cfg.model && cfg.tool !== 'claude') || !cfg.text) throw Error('invalid input')
+  const reply = await terminal.run(cfg, {
     started(pid, interrupt) {
       cancel = interrupt
       if (pid) output({ started: pid, ...(process.platform === 'win32' ? {} : { group: pid }) })
@@ -40,7 +40,7 @@ async function execute(cfg) {
       output({ live: { id, text: hide(holdBack(text, secrets)).slice(-20000), thinking: false } })
     },
     onTool() {
-      if (!tool) output({ event: { type: 'command', text: 'Antigravity 正在处理工具事件' } })
+      if (!tool) output({ event: { type: 'command', text: '正在处理工具事件' } })
       tool = true
     },
     onDenied() {

@@ -15,15 +15,24 @@ const validId = s => typeof s === 'string' && s.length > 0 && s.length <= 512 &&
 const config = (reply, id) => reply.configOptions?.find(o => o.id === id)
 
 // 对端的报错可能包含账号、文件路径或整段提示词。只返回客户端生成的诊断。
-function remoteError(error) {
+function remoteError(error, dsh) {
   if (error?.code === -32000 || /unauthenticated|sign in|auth.*required|log in/i.test(error?.message)) {
-    return new AcpError('需要登录，请在终端完成 agy login 后重新连接')
+    return new AcpError(dsh ? '请在 DeepSeek Harness 中核对模型服务和授权后重连' : '需要登录，请在终端完成 agy login 后重新连接')
   }
   if (error?.code === -32601) return new AcpError('该版本不支持所需的 ACP 接口，请升级工具')
   return new AcpError('ACP 请求失败，请检查登录、模型可用性和剩余额度')
 }
 
-function connect(child, { onText, onDenied, onTool, timeout = 30000 } = {}) {
+// Harness 以 [服务商, 模型] 的序列化结果区分同名模型，全程保留原值供 set_config_option 回传。
+function harnessModel(value) {
+  if (!validId(value) || value.length > 200) return
+  try {
+    const pair = JSON.parse(value)
+    if (Array.isArray(pair) && pair.length === 2 && pair.every(x => typeof x === 'string' &&
+        /^[a-zA-Z0-9][a-zA-Z0-9_.:/-]*$/.test(x)) && JSON.stringify(pair) === value) return pair
+  } catch { /* 协议值不是可识别的服务商与模型组合 */ }
+}
+function connect(child, { onText, onDenied, onTool, timeout = 30000, dsh = false } = {}) {
   let sequence = 0, session, pending, failure, cancelled = false, received = 0
   let chunks = [], bytes = 0, answer = ''
   function finish(err, value) {
@@ -76,7 +85,7 @@ function connect(child, { onText, onDenied, onTool, timeout = 30000 } = {}) {
     check(m?.jsonrpc === '2.0' && !Array.isArray(m))
     if (!Object.hasOwn(m, 'method')) {
       check(pending && m.id === pending.id && Object.hasOwn(m,'result') !== Object.hasOwn(m,'error'))
-      finish(Object.hasOwn(m, 'error') ? remoteError(m.error) : null, m.result)
+      finish(Object.hasOwn(m, 'error') ? remoteError(m.error, dsh) : null, m.result)
       return
     }
     check(validId(m.method))
@@ -138,20 +147,24 @@ function connect(child, { onText, onDenied, onTool, timeout = 30000 } = {}) {
   let closeSupported = false
   function defaultMode(reply) {
     const modes = [config(reply,'mode')?.currentValue, reply.modes?.currentModeId].filter(m => m != null)
+    // Harness 0.3 通过 DSH_PERMISSION_MODE 配置，不声明 mode。若明确声明，只接受只读。
+    if (dsh) return modes.every(m => m === 'read-only')
     return modes.length > 0 && modes.every(m => m === 'default')
   }
   async function open(cwd) {
     check(!sequence)
     const init = await request('initialize', { protocolVersion: 1, clientInfo: { name: 'Corvix', version: '1' }, clientCapabilities: {} })
     check(init?.protocolVersion === 1, '终端工具不支持 ACP v1')
+    if (dsh) check(init.agentInfo?.name === 'deepseek-harness-acp', '未识别 DeepSeek Harness 的 ACP 服务')
     closeSupported = !!init.agentCapabilities?.sessionCapabilities?.close
     const s = await request('session/new', { cwd, mcpServers: [] })
     check(validId(s?.sessionId), '未取得 ACP 会话，检查工具登录状态')
     session = s.sessionId
-    check(defaultMode(s), '请将 Antigravity 权限模式调回 Default 后重连')
+    check(defaultMode(s), dsh ? 'DeepSeek Harness 没有进入只读模式' : '请将 Antigravity 权限模式调回 Default 后重连')
     const models = config(s, 'model')
-    check(Array.isArray(models?.options), '未能读取模型，请先使用 agy login 登录或更新工具')
-    const ids = [...new Set(models.options.map(o => o?.value).filter(v => validId(v) && /^[a-zA-Z0-9._:/-]{1,200}$/.test(v)))]
+    check(Array.isArray(models?.options), dsh ? '未能读取模型，请在 DeepSeek Harness 中配置模型服务' : '未能读取模型，请先使用 agy login 登录或更新工具')
+    const values = models.options.flatMap(o => dsh && Array.isArray(o?.options) ? o.options.map(entry => entry?.value) : [o?.value])
+    const ids = [...new Set(values.filter(v => dsh ? harnessModel(v) : validId(v) && /^[a-zA-Z0-9._:/-]{1,200}$/.test(v)))]
     check(ids.length, '当前登录未提供可用的模型')
     return { ids: ids.slice(0,20), current: models.currentValue }
   }
@@ -176,4 +189,4 @@ function connect(child, { onText, onDenied, onTool, timeout = 30000 } = {}) {
   }
   return { open, prompt, close, cancel }
 }
-module.exports = { connect, AcpError, errorMessage }
+module.exports = { connect, AcpError, errorMessage, harnessModel }

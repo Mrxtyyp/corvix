@@ -319,6 +319,23 @@ test('Antigravity 只出现在项目对话，模型必须连接后读取，不�
   assert.equal(list('chat').length,0)
 })
 
+test('DeepSeek 和 Claude 各自一次连接，仅展示已启用且适配的用途', () => {
+  const d = data()
+  const tools = d.settings.cliCatalog = [
+    {tool:'dsh',id:'dsh',models:['["local","flash"]','["cloud","flash"]']},
+    {tool:'claude',id:'claude',models:['sonnet']},
+  ]
+  const choices = usage => ui.choices(d.settings,usage)
+  assert.equal(choices('chat').length,0)
+  tools.forEach(t => t.link='connected')
+  assert.deepEqual(choices('chat')[0].choices.map(o=>o.label),['local / flash','cloud / flash'])
+  assert.deepEqual(choices('chat')[1].choices.map(o=>o.label),['工具默认模型','sonnet'])
+  assert.deepEqual(choices('agent'),[])
+  for (const usage of ['executor','reviewer']) assert.deepEqual(choices(usage).map(t=>t.id),['claude'])
+  tools[0].disabled=true
+  assert.equal(choices('chat').length,1)
+})
+
 test('终端智能体按用途选用，已停用只保留设置和原绑定', () => {
   const d = data()
   const cli = { kind: 'cli', tool: 'codex', cliId: 'codex' }

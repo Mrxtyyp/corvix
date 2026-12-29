@@ -3,9 +3,9 @@ import { Check, ChevronDown, Search } from 'lucide-react'
 import { modelsOf, type Data, type CliEntry, type Profile, type Role, type Settings } from './model'
 import { Modal } from './views'
 
-export const cliName = (tool: string) => tool === 'agy' ? 'Antigravity' : tool === 'claude' ? 'Claude Code' : 'Codex'
+export const cliName = (tool: string) => tool === 'dsh' ? 'DeepSeek Harness' : tool === 'agy' ? 'Antigravity' : tool === 'claude' ? 'Claude Code' : 'Codex'
 export const cliLabel = (c: CliEntry) => cliName(c.tool) + (c.id !== c.tool ? ' · 备用路径' : '')
-export const catalog = (s: Settings) => s.cliCatalog ?? [{ id: 'codex', tool: 'codex', models: [] }, { id: 'claude', tool: 'claude', models: [] }, { id: 'agy', tool: 'agy', models: [] }] as CliEntry[]
+export const catalog = (s: Settings) => s.cliCatalog ?? [{ id: 'codex', tool: 'codex', models: [] }, { id: 'claude', tool: 'claude', models: [] }, { id: 'agy', tool: 'agy', models: [] }, { id: 'dsh', tool: 'dsh', models: [] }] as CliEntry[]
 
 export function cliDisabled(s: Settings | undefined, role: Settings['executor'] | Settings['reviewer'] | undefined) {
   if (!s || role?.kind !== 'cli') return false
@@ -50,13 +50,28 @@ export function profileLabel(p: Profile, profiles: Profile[]) {
   return label + ' · 第 ' + (profiles.findIndex((x) => x.id === p.id) + 1) + ' 项'
 }
 
+export function modelLabel(tool: string, model: string) {
+  if (tool === 'dsh') {
+    try {
+      const pair = JSON.parse(model)
+      if (Array.isArray(pair) && pair.length === 2 && pair.every(x => typeof x === 'string')) return pair.join(' / ')
+    } catch { /* 保留无法识别的旧引用，实际发送由调度器校验 */ }
+  }
+  return model || '工具默认模型'
+}
+
 // 每个入口只交换服务、工具和模型的引用。旧对话按原路径匹配，不能因为列表排序切到另一个模型。
 type Usage = 'agent' | 'chat' | 'executor' | 'reviewer'
 export function choices(s: Settings, usage: Usage) {
-  const local = catalog(s).filter((c) => !c.disabled && (c.tool === 'agy' ? usage === 'chat' && !!c.link && c.models.length > 0 : usage === 'executor' || usage === 'reviewer' || c.tool === 'codex')).map((c) => ({
+  const local = catalog(s).filter(c => {
+    if (c.disabled) return false
+    if (c.tool === 'codex') return true
+    if (c.tool === 'claude' && (usage === 'executor' || usage === 'reviewer')) return true
+    return usage === 'chat' && !!c.link && (c.tool === 'claude' || c.models.length > 0)
+  }).map(c => ({
     id: c.id, label: cliLabel(c),
-    choices: (c.tool === 'agy' ? c.models : ['', ...c.models]).map((model) => ({
-      label: model || '工具默认模型', reason: '',
+    choices: (c.tool === 'agy' || c.tool === 'dsh' ? c.models : ['', ...c.models]).map((model) => ({
+      label: modelLabel(c.tool, model), reason: '',
       value: { kind: 'cli', tool: c.tool, cliId: c.id, ...(model ? { model } : {}) } as Role,
     })),
   }))

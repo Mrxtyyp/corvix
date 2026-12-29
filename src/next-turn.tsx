@@ -66,7 +66,7 @@ export function NextTurns({ m, data }: { m: Model; data: Data }) {
     {preview && !failure && <Modal title="核对下一轮" close={busy ? undefined : cancel}>
       <div className="next-preview">
         <b>{preview.agent ? preview.agent + ' · ' : preview.kind === 'api' ? preview.name + ' · ' : ''}{preview.model}</b>
-        <p>{preview.base || preview.host} · {preview.billing} · {preview.kind === 'agy' ? '仅文字 · 不附带项目文件' : preview.access === 'read' ? '只读讨论' :
+        <p>{preview.base || preview.host} · {preview.billing} · {['agy','dsh','claude'].includes(preview.kind) ? '仅文字 · 不附带项目文件' : preview.access === 'read' ? '只读讨论' :
           preview.kind === 'codex' ? '沙箱内允许改代码' : preview.commands === false ? '仅审批补丁，禁止命令' : '补丁和命令逐次审批'}</p>
         {preview.cliPath && <p>本机 CLI · {preview.cliPath}</p>}
         <pre>{preview.text}</pre>

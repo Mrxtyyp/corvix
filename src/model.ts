@@ -282,7 +282,7 @@ export type CanvasReply = {
   kept?: string
   saved?: string
 }
-export type ChatTarget = { ok: true; billing?: string; kind: 'api' | 'codex' | 'agy'; cliPath?: string; name: string; host: string; model: string; bind: string; granted: boolean; previous?: { role: Role; bind: string; name: string } } | { ok: false; reason: string }
+export type ChatTarget = { ok: true; billing?: string; kind: 'api' | 'codex' | 'agy' | 'dsh' | 'claude'; cliPath?: string; name: string; host: string; model: string; bind: string; granted: boolean; previous?: { role: Role; bind: string; name: string } } | { ok: false; reason: string }
 export type Job = import('./workflow-plan').Role
 export type Member = { id: string; version: string; role: Job; title: string; detail: string; project: boolean; access: 'read' | 'write' }
 export type FlowRecord = { round: number; at: number; version: number; hash: string }
@@ -321,7 +321,7 @@ export type TeamView = {
 export type NextMessage = { id: string; text: string }
 export type NextPreview = NextMessage & {
   item: string; task: string; version: number; name: string; model: string; host: string; base?: string
-  billing: string; agent?: string; cliPath?: string; commands?: boolean; access: 'read' | 'write'; skills?: string[]; kind: 'api' | 'codex' | 'agy'
+  billing: string; agent?: string; cliPath?: string; commands?: boolean; access: 'read' | 'write'; skills?: string[]; kind: 'api' | 'codex' | 'agy' | 'dsh' | 'claude'
 }
 export type Task = {
   nextMessages?: NextMessage[]
@@ -368,7 +368,7 @@ export type Task = {
   lostConditions?: boolean
   passed: boolean
 }
-export type CliTool = 'codex' | 'claude' | 'agy'
+export type CliTool = 'codex' | 'claude' | 'agy' | 'dsh'
 // model 不写就是这个服务的默认模型
 export type Role = { kind: 'cli'; tool: CliTool; cliId?: string; path?: string; model?: string } | { kind: 'api'; profile: string; model?: string }
 export type ModelCheck = { ok: boolean; tools?: boolean; at: number; stage: string; message: string }
@@ -407,6 +407,7 @@ export type Settings = {
   cliBusy?: Record<string, string>
   detectingCli?: boolean
   connectingAgy?: boolean
+  connecting?: string | null
   pendingDelete?: number
   clis: Partial<Record<string, CliStatus>> | null
 }

@@ -13,7 +13,7 @@ import { modelsOf, time, type CliTool, type Command, type Data, type Profile, ty
 
 declare const __CORVIX_VERSION__: string
 
-const CLI_NAMES: Record<CliTool, string> = { codex: 'Codex', claude: 'Claude Code', agy: 'Antigravity' }
+const CLI_NAMES: Record<CliTool, string> = { codex: 'Codex', claude: 'Claude Code', agy: 'Antigravity', dsh: 'DeepSeek Harness' }
 type AnyRole = Settings['executor'] | Settings['reviewer']
 
 // 执行者与复核者来自同一工具或同一厂商时，复核的独立性会打折。只提示，不禁止。

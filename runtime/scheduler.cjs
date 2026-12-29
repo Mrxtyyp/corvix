@@ -33,7 +33,8 @@ const review = require('./review.cjs')
 const settingsStore = require('./settings.cjs')
 const { OFFICIAL, legacyOfficial, upgradeTarget, modelEndpoint } = require('./official-site.cjs')
 const clis_ = require('./clis.cjs')
-const agy = require('./antigravity.cjs')
+const terminal = require('./terminal-chat.cjs')
+const isTextChat = op => op?.kind === 'chat' && terminal.isText(op.tool?.name)
 const acp = require('./acp.cjs')
 const cliReview = require('./cli-review.cjs')
 const secretsStore = require('./secrets.cjs')
@@ -319,30 +320,32 @@ function settingsShape(bound, tasks) {
     pendingDelete: (settings.trash ?? []).length,
     // 启动命令里带的复核配置（不含密钥）；只在设置里没选复核者时使用。
     envReviewer: envReviewer(),
-    cliCatalog: settings.cliCatalog,
+    // 登录身份摘要仅用于派发前核对，界面只需要连接状态和模型。
+    cliCatalog: settings.cliCatalog.map(({account, ...entry}) => entry),
     clis,
     detectingCli,
-    connectingAgy,
+    connectingAgy: connecting === 'agy',
+    connecting,
     cliBusy: cliUsage(tasks),
   }
 }
 let clis = null
 let detectingCli = false
-let connectingAgy = false
+let connecting = null
 let cancelConnection
-async function connectAgy(req) {
+async function connectTerminal(req) {
   if (closing) return
-  const entry = () => settings.cliCatalog.find(c => c.id === 'agy' && c.tool === 'agy')
+  const entry = () => settings.cliCatalog.find(c => c.id === req.cliId && terminal.isText(c.tool))
   const c = entry()
-  if (!c || c.disabled || outage || detectingCli || connectingAgy || cliUsage(store.all()).agy || req.confirm !== true ||
-      req.cliId !== 'agy' || req.path !== (c.path || '')) return fail(Error('请核对已保存的路径和工具状态后重连'), req.id)
-  const bin = agy.locate(process.env, c.path)
-  const fingerprint = bin && agy.identity(bin)
-  if (!fingerprint || redaction.exposes(bin, knownSecrets())) return fail(Error('未找到可信的 Antigravity 路径，请选择 agy 可执行文件'), req.id)
-  connectingAgy = true
+  if (!c || c.disabled || outage || detectingCli || connecting || cliUsage(store.all())[c.id] || req.confirm !== true ||
+      (req.action === 'connect-agy' && c.tool !== 'agy') || req.path !== (c.path || '')) return fail(Error('请核对已保存的路径和工具状态后重连'), req.id)
+  const bin = terminal.locate(process.env, c.path, c.tool)
+  const fingerprint = bin && terminal.identity(bin, c.tool)
+  if (!fingerprint || redaction.exposes(bin, knownSecrets())) return fail(Error('未找到可信的工具路径，请选择可执行文件'), req.id)
+  connecting = c.id
   try {
     send()
-    const models = await agy.run({ bin, fingerprint, env: agy.environment(process.env) }, {
+    const result = await terminal.run({ tool: c.tool, bin, fingerprint, env: terminal.environment(process.env) }, {
       started(_pid, cancel) {
         cancelConnection = cancel
         if (closing) cancel()
@@ -351,15 +354,16 @@ async function connectAgy(req) {
     if (closing) return
     const current = entry()
     if (outage || !current || current.disabled || current.path !== c.path ||
-        agy.identity(agy.locate(process.env, current.path)) !== fingerprint || cliUsage(store.all()).agy ||
-        !redaction.intact(models, knownSecrets())) throw new acp.AcpError('工具配置已变化或模型无效，请重新连接')
-    Object.assign(current, { fingerprint, models, link: settingsStore.newRev() })
+        terminal.identity(terminal.locate(process.env, current.path, c.tool), c.tool) !== fingerprint ||
+        cliUsage(store.all())[c.id] || !redaction.intact(result, knownSecrets())) throw new acp.AcpError('工具配置已变化或模型无效，请重新连接')
+    Object.assign(current, result, { fingerprint, link: settingsStore.newRev() })
+    if (c.tool === 'claude' && clis?.[c.id]) clis[c.id] = { ...clis[c.id], path: bin, status: 'runnable' }
   } catch (e) {
-    connectingAgy = false
+    connecting = null
     if (!closing) fail(Error(acp.errorMessage(e)), req.id)
     return
   } finally {
-    connectingAgy = false
+    connecting = null
     cancelConnection = undefined
   }
   // 写盘失败仍走设置回滚路径，不能误报成协议中断。
@@ -388,7 +392,7 @@ function automaticCodex() {
 // 同一时间只允许一轮。检测期内禁止修改目录，结果不覆盖其他设置或未保存草稿。
 async function detectCatalog(req) {
   if (closing) return
-  if (detectingCli || connectingAgy) return fail(Error('终端智能体正在检测中'), req.id)
+  if (detectingCli || connecting) return fail(Error('终端智能体正在检测中'), req.id)
   detectingCli = true
   try {
     send()
@@ -452,7 +456,7 @@ function applySettings(req) {
     return commitSettings()
   }
   if (a === 'save-cli' || a === 'toggle-cli') {
-    guard(!outage && !detectingCli && !connectingAgy, '无法更改工具，请等待检测完成或恢复连接')
+    guard(!outage && !detectingCli && !connecting, '无法更改工具，请等待检测完成或恢复连接')
     const c = settings.cliCatalog.find((x) => x.id === req.cliId)
     guard(c, '本机工具不存在')
     const usage = cliUsage(store.all())[c.id]
@@ -477,10 +481,11 @@ function applySettings(req) {
     guard(!redaction.exposes([bin, ...models].join('\n'), knownSecrets()), '工具路径或模型里不能包含密钥')
     const users = ROLES.filter((k) => settings[k]?.kind === 'cli' && settings[k].cliId === c.id)
     for (const k of users) guard(!settings[k].model || models.includes(settings[k].model), '执行或复核正在使用这个模型，请先更换选择')
-    if (c.tool === 'agy') {
-      guard(!models.length, '请连接 Antigravity 读取模型')
+    if (settingsStore.acpTool(c.tool)) guard(!models.length, '请连接工具读取模型')
+    if (terminal.isText(c.tool) && ((c.path || '') !== bin || settingsStore.acpTool(c.tool))) {
       delete c.fingerprint
       delete c.link
+      delete c.account
     }
     const wasAutomatic = !c.path
     c.path = bin || undefined
@@ -928,7 +933,7 @@ function alive(pid) {
   }
 }
 // 真实仓库操作由哪个执行进程来跑。
-const runnerOf = (op) => (op.tool?.name === 'agy' ? 'acp-chat-runner.cjs' : op.tool?.name === 'agent' ? 'agent-runner.cjs' : op.kind === 'chat' ? 'codex-chat-runner.cjs' : 'codex-runner.cjs')
+const runnerOf = (op) => (isTextChat(op) ? 'acp-chat-runner.cjs' : op.tool?.name === 'agent' ? 'agent-runner.cjs' : op.kind === 'chat' ? 'codex-chat-runner.cjs' : 'codex-runner.cjs')
 function matches(pid, op) {
   // Windows 仅认可本调度器仍持有的子进程句柄。重开后不按旧 PID 发送停止命令。
   if (windows) {
@@ -991,7 +996,7 @@ function stop(t, cmd) {
     // 即使数据库拒写，也只向二次核对过的本次受控进程发信号。
     if (matches(target, op)) {
       const active = running.get(op.id)?.child
-      if (op.tool?.name === 'agy' && active?.stdin.writable) {
+      if (isTextChat(op) && active?.stdin.writable) {
         active.stdin.write(JSON.stringify({ stop: true }) + '\n')
         // Windows 由 Job Object 回收整个调用树；macOS 仍只信任当前操作的进程身份。
         setTimeout(() => {
@@ -1131,7 +1136,7 @@ function reconcile(t, receipt, cmd) {
         ? '正常退出'
         : '非零退出'
     : '已核实退出 · 原结果未知'
-  if (op.tool?.name === 'agy' && !op.settled && receipt?.done?.submitted !== false) op.phase = '已核实退出 · 原结果未知'
+  if (isTextChat(op) && !op.settled && receipt?.done?.submitted !== false) op.phase = '已核实退出 · 原结果未知'
   if (receipt) {
     op.exit = receipt.code
     op.signal = receipt.signal
@@ -1645,13 +1650,13 @@ function chatView(t) {
   // Codex 可能说了几句才被中断，所以它按上一轮是否正常退出判断。
   // 过期的批准从未发出，不能覆盖上次真实派发的未知结果或免去再次确认。
   const last = t.operations.findLast((o) => o.kind === 'chat' && o.consumed)
-  const broken = ['codex','agy'].includes(last?.tool?.name) && last.phase !== '正常退出'
+  const broken = (last?.tool?.name === 'codex' || isTextChat(last)) && last.phase !== '正常退出'
   const result = { task: t.id, items, earlier: total - items.length, retry: !t.op && !!tail && (tail.kind !== 'assistant' || tail.calls || broken) }
   if (result.retry) {
     const latest = t.operations.findLast(o => o.kind === 'chat')
     const dest = chatTarget(t)
-    if (dest.kind === 'agy' || latest?.tool?.name === 'agy') {
-      result.retry = !!(dest.ok && dest.kind === 'agy' && latest?.tool?.name === 'agy' &&
+    if (terminal.isText(dest.kind) || isTextChat(latest)) {
+      result.retry = !!(dest.ok && isTextChat(latest) && dest.kind === latest.tool.name &&
         latest.tool.bind === dest.bind && latest.acpUser && latest.phase !== '正常退出')
     }
     if (result.retry && last?.phase === '已核实退出 · 原结果未知') result.retryUnknown = last.id
@@ -1688,16 +1693,22 @@ function chatTarget(t, e = chatRole(t), { textOnly = false } = {}) {
     const bind = sha(JSON.stringify(who)).slice(0, 24)
     return { bind, granted: !!t?.chat && (t.chat.grants ?? []).includes(bind) }
   }
-  if (e?.kind === 'cli' && e.tool === 'agy') {
-    const c = settings.cliCatalog.find(c => c.id === 'agy' && c.tool === 'agy')
-    if (!t?.chat || t.chat.agent || t.team || t.parentTeam || textOnly || e.cliId !== 'agy' || !c?.link ||
-        !e.model || !c.models.includes(e.model)) return { ok: false, reason: '请在终端智能体中连接 Antigravity 并选择项目对话模型' }
-    const bin = agy.locate(process.env, c.path)
-    if (!bin || !c.fingerprint || agy.identity(bin) !== c.fingerprint || redaction.exposes(bin, knownSecrets())) {
-      return { ok: false, reason: 'Antigravity 路径或版本已变，请到终端智能体重新连接' }
+  if (e?.kind === 'cli' && terminal.isText(e.tool)) {
+    const kind = e.tool, name = clis_.NAMES[kind]
+    const c = settings.cliCatalog.find(c => c.id === e.cliId && c.tool === kind)
+    const pair = kind === 'dsh' && acp.harnessModel(e.model)
+    if (!t?.chat || t.chat.agent || t.team || t.parentTeam || textOnly || !c?.link ||
+        (kind === 'claude' ? !c.account : !e.model) || (e.model && !c.models.includes(e.model)) ||
+        (kind === 'dsh' && !pair)) return { ok: false, reason: '请在终端智能体中连接 ' + name + ' 并选择项目对话模型' }
+    const bin = terminal.locate(process.env, c.path, kind)
+    if (!bin || !c.fingerprint || terminal.identity(bin, kind) !== c.fingerprint || redaction.exposes(bin, knownSecrets())) {
+      return { ok: false, reason: name + ' 路径或版本已变，请到终端智能体重新连接' }
     }
-    return { ok: true, kind: 'agy', name: 'Antigravity', host: 'Google Antigravity', model: e.model,
-      cliPath: bin, billing: 'Antigravity 登录账户', ...as(['agy', c.fingerprint, c.link, e.model]) }
+    const host = pair ? pair[0] : kind === 'claude' ? 'Anthropic' : 'Google Antigravity'
+    const model = pair ? pair[1] : (e.model || '工具默认模型')
+    const billing = pair ? 'Harness 服务商计费' : name + ' 登录账户'
+    return { ok: true, kind, name, host, model, cliPath: bin, billing,
+      ...as([kind, c.fingerprint, c.link, e.model]) }
   }
   if (e?.kind === 'cli' && e.tool === 'codex') {
     e = settingsStore.resolveCli(settings, e)
@@ -1707,7 +1718,7 @@ function chatTarget(t, e = chatRole(t), { textOnly = false } = {}) {
     if (!e.path && tools?.status === 'login-unknown') return { ok: false, reason: 'Codex 尚未登录，请先在终端运行 codex login，再到设置里重新检测' }
     return { ok: true, kind: 'codex', name: 'Codex', host: 'OpenAI', cliPath: e.path, model: 'Codex · ' + (e.model || '默认模型'), ...as(['codex', e.path ?? '']) }
   }
-  if (e?.kind !== 'api') return { ok: false, reason: e?.kind === 'cli' ? '项目对话支持 Codex 和模型服务，暂不支持 Claude Code。请改选别的模型，或在设置里改选开发执行者' : '请先在设置里选择开发执行者' }
+  if (e?.kind !== 'api') return { ok: false, reason: e?.kind === 'cli' ? '当前工具不支持项目对话，请改选其他模型' : '请先在设置里选择开发执行者' }
   const x = settingsStore.resolve(settings, e)
   if (!x) return { ok: false, reason: t?.chat?.executor ? '这个对话选的模型已不在设置里，请改选一个' : '设置里选的模型服务已不存在，请重新选择开发执行者' }
   const { p, model, check } = x
@@ -1760,7 +1771,7 @@ function chatText(value) {
 // 运行中插话：交给正在运行的智能体，在下一次请求前加进对话。没来得及用上的，结束后退回给用户。
 function chatSteer(t, req, cmd) {
   const op = t.op
-  guard(op.tool?.name !== 'agy', 'Antigravity 处理中，请等待本轮结束或停止')
+  guard(!isTextChat(op), '文字对话处理中，请等待本轮结束或停止')
   guard(op.kind === 'chat' && op.id === req.op && op.generation === req.generation, '占用已改变')
   guard(!op.stopping, '正在停止，请等这一轮结束后再发')
   guard(!t.chat.unsent, '上次的补充仍在草稿中，请等本轮结束后再处理')
@@ -1794,10 +1805,10 @@ function prepareChat(t, req, turnInfo) {
   guard(target.ok, target.reason)
   guard(target.granted, '还没有同意把这个对话发给 ' + target.host + '，请先确认')
   // 兼容旧客户端无绑定的纯文字。显式指定接收方的请求即使只有文字也不能改投其他服务。
-  const acpChat = target.kind === 'agy'
+  const acpChat = terminal.isText(target.kind)
   if (acpChat) {
-    guard(!connectingAgy && !turnInfo && !req.skills?.length && !req.step && !req.review && t.chat.access === 'read',
-      'Antigravity 只接受独立的文字消息，请检查工具连接')
+    guard(!connecting && !turnInfo && !req.skills?.length && !req.step && !req.review && t.chat.access === 'read',
+      '终端对话只接受独立的文字消息，请检查工具连接')
   }
   const needsBind = acpChat || (target.kind === 'api' && !t.chat.agent && req.skills?.length)
   if (needsBind || req.bind !== undefined) guard(req.bind === target.bind, '接收方刚刚变了，请重新核对后再发送')
@@ -1830,14 +1841,16 @@ function prepareChat(t, req, turnInfo) {
     rows.push(note(t, '交回复核问题 · 来自 ' + r.model + ' 对 v1.' + r.version + ' 的复核'))
   } else if (req.step) value = startStep(t, req.step)
   else value = chatText(req.text)
-  const tool = acpChat ? { name: 'agy', cliId: 'agy', path: target.cliPath, bind: target.bind, model: target.model,
-    fingerprint: settings.cliCatalog.find(c => c.id === 'agy').fingerprint } : ensureExecutor(chatRole(t))
+  const role = chatRole(t)
+  const entry = acpChat && settings.cliCatalog.find(c => c.id === role.cliId && c.tool === role.tool)
+  const tool = acpChat ? { name: role.tool, cliId: role.cliId, path: target.cliPath, bind: target.bind,
+    model: role.model || '', fingerprint: entry.fingerprint } : ensureExecutor(role)
   let acpUser = req.id
   if (acpChat && req.retry) {
     // 批准已落盘但未消费也算一轮。不能跳回更早一轮的正文，未知结果仍由上面的门槛单独确认。
     const prior = t.operations.findLast(o => o.kind === 'chat')
     const tail = store.chat(t.id).findLast(r => r.kind === 'user')
-    guard(prior?.tool?.name === 'agy' && prior.tool.bind === tool.bind && prior.acpUser &&
+    guard(isTextChat(prior) && prior.tool.name === tool.name && prior.tool.bind === tool.bind && prior.acpUser &&
       prior.acpUser === tail?.id && prior.phase !== '正常退出', '不能替其他接收方重试，请重新输入消息')
     acpUser = prior.acpUser
   }
@@ -2017,12 +2030,12 @@ function chatConfigure(t, req, cmd) {
     t.chat.grant = { bind: target.bind, host: target.host, model: target.model, at: Date.now() }
     // 跟随默认执行者的对话也要记下实际模型，以便设置变更后能选回。
     if (!t.chat.agent && target.kind === 'api') t.chat.previousApi = { bind: target.bind, role: { ...chatRole(t), model: target.model } }
-    rows.push(setup(t, (target.kind === 'agy' ? '已同意发送文字给 ' : '已同意把这个对话的消息和读到的文件发给 ') + target.host + ' · ' + target.model))
+    rows.push(setup(t, (terminal.isText(target.kind) ? '已同意发送文字给 ' : '已同意把这个对话的消息和读到的文件发给 ') + target.host + ' · ' + target.model))
   } else if (req.type === 'chat-executor') {
     // 旧客户端只传工具名。优先沿用已选的 Codex，否则引用主项，不能跳过目录或采信请求里的路径和模型。
     const v = req.value
     const own = settings.executor?.kind === 'cli' && settings.executor.tool === 'codex' ? settings.executor : settingsStore.DEFAULTS.executor
-    const role = v?.kind === 'cli' && v.tool === 'agy'
+    const role = v?.kind === 'cli' && terminal.isText(v.tool)
       ? settingsStore.role(v, settings.profiles, settings.cliCatalog, false, true)
       : v?.kind === 'cli' && v.tool === 'codex'
       ? settingsStore.role(Object.hasOwn(v, 'cliId') ? v : own, settings.profiles, settings.cliCatalog)
@@ -2042,7 +2055,7 @@ function chatConfigure(t, req, cmd) {
       const back = previousApi(t)
       guard(back && target.bind === req.returnBind && target.bind === back.bind && target.model === back.role.model, '原服务已变化，请重新选择')
     }
-    if (JSON.stringify(role) === JSON.stringify(t.chat.executor)) return
+    if (JSON.stringify(role) === JSON.stringify(t.chat.executor) && (!terminal.isText(target.kind) || t.chat.access === 'read')) return
     const from = settingsStore.resolve(settings, chatRole(t))
     const before = chatRole(t)
     const after = settingsStore.resolveCli(settings, role)
@@ -2054,16 +2067,16 @@ function chatConfigure(t, req, cmd) {
       if (current.ok && current.granted) t.chat.previousApi = { bind: current.bind, role: { kind: 'api', profile: from.p.id, model: from.model } }
     }
     t.chat.executor = role
-    if (target.kind === 'agy') t.chat.access = 'read'
+    if (terminal.isText(target.kind)) t.chat.access = 'read'
     // Codex 只能读选用时就是给它的技能附件。
     const others = target.kind === 'codex' ? liveSkills(t).filter((s) => s.to !== CODEX) : []
     const files = [...new Set(others.filter((s) => skills.attached(projectOf(t), [s]).length).map((s) => s.title))]
-    const handoff = target.kind === 'agy' ? '，只带入同一连接和模型下已完成的最近文字对话' : from && role.kind === 'api' && from.p.id !== role.profile
+    const handoff = terminal.isText(target.kind) ? '，只带入同一连接和模型下已完成的最近文字对话' : from && role.kind === 'api' && from.p.id !== role.profile
       ? '，下次发送会带上对话和操作摘要，原服务的技能请重新选用'
       : '，前面的对话会一起交给它'
     if (!same) rows.push(setup(t, '已换成 ' + (target.kind === 'codex' ? target.model : target.name + ' · ' + target.model) + (store.chat(t.id).some((r) => r.kind === 'user') ? handoff : '') + (files.length ? '。技能 ' + files.join('、') + ' 附带的文件不会带过去，需要时请重新选用' : '')))
   } else if (req.type === 'chat-access') {
-    guard(t.chat.executor?.tool !== 'agy' || req.access === 'read', 'Antigravity 仅支持文字对话')
+    guard(!terminal.isText(chatRole(t)?.tool) || req.access === 'read', '该工具仅支持文字对话')
     guard(['read', 'write'].includes(req.access), '无效的权限')
     guard(req.access === 'read' || !t.repo.plain, NO_GIT)
     if (t.chat.access === req.access) return
@@ -2133,7 +2146,7 @@ function acpText(t, op) {
   const context = []
   let size = 0
   for (const past of t.operations.slice().reverse()) {
-    if (past.tool?.name !== 'agy' || past.tool.bind !== op.tool.bind || past.phase !== '正常退出' || !past.settled) continue
+    if (!isTextChat(past) || past.tool.name !== op.tool.name || past.tool.bind !== op.tool.bind || past.phase !== '正常退出' || !past.settled) continue
     const q = user(past.acpUser)
     const a = rows.find(r => r.kind === 'assistant' && r.op === past.id)?.body.content
     if (!q || !a || (size += q.length + a.length) > 24000) break
@@ -2181,15 +2194,16 @@ function dispatch(id, token, prepare) {
   }
   // 先重核程序身份和原消息，确认能交给当前接收方后才登记派发和启动包装进程。
   let acpRequest
-  if (op.tool?.name === 'agy') {
+  if (isTextChat(op)) {
     try {
       const target = chatTarget(t)
       guard(target.ok && target.granted && target.bind === op.tool.bind, '接收方已变化，请重新确认')
-      acpRequest = { bin: op.tool.path, fingerprint: op.tool.fingerprint, model: op.tool.model,
-        env: agy.environment(process.env), secrets: knownSecrets(), text: acpText(t, op) }
+      const entry = settings.cliCatalog.find(c => c.id === op.tool.cliId && c.tool === op.tool.name)
+      acpRequest = { tool: op.tool.name, bin: op.tool.path, fingerprint: op.tool.fingerprint, model: op.tool.model,
+        account: entry.account, env: terminal.environment(process.env), secrets: knownSecrets(), text: acpText(t, op) }
     } catch {
       op.phase = '授权失效'
-      event(t, 'Antigravity 派发前核对失败，未发送消息')
+      event(t, '终端对话派发前核对失败，未发送消息')
       store.save(t, null, 'release', [note(t, '未发送，请核对工具连接与消息后再试。', 'error')])
       return
     }
@@ -3306,15 +3320,15 @@ process.on('message', req => {
   if (req?.type === 'update-idle') {
     let idle = false
     try {
-      idle = !closing && !outage && !detectingCli && !connectingAgy && !running.size && !checks.size && !skillsPending && !canvasBusy() &&
+      idle = !closing && !outage && !detectingCli && !connecting && !running.size && !checks.size && !skillsPending && !canvasBusy() &&
         require('./install-data.cjs').mayRestart({ tasks: store.all(), advice: planner.view() }, false)
     } catch { /* 读库异常时拒绝更新，不中断现有调度。 */ }
     if (process.connected) process.send({ updateIdle: req.id, idle }, e => { if (e) closeIPC('callback', e) })
     return
   }
-  if (req?.type === 'settings' && ['detect','connect-agy'].includes(req.action)) {
+  if (req?.type === 'settings' && ['detect','connect-agy','connect-terminal'].includes(req.action)) {
     try { validateRequest(req) } catch (e) { return fail(e, req.id) }
-    return req.action === 'detect' ? void detectCatalog(req) : void connectAgy(req)
+    return req.action === 'detect' ? void detectCatalog(req) : void connectTerminal(req)
   }
   if (req?.type === 'canvas') return void viewCanvas(req)
   return req?.type === 'files' ? viewFiles(req) : req?.type === 'skills' ? void viewSkills(req) : wrap(() => action(req), req.id)

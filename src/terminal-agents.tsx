@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { ChevronRight, FolderOpen, RefreshCw, ShieldCheck } from 'lucide-react'
-import { catalog, cliLabel } from './model-picker'
+import { catalog, cliLabel, modelLabel } from './model-picker'
 import { SettingsStatus } from './settings-status'
 import { windows } from './platform'
 import type { CliEntry, CliStatus, Command, Data } from './model'
@@ -17,12 +17,17 @@ function details(c: CliEntry, status?: CliStatus) {
   if (c.disabled) return '已停用'
   if (!status) return '未检测'
   if (status.status === 'missing') return status.reason === '无法运行' ? '无法运行' : '未找到'
+  if (c.tool === 'dsh') return c.link ? '已读目录' : '待连接'
   if (c.tool === 'agy') return c.link ? '已配置' : '待连接'
   if (status.status === 'login-unknown') return '登录未知'
   return '可运行'
 }
 
 function ToolIcon({ tool }: Pick<CliEntry, 'tool'>) {
+  if (tool === 'dsh') return <svg className="cli-icon" viewBox="0 0 24 24" aria-hidden="true">
+    <path fill="#4e6df5" d="M23 5q-1 5-5 5c1.5 5-2 10-7 10C4 20 1 14 1 10c0-4 3-6 6-6 4 0 5 4 9 4q-1-3 2-5l1 3z"/>
+    <path stroke="white" strokeWidth="1.65" fill="none" strokeLinecap="round" d="M3.5 10q2-4 6.8 2.5l3.5 4M12 9.5h.1M5 12.5l3 3.5"/>
+  </svg>
   if (tool === 'agy') return <svg className="cli-icon agy" viewBox="0 0 24 24" aria-hidden="true">
     <defs><linearGradient id="agy-stripes" x2="0" y2="1">
       <stop stopColor="#f34355"/><stop offset=".23" stopColor="#ffb52e"/><stop offset=".44" stopColor="#22ae70"/><stop offset=".78" stopColor="#4381ff"/>
@@ -45,7 +50,7 @@ export function CliCatalog({ cliId, data, send, error, saving, setSaving, drafts
   const [notice, report] = useState('')
   const pending = useRef<null | (() => void)>(null)
   useEffect(() => () => pending.current?.(), [])
-  const locked = readOnly || saving || !!settings.detectingCli || !!settings.connectingAgy
+  const locked = readOnly || saving || !!settings.detectingCli || !!settings.connecting
   const groups = new Map<string, CliEntry[]>([['已安装', []], ['待配置', []], ['已停用', []]])
   for (const c of catalog(settings)) {
     const found = settings.clis?.[c.id]
@@ -86,7 +91,13 @@ export function CliCatalog({ cliId, data, send, error, saving, setSaving, drafts
 
   function row(c: CliEntry) {
     const name = cliLabel(c)
-    const acp = c.tool === 'agy'
+    const acp = c.tool === 'agy' || c.tool === 'dsh'
+    const isClaude = c.tool === 'claude'
+    const connecting = settings.connecting === c.id
+    const connect = () => {
+      report('')
+      send('settings', { action: 'connect-terminal', cliId: c.id, path, confirm: true })
+    }
     const status = settings.clis?.[c.id]
     const state = details(c, status)
     const busy = settings.cliBusy?.[c.id]
@@ -113,12 +124,12 @@ export function CliCatalog({ cliId, data, send, error, saving, setSaving, drafts
           onClick={() => expand(open ? undefined : c.id)}>
           <ToolIcon tool={c.tool} />
           <span className="cli-name">
-            <span><strong>{name}</strong> <small data-tone={busy || dirty ? 'warn' : c.disabled ? 'off' : state === '可运行' || state === '已配置' ? 'ok' : 'warn'}>
+            <span><strong>{name}</strong> <small data-tone={busy || dirty ? 'warn' : c.disabled ? 'off' : state === '可运行' || state === '已配置' || state === '已读目录' ? 'ok' : 'warn'}>
               {busy ? '使用中' : dirty ? '待保存' : state}</small></span>
             <code title={source}>{c.path || command}{!c.disabled && version && ' · ' + version}</code>
           </span>
         </button>
-        <span className="cli-purpose">{acp ? '项目对话 · 仅文字' : c.tool === 'codex' ? '对话 · 执行 · 复核' : '执行 · 复核'}</span>
+        <span className="cli-purpose">{acp ? '项目对话 · 仅文字' : c.tool === 'codex' ? '对话 · 执行 · 复核' : c.link ? '文字对话 · 执行 · 复核' : '执行 · 复核'}</span>
         <button type="button" className="cli-toggle" role="switch" aria-label={'启用 ' + name}
           aria-checked={!c.disabled} title={busy || (c.disabled ? '启用' : '停用并保留原配置')}
           disabled={paused} onClick={() => change(c)} />
@@ -149,16 +160,22 @@ export function CliCatalog({ cliId, data, send, error, saving, setSaving, drafts
           </div>
           {long ? <p className="conflict" role="alert">路径不能超过 1024 个字符。</p> :
             <p className="small">留空自动查找{windows ? '本机 .exe' : ''}。只填写可信程序的完整路径，不带启动参数。</p>}
-          {acp && !c.disabled && !dirty && <div className="agy-link">
-            <p className="small">通过本机 <code>agy login</code> 登录后连接。读取账号模型时不发问题，不需要另填密钥。</p>
+          {acp && !c.disabled && !dirty && <div className="terminal-link">
+            {c.tool === 'dsh' ? <p className="small">使用 DeepSeek Harness 里已有的服务。读取目录不发送消息，实际对话可能按量计费。</p> :
+              <p className="small">通过本机 <code>agy login</code> 登录后连接。读取账号模型时不发问题，不需要另填密钥。</p>}
             <div className="actions inline">
               <span className="small grow">{c.link ? c.models.length + ' 个模型 · 在项目对话中选择' : '连接后可在项目对话中选择模型'}</span>
-              <button className="primary" disabled={paused || status?.status === 'missing'} onClick={() => {
-                report('')
-                send('settings', { action: 'connect-agy', cliId: c.id, path, confirm: true })
-              }}>{settings.connectingAgy ? '连接中…' : c.link ? '重新连接并刷新模型' : '连接并读取模型'}</button>
+              <button className="primary" disabled={paused || status?.status === 'missing'} onClick={connect}>
+                {connecting ? '连接中…' : c.link ? '重新连接并刷新模型' : '连接并读取模型'}
+              </button>
             </div>
-            {c.link && <p className="small">{c.models.join(' · ')}</p>}
+            {c.link && <p className="small">{c.models.map(m => modelLabel(c.tool, m)).join(' · ')}</p>}
+          </div>}
+          {isClaude && !c.disabled && !dirty && <div className="actions inline">
+            <span className="small grow">{c.link && status?.status === 'runnable' ? '已启用项目文字对话' : '多轮对话使用 Claude 订阅，禁用工具。'}</span>
+            <button disabled={paused || status?.status === 'missing'} onClick={connect}>
+              {connecting ? '验证中…' : c.link ? '重新验证登录' : '验证登录并启用对话'}
+            </button>
           </div>}
           {!acp && <label className="field">可选模型 ID<textarea readOnly={paused} rows={2} value={draft.models}
             aria-label={name + ' 可选模型 ID'} aria-invalid={invalid} onChange={e => edit({ models: e.target.value })}

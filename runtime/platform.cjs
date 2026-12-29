@@ -91,4 +91,4 @@ const gitEnv = {
   GIT_NO_REPLACE_OBJECTS: '1',
   GIT_NO_LAZY_FETCH: '1',
 }
-module.exports = { windows, localDrive, safeWindowsPath, fileStat, owned, systemEnv, commandHome, executable, findTool, gitBin, gitEnv }
+module.exports = { windows, windowsDirs, localDrive, safeWindowsPath, fileStat, owned, systemEnv, commandHome, executable, findTool, gitBin, gitEnv }
