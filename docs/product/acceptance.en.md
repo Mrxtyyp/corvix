@@ -4,6 +4,19 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a23-msi"></a>
+
+## Windows x64 installer · Developer preview
+
+[#243](https://github.com/iquhe/corvix/issues/243) · [Build and install](../../scripts/windows/README.md) · [Signing options](../../scripts/windows/signing.md) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52445107195)
+
+The hosted Windows Server 2025 x64 runner tested commit `dca148c`. Opening the MSI requires neither Node.js nor WiX.
+
+1. The baseline uses the app from `c5bfde4` with a test build identifier and an extra obsolete resource. Checks cover existing files, per-user registration, a single uninstall entry, desktop and Start menu shortcuts.
+2. Upgrade and uninstall stop when the app is running. A test-only failure after removal of the previous version exercises rollback. The suite compares the old executable, registration and data, then checks successful replacement, removal of obsolete assets and downgrade rejection.
+3. After launching from the desktop shortcut and exiting, uninstall removes the managed program and shortcuts. The test verifies the database, data location, saved canvas and an unrelated file, opens the MSI via the Shell association, confirms installation and reads the canvas again.
+4. Physical Windows 11 testing, organizational policies, download warnings, scaling and input methods remain open. This is an unsigned preview. No certificate, release or remote update has been enabled.
+
 <a id="a23"></a>
 
 ## A23 · Windows developer preview and Mac compatibility · 2026-12-29

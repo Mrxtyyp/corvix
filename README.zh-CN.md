@@ -53,6 +53,8 @@ Corvix 是本地优先的桌面工作台。模型服务和本机工具只需配�
 
 **测试安装器**　关闭 Corvix 后双击已核对来源和摘要的开发版 MSI。安装后从桌面或开始菜单打开。升级时先退出应用，直接运行更高构建号的 MSI。通过 Windows 设置卸载将保留本机项目、画布、设置和系统凭据。请勿将便携版解压到 MSI 的程序目录。
 
+[验收记录](docs/product/acceptance.md#a23-msi) · [Windows 版本页截图](docs/assets/windows-about.png)
+
 **从源码运行**　请用 Git for Windows、Node.js 22.14 以上、npm 11 以上和 .NET Framework 4.x。在 PowerShell 进入源码目录后运行以下命令。
 
 ```powershell

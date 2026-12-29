@@ -4,6 +4,19 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="a23-msi"></a>
+
+## Windows x64 安装器 · 开发预览
+
+[#243](https://github.com/iquhe/corvix/issues/243) · [安装和构建说明](../../scripts/windows/README.md) · [签名预算](../../scripts/windows/signing.md) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52445107195)
+
+本轮在 GitHub 托管的 Windows Server 2025 x64 上验收提交 `dca148c`。使用标准 Windows Installer，不要求在本机安装 Node.js 或 WiX 才能打开 MSI。
+
+1. 从 `c5bfde4` 的真实应用重建测试基线，补入旧构建号和仅用于验收的旧版资源。分别放置同名程序和同名快捷方式，核对拒绝覆盖。首装核实当前用户产品号、唯一卸载项、桌面和开始菜单快捷方式。
+2. 应用运行时拒绝升级和卸载，不强制退出。故障包在移除旧版后触发回滚，核对程序摘要、登记和原数据。正常升级移除过期资源，拒绝降级。
+3. 从桌面入口启动，正常退出后卸载。核对安装器管理的程序和快捷方式已移除。保留测试库、数据位置登记、真实画布文档及用户自行放入的文件。通过 Shell 文件关联打开完整 MSI，确认安装并完成重装，再核对画布可读。
+4. 未在 Windows 11 普通用户实体机上验证下载拦截、缩放、输入法与组织策略。本轮没有购买证书、签名、发布安装包或启用远程更新。截图来自 Windows 运行器上的隔离版「关于 Corvix」面板。
+
 <a id="a23"></a>
 
 ## A23 · Windows 开发预览与 Mac 兼容性 · 2026-12-29

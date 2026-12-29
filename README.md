@@ -53,6 +53,8 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 
 **Test installer.** Verify the source and checksum, exit Corvix and double-click the preview MSI. It adds desktop and Start menu shortcuts for the current user. To upgrade, quit Corvix and open a newer MSI. Uninstalling from Windows Settings keeps your projects, canvases, settings and system credentials. Keep extracted ZIP files outside the MSI installation folder.
 
+[Installer checks](docs/product/acceptance.en.md#a23-msi) · [Windows About screenshot](docs/assets/windows-about.png)
+
 **From source.** Use Git for Windows, Node.js 22.14 or later, npm 11 or later and .NET Framework 4.x. In PowerShell, open the source directory and run the following commands.
 
 ```powershell
