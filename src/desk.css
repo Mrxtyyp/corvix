@@ -44,6 +44,7 @@
   grid-area: top; background: #f6f6f8; border-bottom: var(--line); padding: 0 14px 0 94px;
   font-size: 13px; color: #494b57; -webkit-app-region: drag;
 }
+.desk-top.on-windows { padding-left: 14px; -webkit-app-region: no-drag }
 .desk-top button { -webkit-app-region: no-drag }
 :root:has(dialog[open], .shade) .desk-top { -webkit-app-region: no-drag }
 .desk-top > b { color: var(--cx-text-primary); font-weight: 600; margin-right: 6px }

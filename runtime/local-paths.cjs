@@ -13,6 +13,9 @@ const flat = (s) => s.replace(/(?:%[0-9a-f]{2})+/gi, decode).replaceAll('\\', ''
 
 function create(dirs) {
   const known = dirs.filter(([d]) => typeof d === 'string' && d.length > 1)
+    .flatMap(([d,to]) => /^[A-Za-z]:[\\/]/.test(d)
+      ? [[d.replaceAll('/', '\\'), to], [d.replaceAll('\\', '/'), to]]
+      : [[d, to]])
   // 同一个路径的几种写法：原样、网址编码、命令行转义，以及文件名的另一种 Unicode 写法。
   const rules = known.flatMap(([d, to]) => [...new Set([d, d.normalize('NFC'), d.normalize('NFD')].flatMap((x) => [x, encodeURI(x), shell(x)]))].map((x) => [new RegExp(escapeRe(x) + '(?![A-Za-z0-9_-])', 'g'), to]))
   const roots = [...new Set(known.map(([d]) => flat(d)))]

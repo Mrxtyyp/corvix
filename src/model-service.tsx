@@ -1,3 +1,4 @@
+import { vaultName } from './platform'
 import { Fragment, type ReactElement, useContext, useEffect, useRef, useState } from 'react'
 import { Film, Image as Picture, KeyRound, RefreshCw, ShieldCheck } from 'lucide-react'
 import { Modal } from './views'
@@ -277,7 +278,7 @@ export function ProfileForm({ initial, mediaFirst = false, send, saving, setSavi
       </Modal>}
       {error && <p role="alert">{error}</p>}
       <div className="actions">
-        <span className="small grow"><ShieldCheck /> 密钥存入 macOS 钥匙串，保存不会发起生成。</span>
+        <span className="small grow"><ShieldCheck /> 密钥存入{vaultName}，保存不会发起生成。</span>
         <button disabled={saving} onClick={cancel}>取消</button>
         <button disabled={saving || paused || longName || longBase || longMedia || !!invalidKey} className="primary" onClick={save}>{saving ? '正在保存…' : '保存服务'}</button>
       </div>

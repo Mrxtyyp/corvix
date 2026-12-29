@@ -1,3 +1,4 @@
+import { modKey, windows } from './platform'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUp, ArrowUpRight, ChartNoAxesColumn, ChevronRight, CircleCheck, CodeXml, FileCheck2, Files, FolderGit2, FolderSearch, GitBranch, Inbox, ListChecks, Monitor, PanelLeft, PanelRight, PlusCircle, Search, ShieldCheck, Sparkles, SquareTerminal, Users, X } from 'lucide-react'
 import type { Data, Skill, Task, Turn } from './model'
@@ -28,13 +29,13 @@ export function TitleBar({ collapse, search, inbox, lost, back, origin }: {
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   }, [search, collapse])
-  return <div className="desk-top">
-    {collapse && <button className="quiet" title="切换列表 ⌘B" aria-label="切换列表" onClick={collapse}><PanelLeft /></button>}
+  return <div className={windows ? 'desk-top on-windows' : 'desk-top'}>
+    {collapse && <button className="quiet" title={'切换列表 ' + modKey + 'B'} aria-label="切换列表" onClick={collapse}><PanelLeft /></button>}
     <b>Corvix</b>
     {origin ? <button className="quiet inbox-return" onClick={origin.go} disabled={origin.disabled} aria-label="返回原对话" title="返回原对话"><ChevronRight />返回原对话</button> :
       back && <button className="quiet desk-back" onClick={back}>返回已打开的会话</button>}
-    <button className="desk-global" onClick={search} aria-label="全局搜索"><Search />搜索会话、任务或执行命令<kbd>⌘ K</kbd></button>
-    <span className="end"><Monitor />{lost ? '调度失联' : '我的 Mac'}<i className={lost ? 'offline' : ''} /></span>
+    <button className="desk-global" onClick={search} aria-label="全局搜索"><Search />搜索会话、任务或执行命令<kbd>{modKey}K</kbd></button>
+    <span className="end"><Monitor />{lost ? '调度失联' : windows ? '我的电脑' : '我的 Mac'}<i className={lost ? 'offline' : ''} /></span>
     <button className="quiet" aria-label="切换收件箱" onClick={inbox}><PanelRight /></button>
   </div>
 }

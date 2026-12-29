@@ -476,6 +476,7 @@ export type Model = {
 declare global {
   interface Window {
     workbench: {
+      platform?: string
       command: (msg: object) => void
       update?: (op: string, value?: unknown) => Promise<import('./updates').Update | undefined>
       onUpdate?: (receive: (state: import('./updates').Update | {open: true}) => void) => () => void

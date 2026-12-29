@@ -9,18 +9,20 @@ const media = require('./media-files.cjs')
 const { parse, argsFor } = require('./faults.cjs')
 const { profile, fault } = parse(process.argv, true)
 const { proxyEnv } = require('./review.cjs')
+const { windows, systemEnv } = require('./platform.cjs')
 const isolated = !!profile
 process.umask(0o077)
-const parent = fs.realpathSync.native(
-  app.isPackaged ? path.resolve(process.execPath, '../../../..') : path.resolve(__dirname, '../installs'),
-)
+const devRoot = path.resolve(__dirname, '../installs')
+if (!app.isPackaged && windows) fs.mkdirSync(devRoot, { recursive: true })
+const parent = fs.realpathSync.native(app.isPackaged
+  ? (windows ? path.dirname(process.execPath) : path.resolve(process.execPath, '../../../..')) : devRoot)
 const installed = app.isPackaged && !isolated
 let storage, pendingLocation, updater
 let swapping = false
 let mediaBusy = false
 let accountPending = 0
 try {
-  if (installed && (parent.includes('/AppTranslocation/') ||
+  if (installed && !windows && (parent.includes('/AppTranslocation/') ||
       (parent.startsWith('/Volumes/') && fs.existsSync(path.join(parent, '.corvix-dmg'))))) {
     dialog.showErrorBox('请先安装 Corvix', '将 Corvix 拖到“应用程序”，推出磁盘映像后，从“应用程序”打开。')
     return app.exit(1)
@@ -93,6 +95,7 @@ function allowSwitch() {
 }
 function dataMenu() {
   if (!installed) return []
+  if (windows) return [{ label: '显示当前数据文件夹', click: () => shell.showItemInFolder(root) }, { type: 'separator' }]
   function choose(data) {
     if (!data || !allowSwitch()) return
     try {
@@ -127,7 +130,7 @@ function buildMenu() {
   return Menu.buildFromTemplate([
     { label: 'Corvix', submenu: [
       { label: '关于 Corvix', click: () => win?.webContents.send('update', { open: true }) },
-      { type: 'separator' }, ...dataMenu(), { role: 'hide' }, { role: 'quit' }] },
+      { type: 'separator' }, ...dataMenu(), ...(windows ? [] : [{ role: 'hide' }]), { role: 'quit' }] },
     { role: 'editMenu' },
   ])
 }
@@ -189,8 +192,9 @@ async function start() {
     useContentSize: true,
     backgroundColor: '#ffffff',
     // 标题栏并进界面，只留左上角的三个窗口按钮；顶部空白处可以拖动窗口。
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 14, y: 15 },
+    ...(windows ? { autoHideMenuBar: true } : {
+      titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 15 },
+    }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       sandbox: true,
@@ -373,7 +377,8 @@ async function start() {
     })()
     : require('node:os').homedir()
   const env = {
-    PATH: '/usr/bin:/bin',
+    ...systemEnv(host),
+    PATH: windows ? path.join(host.SystemRoot, 'System32') : '/usr/bin:/bin',
     HOME: root,
     TMPDIR: root,
     ELECTRON_RUN_AS_NODE: '1',
@@ -398,6 +403,7 @@ async function start() {
     execArgv: [],
     env,
     silent: true,
+    windowsHide: true,
   })
   log('boot', {
     scheduler: worker.pid,

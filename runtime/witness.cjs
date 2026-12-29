@@ -9,7 +9,7 @@ function witness(context) {
     fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW | fs.constants.O_CREAT
   const fd = fs.openSync(file, flags, 0o600)
   const s = fs.fstatSync(fd)
-  if (!s.isFile() || s.nlink !== 1 || s.uid !== process.getuid()) throw Error('旁证文件身份无效')
+  if (!s.isFile() || s.nlink !== 1 || !require('./platform.cjs').owned(s)) throw Error('旁证文件身份无效')
   let seq = 0
   const instance = randomUUID()
   return (event, data = {}) => {

@@ -1,3 +1,4 @@
+import { windows } from './platform'
 // 图像视频画布：移动、缩放、摆卡片、连线。生成的参数、价格和版本在右栏（canvas-panel.tsx）。
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as Pointer, type ReactNode } from 'react'
 import { AlertTriangle, ChevronLeft, Film, Frame, ImagePlus, ImageUp, KeyRound, Minus, PanelRight, Play, Plus, Redo2, Type, Undo2 } from 'lucide-react'
@@ -425,7 +426,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
       return setLine({ from: card, ...at(e), over: '' })
     }
     if (t.closest('[data-size]')) return start({ type: 'size', px: e.clientX, id: card, w: doc.cards.find((c) => c.id === card)!.w })
-    const add = e.shiftKey || e.metaKey
+    const add = e.shiftKey || e.metaKey || (windows && e.ctrlKey)
     const next = add ? new Set(sel.has(card) ? [...sel].filter((x) => x !== card) : [...sel, card]) : sel.has(card) ? sel : new Set([card])
     select(next)
     if (!add && !side && window.innerWidth > 940) setSide(true)
@@ -707,10 +708,10 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
           <button className="quiet cv-service" title="配置模型服务、Base URL 和 API Key" aria-label="模型服务" disabled={blocked} onClick={configure}>
             <KeyRound /><span>模型服务</span>
           </button>
-          <button className="quiet" aria-label="撤销" title="撤销（⌘Z）" disabled={lost || !past.undo.length} onClick={() => travel(true)}>
+          <button className="quiet" aria-label="撤销" title={windows ? '撤销（Ctrl+Z）' : '撤销（⌘Z）'} disabled={lost || !past.undo.length} onClick={() => travel(true)}>
             <Undo2 />
           </button>
-          <button className="quiet" aria-label="重做" title="重做（⇧⌘Z）" disabled={lost || !past.redo.length} onClick={() => travel(false)}>
+          <button className="quiet" aria-label="重做" title={windows ? '重做（Shift+Ctrl+Z）' : '重做（⇧⌘Z）'} disabled={lost || !past.redo.length} onClick={() => travel(false)}>
             <Redo2 />
           </button>
           {left.length > 0 && (
@@ -740,7 +741,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
           className={'board' + (line ? ' linking' : '')}
           tabIndex={0}
           role="application"
-          aria-label={lost ? '只读画布。Command 加 0 看全部' : '画布。方向键移动选中的卡片，删除键删除，Command 加 0 看全部'}
+          aria-label={(lost ? '只读画布。' : '画布。方向键移动选中的卡片，删除键删除，') + (windows ? 'Ctrl' : 'Command') + ' 加 0 看全部'}
           onPointerDown={down}
           onPointerMove={move}
           onPointerUp={up}
@@ -803,16 +804,16 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
             </div>
           )}
           <div className="cv-float cv-zoom" role="group" aria-label="缩放">
-            <button aria-label="缩小" title="缩小（⌘-）" onClick={() => zoom(0.8)}>
+            <button aria-label="缩小" title={windows ? '缩小（Ctrl+-）' : '缩小（⌘-）'} onClick={() => zoom(0.8)}>
               <Minus />
             </button>
             <button title="回到原大小" onClick={() => zoom(1 / live.current.z)}>
               {Math.round(view.z * 100)}%
             </button>
-            <button aria-label="放大" title="放大（⌘+）" onClick={() => zoom(1.25)}>
+            <button aria-label="放大" title={windows ? '放大（Ctrl++）' : '放大（⌘+）'} onClick={() => zoom(1.25)}>
               <Plus />
             </button>
-            <button title="看全部（⌘0）" onClick={all}>
+            <button title={windows ? '看全部（Ctrl+0）' : '看全部（⌘0）'} onClick={all}>
               <Frame />
               看全部
             </button>

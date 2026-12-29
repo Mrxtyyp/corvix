@@ -31,6 +31,7 @@ const sha = (data) => createHash('sha256').update(data).digest('hex')
 // 把模型给的相对路径解析成工作树里的真实路径。allowMissing：新建文件时目标可以不存在，但父目录必须存在且在范围内。
 function resolveIn(workspace, rel, { allowMissing = false } = {}) {
   if (typeof rel !== 'string' || !rel.trim() || rel.length > 1024) return { ok: false, reason: '路径无效' }
+  if (process.platform === 'win32' && !require('./platform.cjs').safeWindowsPath(rel)) return { ok: false, reason: 'Windows 路径无效' }
   if (path.isAbsolute(rel)) return { ok: false, reason: '只接受工作树内的相对路径' }
   const root = fs.realpathSync.native(workspace)
   const joined = path.resolve(root, rel)
@@ -55,13 +56,13 @@ function resolveIn(workspace, rel, { allowMissing = false } = {}) {
     const target = path.join(parent, path.basename(joined))
     const viaParent = excludedPath(path.relative(root, target).split(path.sep))
     if (viaParent) return { ok: false, reason: viaParent }
-    return { ok: true, abs: target, rel: path.relative(root, target), exists: false }
+    return { ok: true, abs: target, rel: path.relative(root, target).split(path.sep).join('/'), exists: false }
   }
   if (!inside(real)) return { ok: false, reason: '符号链接指向工作树外' }
   // 再查解析后的真实路径：工作树内指向排除文件或目录的别名同样拒绝。
   const resolved = excludedPath(path.relative(root, real).split(path.sep).filter(Boolean))
   if (resolved) return { ok: false, reason: resolved + '（经链接解析后）' }
-  return { ok: true, abs: real, rel: path.relative(root, real) || '.', exists: true }
+  return { ok: true, abs: real, rel: path.relative(root, real).split(path.sep).join('/') || '.', exists: true }
 }
 
 function listDir(workspace, rel = '.') {

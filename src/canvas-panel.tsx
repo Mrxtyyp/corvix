@@ -1,3 +1,4 @@
+import { modKey, windows } from './platform'
 // 画布右栏：选模型和参数、看清要发什么和大概多少钱、生成、挑版本。
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ModelCatalog, modelsFor } from './canvas-models'
@@ -123,10 +124,10 @@ function Whole({ id, doc, runs, leave, blocked, flush }: Props) {
         </div>
         <ul className="plain cv-tips">
           <li>从卡片右边的圆点拉一条线，放到要生成的卡片上</li>
-          <li>拖空白处移动，双指捏合或 ⌘ 加滚轮缩放</li>
+          <li>拖空白处移动，双指捏合或 {windows ? 'Ctrl' : '⌘'} 加滚轮缩放</li>
           <li>按住 Shift 拖出一个框，一次选中多张</li>
           <li>图片可以直接拖进来或粘贴</li>
-          <li>⌘Z 撤销，⌘D 复制，删除键删除</li>
+          <li>{modKey}Z 撤销，{modKey}D 复制，删除键删除</li>
         </ul>
         <button className="quiet" disabled={blocked} onClick={() => ask(true)}>
           <Trash2 />
@@ -160,7 +161,7 @@ function Whole({ id, doc, runs, leave, blocked, flush }: Props) {
 function Several({ chosen, remove }: Props) {
   return (
     <section className="block">
-      <p>可以一起拖动，⌘D 一起复制，⌘0 放大到正好看全。</p>
+      <p>可以一起拖动，{modKey}D 一起复制，{modKey}0 放大到正好看全。</p>
       <button onClick={remove}>
         <Trash2 />
         删除这 {chosen.length} 张

@@ -59,8 +59,8 @@ function trial(base, left, right) {
     write('base', base)
     write('left', left)
     write('right', right)
-    const result = childProcess.spawnSync('/usr/bin/git', ['merge-file', '--stdout', '-q', 'left', 'base', 'right'], {
-      cwd: dir,
+    const result = childProcess.spawnSync(require('./platform.cjs').gitBin, ['merge-file', '--stdout', '-q', 'left', 'base', 'right'], {
+      windowsHide: true, cwd: dir,
       env: { ...gitEnv, GIT_CEILING_DIRECTORIES: root },
       stdio: 'ignore',
       timeout: 2000,

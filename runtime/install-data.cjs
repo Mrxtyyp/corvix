@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto')
 const { identity, requireThat: guard } = require('./repository.cjs')
 const { checkDir, checkRoot } = require('./faults.cjs')
 
+const { windows, localDrive, owned } = require('./platform.cjs')
 const stat = (file) => fs.lstatSync(file, { throwIfNoEntry: false })
 
 function directory(parent, name) {
@@ -32,7 +33,7 @@ function ownDir(parent, name) {
 
 function fileSize(file) {
   const s = stat(file)
-  guard(s?.isFile() && s.nlink === 1 && s.uid === process.getuid(), '数据文件缺失或身份不符')
+  guard(s?.isFile() && s.nlink === 1 && owned(s), '数据文件缺失或身份不符')
   return s.size
 }
 
@@ -71,11 +72,16 @@ function verify(ref, integrity = false) {
   guard(actual.id === ref.id && actual.local === ref.local && actual.db === ref.db, '数据目录已更换')
 }
 
-function installed(home, parent) {
-  const library = directory(fs.realpathSync.native(home), 'Library')
-  const support = directory(library, 'Application Support')
+function installed(home, parent, localAppData) {
+  const profile = fs.realpathSync.native(home)
+  const library = windows ? localAppData : directory(profile, 'Library')
+  if (windows) {
+    guard(localDrive(library) && fs.realpathSync.native(library) === library &&
+      library.toLowerCase().startsWith(profile.toLowerCase() + path.sep), '请使用当前用户的本地应用数据目录。')
+  }
+  const support = windows ? library : directory(library, 'Application Support')
   const base = path.join(support, 'Corvix')
-  const logs = directory(directory(library, 'Logs'), 'Corvix')
+  const logs = windows ? directory(library, 'Corvix Logs') : directory(directory(library, 'Logs'), 'Corvix')
   const file = path.join(base, 'location.json')
   const adjacent = path.join(parent, 'CorvixData')
   const read = () => {
@@ -93,8 +99,8 @@ function installed(home, parent) {
   }
   if (!stat(base)) {
     // 在同一卷准备好整套初始目录再发布。磁盘满、校验中断或并发首启都不能留下半套正式数据。
-    const legacy = stat(adjacent)
-    const inherited = legacy && (parent !== '/Applications' || legacy.uid === process.getuid())
+    const legacy = !windows && stat(adjacent)
+    const inherited = legacy && (parent !== '/Applications' || owned(legacy))
       ? inspect(adjacent, true) : null
     const stage = fs.mkdtempSync(path.join(support, '.corvix-init-'))
     let published = false
@@ -144,8 +150,8 @@ function installed(home, parent) {
   return { root, logs, prepare, standard: record.standard && record.active.data !== base ? base : null }
 }
 
-function locations({ packaged, parent, profile, home }) {
-  if (packaged && !profile) return installed(home, parent)
+function locations({ packaged, parent, profile, home, localAppData = process.env.LOCALAPPDATA }) {
+  if (packaged && !profile) return installed(home, parent, localAppData)
   if (profile) checkRoot(profile, path.join(parent, 'CorvixData', 'test-' + profile), true)
   const root = ownDir(ownDir(parent, 'CorvixData'), profile ? 'test-' + profile : 'development')
   return { root, logs: ownDir(root, 'logs') }

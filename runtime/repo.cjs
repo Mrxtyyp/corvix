@@ -6,23 +6,12 @@ const { spawnSync } = require('node:child_process')
 const { identity, requireThat: guard, GuardError } = require('./repository.cjs')
 
 // 与样例仓库相同的加固：不读用户全局配置，禁用钩子、外部 diff、textconv 和网络协议。
-const gitEnv = {
-  PATH: '/usr/bin:/bin',
-  HOME: '/var/empty',
-  LC_ALL: 'C',
-  GIT_CONFIG_GLOBAL: '/dev/null',
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_OPTIONAL_LOCKS: '0',
-  GIT_TERMINAL_PROMPT: '0',
-  GIT_ALLOW_PROTOCOL: '',
-  GIT_NO_REPLACE_OBJECTS: '1',
-  GIT_NO_LAZY_FETCH: '1',
-}
+const { gitEnv, gitBin, windows, systemEnv } = require('./platform.cjs')
 const MAX_OUTPUT = 8 * 1024 * 1024
 
 function run(dir, args, timeout, extra, input) {
   return spawnSync(
-    '/usr/bin/git',
+    gitBin,
     [
       '-c',
       'core.hooksPath=/dev/null',
@@ -34,7 +23,7 @@ function run(dir, args, timeout, extra, input) {
       'color.ui=false',
       ...args,
     ],
-    { cwd: dir, input, timeout, maxBuffer: MAX_OUTPUT, encoding: 'utf8', env: extra ? { ...gitEnv, ...extra } : gitEnv },
+    { windowsHide: true, cwd: dir, input, timeout, maxBuffer: MAX_OUTPUT, encoding: 'utf8', env: extra ? { ...gitEnv, ...extra } : gitEnv },
   )
 }
 
@@ -60,6 +49,7 @@ function openRepo(input) {
     throw new GuardError('目录不存在或无法访问')
   }
   guard(fs.statSync(real).isDirectory(), '请选择一个目录')
+  if (windows) guard(!run(real, ['--version'], 5000).error, '请先安装 Git for Windows 并重开 Corvix')
   const top = run(real, ['rev-parse', '--show-toplevel'], 15000)
   guard(top.status === 0, '这个目录不是 Git 仓库')
   const root = fs.realpathSync.native(top.stdout.trim())
@@ -83,7 +73,11 @@ function openFolder(input, home, dataRoot) {
     throw new GuardError('目录不存在或无法访问')
   }
   guard(fs.statSync(real).isDirectory(), '请选择一个目录')
-  const within = (inner, outer) => inner === outer || inner.startsWith(outer === '/' ? '/' : outer + path.sep)
+  guard(real !== path.parse(real).root, '不能打开整个磁盘，请选择具体的项目文件夹')
+  const within = (inner, outer) => {
+    const rel = path.relative(outer, inner)
+    return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)
+  }
   const mine = (() => {
     try {
       return fs.realpathSync.native(home)
@@ -94,9 +88,10 @@ function openFolder(input, home, dataRoot) {
   guard(!within(mine, real), '不能打开整个用户主目录或它的上级目录，范围太大。请选择具体的项目文件夹')
   guard(!within(real, dataRoot) && !within(dataRoot, real), '不能打开 Corvix 自己的数据目录')
   const top0 = real.slice(mine.length + 1).split(path.sep)[0]
-  guard(!within(real, mine) || !(top0.startsWith('.') || top0 === 'Library'), '不能打开主目录里的隐藏目录或资源库，里面多是配置和凭据')
+  guard(!within(real, mine) || !(top0.startsWith('.') || top0 === 'Library' || (windows && top0.toLowerCase() === 'appdata')), '不能打开主目录里的隐藏目录或资源库，里面多是配置和凭据')
   // 版本库内部：路径里有 .git，或 Git 认得它却没有工作区（裸仓库、单独存放的版本库目录）。
   guard(!real.split(path.sep).some((x) => x.toLowerCase() === '.git'), '这是 Git 仓库的内部目录，不能打开。请选择仓库的根目录')
+  if (windows) guard(!run(real, ['--version'], 5000).error, '请先安装 Git for Windows 并重开 Corvix')
   const top = run(real, ['rev-parse', '--show-toplevel'], 15000)
   if (top.status === 0) {
     const root = fs.realpathSync.native(top.stdout.trim())
@@ -145,7 +140,7 @@ function createWorkspace(source, root, taskId, baseRef = 'HEAD') {
 // 读取用户在源仓库里生效的 Git 身份（含全局配置和按目录区分的配置）。只读配置，不执行别的。读不到返回 null。
 function author(source, home) {
   const read = (key) => {
-    const r = spawnSync('/usr/bin/git', ['config', '--get', key], { cwd: source, timeout: 5000, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: home, LC_ALL: 'C' } })
+    const r = spawnSync(gitBin, ['config', '--get', key], { cwd: source, timeout: 5000, encoding: 'utf8', windowsHide: true, env: { ...systemEnv(), PATH: gitEnv.PATH, HOME: home, LC_ALL: 'C' } })
     return r.status === 0 ? r.stdout.trim() : ''
   }
   const [name, email] = [read('user.name'), read('user.email')]

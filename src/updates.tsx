@@ -1,3 +1,4 @@
+import { windows } from './platform'
 import { useEffect, useState } from 'react'
 import { Download, RefreshCw, RotateCw } from 'lucide-react'
 import logo from '../docs/assets/corvix-logo-origami-light.svg'
@@ -29,6 +30,11 @@ const status: Record<Phase, string> = {
 
 export function About({ state }: { state?: Update }) {
   const [error, setError] = useState('')
+  if (windows) return <section className="update-panel" aria-label="版本与更新">
+    <header><img src={logo} alt="" /><div><h3>Corvix</h3>
+      <p>{__CORVIX_VERSION__} · Windows x64 · 开发预览</p></div></header>
+    <p>请退出后再更换程序文件。项目和设置保存在本机用户目录。</p>
+  </section>
   const request = async (op: string, value?: string | boolean) => {
     setError('')
     try {

@@ -77,7 +77,7 @@ function create({ store, root, publish }) {
     }
     const at = Date.now()
     const worker = new Worker(path.join(__dirname, 'parallel-scan.cjs'), {
-      workerData: { tasks, root }, execArgv: [], env: { PATH: '/usr/bin:/bin', HOME: '/var/empty' },
+      workerData: { tasks, root }, execArgv: [], env: { ...require('./platform.cjs').gitEnv },
     })
     job = worker
     result = { loading: true }

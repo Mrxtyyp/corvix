@@ -3,18 +3,7 @@ const path = require('node:path')
 const { createHash } = require('node:crypto')
 const { spawnSync } = require('node:child_process')
 const { base, known } = require('./orders.cjs')
-const gitEnv = {
-  PATH: '/usr/bin:/bin',
-  HOME: '/var/empty',
-  LC_ALL: 'C',
-  GIT_CONFIG_GLOBAL: '/dev/null',
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_OPTIONAL_LOCKS: '0',
-  GIT_TERMINAL_PROMPT: '0',
-  GIT_ALLOW_PROTOCOL: '',
-  GIT_NO_REPLACE_OBJECTS: '1',
-  GIT_NO_LAZY_FETCH: '1',
-}
+const { gitEnv, gitBin, owned } = require('./platform.cjs')
 const sha = (data) => createHash('sha256').update(data).digest('hex')
 class GuardError extends Error {}
 function requireThat(ok, reason = '目录身份待核实') {
@@ -24,7 +13,7 @@ function requireThat(ok, reason = '目录身份待核实') {
 // 带上它，重启电脑后所有目录都会被误判成“已被换掉”。
 function identity(dir) {
   const s = fs.lstatSync(dir, { bigint: true })
-  requireThat(s.isDirectory() && s.uid === BigInt(process.getuid()))
+  requireThat(s.isDirectory() && owned(s))
   return [s.ino, s.birthtimeNs].join('-')
 }
 // 旧版本写下的身份是“设备号-inode-创建时间”，去掉设备号再比较；其他内容原样返回。
@@ -34,7 +23,7 @@ function stableId(id) {
 function single(file) {
   const stat = fs.lstatSync(file)
   requireThat(
-    stat.isFile() && stat.nlink === 1 && stat.size <= 65536 && stat.uid === process.getuid(),
+    stat.isFile() && stat.nlink === 1 && stat.size <= 65536 && owned(stat),
     '文件身份或大小超出样例范围',
   )
   return stat
@@ -53,7 +42,7 @@ function audit(root, row) {
 }
 function git(dir, ...args) {
   const r = spawnSync(
-    '/usr/bin/git',
+    gitBin,
     [
       '-c',
       'core.hooksPath=/dev/null',
@@ -65,7 +54,7 @@ function git(dir, ...args) {
       'color.ui=false',
       ...args,
     ],
-    { cwd: dir, timeout: 2000, maxBuffer: 256 * 1024, encoding: 'utf8', env: gitEnv },
+    { windowsHide: true, cwd: dir, timeout: 2000, maxBuffer: 256 * 1024, encoding: 'utf8', env: gitEnv },
   )
   requireThat(r.status === 0 || (args.includes('--no-index') && r.status === 1), '无法核对 Git 基线或索引')
   return r.stdout

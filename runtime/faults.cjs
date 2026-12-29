@@ -45,9 +45,12 @@ function argsFor(profile, fault) {
 
 // 以代码的安装位置为锚。开发态使用项目内 installs，打包态使用 .app 同级目录。
 const appDir = path.resolve(__dirname, '..')
-const install = appDir.endsWith(path.sep + path.join('Contents', 'Resources', 'app'))
-  ? path.resolve(appDir, '../../../..')
-  : path.join(appDir, 'installs')
+function installRoot() {
+  if (process.platform === 'win32' && appDir.endsWith(path.sep + path.join('resources', 'app'))) return path.resolve(appDir, '../..')
+  if (appDir.endsWith(path.sep + path.join('Contents', 'Resources', 'app'))) return path.resolve(appDir, '../../../..')
+  return path.join(appDir, 'installs')
+}
+const install = installRoot()
 
 function checkDir(dir) {
   guard(fs.realpathSync.native(dir) === dir, '数据目录位置不符')

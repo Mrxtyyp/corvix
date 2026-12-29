@@ -1,0 +1,63 @@
+const fs = require('node:fs')
+const path = require('node:path')
+const windows = process.platform === 'win32'
+
+// Windows 的盘符相对路径、网络目录和设备路径不能充当本机应用目录。
+function localDrive(dir) {
+  return typeof dir === 'string' && /^[A-Za-z]:[\\/][^\\/]/.test(dir) && safeWindowsPath(dir.slice(3))
+}
+
+function safeWindowsPath(file) {
+  return file.split(/[\\/]/).every(part => part === '.' || (
+    part && !/[:<>"|?*\x00-\x1f]|[. ]$/.test(part) &&
+    !/^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³])(?:\s*\.|$)/i.test(part)
+  ))
+}
+
+// Windows 的 stat 不提供 POSIX 属主。只使用当前用户的本机目录，另核对文件 ID、链接和目录标记。
+function owned(stat) {
+  return windows ? stat.ino > 0 && !stat.isSymbolicLink() : stat.uid === (typeof stat.uid === 'bigint' ? BigInt(process.getuid()) : process.getuid())
+}
+
+function systemEnv(env = process.env) {
+  if (!windows) return {}
+  const names = ['SystemRoot', 'WINDIR', 'ProgramFiles', 'LOCALAPPDATA', 'APPDATA', 'USERPROFILE', 'TEMP', 'TMP']
+  return Object.fromEntries(names.filter(key => env[key]).map(key => [key, env[key]]))
+}
+
+function executable(file) {
+  try {
+    const s = fs.statSync(file)
+    return s.isFile() && (windows ? localDrive(file) && /\.exe$/i.test(file) : !!(s.mode & 0o111))
+  } catch {
+    return false
+  }
+}
+
+function findTool(name, search) {
+  const dirs = (search || '').split(path.delimiter).filter(d => windows ? localDrive(d) : path.isAbsolute(d))
+  return dirs.map(d => path.join(d, windows ? name + '.exe' : name)).find(executable)
+}
+
+// 不在工作树或当前目录搜索 Git。只从系统安装目录和启动时提供的绝对 PATH 定位 git.exe。
+function gitLocation() {
+  if (!windows) return '/usr/bin/git'
+  const program = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'cmd', 'git.exe')
+  if (executable(program)) return program
+  return findTool('git', process.env.CORVIX_USER_PATH || process.env.PATH) || program
+}
+const gitBin = gitLocation()
+const gitEnv = {
+  ...systemEnv(),
+  PATH: windows ? path.dirname(gitBin) + ';' + path.join(process.env.SystemRoot, 'System32') : '/usr/bin:/bin',
+  HOME: windows ? process.env.SystemRoot : '/var/empty',
+  LC_ALL: 'C',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_OPTIONAL_LOCKS: '0',
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_ALLOW_PROTOCOL: '',
+  GIT_NO_REPLACE_OBJECTS: '1',
+  GIT_NO_LAZY_FETCH: '1',
+}
+module.exports = { windows, localDrive, safeWindowsPath, owned, systemEnv, executable, findTool, gitBin, gitEnv }

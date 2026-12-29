@@ -60,7 +60,7 @@ function original(dir, baseline, file) {
   if (!raw) return null
   const [mode, type, oid, size] = raw.slice(0, raw.indexOf('\t')).split(/\s+/)
   guard(/^100(644|755)$/.test(mode) && type === 'blob' && hash(oid) && Number(size) <= MAX_BYTES)
-  const r = spawnSync('/usr/bin/git', ['cat-file', 'blob', oid], { cwd: dir, env: gitEnv, maxBuffer: MAX_BYTES, timeout: 5000 })
+  const r = spawnSync(require('./platform.cjs').gitBin, ['cat-file', 'blob', oid], { windowsHide: true, cwd: dir, env: gitEnv, maxBuffer: MAX_BYTES, timeout: 5000 })
   guard(!r.error && r.status === 0 && r.stdout.length === Number(size))
   return r.stdout
 }

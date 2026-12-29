@@ -1,3 +1,4 @@
+import { vaultName } from './platform'
 // 设置页：开发执行者、独立复核者各自选接入方式（本机 CLI / 模型服务），以及模型服务列表。
 // API Key 只在输入框里停留到保存为止：保存后立刻清空，界面只显示“已设置 / 未设置”。
 import { useContext, useEffect, useRef, useState } from 'react'
@@ -186,7 +187,7 @@ function Profiles({ data, send, error, close, saving, setSaving, mediaFirst, use
       {!profiles.length && <p className="muted">兼容 Chat Completions 的服务，例如 OpenRouter、DeepSeek、本机 Ollama。</p>}
       {!!pendingDelete && (
         <p className="conflict">
-          上次刷新时，有 {pendingDelete} 个已解除绑定的旧密钥还没确认从钥匙串删除，不会再用于模型请求。后台可能已经清理，点击重试可确认当前状态。
+          上次刷新时，有 {pendingDelete} 个已解除绑定的旧密钥还没确认从{vaultName}删除，不会再用于模型请求。后台可能已经清理，点击重试可确认当前状态。
           <button className="end" onClick={() => send('settings', { action: 'purge-keys' })}>
             重试删除旧密钥
           </button>
