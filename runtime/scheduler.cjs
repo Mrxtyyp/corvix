@@ -496,6 +496,7 @@ function applySettings(req) {
       delete c.fingerprint
       delete c.link
       delete c.account
+      delete c.openInCli
     }
     const wasAutomatic = !c.path
     c.path = bin || undefined
@@ -1693,7 +1694,8 @@ const consoleSession = interactive.create({
     const t = store.get(selected)
     guard(t?.type === 'repo' && t.mode === 'chat' && !t.team && !t.parentTeam && !t.chat.agent && !t.repo.plain,
       '仅普通 Git 项目对话支持交互终端')
-    guard(!t.op && !t.preview && !t.reviews?.some(r=>r.status==='sending') && !t.consults?.some(b=>b.items.some(i=>i.status==='sending')),
+    guard(!t.op && !t.preview && !t.reviews?.some(r=>r.status==='sending') &&
+      !t.handoffs?.some(h=>h.status==='sending') && !t.consults?.some(b=>b.items.some(i=>i.status==='sending')),
       '有操作正在进行，请先完成或停止')
     checkRoot(launch.profile, root)
     refresh(t)
@@ -1704,7 +1706,7 @@ const consoleSession = interactive.create({
     const spec = interactive.describe(role,process.env)
     guard(c.tool === 'codex' || (c.link && chatTarget(t).ok), '请先在终端智能体设置中验证工具')
     const cwd = resolveWorkspace(t.repo)
-    guard(redaction.intact([spec.bin,spec.model,cwd], knownSecrets()),'程序或目录包含敏感信息')
+    guard(redaction.intact([spec.bin,spec.model,cwd,t.repo.source], knownSecrets()),'程序或目录包含敏感信息')
     return {...spec,task:t.id,epoch,rev:t.rev,cwd,dir:identity(cwd),link:c.link,project:path.basename(t.repo.source)}
   },
   output(chunk) {

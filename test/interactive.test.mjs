@@ -98,6 +98,34 @@ test('交互终端 · 原生宿主直接连接双向 TTY，不依赖包装器',a
   } finally { run.stop() }
 })
 
+test('macOS · 终端粘贴大量文字时持续回显，后续按键与缩放仍有效',{skip:win,timeout:22000},async t=>{
+  const cwd=tempDir(t,'cx-paste-')
+  const bin=process.execPath
+  let screen='',state
+  const run=pty.launch({bin,cwd,tool:'codex',fingerprint:tools.identity(bin,'codex'),
+    args:[path.resolve(import.meta.dirname,'fixtures/interactive.mjs')]},90,26,frame=>{
+      screen+=frame.text
+      run.io({op:'ack',offset:frame.offset})
+    },phase=>{state=phase})
+  try {
+    await until(()=>screen.includes('TTY READY'),4000)
+    for (const text of ['a'.repeat(4096),'中文'.repeat(1350),'c'.repeat(63999)]) {
+      run.io({op:'write',text:text+'\r'})
+      await until(()=>screen.includes('已收到 · '+text),4000)
+    }
+    run.io({op:'resize',cols:85,rows:25})
+    run.io({op:'write',text:'size\r'})
+    await until(()=>screen.includes('SIZE 85x25') && screen.includes('已收到 · size'),4000)
+    run.io({op:'write',text:'exit\r'})
+    await until(()=>state,4000)
+    assert.equal(state,'ended')
+    assert.ok(!screen.includes('\ufffd'))
+  } finally {
+    run.stop()
+    await until(()=>state,3000)
+  }
+})
+
 test('交互终端 · 真 PTY 中文、缩放、按键、授权隔离和自然退出',{timeout:45000},async t=>{
   const {w,io,read,ready}=await setup(t)
   await open(w)

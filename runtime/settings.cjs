@@ -95,7 +95,7 @@ function normalize(raw) {
       id: c.id, tool: c.tool,
       ...((acpTool(c.tool) || c.tool === 'claude') && /^[a-f0-9]{64}$/.test(c.fingerprint) && /^[a-f0-9]{16}$/.test(c.link) ? { fingerprint: c.fingerprint, link: c.link } : {}),
       ...(c.disabled === true ? { disabled: true } : {}),
-      ...(c.openInCli === true && ['codex','claude'].includes(c.tool) ? {openInCli:true} : {}),
+      ...(c.openInCli === true && (c.tool === 'codex' || (c.tool === 'claude' && /^[a-f0-9]{16}$/.test(c.link) && /^[a-f0-9]{64}$/.test(c.account))) ? {openInCli:true} : {}),
       ...(c.tool === 'claude' && /^[a-f0-9]{64}$/.test(c.account) ? { account: c.account } : {}),
       ...(c.path ? { path: text(c.path, 1024) } : {}),
       models: [...new Set((Array.isArray(c.models) ? c.models : []).map((m) => text(m, 200)).filter(Boolean))].slice(0, MAX_MODELS),

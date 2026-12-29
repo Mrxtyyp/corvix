@@ -141,6 +141,8 @@ test('在途重启只标记结果未知，核实后仅归档，既不重投也�
   try {
     await until(() => seen.length === 1)
     assert.equal(last(w).status, 'sending')
+    await w.command('terminal',{action:'prepare'},/操作正在进行/)
+    assert.ok(!w.data.terminal)
     await w.close()
     const next = h.launch()
     await next.ready()

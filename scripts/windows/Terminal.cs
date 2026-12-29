@@ -58,7 +58,8 @@ static partial class CorvixHost {
     static int Terminal(string[] args) {
         var size = new Point { X=short.Parse(args[1]), Y=short.Parse(args[2]) };
         var file = args[3];
-        if (size.X < 1 || size.Y < 1 || !Path.IsPathRooted(file) || !file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return 125;
+        if (size.X < 1 || size.Y < 1 || !System.Text.RegularExpressions.Regex.IsMatch(file, @"\A[A-Za-z]:\\.+\.exe\z",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return 125;
         if (!JoinJob()) return 125;
         IntPtr read, write, input, output, console;
         if (!CreatePipe(out input, out write, IntPtr.Zero, 0) || !CreatePipe(out read, out output, IntPtr.Zero, 0)

@@ -323,7 +323,7 @@ test('Antigravity 只出现在项目对话，模型必须连接后读取，不�
   for (const use of ['executor', 'reviewer', 'agent']) assert.equal(list(use).length,0)
   d.settings.clis = { agy: { tool: 'agy', status: 'login-unknown', version: '1.5.32' } }
   const html = render(ui.CliSettings, { data: d, initialTab: 'cli', cliId: 'agy', error: '', send: assert.fail, close: assert.fail })
-  assert.match(plainText(html), /Antigravity.*仅文字.*重新连接并刷新模型/)
+  assert.match(plainText(html), /Antigravity.*项目对话 · CLI.*文字聊天使用独立空目录.*重新连接并刷新模型/)
   assert.doesNotMatch(html,/codex login|claude auth|<textarea/)
   d.settings.cliCatalog[0].disabled = true
   assert.equal(list('chat').length,0)

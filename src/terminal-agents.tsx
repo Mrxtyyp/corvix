@@ -129,7 +129,7 @@ export function CliCatalog({ cliId, data, send, error, saving, setSaving, drafts
             <code title={source}>{c.path || command}{!c.disabled && version && ' · ' + version}</code>
           </span>
         </button>
-        <span className="cli-purpose">{acp ? '项目对话 · 仅文字' : c.tool === 'codex' ? '对话 · 执行 · 复核' : c.link ? '文字对话 · 执行 · 复核' : '执行 · 复核'}</span>
+        <span className="cli-purpose">{c.tool === 'agy' ? '项目对话 · CLI' : acp ? '项目对话 · 仅文字' : c.tool === 'codex' ? '对话 · 执行 · 复核' : c.link ? '文字对话 · 执行 · 复核' : '执行 · 复核'}</span>
         {!acp && !c.disabled && (c.tool === 'codex' || c.link) && <div className="cli-modes" role="group" aria-label={name + ' 新项目对话默认打开方式'}>
           {['聊天','CLI'].map((label,index)=><button type="button" key={label} disabled={paused || dirty}
             aria-pressed={!!c.openInCli === !!index} title={'仅新建的 Git 项目对话默认打开' + label + '，CLI 每次启动前都会确认'}
@@ -144,7 +144,7 @@ export function CliCatalog({ cliId, data, send, error, saving, setSaving, drafts
       {busy && <p className="cli-busy">正在使用 · {busy}，结束后可修改</p>}
       <div id={'cli-' + c.id} hidden={!open} className="cli-options">
         {open && <>
-          <div className="cli-policy"><span>权限</span><span><ShieldCheck />{acp ? '独立空目录，拒绝工具授权请求' : '执行遵循任务授权，复核只读'}</span></div>
+          <div className="cli-policy"><span>权限</span><span><ShieldCheck />{acp ? '文字聊天使用独立空目录，拒绝工具授权请求' : '执行遵循任务授权，复核只读'}</span></div>
           {!acp && (c.tool === 'codex' || c.link) && <p className="small">聊天 / CLI 仅影响使用此工具的新 Git 项目对话。启动 CLI 前仍需确认。</p>}
           {uses && <p className="small">已关联 · {uses}</p>}
           {!acp && !c.disabled && status?.status === 'login-unknown' && <p className="conflict">请在终端运行 <code>{c.tool === 'claude' ? 'claude auth login' : 'codex login'}</code> 后刷新。</p>}

@@ -156,6 +156,11 @@ test('Claude · 未登录、版本过低、API 凭据及账号变化均在发出
   assert.equal(w.task().operations.at(-1).phase,'非零退出')
   await link('claude')
   assert.equal(w.data.chatTarget.granted,false)
+  await set(w,'cli-mode',{cliId:'claude',cli:true})
+  const entry=()=>w.data.settings.cliCatalog.find(c=>c.id==='claude')
+  assert.equal(entry().openInCli,true)
+  await set(w,'save-cli',{cliId:'claude',path:'',models:['sonnet']})
+  assert.ok(!entry().link && !entry().openInCli)
 })
 
 test('Claude · 只收本会话成功终态，工具请求、错会话、断流、非零退出均不采纳',async t=>{

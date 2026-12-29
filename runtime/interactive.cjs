@@ -1,5 +1,4 @@
 // 只桥接本机工具的交互终端。终端字节不进消息历史、任务回执或日志。
-const fs = require('node:fs')
 const path = require('node:path')
 const { spawn } = require('node:child_process')
 const { randomUUID } = require('node:crypto')
@@ -54,7 +53,7 @@ function launch(spec,cols,rows,onOutput,onExit) {
   function fail() { failed = true; stop() }
   child.once('error',fail)
   child.stdin.on('error',()=>{ if (!stopped && child.exitCode == null) fail() })
-  child.stdout.on('error',fail)
+  child.stdout.on('error',()=>{ if (!stopped) fail() })
   child.stdout.setEncoding('utf8')
   child.stdout.on('data',text=>{
     if (stopped || !text) return
