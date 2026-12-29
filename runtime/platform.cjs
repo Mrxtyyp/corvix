@@ -50,10 +50,23 @@ function executable(file) {
   }
 }
 
+function windowsDirs(search) {
+  const dirs = []
+  let quoted = false, start = 0
+  for (let i = 0; i <= search.length; i++) {
+    if (search[i] === '"') quoted = !quoted
+    if (!quoted && (i === search.length || search[i] === ';')) {
+      const raw = search.slice(start, i)
+      const dir = /^"[^"]+"$/.test(raw) ? raw.slice(1,-1) : raw
+      if (localDrive(dir)) dirs.push(dir)
+      start = i + 1
+    }
+  }
+  return dirs
+}
+
 function findTool(name, search) {
-  const dirs = (search || '').split(path.delimiter)
-    .map(d => windows && /^"[^"]+"$/.test(d) ? d.slice(1,-1) : d)
-    .filter(d => windows ? localDrive(d) : path.isAbsolute(d))
+  const dirs = windows ? windowsDirs(search || '') : (search || '').split(path.delimiter).filter(path.isAbsolute)
   return dirs.map(d => path.join(d, windows ? name + '.exe' : name)).find(executable)
 }
 

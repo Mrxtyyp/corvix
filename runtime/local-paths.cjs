@@ -21,15 +21,15 @@ function create(dirs) {
   const roots = [...new Set(known.map(([d]) => flat(d)))]
   // Git 路径和系统日志可能在同一行混用两种分隔符。单独规范化 Windows 路径，
   // 不改变 Unix 对命令行转义字符的处理。
-  const foldDrive = s => s.replace(/(?:%[0-9a-f]{2})+/gi, decode)
-    .replace(/\\(?= )/g, '').replace(/[\\/]+/g, '/').normalize('NFC').toLowerCase()
+  // 残留检测只用于保守拦截。转义符可能紧邻括号等字符，不能猜它是分隔符还是转义。
+  const foldDrive = s => flat(s).replaceAll('/', '')
   const drives = [...new Set(known.filter(([d]) => /^[A-Za-z]:[\\/]/.test(d)).map(([d]) => foldDrive(d)))]
   const swap = (s) => rules.reduce((x, [re, to]) => x.replace(re, () => to), s)
   const leaks = (s) => {
     const normal = flat(s)
     if (roots.some(d => normal.includes(d))) return true
     if (!drives.length) return false
-    const folded = foldDrive(s)
+    const folded = normal.replaceAll('/', '')
     return drives.some(d => folded.includes(d))
   }
   return {

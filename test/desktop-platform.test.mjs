@@ -15,6 +15,10 @@ const base = t => {
 }
 
 test('接力时同一 Windows 路径的反斜杠、正斜杠和 URL 编码都要遮蔽', () => {
+  const special = require('../runtime/local-paths.cjs').create([['C:\\Users\\Dev(1)\\项目', '工作树']])
+  const mixed = 'c:\\Users\\Dev\\(1\\)/项目/a.ts'
+  assert.equal(special.whole(mixed),'')
+  assert.doesNotMatch(special.text(mixed), /Users|项目/i)
   const local = require('../runtime/local-paths.cjs').create([['C:\\Users\\Dev Name\\项目', '工作树']])
   for (const file of ['C:\\Users\\Dev Name\\项目','C:/Users/Dev Name/项目','C:\\Users\\Dev Name/项目','C:\\Users/Dev%20Name\\项目','file:///C:/Users/Dev%20Name/项目']) {
     assert.doesNotMatch(local.text(file + '/main.ts'), /users|项目/i)
@@ -63,6 +67,10 @@ test('用户数据独立于安装目录，接续数据库和画布，不接受�
     fs.writeFileSync(exe,'offline')
     assert.equal(findTool('fixture','.;"' + home + path.sep + '"'),exe)
     assert.equal(findTool('fixture','.;"' + home),undefined)
+    const nested = path.join(home,'工具;离线')
+    fs.mkdirSync(nested)
+    fs.copyFileSync(exe,path.join(nested,'fixture.exe'))
+    assert.equal(findTool('fixture','.;"' + nested + '";' + home),path.join(nested,'fixture.exe'))
   }
   assert.equal(first.root, path.join(windows?args.localAppData:path.join(home,'Library','Application Support'),'Corvix','local'))
   const db = path.join(first.root,'state.db')

@@ -397,6 +397,7 @@ async function start() {
     'CORVIX_REVIEW_MODEL',
   ])
     if (host[key]) env[key === 'TMPDIR' ? 'CORVIX_USER_TMPDIR' : key] = host[key]
+  if (windows && !isolated && !env.CORVIX_USER_TMPDIR) env.CORVIX_USER_TMPDIR = host.TEMP || host.TMP || isolatedHome
   if (windows && isolated && requestedHome) {
     delete env.CODEX_HOME
     env.CORVIX_USER_TMPDIR = isolatedHome
