@@ -29,29 +29,62 @@ function environment(source) {
   delete env.CODEX_HOME
   return env
 }
+// 不能无限等 close。外层包装器先退出时，下层进程仍可能占住管道。
+async function dispose(child, closed, client, interrupted) {
+  const wait = async ms => {
+    let timer
+    try {
+      return await Promise.race([closed, new Promise(resolve => { timer = setTimeout(() => resolve(false), ms) })])
+    } finally { clearTimeout(timer) }
+  }
+  const groupAlive = () => {
+    if (!child.pid || windows) return false
+    try { process.kill(-child.pid, 0); return true } catch (e) { return e.code !== 'ESRCH' }
+  }
+  // 只向本次 detached 创建的组或持有的 Job 句柄发信号，不使用持久化的旧 PID。
+  const terminate = signal => {
+    if (windows) child.kill(signal)
+    else if (child.pid) {
+      try { process.kill(-child.pid, signal) } catch (e) { if (e.code !== 'ESRCH') throw e }
+    }
+  }
+  await client.close()
+  if (!interrupted && await wait(750) && !groupAlive()) return
+  terminate('SIGTERM')
+  if (!await wait(450) || groupAlive()) terminate('SIGKILL')
+  if (!await wait(1000)) {
+    child.stdout.destroy()
+    child.stdin.destroy()
+    child.unref()
+    throw new AcpError('无法确认 ACP 进程退出，请核实')
+  }
+  for (let i = 0; i < 20 && groupAlive(); i++) await new Promise(resolve => setTimeout(resolve, 40))
+  if (groupAlive()) throw new AcpError('仍有 ACP 子进程，请核实')
+}
+
 async function run({ bin, fingerprint, env, model, text }, hooks = {}) {
   if (!fingerprint || identity(bin) !== fingerprint) throw new AcpError('工具已更换，请重新连接 Antigravity')
   const parent = windows ? (env.TEMP || path.join(env.HOME, 'AppData','Local','Temp')) : '/private/tmp'
   const cwd = fs.mkdtempSync(path.join(parent, 'corvix-acp-'))
-  let client, child, closed
+  let client, child, closed, finished = false
   try {
     const args = ['acp', '--sandbox', '--include-default-customizations=false', '--disable-telemetry']
-    child = spawn(bin, args, { cwd, env, windowsHide: true, stdio: ['pipe','pipe','ignore'] })
-    closed = new Promise(resolve => child.once('close', resolve))
+    const start = windows ? require('./windows-host.cjs').run : spawn
+    child = start(bin, args, { cwd, env, detached: !windows, windowsHide: true, stdio: ['pipe','pipe','ignore'] })
+    closed = new Promise(resolve => child.once('close', () => resolve(true)))
     client = connect(child, hooks)
     hooks.started?.(child.pid, client.cancel)
     const catalog = await client.open(cwd)
-    if (!model) return catalog.ids
-    return await client.prompt(model, catalog, text, hooks.submitted)
+    const result = model ? await client.prompt(model, catalog, text, hooks.submitted) : catalog.ids
+    finished = true
+    return result
   } finally {
-    if (client) {
-      await client.close()
-      const timer = setTimeout(() => child.kill('SIGKILL'), 2000)
-      await closed
-      clearTimeout(timer)
+    try {
+      if (client) await dispose(child, closed, client, !finished)
+    } finally {
+      // 不处理父目录，清理失败不改变模型调用的已知结果。
+      try { fs.rmSync(cwd, { recursive: true, force: true }) } catch { hooks.cleanupFailed?.() }
     }
-    // 不处理父目录，清理失败不改变模型调用的已知结果。
-    try { fs.rmSync(cwd, { recursive: true, force: true }) } catch { hooks.cleanupFailed?.() }
   }
 }
 

@@ -55,7 +55,7 @@ function connect(child, { onText, onDenied, onTool, timeout = 30000 } = {}) {
       pending.timer = setTimeout(() => fail(new AcpError('停止未收到回执，原结果未知')), 3000)
     }
   }
-  function request(method, params, ms = timeout) {
+  function request(method, params, ms = timeout, sent) {
     if (failure) throw failure
     check(!pending && !cancelled, '当前连接已关闭或正在处理请求')
     const id = ++sequence
@@ -65,7 +65,10 @@ function connect(child, { onText, onDenied, onTool, timeout = 30000 } = {}) {
         fail(new AcpError('ACP 响应超时，请核实本轮结果'))
       }, ms)
       pending = { method, id, resolve, reject, timer }
-      try { send({ id, method, params }) } catch (error) { fail(error) }
+      try {
+        send({ id, method, params })
+        sent?.()
+      } catch (error) { fail(error) }
     })
   }
   function handle(frame) {
@@ -113,7 +116,11 @@ function connect(child, { onText, onDenied, onTool, timeout = 30000 } = {}) {
         check(bytes <= MAX_FRAME, 'ACP 单条消息过大')
         if (part.length) chunks.push(part)
         if (newline === -1) break
-        if (bytes) handle(Buffer.concat(chunks, bytes))
+        if (bytes) {
+          const frame = Buffer.concat(chunks, bytes)
+          // 兼容 Windows 的 CRLF 空行，保留 JSON 消息本身的严格校验。
+          if (bytes !== 1 || frame[0] !== 13) handle(frame)
+        }
         chunks = []
         bytes = 0
         start = newline + 1
@@ -126,7 +133,13 @@ function connect(child, { onText, onDenied, onTool, timeout = 30000 } = {}) {
   child.stdout.on('end', lost)
   child.once('error', lost)
   child.once('close', lost)
+  // 父程序已退出，孙进程却可能仍持有管道。只给正常缓冲区留一次排空机会。
+  child.once('exit', () => setTimeout(lost, 250).unref())
   let closeSupported = false
+  function defaultMode(reply) {
+    const modes = [config(reply,'mode')?.currentValue, reply.modes?.currentModeId].filter(m => m != null)
+    return modes.length > 0 && modes.every(m => m === 'default')
+  }
   async function open(cwd) {
     check(!sequence)
     const init = await request('initialize', { protocolVersion: 1, clientInfo: { name: 'Corvix', version: '1' }, clientCapabilities: {} })
@@ -135,8 +148,7 @@ function connect(child, { onText, onDenied, onTool, timeout = 30000 } = {}) {
     const s = await request('session/new', { cwd, mcpServers: [] })
     check(validId(s?.sessionId), '未取得 ACP 会话，检查工具登录状态')
     session = s.sessionId
-    const mode = config(s, 'mode')?.currentValue ?? s.modes?.currentModeId
-    check(mode === 'default', '请将 Antigravity 权限模式调回 Default 后重连')
+    check(defaultMode(s), '请将 Antigravity 权限模式调回 Default 后重连')
     const models = config(s, 'model')
     check(Array.isArray(models?.options), '未能读取模型，请先使用 agy login 登录或更新工具')
     const ids = [...new Set(models.options.map(o => o?.value).filter(v => validId(v) && /^[a-zA-Z0-9._:/-]{1,200}$/.test(v)))]
@@ -148,12 +160,10 @@ function connect(child, { onText, onDenied, onTool, timeout = 30000 } = {}) {
     check(session && catalog.ids.includes(model), '模型已不可用，请重新读取模型')
     if (model !== catalog.current) {
       const s = await request('session/set_config_option', { sessionId: session, configId: 'model', value: model })
-      check(config(s, 'model')?.currentValue === model && (config(s,'mode')?.currentValue ?? 'default') === 'default',
+      check(config(s, 'model')?.currentValue === model && defaultMode(s),
         '工具没有确认所选模型或权限，未发送')
     }
-    const result = request('session/prompt', { sessionId: session, prompt: [{ type: 'text', text }] }, 180000)
-    submitted()
-    const reply = await result
+    const reply = await request('session/prompt', { sessionId: session, prompt: [{ type: 'text', text }] }, 180000, submitted)
     if (cancelled && reply?.stopReason === 'cancelled') return { cancelled: true }
     check(!cancelled && reply?.stopReason === 'end_turn' && answer.trim(), '未收到完整的 ACP 结束回执')
     return { text: answer }

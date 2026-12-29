@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import readline from 'node:readline'
+import { spawn } from 'node:child_process'
 const [log, ...args] = process.argv.slice(2)
 if (args[0] === '--version') { console.log('1.5.32-test'); process.exit(0) }
 assert.deepEqual(args, ['acp', '--sandbox', '--include-default-customizations=false', '--disable-telemetry'])
@@ -20,6 +21,14 @@ for await (const line of stream) {
   const msg = JSON.parse(line)
   const { id, method, params } = msg
   fs.appendFileSync(log,JSON.stringify(msg)+'\n')
+  if ((mode==='hang-connect' && method==='initialize') || (mode==='hang-turn' && method==='session/prompt')) {
+    // 模拟不转交信号的包装脚本和继承管道的孙进程。安全定时器避免失败时无限残留。
+    const script = "process.on('SIGTERM',()=>{});require('fs').writeFileSync(process.argv[1],JSON.stringify({pid:process.pid,dir:process.cwd()}));setTimeout(()=>process.exit(),20000)"
+    spawn(process.execPath,['-e',script,log+'.inner'],{stdio:['ignore','inherit','ignore']})
+    process.on('SIGTERM',()=>{})
+    setTimeout(()=>process.exit(),20000)
+    break
+  }
   if (method==='initialize') {
     assert.deepEqual(params.clientCapabilities,{})
     write({id,result:{protocolVersion:mode==='protocol'?2:1,agentCapabilities:{sessionCapabilities:{close:{}}}}})
@@ -31,7 +40,9 @@ for await (const line of stream) {
     else write({id,result:{sessionId:sid, configOptions:opts()}})
   } else if (method==='session/set_config_option') {
     assert.equal(params.configId,'model')
-    write({id,result:{configOptions:opts(mode==='wrong'?'demo-a':params.value)}})
+    write({id,result: mode==='elevate'
+      ? {configOptions:opts(params.value).slice(0,1),modes:{currentModeId:'auto'}}
+      : {configOptions:opts(mode==='wrong'?'demo-a':params.value)}})
   } else if (method==='session/close') write({id,result:{}})
   else if (method==='session/cancel') {
     assert.equal(params.sessionId,sid)

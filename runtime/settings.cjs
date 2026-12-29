@@ -99,6 +99,7 @@ function normalize(raw) {
     }))
   } else {
     for (const tool of TOOLS) {
+      if (tool === 'agy') continue // 旧版没有 Antigravity，不从旧执行或复核字段导入程序。
       const previous = [raw?.executor, raw?.reviewer].filter((r) => r?.kind === 'cli' && r.tool === tool && !r.cliId)
       const paths = [...new Set(previous.map((r) => r.path || ''))]
       for (const [index, bin] of paths.entries()) {

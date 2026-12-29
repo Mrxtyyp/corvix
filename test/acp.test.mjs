@@ -3,7 +3,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {spawnSync} from 'node:child_process'
 import test from 'node:test'
-import {harness, makeRepo, until, tempDir} from './helpers/harness.mjs'
+import {harness, makeRepo, until, tempDir, alive} from './helpers/harness.mjs'
+import {randomUUID} from 'node:crypto'
+import state from '../runtime/state.cjs'
+import settings from '../runtime/settings.cjs'
 import {idle,items} from './helpers/chat.mjs'
 import {PassThrough} from 'node:stream'
 import {EventEmitter} from 'node:events'
@@ -30,7 +33,7 @@ function fixture(t) {
   } else fs.writeFileSync(bin,'#!/bin/sh\nexec "'+process.execPath+'" "'+script+'" "'+log+'" "$@"\n',{mode:0o755})
   const calls=method=>(fs.existsSync(log)?fs.readFileSync(log,'utf8').trim().split('\n').map(JSON.parse):[]).filter(x=>x.method===method)
   const mode=s=>fs.writeFileSync(log+'.mode',s)
-  return {bin,calls,mode}
+  return {bin,calls,mode,log}
 }
 async function setup(t) {
   const f=fixture(t)
@@ -105,6 +108,10 @@ test('ACP · 不兼容、登录、模式与选择失败均不发送，重连不�
   await idle(w)
   assert.equal(calls('session/prompt').length,0)
   assert.equal(w.task().operations.at(-1).phase,'非零退出')
+  mode('elevate')
+  await send(w,'拒绝提权')
+  await idle(w)
+  assert.equal(calls('session/prompt').length,0)
   await link()
   assert.equal(w.data.chatTarget.granted,false)
 })
@@ -129,6 +136,10 @@ test('ACP · 断线无回执不重派，授权必须对应本轮，不透传原�
   await idle(x)
   assert.ok(x.data.chat.retryUnknown)
   assert.equal(calls('session/prompt').length,3)
+  await select(x,'demo-b')
+  await grant(x)
+  assert.equal(x.data.chat.retry,false)
+  await x.command('chat-send',{retry:true,bind:x.data.chatTarget.bind},/没有可以重试/)
 })
 
 test('ACP · 旧连接与新路径隔离，变更工具后不能直接沿用授权',async t=>{
@@ -181,4 +192,88 @@ test('ACP · 断包、错误编号、越界输出与不支持的能力',async()=
     await assert.rejects(pending,/ACP/)
     await client.close()
   }
+})
+
+for (const mode of ['hang-connect','hang-turn']) test('ACP · 在途取消回收继承管道的孙进程与临时目录 '+mode, {timeout:25000}, async t=>{
+  const {w,bin,link,log,mode:setMode}=await setup(t)
+  if(mode==='hang-turn'){
+    await link()
+    await select(w)
+    await grant(w)
+    setMode(mode)
+    await send(w,'不回应取消')
+  }else{
+    setMode(mode)
+    w.child.send({protocol:1,type:'settings',id:randomUUID(),action:'connect-agy',confirm:true,cliId:'agy',path:bin})
+  }
+  const mark=log+'.inner'
+  await until(()=>fs.existsSync(mark)&&fs.statSync(mark).size>0)
+  const {pid,dir}=JSON.parse(fs.readFileSync(mark))
+  assert.ok(alive(pid))
+  if(mode==='hang-turn'){
+    await w.command('stop')
+    await until(()=>!w.task().op,12000)
+    assert.ok(!w.data.settings.cliBusy.agy)
+    assert.equal(w.data.chat.retryUnknown,w.task().operations.at(-1).id)
+  }else{
+    assert.equal(w.data.settings.connectingAgy,true)
+    await w.close()
+  }
+  await until(()=>!alive(pid)&&!fs.existsSync(dir),3000)
+})
+
+for(const previous of [false,true])test('ACP · 未消费批准重启后仅重试最后一次原文，含先前完成轮='+previous,async t=>{
+  const {h,w,link,calls}=await setup(t)
+  await link()
+  await select(w)
+  await grant(w)
+  if(previous){
+    await send(w,'第一条已完成消息')
+    await idle(w)
+  }
+  const taskId=w.task().id
+  const target=w.data.chatTarget
+  await w.close()
+  // 只在本次临时库构造“已批准、未派发”的真实事务边界。
+  const db=state.open(h.root)
+  const text='这一条尚未派发'
+  try {
+    const item=db.get(taskId), id=randomUUID()
+    item.op={id:randomUUID(),kind:'chat',access:'read',tool:{name:'agy',cliId:'agy',bind:target.bind,model:target.model},
+      approved:Date.now(),version:item.versions.length,hash:item.versions.at(-1).hash,phase:'已批准',acpUser:id}
+    db.save(item,null,'acquire',[{id,kind:'user',body:{role:'user',content:text},at:Date.now()}])
+  }finally{db.db.close()}
+  const x=h.launch()
+  await x.ready()
+  assert.equal(x.task().operations.at(-1).phase,'批准失效')
+  assert.equal(x.data.chat.retry,true)
+  assert.equal(calls('session/prompt').length,Number(previous))
+  await x.command('chat-send',{retry:true,bind:x.data.chatTarget.bind})
+  await idle(x)
+  const prompt=calls('session/prompt').at(-1).params.prompt[0].text
+  assert.equal(prompt.split('\n').at(-1),text)
+  assert.equal(calls('session/prompt').length,Number(previous)+1)
+})
+
+test('ACP · CRLF 空行、写入前关闭和未接到首帧时不得报告已发出',async()=>{
+  const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough()})
+  const client=acp.connect(child,{timeout:1000})
+  const start=client.open('/demo')
+  child.stdout.write('\r\n{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}\r\n')
+  await new Promise(resolve=>setImmediate(resolve))
+  child.stdout.write(JSON.stringify({jsonrpc:'2.0',id:2,result:{sessionId:'s',modes:{currentModeId:'default'},
+    configOptions:[{id:'model',currentValue:'demo-a',options:[{value:'demo-a'}]}]}})+'\n')
+  const catalog=await start
+  child.stdin.end()
+  let sent=false
+  await assert.rejects(client.prompt('demo-a',catalog,'测试',()=>{sent=true}),/关闭/)
+  assert.equal(sent,false)
+  await client.close()
+  const r=spawnSync(process.execPath,[path.join(import.meta.dirname,'../runtime/acp-chat-runner.cjs'),randomUUID(),'worker'],{input:'',encoding:'utf8',timeout:5000})
+  assert.equal(r.status,1)
+  assert.equal(JSON.parse(r.stdout).done.submitted,false)
+  const raw={kind:'cli',tool:'agy'}
+  const s=settings.normalize({executor:raw,reviewer:{...raw,path:path.resolve('other.exe')}})
+  assert.deepEqual(s.cliCatalog.filter(c=>c.tool==='agy'),[{id:'agy',tool:'agy',models:[]}])
+  assert.equal(s.executor.kind,'invalid')
 })

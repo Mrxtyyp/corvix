@@ -13,7 +13,10 @@ let secrets = []
 const stop = () => { stopped = true; cancel?.() }
 process.on('SIGTERM', stop)
 process.stdout.on('error', stop)
-lines.once('close', stop)
+lines.once('close', () => {
+  stop()
+  if (!started) finish(1)
+})
 
 async function execute(cfg) {
   const id = randomUUID()
@@ -24,7 +27,7 @@ async function execute(cfg) {
   const reply = await agy.run(cfg, {
     started(pid, interrupt) {
       cancel = interrupt
-      if (pid) output({ started: pid })
+      if (pid) output({ started: pid, ...(process.platform === 'win32' ? {} : { group: pid }) })
       if (stopped) interrupt()
     },
     submitted() {

@@ -329,6 +329,7 @@ function settingsShape(bound, tasks) {
 let clis = null
 let detectingCli = false
 let connectingAgy = false
+let cancelConnection
 async function connectAgy(req) {
   if (closing) return
   const entry = () => settings.cliCatalog.find(c => c.id === 'agy' && c.tool === 'agy')
@@ -341,20 +342,28 @@ async function connectAgy(req) {
   connectingAgy = true
   try {
     send()
-    const models = await agy.run({ bin, fingerprint, env: agy.environment(process.env) })
+    const models = await agy.run({ bin, fingerprint, env: agy.environment(process.env) }, {
+      started(_pid, cancel) {
+        cancelConnection = cancel
+        if (closing) cancel()
+      },
+    })
     if (closing) return
     const current = entry()
     if (outage || !current || current.disabled || current.path !== c.path ||
         agy.identity(agy.locate(process.env, current.path)) !== fingerprint || cliUsage(store.all()).agy ||
         !redaction.intact(models, knownSecrets())) throw new acp.AcpError('工具配置已变化或模型无效，请重新连接')
     Object.assign(current, { fingerprint, models, link: settingsStore.newRev() })
-    commitSettings()
   } catch (e) {
     connectingAgy = false
     if (!closing) fail(Error(acp.errorMessage(e)), req.id)
     return
-  } finally { connectingAgy = false }
-  send(req.id)
+  } finally {
+    connectingAgy = false
+    cancelConnection = undefined
+  }
+  // 写盘失败仍走设置回滚路径，不能误报成协议中断。
+  wrap(() => commitSettings(), req.id)
 }
 // 来自持久化快照的占用，含已批准待派发、停止中和退出结果待核实的操作。
 function cliUsage(tasks) {
@@ -732,6 +741,7 @@ function closeIPC(stage, error) {
   }
   if (closing) return
   closing = true
+  cancelConnection?.()
   for (const run of checks.values()) run.controller.abort()
   checks.clear()
   clearInterval(poll)
@@ -985,7 +995,14 @@ function stop(t, cmd) {
         active.stdin.write(JSON.stringify({ stop: true }) + '\n')
         // Windows 由 Job Object 回收整个调用树；macOS 仍只信任当前操作的进程身份。
         setTimeout(() => {
-          if (running.get(op.id)?.child === active && matches(target, op)) active.kill('SIGKILL')
+          if (running.get(op.id)?.child !== active || !matches(target, op)) return
+          if (windows) active.kill()
+          else {
+            // 只在本轮包装进程身份仍匹配时清理所属组，不按历史 PID 回收。
+            try { process.kill(-target, 'SIGKILL') } catch (e) {
+              if (e.code !== 'ESRCH') log(t, 'stop-failed', { code: e.code })
+            }
+          }
         }, 7500).unref()
       } else if (windows) active.kill()
       else process.kill(target, 'SIGTERM')
@@ -1630,7 +1647,15 @@ function chatView(t) {
   const last = t.operations.findLast((o) => o.kind === 'chat' && o.consumed)
   const broken = ['codex','agy'].includes(last?.tool?.name) && last.phase !== '正常退出'
   const result = { task: t.id, items, earlier: total - items.length, retry: !t.op && !!tail && (tail.kind !== 'assistant' || tail.calls || broken) }
-  if (result.retry && last?.phase === '已核实退出 · 原结果未知') result.retryUnknown = last.id
+  if (result.retry) {
+    const latest = t.operations.findLast(o => o.kind === 'chat')
+    const dest = chatTarget(t)
+    if (dest.kind === 'agy' || latest?.tool?.name === 'agy') {
+      result.retry = !!(dest.ok && dest.kind === 'agy' && latest?.tool?.name === 'agy' &&
+        latest.tool.bind === dest.bind && latest.acpUser && latest.phase !== '正常退出')
+    }
+    if (result.retry && last?.phase === '已核实退出 · 原结果未知') result.retryUnknown = last.id
+  }
   if (t.consults?.length) {
     const byId = new Map(t.consults.map(b => [b.id, b]))
     // 时间线中只追加本机 note 占位，原始问题和各岗回复不参与其他模型的上下文。
@@ -1807,9 +1832,14 @@ function prepareChat(t, req, turnInfo) {
   else value = chatText(req.text)
   const tool = acpChat ? { name: 'agy', cliId: 'agy', path: target.cliPath, bind: target.bind, model: target.model,
     fingerprint: settings.cliCatalog.find(c => c.id === 'agy').fingerprint } : ensureExecutor(chatRole(t))
+  let acpUser = req.id
   if (acpChat && req.retry) {
-    const prior = t.operations.findLast(o => o.kind === 'chat' && o.consumed)
-    guard(prior?.tool?.name === 'agy' && prior.tool.bind === tool.bind && prior.acpUser, '不能替其他接收方重试，请重新输入消息')
+    // 批准已落盘但未消费也算一轮。不能跳回更早一轮的正文，未知结果仍由上面的门槛单独确认。
+    const prior = t.operations.findLast(o => o.kind === 'chat')
+    const tail = store.chat(t.id).findLast(r => r.kind === 'user')
+    guard(prior?.tool?.name === 'agy' && prior.tool.bind === tool.bind && prior.acpUser &&
+      prior.acpUser === tail?.id && prior.phase !== '正常退出', '不能替其他接收方重试，请重新输入消息')
+    acpUser = prior.acpUser
   }
   if (tool.name === 'codex') {
     // 中央目录也能更换 CLI。新接收方从本地对话重建上下文，不能拿旧工具的会话编号去恢复。
@@ -1845,7 +1875,7 @@ function prepareChat(t, req, turnInfo) {
   }
   const v = t.versions.at(-1)
   t.op = { id: uuid(), kind: 'chat', version: t.versions.length, criteria: t.criteria, hash: v.hash, tool, access: t.chat.access, approved: Date.now(), phase: '已批准', fault: '' }
-  if (acpChat) t.op.acpUser = req.retry ? t.operations.findLast(o => o.kind === 'chat' && o.consumed).acpUser : req.id
+  if (acpChat) t.op.acpUser = acpUser
   if (turnInfo) t.op.turnInfo = turnInfo
   return { t, rows, lease: 'acquire' }
 }
@@ -2149,6 +2179,21 @@ function dispatch(id, token, prepare) {
       return
     }
   }
+  // 先重核程序身份和原消息，确认能交给当前接收方后才登记派发和启动包装进程。
+  let acpRequest
+  if (op.tool?.name === 'agy') {
+    try {
+      const target = chatTarget(t)
+      guard(target.ok && target.granted && target.bind === op.tool.bind, '接收方已变化，请重新确认')
+      acpRequest = { bin: op.tool.path, fingerprint: op.tool.fingerprint, model: op.tool.model,
+        env: agy.environment(process.env), secrets: knownSecrets(), text: acpText(t, op) }
+    } catch {
+      op.phase = '授权失效'
+      event(t, 'Antigravity 派发前核对失败，未发送消息')
+      store.save(t, null, 'release', [note(t, '未发送，请核对工具连接与消息后再试。', 'error')])
+      return
+    }
+  }
   // 这一轮发出的内容到哪一条为止；之后的记录都是这一轮里产生的。
   if (op.kind === 'chat') op.sent = store.chat(t.id).at(-1)?.seq ?? 0
   op.phase = '已登记派发'
@@ -2177,7 +2222,7 @@ function dispatch(id, token, prepare) {
   const child = start(process.execPath, argv, {
     detached: true,
     stdio: ['pipe', 'pipe', 'ignore'],
-    cwd: isRepo ? t.repo.workspace : root,
+    cwd: isRepo && !acpRequest ? t.repo.workspace : root,
     env: { HOME: root, TMPDIR: root, PATH: windows ? process.env.PATH : '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' },
   })
   const receipt = {}
@@ -2215,11 +2260,8 @@ function dispatch(id, token, prepare) {
   try {
     store.save(t)
     log(t, 'spawn')
-    if (isRepo && op.tool?.name === 'agy') {
-      const target = chatTarget(t)
-      guard(target.ok && target.granted && target.bind === op.tool.bind, '接收方已变化，请重新确认')
-      child.stdin.write(JSON.stringify({ bin: op.tool.path, fingerprint: op.tool.fingerprint, model: op.tool.model,
-        env: agy.environment(process.env), secrets: knownSecrets(), text: acpText(t, op) }) + '\n')
+    if (acpRequest) {
+      child.stdin.write(JSON.stringify(acpRequest) + '\n')
     } else if (isRepo && op.tool?.name === 'agent') {
       // 派发时再核一次接收目标；对不上就让智能体直接报错结束，不发任何请求。
       const a = agentTarget(op.tool)
