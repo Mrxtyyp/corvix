@@ -23,7 +23,7 @@ test('macOS 开发宿主签名、复用和缓存边界', {
 }, (t) => {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'corvix test-')))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
-  for (const name of ['scripts/start.cjs', icon, dist]) {
+  for (const name of ['scripts/start.cjs', 'scripts/macos/build-terminal.cjs', 'scripts/macos/terminal.c', icon, dist]) {
     fs.cpSync(path.join(root, name), path.join(dir, name), {
       recursive: true, verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE,
     })
@@ -53,6 +53,7 @@ test('macOS 开发宿主签名、复用和缓存边界', {
   fs.unlinkSync(link)
   const first = start()
   assert.equal(first.status, 17, first.stderr)
+  fs.accessSync(path.join(cache,'CorvixTerminal'),fs.constants.X_OK)
   const [exe, ...received] = JSON.parse(first.stdout)
   assert.deepEqual(received, args)
   assert.ok(exe.startsWith(cache + path.sep))

@@ -626,7 +626,12 @@ function App() {
       </main>
       )}
       {hasPanel && panel}
-      {data.terminal && !lost && <TerminalDialog key={data.terminal.id} state={data.terminal} send={send} error={failure || error} />}
+      {data.terminal && !lost && (data.terminal.phase==='unavailable'
+        ? <Modal title="暂时无法打开 CLI" close={()=>send('terminal',{action:'close',session:data.terminal?.id})}>
+            <p>项目对话已创建。请检查本机工具路径和占用状态，稍后在对话顶部重试。</p>
+            <div className="row actions"><button className="end" onClick={()=>send('terminal',{action:'close',session:data.terminal?.id})}>返回聊天</button></div>
+          </Modal>
+        : <TerminalDialog key={data.terminal.id} state={data.terminal} send={send} error={failure || error} />)}
       {inspector === 'inbox' && <InboxPanel notice={adviceNotice} queue={queue} team={openInbox} close={() => inspect(undefined)} blocked={!!failure} />}
       {inspector === 'usage' && <UsagePanel notice={adviceNotice} tasks={tasks} close={() => inspect(undefined)} />}
       <Tools current={inspector} toggle={openInspector} visit={visit} count={queue.items.size}

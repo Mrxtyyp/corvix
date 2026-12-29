@@ -5,10 +5,9 @@ const { execFileSync } = require('node:child_process')
 const dir = path.resolve(__dirname, '../../.cache')
 fs.mkdirSync(dir, { recursive: true })
 if (fs.realpathSync.native(dir) !== dir) throw Error('开发缓存目录不接受链接')
-const output = path.join(dir,'CorvixTerminal')
-const source = path.join(__dirname,'terminal.c')
-if (!(fs.statSync(output,{throwIfNoEntry:false})?.mtimeMs >= fs.statSync(source).mtimeMs)) {
-  const candidate = output + '-' + process.pid
-  execFileSync('/usr/bin/xcrun',['clang','-Wall','-Werror','-O2',source,'-o',candidate],{stdio:'inherit'})
-  fs.renameSync(candidate,output)
-}
+const temp = fs.mkdtempSync(path.join(dir,'.pty-'))
+try {
+  const candidate = path.join(temp,'CorvixTerminal')
+  execFileSync('/usr/bin/xcrun',['clang','-Wall','-Werror','-O2',path.join(__dirname,'terminal.c'),'-o',candidate],{stdio:'inherit'})
+  fs.renameSync(candidate,path.join(dir,'CorvixTerminal'))
+} finally { fs.rmSync(temp,{recursive:true,force:true}) }

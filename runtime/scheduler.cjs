@@ -1705,10 +1705,13 @@ const consoleSession = interactive.create({
     guard(c.tool === 'codex' || (c.link && chatTarget(t).ok), '请先在终端智能体设置中验证工具')
     const cwd = resolveWorkspace(t.repo)
     guard(redaction.intact([spec.bin,spec.model,cwd], knownSecrets()),'程序或目录包含敏感信息')
-    return {...spec,task:t.id,epoch,rev:t.rev,cwd,dir:identity(cwd),link:c.link}
+    return {...spec,task:t.id,epoch,rev:t.rev,cwd,dir:identity(cwd),link:c.link,project:path.basename(t.repo.source)}
   },
   output(chunk) {
-    if (!closing && process.connected) process.send({terminalOutput:chunk},e=>{ if (e) closeIPC('callback',e) })
+    if (closing || !process.connected) return
+    try {
+      process.send({terminalOutput:chunk},e=>{ if (e) closeIPC('callback',e) })
+    } catch (error) { closeIPC('throw',error) }
   },
   changed(task) {
     if (!closing) wrap(()=>refresh(store.get(task)))
@@ -2807,8 +2810,12 @@ function createRepoTask(req, cmd, agent, team) {
   epoch++
   // 默认方式只在创建普通 Git 对话时生效。仅打开预览，重开、选回、修改设置都不启动进程。
   if (chat && !team && !agent && !plain && settings.cliCatalog.some(c => c.id === chatRole(t)?.cliId && c.openInCli)) {
+    // 新对话已经创建成功。不可用的默认终端退回聊天，不能把建项目误报为失败。
     try { consoleSession.command({action:'prepare',task:id,epoch}) }
-    catch { /* 缺少工具时保留新对话，用户可以重新配置或手动切换。 */ }
+    catch (e) {
+      if (e.code?.startsWith('ERR_SQLITE')) throw e
+      consoleSession.unavailable(id)
+    }
   }
 }
 const openPlain = (p) => checkpoint.openFolder(p, process.env.CORVIX_USER_HOME, path.dirname(root))

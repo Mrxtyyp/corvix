@@ -8,7 +8,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <util.h>
-#include <arpa/inet.h>
 
 static volatile sig_atomic_t stop, exited;
 static void notice(int sig) {
@@ -45,7 +44,10 @@ int main(int argc, char **argv) {
     char data[65536];
     struct pollfd fds[] = {{0, POLLIN, 0}, {master, POLLIN, 0}};
     // 以小端 32 位长度区分普通输入与缩放。长度为零时后跟两个 16 位尺寸。
+    unsigned draining = 0;
     while (!stop) {
+        // 包装器退出后只排空有限尾帧，持续写入的后代不能无限延长终端寿命。
+        if (exited && ++draining > 32) break;
         int n = poll(fds, 2, exited ? 0 : 250);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0 || (!n && exited)) break;

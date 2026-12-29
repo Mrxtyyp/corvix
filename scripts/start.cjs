@@ -149,6 +149,7 @@ if (process.platform !== 'darwin') {
 } else {
   // 与锁定 Electron CLI 保持一致，参数原样传递，退出信号转给直接子进程。
   const exe = macHost()
+  require('./macos/build-terminal.cjs')
   const child = spawn(exe, process.argv.slice(2), { stdio: 'inherit', windowsHide: false })
   child.on('close', (code, signal) => {
     if (signal) console.error(exe, 'exited with signal', signal)

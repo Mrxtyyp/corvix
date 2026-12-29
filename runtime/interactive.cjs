@@ -105,8 +105,8 @@ function create({snapshot,output,changed}) {
       const target = snapshot(req)
       prepared = target
       expires = Date.now()+300000
-      const {task,tool,cliId,model,bin,cwd} = target
-      state = {task,tool,cliId,model,bin,cwd,id:randomUUID(),phase:'preview'}
+      const {task,tool,cliId,model,bin,cwd,project} = target
+      state = {task,tool,cliId,model,bin,cwd,project,id:randomUUID(),phase:'preview'}
       return
     }
     guard(state && req.session === state.id && req.task === state.task,'终端已切换，请重新打开')
@@ -126,7 +126,10 @@ function create({snapshot,output,changed}) {
     })
     state.phase = 'running'
   }
-  return {command, close, view:()=>state && {...state}, busy:()=>active && state,
+  function unavailable(task) {
+    state = {task,id:randomUUID(),phase:'unavailable'}
+  }
+  return {command, close, unavailable, view:()=>state && {...state}, busy:()=>active && state,
     io:msg=>{ if (active && state.phase === 'running' && state.id === msg.session) active.io(msg) }}
 }
 module.exports = { create, describe, launch, helper }

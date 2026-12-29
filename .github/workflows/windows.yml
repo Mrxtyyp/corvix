@@ -33,6 +33,23 @@ jobs:
           $remove = Start-Process msiexec.exe -ArgumentList "/x $current /qn /norestart" -Wait -PassThru
           if ($remove.ExitCode -or (Get-CorvixEntry) -or (Test-Path -LiteralPath $exe)) { throw '卸载登记或文件残留' }
 
+  conpty:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22.14.0'
+          package-manager-cache: false
+      - name: 独立验证 ConPTY 中文输入、缩放和进程回收
+        run: |
+          node scripts/windows/build-host.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test test/interactive.test.mjs
+
   windows:
     runs-on: windows-2025
     timeout-minutes: 15
@@ -62,12 +79,9 @@ jobs:
           python -B -m unittest discover -s scripts/windows -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/windows/build-host.cjs
-      - name: 验证交互终端 ConPTY、中文输入、缩放和进程回收
-        timeout-minutes: 4
-        run: |
-          node --test test/interactive.test.mjs
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node scripts/start.cjs test/interactive.electron.cjs --cx-test=desktop-terminal
+      - name: 在桌面工作台验证交互终端
+        timeout-minutes: 3
+        run: node scripts/start.cjs test/interactive.electron.cjs --cx-test=desktop-terminal
       - name: 构建 Windows MSI 和 ZIP 并两次启动
         timeout-minutes: 5
         run: |

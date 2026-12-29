@@ -67,7 +67,7 @@ export function TerminalDialog({state, send, error}:{state:TerminalView; send:Co
       <h3>在当前工作树启动 CLI？</h3>
       <dl><dt>程序</dt><dd>{state.bin}</dd><dt>目录</dt><dd>{state.cwd}</dd></dl>
       <p>工具使用自己的登录和权限，可能读写文件、联网并产生费用。请确认你信任此程序和项目。</p>
-      <p>不会带入聊天记录或已有批准。终端内容只在本次窗口显示，工具自身可能留存记录。</p>
+      <p>不会带入聊天记录或已有批准。关闭后 Corvix 不保留终端内容，工具自身可能留存记录。</p>
       <div className="row actions"><button className="end" onClick={close}>取消</button>
         <button className="primary" disabled={!ready || !!error} onClick={start}>启动 CLI <ChevronRight size={14}/></button>
       </div>
@@ -79,7 +79,7 @@ export function TerminalDialog({state, send, error}:{state:TerminalView; send:Co
         <button onClick={()=>ask(false)}>继续使用</button><button className="primary" onClick={close}>结束终端</button></>
       : running && paste ? <><span>粘贴 {paste.split(/\r\n|\r|\n/).length} 行文字可能直接执行命令。</span>
         <button onClick={()=>setPaste('')}>取消</button><button onClick={()=>{term.current?.paste(paste);setPaste('')}}>确认粘贴</button></>
-      : <><span title={state.cwd}>{running ? '当前工作树 · '+state.cwd : stopping ? '等待程序退出' :
+      : <><span title={state.cwd}>{running ? state.project+' · 独立工作树' : stopping ? '等待程序退出' :
         phase==='failed' ? '请检查工具安装和登录状态。不会自动重启。' : '终端已关闭，工作树中的修改已保留。'}</span>
         {running && <button onClick={back}>结束终端</button>}</>}
     </div>}

@@ -436,11 +436,11 @@ export type PlanAdviceState = {
 }
 
 export type TerminalView = {
-  id: string; task: string; tool: CliTool; cliId: string; model?: string; bin: string; cwd: string
+  id: string; task: string; tool: CliTool; cliId: string; model?: string; bin: string; cwd: string; project: string
   phase: 'preview' | 'running' | 'stopping' | 'ended' | 'failed'
 }
 export type Data = {
-  terminal?: TerminalView | null
+  terminal?: TerminalView | {task:string; id:string; phase:'unavailable'} | null
   nextPreview?: NextPreview
   consult?: ConsultationPreview
   advice?: PlanAdviceState
