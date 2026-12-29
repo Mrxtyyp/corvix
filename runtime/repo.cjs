@@ -6,7 +6,7 @@ const { spawnSync } = require('node:child_process')
 const { identity, requireThat: guard, GuardError } = require('./repository.cjs')
 
 // 与样例仓库相同的加固：不读用户全局配置，禁用钩子、外部 diff、textconv 和网络协议。
-const { gitEnv, gitBin, windows, systemEnv } = require('./platform.cjs')
+const { gitEnv, gitBin, windows, systemEnv, localDrive } = require('./platform.cjs')
 const MAX_OUTPUT = 8 * 1024 * 1024
 
 function run(dir, args, timeout, extra, input) {
@@ -42,12 +42,14 @@ function firstLine(text) {
 
 function openRepo(input) {
   guard(typeof input === 'string' && path.isAbsolute(input) && input.length <= 1024, '请提供仓库的绝对路径')
+  if (windows) guard(localDrive(input), '请选择本机磁盘上的项目文件夹')
   let real
   try {
     real = fs.realpathSync.native(input)
   } catch {
     throw new GuardError('目录不存在或无法访问')
   }
+  if (windows) guard(localDrive(real), '链接目标必须是本机磁盘上的项目文件夹')
   guard(fs.statSync(real).isDirectory(), '请选择一个目录')
   if (windows) guard(!run(real, ['--version'], 5000).error, '请先安装 Git for Windows 并重开 Corvix')
   const top = run(real, ['rev-parse', '--show-toplevel'], 15000)
@@ -66,14 +68,16 @@ function openRepo(input) {
 // 模型会自动读取里面的文件，所以范围太大或属于 Corvix 自己的目录一律不开：根目录、用户主目录及其上级、数据目录。
 function openFolder(input, home, dataRoot) {
   guard(typeof input === 'string' && path.isAbsolute(input) && input.length <= 1024, '请提供文件夹的绝对路径')
+  if (windows) guard(localDrive(input), '请选择本机磁盘上的项目文件夹')
   let real
   try {
     real = fs.realpathSync.native(input)
   } catch {
     throw new GuardError('目录不存在或无法访问')
   }
+  if (windows) guard(localDrive(real), '链接目标必须是本机磁盘上的项目文件夹')
   guard(fs.statSync(real).isDirectory(), '请选择一个目录')
-  guard(real !== path.parse(real).root, '不能打开整个磁盘，请选择具体的项目文件夹')
+  guard(real !== path.parse(real).root, '不能打开整个磁盘，范围太大。请选择具体的项目文件夹')
   const within = (inner, outer) => {
     const rel = path.relative(outer, inner)
     return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)

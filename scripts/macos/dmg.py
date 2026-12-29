@@ -219,7 +219,7 @@ def verify_dmg(dmg, temp, expected, commit, team=None, assess=False, release=Non
 
 def publish(candidate, final):
     # 校验文件先在候选包的临时目录刷盘，两个目标都独占创建，不覆盖已有文件。
-    checksum = final.with_suffix('.dmg.sha256')
+    checksum = final.with_name(final.name + '.sha256')
     staged = candidate.parent / checksum.name
     value = digest(candidate)
     with staged.open('x') as f:

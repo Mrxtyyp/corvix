@@ -1,6 +1,7 @@
 // 仅主进程连接账户站。渲染进程看不到设备凭据，也不能指定请求地址或任意系统浏览器链接。
 const { createHash } = require('node:crypto')
 const { backend } = require('./secrets.cjs')
+const vaultName = process.platform === 'win32' ? 'Windows 凭据管理器' : '钥匙串'
 
 const { OFFICIAL, LEGACY, upgradeTarget } = require('./official-site.cjs')
 const codePattern = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/
@@ -22,7 +23,7 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
       store.remove(ref)
       return ''
     } catch {
-      return '本机凭据清理失败或结果未知，请检查钥匙串。'
+      return '本机凭据清理失败或结果未知，请检查' + vaultName + '。'
     }
   }
   function readToken() {
@@ -86,7 +87,7 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
       if (store.get(ref) !== key) throw Error('凭据保存失败')
     } catch {
       await api('logout', {}, key).catch(() => {})
-      return { error: '钥匙串无法保存登录，请在官网核对设备授权。' }
+      return { error: vaultName + '无法保存登录，请在官网核对设备授权。' }
     }
     // 登录已经保存，只是账号信息没读到：说清楚，免得用户以为没登录成功而再授权一次。
     return current(key).catch(() => ({ error: '已登录，但暂时读不到账号信息。请关闭窗口后重新打开。' }))
@@ -207,7 +208,7 @@ function createAccount({ root, isolated, site = OFFICIAL, vault, openExternal, r
         return { site, ...pairing(), error: rate ? '查询过于频繁，稍后将自动重试。' : '暂时无法查询授权，正在重试。仍可使用当前授权码。' }
       }
       if (rate) return { site, error: '请求过于频繁，请稍后重试。' }
-      return { site, error: '无法完成账号操作。请检查网络和钥匙串权限，或稍后重试。' }
+      return { site, error: '无法完成账号操作。请检查网络和' + vaultName + '权限，或稍后重试。' }
     }
     finally { if (busy === mine) busy = null }
   }

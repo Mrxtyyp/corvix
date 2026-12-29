@@ -68,6 +68,12 @@ test('用户数据独立于安装目录，接续数据库和画布，不接受�
 test('Git 中文目录、工作树、变更、联接点和只读文件', t => {
   const root=base(t)
   const repo=require('../runtime/repo.cjs')
+  if (windows) {
+    for (const p of ['\\\\example.invalid\\share', 'C:\\test:metadata', '\\\\?\\C:\\work']) {
+      assert.throws(()=>repo.openRepo(p),/本机磁盘/)
+      assert.throws(()=>repo.openFolder(p,root,root),/本机磁盘/)
+    }
+  }
   const dir=path.join(root,'演示 项目')
   fs.mkdirSync(dir)
   repo.git(dir,['init','-b','main','--template='])

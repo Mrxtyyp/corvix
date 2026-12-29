@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from dmg import manifest, payload, verify_payload, verify_volume
+from dmg import manifest, payload, verify_payload, verify_volume, publish
 
 
 class DmgChecks(unittest.TestCase):
@@ -31,6 +31,14 @@ class DmgChecks(unittest.TestCase):
 
     def verify(self):
         verify_payload(self.resources, self.expected)
+
+    def test_checksum_matches_the_delivered_extension(self):
+        for suffix in ('.dmg', '.zip'):
+            artifact = self.src / ('Corvix' + suffix)
+            artifact.write_bytes(b'fixture')
+            final = self.resources / artifact.name
+            sha = publish(artifact, final)
+            self.assertEqual((self.resources/(final.name+'.sha256')).read_text(), sha+'  '+final.name+'\n')
 
     def test_allowlist(self):
         self.verify()

@@ -3,6 +3,7 @@ const path = require('node:path')
 const crypto = require('node:crypto')
 const { spawn, execFileSync } = require('node:child_process')
 const { windows } = require('./platform.cjs')
+const vaultName = windows ? 'Windows 凭据管理器' : '钥匙串'
 const readline = require('node:readline')
 const {
   init,
@@ -511,7 +512,7 @@ function applySettings(req) {
   if (a === 'purge-keys') {
     const results = [...(settings.trash ?? [])].map(dropKey)
     commitSettings()
-    guard(results.every(Boolean), '还有旧密钥没能从钥匙串删除，或无法核实是否已删除，请稍后再试')
+    guard(results.every(Boolean), '还有旧密钥没能从' + vaultName + '删除，或无法核实是否已删除，请稍后再试')
     guard(!settings.trash?.length, '还有旧密钥要等旧记录清理完才能删除，会自动处理')
     return
   }
@@ -615,7 +616,7 @@ function dropKey(ref) {
 // 删除后如有失败：把待删除清单写盘，并告诉用户“绑定已解除，但旧密钥还在钥匙串里”。
 function settleDrops(ok) {
   commitSettings()
-  guard(ok, '绑定已解除，但旧密钥没能从钥匙串删除，或无法核实是否已删除。已记下，可在设置里点“重试删除旧密钥”')
+  guard(ok, '绑定已解除，但旧密钥没能从' + vaultName + '删除，或无法核实是否已删除。已记下，可在设置里点“重试删除旧密钥”')
 }
 const running = new Map()
 // 只跟踪本次调度器亲自收到的退出回执。重启后保留磁盘记录，等待人工核实。
