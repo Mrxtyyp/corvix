@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import {spawn} from 'node:child_process'
+import {spawn,spawnSync} from 'node:child_process'
 import path from 'node:path'
 import {harness,makeRepo,tempDir,until} from './helpers/harness.mjs'
 import {fixture} from './helpers/interactive.mjs'
@@ -184,6 +184,23 @@ test('交互终端 · 路径失效、重放、只改新会话的默认值和重�
   await other.command('settings',{action:'toggle-cli',cliId:'codex',enabled:false})
   await other.command('terminal',{action:'prepare'},/不可用/)
 })
+test('交互终端 · 停用恢复、还原路径及刷新后都必须重新预览',async t=>{
+  const {w,file,read}=await setup(t)
+  const setting=(action,fields={})=>w.command('settings',{action,cliId:'codex',...fields})
+  for(const actions of [
+    [['toggle-cli',{enabled:false}],['toggle-cli',{enabled:true}]],
+    [['save-cli',{path:file,models:[]}],['save-cli',{path:'',models:[]}]],
+    [['detect']]
+  ]){
+    await open(w)
+    const id=w.data.terminal.id
+    for(const [action,fields] of actions) await setting(action,fields)
+    assert.ok(!w.data.terminal)
+    await start(w,id,/已切换/)
+  }
+  assert.equal(read(),'')
+})
+
 test('交互终端 · 普通文件夹不升级为可写执行',async t=>{
   const {w}=await setup(t,true)
   await w.command('terminal',{action:'prepare'},/Git/)
@@ -203,6 +220,63 @@ for(const action of ['stop','disconnect','crash'])test('交互终端 · '+action
   }
   await until(()=>{try{process.kill(pid,0);return false}catch(e){return e.code==='ESRCH'}},8000)
 })
+test('macOS · 控制端延迟读取时，子进程退出不截断最后一段输出',{skip:win},()=>{
+  // 使用系统匿名管道制造背压。子进程只报告实际写入内核的字节数。
+  const probe=String.raw`
+import os,subprocess,sys,time,tempfile
+source="""
+import os,time
+os.set_blocking(1, False)
+count=0
+deadline=time.monotonic()+0.25
+while count < 128*1024 and time.monotonic() < deadline:
+    try: count+=os.write(1,b'x'*2048)
+    except BlockingIOError: time.sleep(0.001)
+open('count','w').write(str(count))
+os._exit(0)
+"""
+with tempfile.TemporaryDirectory() as cwd:
+    with subprocess.Popen([sys.argv[1],'90','26',sys.executable,'-c',source],cwd=cwd,stdin=subprocess.PIPE,stdout=subprocess.PIPE) as child:
+        try:
+            for _ in range(200):
+                if os.path.isfile(os.path.join(cwd,'count')): break
+                time.sleep(0.01)
+            time.sleep(0.05)
+            output=child.communicate(timeout=3)[0]
+            assert child.returncode==0
+            count=int(open(os.path.join(cwd,'count')).read())
+            assert count>=4096 and output==b'x'*count,(len(output),count)
+        finally:
+            if child.poll() is None: child.terminate()
+`
+  const result=spawnSync('/usr/bin/python3',['-c',probe,pty.helper],{encoding:'utf8',timeout:7000})
+  assert.equal(result.status,0,result.stderr)
+})
+
+test('macOS · 停止时回收同会话后台进程组，不遗留终端子进程',{skip:win},async t=>{
+  const cwd=tempDir(t,'cx-background-'), bin='/usr/bin/python3'
+  const program=[
+    'import os,signal,time',
+    'if os.fork()==0:',
+    ' os.setpgid(0,0)',
+    ' signal.signal(signal.SIGHUP,signal.SIG_IGN)',
+    ' signal.signal(signal.SIGTERM,signal.SIG_IGN)',
+    ' print("BACKGROUND",os.getpid(),flush=True)',
+    ' time.sleep(5)',
+    'else: time.sleep(6)'
+  ].join('\n')
+  let screen='',phase
+  const run=pty.launch({bin,cwd,tool:'codex',fingerprint:tools.identity(bin,'codex'),args:['-c',program]},
+    90,26,frame=>{screen+=frame.text},value=>{phase=value})
+  try{
+    await until(()=>/BACKGROUND \d+/.test(screen),3000)
+    const pid=+screen.match(/BACKGROUND (\d+)/)[1]
+    run.stop()
+    await until(()=>phase,2000)
+    await until(()=>{try{process.kill(pid,0);return false}catch(e){return e.code==='ESRCH'}},1800)
+  }finally{run.stop()}
+})
+
 test('交互终端 · 固定程序和参数，不把任意字符串送进 shell',()=>{
   for(const tool of ['dsh','other'])assert.throws(()=>pty.describe({kind:'cli',tool},{}),/本机工具/)
   const env={CORVIX_CODEX_PATH:process.execPath}

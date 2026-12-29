@@ -16,6 +16,7 @@ export { Overview } from './overview'
 export { SettingsPage } from './settings'
 export { AgentPending, ChangesPane, RepoAcceptance, RepoApproval, ReviewsPane, RunActions } from './repo'
 export { ChatTab, mentionFile } from './chat'
+export { TerminalButton } from './interactive'
 export { drafts as chatDrafts, recipients } from './chat-drafts'
 export { mentionAt, choices as mentionChoices, ConsultResult } from './consult'
 export { memberActivity, operationState, consultationState, askProgress } from './role-progress'
@@ -300,6 +301,19 @@ test('新建任务和概况只用选中 Codex 的检测结果，不套用自动�
   d.settings.executor = { kind: 'cli', tool: 'codex', cliId: 'codex' }
   d.tools = { status: 'missing', reason: '无法运行' }
   assert.match(page(), /无法运行.*重新检测/)
+})
+
+test('交互终端入口按旧对话的路径关联备用工具，主项状态不影响它',()=>{
+  const d=data()
+  d.chatTarget={...d.chatTarget,kind:'codex'}
+  d.settings.cliCatalog=[{id:'codex',tool:'codex',disabled:true,models:[]},
+    {id:'codex-alt',tool:'codex',models:[],path:'/opt/cli'}]
+  const page=()=>render(ui.TerminalButton,{role:{kind:'cli',tool:'codex',path:'/opt/cli'},data:d,send:assert.fail})
+  assert.match(page(),/打开 Codex 交互终端/)
+  d.settings.cliBusy={'codex-alt':'终端正在使用'}
+  assert.match(page(),/disabled=/)
+  d.settings.cliCatalog[1].disabled=true
+  assert.equal(page(),'')
 })
 
 test('本机 CLI 区分路径不存在和版本检测失败，提示只重检已保存的路径', () => {

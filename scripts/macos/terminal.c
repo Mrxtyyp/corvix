@@ -2,6 +2,9 @@
 #include <errno.h>
 #include <poll.h>
 #include <fcntl.h>
+#include <libproc.h>
+#include <limits.h>
+#include <sys/stat.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -35,10 +38,15 @@ int main(int argc, char **argv) {
     sigaction(SIGCHLD, &action, NULL);
     sigaction(SIGTERM, &action, NULL);
     sigaction(SIGHUP, &action, NULL);
-    int master;
-    pid_t child = forkpty(&master, NULL, NULL, &size);
+    // 在排空前保留从端引用。Darwin 在最后一个从端关闭时会丢弃尚未读到的尾部输出。
+    int master, slave;
+    char device[PATH_MAX];
+    if (openpty(&master, &slave, device, NULL, &size) < 0) return 125;
+    pid_t child = fork();
     if (child < 0) return 125;
     if (!child) {
+        close(master);
+        if (login_tty(slave) < 0) _exit(126);
         execv(argv[3], argv + 3);
         _exit(126);
     }
@@ -83,11 +91,23 @@ int main(int argc, char **argv) {
             }
         }
     }
-    // 在回收组长之前终止它创建的进程组。包装器提前返回时也不能留下占用 PTY 的后代。
+    // 只处理本次 PTY 上、仍属于此次新建会话的进程组。不能依赖旧 PID 或进程名。
+    struct stat info;
+    if (stat(device, &info) == 0 && S_ISCHR(info.st_mode)) {
+        pid_t members[1024];
+        int bytes = proc_listpids(PROC_TTY_ONLY, info.st_rdev, members, sizeof(members));
+        for (int i = 0; i < bytes / (int)sizeof(pid_t); i++) {
+            pid_t pid = members[i];
+            if (pid <= 1 || getsid(pid) != child) continue;
+            pid_t group = getpgid(pid);
+            if (group > 1 && group != child && getsid(pid) == child) kill(-group, SIGKILL);
+        }
+    }
     pid_t fg = tcgetpgrp(master);
     if (fg > 1 && fg != child && getsid(fg) == child) kill(-fg, SIGKILL);
     kill(-child, SIGKILL);
     kill(child, SIGKILL);
+    close(slave);
     close(master);
     int status;
     while (waitpid(child, &status, 0) < 0) if (errno != EINTR) return 125;

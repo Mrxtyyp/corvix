@@ -35,14 +35,19 @@ static partial class CorvixHost {
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr process, uint ms);
     [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr process, out int status);
 
-    static void Keys(IntPtr console, Stream writer) {
+    static readonly object ConsoleGate = new object();
+    static bool finishing;
+    static void Keys(IntPtr console, IntPtr process, Stream writer) {
         var input = new BinaryReader(Console.OpenStandardInput());
         try {
             for (;;) {
                 int len = input.ReadInt32();
                 if (len == 0) {
                     var size = new Point { X=input.ReadInt16(), Y=input.ReadInt16() };
-                    if (size.X < 1 || size.Y < 1 || ResizePseudoConsole(console, size) != 0) break;
+                    lock (ConsoleGate) {
+                        if (finishing) return;
+                        if (size.X < 1 || size.Y < 1 || ResizePseudoConsole(console, size) != 0) break;
+                    }
                 } else {
                     if (len < 1 || len > 65536) break;
                     var data = input.ReadBytes(len);
@@ -52,6 +57,10 @@ static partial class CorvixHost {
                 }
             }
         } catch (IOException) { /* EOF 也表示控制端已退出 */ }
+        // 收尾时读到 EOF 或收到迟到的缩放帧，不能覆盖已经确定的程序退出码。
+        lock (ConsoleGate) {
+            if (finishing || WaitForSingleObject(process, 50) == 0) return;
+        }
         Environment.Exit(125);
     }
 
@@ -84,11 +93,12 @@ static partial class CorvixHost {
         DeleteProcThreadAttributeList(info.Attributes);
         Marshal.FreeHGlobal(info.Attributes);
         CloseHandle(child.Thread);
-        var keys = new Thread(() => Keys(console,new FileStream(new SafeFileHandle(write,true),FileAccess.Write)));
+        var keys = new Thread(() => Keys(console,child.Process,new FileStream(new SafeFileHandle(write,true),FileAccess.Write)));
         keys.IsBackground = true;
         keys.Start();
         int status;
         if (WaitForSingleObject(child.Process,0xffffffff) != 0 || !GetExitCodeProcess(child.Process, out status)) return 125;
+        lock (ConsoleGate) { finishing = true; }
         CloseHandle(child.Process);
         // 旧版系统的关闭调用会等待其他附着进程，不允许它无限期阻止 Job 回收。
         var close = new Thread(() => ClosePseudoConsole(console));

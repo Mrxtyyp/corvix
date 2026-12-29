@@ -10,7 +10,9 @@ export function TerminalButton({data,role,send,disabled}:{
 }) {
   if (!data.settings || role?.kind !== 'cli' || !data.chatTarget?.ok ||
       data.chatTarget.kind !== role.tool || !['codex','claude','agy'].includes(role.tool)) return null
-  const entry = catalog(data.settings).find(c=>c.tool===role.tool && c.id===(role.cliId || role.tool))
+  // 老版本对话仅存路径，与调度器使用相同的主、备入口解析规则。
+  const entry = catalog(data.settings).find(c=>c.tool===role.tool &&
+    (role.cliId ? c.id===role.cliId : (c.path || '')===(role.path || '')))
   if (!entry || entry.disabled || (entry.tool !== 'codex' && !entry.link)) return null
   const busy=data.settings.cliBusy?.[entry.id]
   return <button type="button" className="open-terminal" aria-label={'打开 ' + cliName(role.tool) + ' 交互终端'}

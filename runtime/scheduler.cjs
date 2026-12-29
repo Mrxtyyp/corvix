@@ -2835,7 +2835,8 @@ function action(req) {
   if (type === 'read') return
   if (type === 'terminal') return consoleSession.command(req)
   guard(!consoleSession.busy(),'请先结束正在使用的交互终端')
-  if (consoleSession.view() && type !== 'settings') consoleSession.close()
+  // 配置改回原值也不能重放先前的启动许可。包括停用后恢复和路径往返。
+  if (consoleSession.view()) consoleSession.close()
   // 设置请求在请求摘要之前处理：请求里可能带着刚输入的密钥，不能进摘要或审计。
   if (type === 'settings') return settingsAction(req)
   const cmd = { id: req.id, digest: sha(JSON.stringify(req)) }
@@ -3391,6 +3392,7 @@ process.on('message', req => {
   if (req?.type === 'settings' && ['detect','connect-agy','connect-terminal'].includes(req.action)) {
     try { validateRequest(req) } catch (e) { return fail(e, req.id) }
     if (consoleSession.busy()) return fail(Error('请先结束正在使用的交互终端'),req.id)
+    consoleSession.close()
     return req.action === 'detect' ? void detectCatalog(req) : void connectTerminal(req)
   }
   if (req?.type === 'canvas') return void viewCanvas(req)
