@@ -164,12 +164,18 @@ export function ChatTab({ m, data, plan, positions, live, error, mentioned, conf
     return () => watch.disconnect()
   }, [])
   // 每一轮结束的地方：显示谁回答的、用时和用量。
-  const ends = useMemo(() => {
+  const { ends, authors } = useMemo(() => {
     const runs = new Map(t.operations.filter((o) => o.kind === 'chat' && o.ended).map((o) => [o.id, o]))
+    // 切换接收方只影响新消息。历史署名和用量取自同一轮的运行记录。
+    const authors = new Map<string, string>()
+    for (const [id, { tool }] of runs) {
+      if (tool?.name === 'agent') authors.set(id, tool.model || '内置智能体')
+      else if (tool?.name) authors.set(id, cliName(tool.name))
+    }
     const last = new Map<string, string>()
     for (const x of items) if (x.op && x.kind !== 'user' && x.kind !== 'tool' && runs.has(x.op)) last.set(x.op, x.id)
-    return new Map([...last].map(([id, item]) => [item, runs.get(id)!]))
-  }, [items, t.operations.length])
+    return { ends: new Map([...last].map(([id, item]) => [item, runs.get(id)!])), authors }
+  }, [items, t.operations])
   // 只有最近一份计划可以采用，旧的只供查看。
   const lastPlan = items.filter((x) => x.plan).at(-1)?.id
   // 工具结果按位置配给前面那条回复：不同模型可能用同一个编号。
@@ -215,7 +221,7 @@ export function ChatTab({ m, data, plan, positions, live, error, mentioned, conf
             </details>
           ) : (
             <Fragment key={group[0].id}>
-              <Item dispatches={dispatches} parent={collaboration?.task} x={group[0]} results={results} live={running(group[0])} m={m} latest={!t.team && !t.parentTeam && group[0].id === lastPlan} />
+              <Item author={authors.get(group[0].op ?? '')} dispatches={dispatches} parent={collaboration?.task} x={group[0]} results={results} live={running(group[0])} m={m} latest={!t.team && !t.parentTeam && group[0].id === lastPlan} />
               {ends.has(group[0].id) && <Usage op={ends.get(group[0].id)!} />}
             </Fragment>
           ),
@@ -315,7 +321,8 @@ function Usage({ op }: { op: Op }) {
   )
 }
 
-function Item({ x, results, live, m, latest, dispatches, parent }: {
+function Item({ x, results, live, m, latest, dispatches, parent, author }: {
+  author?: string
   dispatches?: ReturnType<typeof dispatchIndex>; parent?: Task; x: ChatItem; results: Map<string, string | undefined>; live: boolean; m: Model; latest: boolean }) {
   if (x.kind === 'tool') return null
   if (x.kind === 'user' && parent && dispatches) {
@@ -348,7 +355,7 @@ function Item({ x, results, live, m, latest, dispatches, parent }: {
   const content = verdict ? x.text.trimEnd().slice(0, -(verdict.length + 2)).trimEnd() : x.text
   return (
     <div className="bubble" data-message={x.id}>
-      <div className="desk-author"><Avatar icon={turn?.role} /><b>{m.t.chat?.agent?.title || m.executor}</b>
+      <div className="desk-author"><Avatar icon={turn?.role} /><b>{m.t.chat?.agent?.title || author || m.executor}</b>
         {verdict && <Verdict value={verdict} />}
         <time title={time(x.at)}>{time(x.at).slice(0, 5)}</time>
       </div>
@@ -468,7 +475,7 @@ function Working({ op, thinking }: { op: NonNullable<Task['op']>; thinking: bool
   )
 }
 
-// 换这个对话用的模型或工具。只影响这个对话，前面的内容会一起交给新的接收方。
+// 只切换当前对话。可带入的历史由调度器按接收方决定。
 function Switcher({ m, data, disabled }: { m: Model; data: Data; disabled: boolean }) {
   const s = data.settings
   if (!s) return null

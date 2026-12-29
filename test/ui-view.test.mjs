@@ -72,6 +72,16 @@ const calls = (...list) => list.flatMap(([args, result], i) => [
   ...(result === undefined ? [] : [{ id: 'r' + i, kind: 'tool', at: 1, call: 'call_0', text: result }]),
 ])
 
+test('切换终端工具后保留每轮原署名，已退出的对话可以继续输入', () => {
+  const operations = ['dsh','claude'].map(name => ({ id:name, kind:'chat', ended:2, phase:'正常退出', tool:{name} }))
+  const d = data(operations.map(({id})=>({id,op:id,kind:'assistant',text:'历史回复',at:1})))
+  d.chatTarget = {...d.chatTarget,kind:'claude',name:'Claude Code'}
+  const html = render(ui.ChatTab,{m:model({operations},{executor:'Claude Code'}),data:d,mentioned:0})
+  assert.deepEqual([...html.matchAll(/class="desk-author".*?<b>([^<]*)<\/b>/g)].map(m=>m[1]),['DeepSeek Harness','Claude Code'])
+  assert.match(html,/placeholder="发消息给 Claude Code"/)
+  assert.doesNotMatch(html,/等待本轮结束/)
+})
+
 test('对话单轮、输入框和概况区分已报零、缺失和估算，历史版不显示累计', () => {
   const page = (list, history = false) => {
     const operations = list.map((usage, i) => ({ id: 'op' + i, kind: 'chat', phase: '正常退出', consumed: 1, ended: 2, usage }))
