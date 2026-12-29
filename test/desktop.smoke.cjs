@@ -59,6 +59,10 @@ async function exercise(win) {
     return toggle && !toggle.disabled && toggle.getAttribute('aria-checked') === v
   }, value), '启用状态 ' + value)
   await state(String(!returning))
+  await click('配置 Antigravity')
+  await see('独立空目录')
+  await see('连接并读取模型')
+  assert.ok(await js(() => !document.querySelector('[data-cli=agy] textarea')))
   await click('配置 Codex')
   await see(windows ? '本机 .exe' : '留空自动查找')
   await click('启用 Codex')

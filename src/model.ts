@@ -282,7 +282,7 @@ export type CanvasReply = {
   kept?: string
   saved?: string
 }
-export type ChatTarget = { ok: true; billing?: string; kind: 'api' | 'codex'; cliPath?: string; name: string; host: string; model: string; bind: string; granted: boolean; previous?: { role: Role; bind: string; name: string } } | { ok: false; reason: string }
+export type ChatTarget = { ok: true; billing?: string; kind: 'api' | 'codex' | 'agy'; cliPath?: string; name: string; host: string; model: string; bind: string; granted: boolean; previous?: { role: Role; bind: string; name: string } } | { ok: false; reason: string }
 export type Job = import('./workflow-plan').Role
 export type Member = { id: string; version: string; role: Job; title: string; detail: string; project: boolean; access: 'read' | 'write' }
 export type FlowRecord = { round: number; at: number; version: number; hash: string }
@@ -321,7 +321,7 @@ export type TeamView = {
 export type NextMessage = { id: string; text: string }
 export type NextPreview = NextMessage & {
   item: string; task: string; version: number; name: string; model: string; host: string; base?: string
-  billing: string; agent?: string; cliPath?: string; commands?: boolean; access: 'read' | 'write'; skills?: string[]; kind: 'api' | 'codex'
+  billing: string; agent?: string; cliPath?: string; commands?: boolean; access: 'read' | 'write'; skills?: string[]; kind: 'api' | 'codex' | 'agy'
 }
 export type Task = {
   nextMessages?: NextMessage[]
@@ -368,7 +368,7 @@ export type Task = {
   lostConditions?: boolean
   passed: boolean
 }
-export type CliTool = 'codex' | 'claude'
+export type CliTool = 'codex' | 'claude' | 'agy'
 // model 不写就是这个服务的默认模型
 export type Role = { kind: 'cli'; tool: CliTool; cliId?: string; path?: string; model?: string } | { kind: 'api'; profile: string; model?: string }
 export type ModelCheck = { ok: boolean; tools?: boolean; at: number; stage: string; message: string }
@@ -389,7 +389,7 @@ export type Profile = {
   extra?: { model: string; check?: ModelCheck }[]
 }
 export const modelsOf = (p: Profile) => p.model ? [{ model: p.model, check: p.check }, ...(p.extra ?? [])] : []
-export type CliEntry = { id: string; tool: CliTool; path?: string; models: string[]; disabled?: boolean }
+export type CliEntry = { id: string; tool: CliTool; path?: string; models: string[]; disabled?: boolean; link?: string }
 export type CliStatus = Tools & { tool: CliTool; at?: number }
 export type Settings = {
   theme?: 'light'
@@ -406,6 +406,7 @@ export type Settings = {
   cliCatalog?: CliEntry[]
   cliBusy?: Record<string, string>
   detectingCli?: boolean
+  connectingAgy?: boolean
   pendingDelete?: number
   clis: Partial<Record<string, CliStatus>> | null
 }

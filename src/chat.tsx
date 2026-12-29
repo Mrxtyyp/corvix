@@ -297,7 +297,7 @@ function groupLimits(groups: ChatItem[][]) {
 function Usage({ op }: { op: Op }) {
   // Codex 会报实际用的模型；旧记录没有，就写设置里指定的。
   const model = op.usage?.models?.join(' → ') || op.usage?.model || op.tool?.model
-  const who = op.tool?.name === 'agent' ? op.tool.model : 'Codex' + (model ? ' ' + model : '')
+  const who = op.tool?.name === 'agent' ? op.tool.model : (op.tool?.name === 'agy' ? 'Antigravity' : 'Codex') + (model ? ' ' + model : '')
   const hit = hitRate([op.usage])
   const used = totalTokens([op])
   const cost = money(op.usage) ?? totalMoney([op])
@@ -501,7 +501,8 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
   const [slash, setSlash] = useState<ReturnType<typeof slashAt>>(null)
   const [at, setAt] = useState(0)
   const link = t.chat?.agent
-  const mention = useMentions(m, data.agents ?? [], box, draft, setDraft, !!link || !!op || blocked)
+  const acp = target?.ok && target.kind === 'agy'
+  const mention = useMentions(m, data.agents ?? [], box, draft, setDraft, !!acp || !!link || !!op || blocked)
   const consulting = mention.picks.length > 0
   const waiting = t.consults?.some(b => b.items.some(i => i.status === 'sending' || (i.status === 'unknown' && !i.checked)))
   const consultProblem = !consulting ? '' : mention.invalid ? '岗位已变更或不可用，请替换或移除。' :
@@ -514,6 +515,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
     : verifying ? '请先核实进程与磁盘'
     : op?.stopping ? '正在停止，暂时无法发送'
     : op && t.chat?.unsent ? '退回的补充仍在草稿里，本轮结束后可发送'
+    : acp ? (op ? '等待本轮结束或停止' : '发消息给 Antigravity')
     : op ? '它正在工作，可以随时补充或纠正'
     : consulting ? '写下想问的问题，可继续输入 @ 添加岗位' :
       agent ? '发消息给' + agent.name : '说说想做什么，输入 @ 咨询岗位，/ 选用技能'
@@ -523,7 +525,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
   // 打的字对不上任何技能时不挡着，照常当普通文字。
   const menu = !!slash && !op && (options.length > 0 || !slash.query)
   const follow = (el: HTMLTextAreaElement) => {
-    if (link) return
+    if (link || acp) return
     mention.follow(el)
     const next = !consulting && el.selectionStart === el.selectionEnd ? slashAt(el.value, el.selectionStart) : null
     if (next && !slash) void skills.reload()
@@ -575,7 +577,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
   const cost = totalMoney(spent)
   const switcher = link ? <span className="agent-model" title={target?.ok ? target.model : link.title}>{target?.ok ? target.model : link.title}</span> : <Switcher m={m} data={data} disabled={blocked || !!op} />
   const role = t.chat?.agent ? agent?.executor : t.chat?.executor ?? data.settings?.executor
-  const cli = role?.kind === 'cli' && role.tool === 'codex'
+  const cli = role?.kind === 'cli' && role.tool !== 'claude'
   const issue = cliProblem(data, role)
   if (!target?.ok || issue)
     return (
@@ -601,7 +603,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
           {agent.skills.map((s) => <code key={s.id}>{s.title} </code>)}
           <p>工作目录 · {agent.directory || '独立对话空间'}。首次发送附上绑定技能正文，附件按需读取。</p>
         </details>}
-        {target.kind === 'codex' ? (
+        {acp ? <p>使用本机 <strong>Antigravity</strong> 的 <code>{target.model}</code>，用量按 Google 账号计算。请确认程序路径 <code>{target.cliPath}</code>。</p> : target.kind === 'codex' ? (
           <p>
             {target.cliPath && <>本机工具 <code>{target.cliPath}</code>。<br /></>}
             你的消息，以及 Codex 读到的项目文件，会由本机 Codex 用你自己的登录发给 OpenAI，用量计入你的订阅。同意后，这个对话里的消息直接发送。
@@ -619,7 +621,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
             {!agent && '之后换成这个服务的其他模型，不再另外询问。'}
           </p>
         )}
-        {target.kind === 'api' && !link ? (
+        {acp ? <p>只发送本次文字和本对话同连接、同模型最近 6 轮已完成的文字。每轮在空目录连接，不附带项目、技能或其他模型的历史。会拒绝工具授权请求，工具自身规则和本机记录仍适用。确认后还需手动发送。</p> : target.kind === 'api' && !link ? (
           <p>确认只授权，不会立即发送。下次发送会带上历史消息、公开回复和操作摘要，不转交其他 API 服务的命令输出、技能正文或附件。需要的技能请在新服务重新选用。</p>
         ) : !!data.chat?.items.some((x) => x.kind === 'user') && <p>前面的对话会一起交给它。</p>}
         <div className="actions inline">
@@ -643,7 +645,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
     ...header, bind, returned: unsent?.id, text: draft.trim(), skills: picks.length ? picks.map(s => s.id) : undefined,
   }).length > 65536
   const limit = tooLong || tooLarge
-  const can = !mention.unchosen && !blocked && !consultProblem && !sent && !limit && !!draft.trim() && !op?.stopping && !(op && (picks.length || unsent))
+  const can = !(acp && (op || picks.length)) && !mention.unchosen && !blocked && !consultProblem && !sent && !limit && !!draft.trim() && !op?.stopping && !(op && (picks.length || unsent))
   const queueProblem = picks.length ? '下一轮只暂存文字，请先移除技能' : draft.length > 4000 ? '下一轮最多 4000 字' :
     (t.nextCount ?? 0) >= 10 ? '队列已有 10 条，请先处理' : ''
   const enqueue = () => {
@@ -653,7 +655,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
     setSent(true)
     send('next-turn', { id, action: 'add', returned: unsent?.id, queueRev: t.queueRev ?? 0, text: draft })
   }
-  const sendTitle = limit ? '请先分段发送' : blocked || op?.stopping ? '暂时无法发送' : op ? '插话：在它做下一步之前告诉它（回车）' : '发送（回车）'
+  const sendTitle = limit ? '请先分段发送' : blocked || op?.stopping ? '暂时无法发送' : acp && op ? '请等待本轮结束' : op ? '插话：在它做下一步之前告诉它（回车）' : '发送（回车）'
   const submit = () => {
     if (!can || sending.has(t.id)) return
     if (consulting) {
@@ -728,7 +730,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
         </div>
       </> : <>
       <div className="row">
-        {!t.repo.plain && (!agent || agent.access === 'write') && <div className="segment" role="group" aria-label="权限">
+        {!acp && !t.repo.plain && (!agent || agent.access === 'write') && <div className="segment" role="group" aria-label="权限">
           {(['read', 'write'] as const).map((k) => (
             <button key={k} className={access === k ? 'active' : ''} aria-pressed={access === k} disabled={!!op || blocked} onClick={() => access !== k && send('chat-access', { access: k })}>
               {k === 'read' ? '只读讨论' : '允许改代码'}
@@ -736,7 +738,7 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
           ))}
         </div>}
         {switcher}
-        <button className="quiet" aria-label="打开设置" title="在设置里增加或检测模型" disabled={m.lost} onClick={() => configure()}>
+        <button className="quiet" aria-label="打开设置" title="在设置里增加或检测模型" disabled={m.lost} onClick={() => configure(acp ? 'cli' : undefined)}>
           <Gear />
         </button>
         <span className="grow" />
@@ -746,19 +748,19 @@ function Composer({ m, data, plan, error, mentioned, granted, verifying, blocked
             停止
           </button>
         )}
-        {!link && !op && <button className="quiet role-trigger" disabled={blocked} aria-label="咨询岗位" title="输入 @ 咨询多个岗位" onClick={() => mention.display()}><AtSign /></button>}
-        {plan && !op && <button className="quiet plan-from-chat" disabled={blocked || draft.length > 2000}
+        {!acp && !link && !op && <button className="quiet role-trigger" disabled={blocked} aria-label="咨询岗位" title="输入 @ 咨询多个岗位" onClick={() => mention.display()}><AtSign /></button>}
+        {!acp && plan && !op && <button className="quiet plan-from-chat" disabled={blocked || draft.length > 2000}
           title={draft.length > 2000 ? '需求最多 2000 字' : '仅带入输入框文字，保留原草稿，不带文件、技能或历史'}
           onClick={() => plan(draft)}><ListChecks />协作计划</button>}
-        {(op || draft.trim()) && <button className="quiet enqueue" disabled={!can || !!queueProblem}
+        {!acp && (op || draft.trim()) && <button className="quiet enqueue" disabled={!can || !!queueProblem}
           title={queueProblem || '只放入本机待发队列，稍后手动确认'} onClick={enqueue}><ListOrdered />下一轮</button>}
         <button className="primary send" disabled={!can} aria-label="发送" title={sendTitle} onClick={submit}>
-          {op && '插话'}<ArrowUp />
+          {op && !acp && '插话'}<ArrowUp />
         </button>
       </div>
       <p className="small">
-        {op && !unsent && (queueProblem ? queueProblem + ' · ' : '插话交给当前轮，下一轮只暂存 · ')}
-        {access === 'read' ? '只能看代码' : target.kind === 'codex' ? '在沙箱里直接改，越界时来问你' : agent && !agent.commands ? '仅可提出补丁，命令已禁用' : '补丁和命令仍逐次批准'} · 发给 {target.host} · {target.kind === 'codex' ? 'Codex 登录账户' : target.billing || '服务商计费'}
+        {!acp && op && !unsent && (queueProblem ? queueProblem + ' · ' : '插话交给当前轮，下一轮只暂存 · ')}
+        {acp ? '仅文字 · 不附带项目文件' : access === 'read' ? '只能看代码' : target.kind === 'codex' ? '在沙箱里直接改，越界时来问你' : agent && !agent.commands ? '仅可提出补丁，命令已禁用' : '补丁和命令仍逐次批准'} · 发给 {target.host} · {target.kind === 'codex' ? 'Codex 登录账户' : target.billing || '服务商计费'}
         {used && ` · 已用 ${tokens(used.input, used.estimated)} / ${tokens(used.output, used.estimated)} tokens`}
         {cost && cost.text !== '金额未知' && (
           <>

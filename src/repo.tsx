@@ -18,7 +18,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { diffLines, lineCount, openFirst, shown } from './diff'
-import { cliDisabled, codexCheck } from './model-picker'
+import { cliDisabled, codexCheck, cliName } from './model-picker'
 import { hitRate, money, tokens } from './usage'
 import { commandHeader } from './command'
 import { reviewOf } from './panes'
@@ -390,7 +390,7 @@ export function RunActions({ m }: { m: Model }) {
 
 // 执行者说明按本次操作记下的工具快照生成，不跟随后来的设置变化。
 type ToolSnap = { name?: string; model?: string } | undefined
-const toolName = (tool: ToolSnap) => (tool?.name === 'claude' ? 'Claude Code' : tool?.name === 'agent' ? '内置智能体' : 'Codex')
+const toolName = (tool: ToolSnap) => (tool?.name === 'agy' ? 'Antigravity' : tool?.name === 'claude' ? 'Claude Code' : tool?.name === 'agent' ? '内置智能体' : 'Codex')
 function toolPermission(tool: ToolSnap): string {
   if (tool?.name === 'claude')
     return '只请求 Read、Edit、Write、Glob、Grep 五个内置工具，不含命令工具；编辑自动批准（acceptEdits 只对工作目录内自动批准），需要审批的调用直接拒绝；不提交、不推送。这不是操作系统级沙箱：组织的托管策略、额外工作目录可能放宽限制'
@@ -1263,12 +1263,12 @@ export function staleBanner(t: Task | undefined, history: boolean): string {
 export function executorLabel(data: Data, t?: Task): string {
   const e = t?.chat?.executor ?? data.settings?.executor
   if (e?.kind === 'invalid') return '原选择已失效，请在设置里重新选择'
-  if (e?.kind === 'cli' && cliDisabled(data.settings, e)) return (e.tool === 'codex' ? 'Codex' : 'Claude Code') + ' · 已停用'
+  if (e?.kind === 'cli' && cliDisabled(data.settings, e)) return cliName(e.tool) + ' · 已停用'
   if (!e || (e.kind === 'cli' && e.tool === 'codex')) {
     const { tools, manual } = codexCheck(data, e)
     return ['Codex', manual && '手选路径', tools?.version, e?.model].filter(Boolean).join(' · ')
   }
-  if (e.kind === 'cli') return 'Claude Code' + (e.model ? ' · ' + e.model : '')
+  if (e.kind === 'cli') return cliName(e.tool) + (e.model ? ' · ' + e.model : '')
   const profiles = data.settings?.profiles ?? []
   const p = profiles.find((x) => x.id === e.profile)
   return '内置智能体' + (p ? ' · ' + profileLabel(p, profiles) + ' · ' + (e.model ?? p.model) : '')

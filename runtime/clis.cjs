@@ -5,7 +5,8 @@ const path = require('node:path')
 const { spawnSync, execFile } = require('node:child_process')
 const codex = require('./codex.cjs')
 
-const NAMES = { codex: 'Codex', claude: 'Claude Code' }
+const agy = require('./antigravity.cjs')
+const NAMES = { codex: 'Codex', claude: 'Claude Code', agy: 'Antigravity' }
 
 function locateClaude(env, explicit) {
   const own = explicit || env.CORVIX_CLAUDE_PATH
@@ -32,18 +33,19 @@ function detectClaude(env, explicit) {
 // tool：codex | claude；explicit：设置里手动选的路径（可选）。
 function detect(tool, env = process.env, explicit) {
   if (tool === 'claude') return detectClaude(env, explicit)
+  if (tool !== 'codex') return { tool, status: 'missing', at: Date.now() }
   const r = codex.detect(explicit ? { ...env, CORVIX_CODEX_PATH: explicit } : env)
   return { tool: 'codex', ...r }
 }
 
-// 列表检测不阻塞调度器，防止一个慢工具拖住其他任务的停止和审批。目录最多四项。
+// 列表检测不阻塞调度器，防止一个慢工具拖住其他任务的停止和审批。只检测已启用的目录项。
 async function inspect(c, env) {
   const claude = c.tool === 'claude'
-  const bin = claude ? locateClaude(env, c.path) : codex.locate(c.path ? { ...env, CORVIX_CODEX_PATH: c.path } : env)
+  const bin = c.tool === 'agy' ? agy.locate(env, c.path) : claude ? locateClaude(env, c.path) : codex.locate(c.path ? { ...env, CORVIX_CODEX_PATH: c.path } : env)
   const result = { tool: c.tool, status: 'missing', at: Date.now() }
   if (!bin) return result
   const run = args => new Promise(resolve => {
-    const child = execFile(bin, args, { windowsHide: true, env: codex.env(env), timeout: 10000,
+    const child = execFile(bin, args, { windowsHide: true, env: c.tool === 'agy' ? agy.environment(env) : codex.env(env), timeout: 10000,
       killSignal: 'SIGKILL', maxBuffer: 65536 }, (error, stdout) => resolve(error ? null : stdout))
     child.stdin?.end()
   })
@@ -51,6 +53,8 @@ async function inspect(c, env) {
   const v = await run(['--version'])
   if (v === null) return { ...result, reason: '无法运行' }
   result.version = (claude ? 'claude ' : '') + v.trim().split('\n')[0].slice(0, claude ? 60 : 80)
+  // 不在刷新列表时登录、联网取模型或建立会话。
+  if (c.tool === 'agy') return { ...result, status: 'login-unknown' }
   const reply = await run(claude ? ['auth', 'status', '--json'] : ['login', 'status'])
   let ok = reply !== null
   if (claude && ok) {

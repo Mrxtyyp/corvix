@@ -7,7 +7,7 @@ const path = require('node:path')
 const { randomBytes } = require('node:crypto')
 
 const FILE = 'settings.json'
-const TOOLS = ['codex', 'claude']
+const TOOLS = ['codex', 'claude', 'agy']
 // 一个服务最多配多少个模型。
 const MAX_MODELS = 20
 // 旧配置保留原文件。加载时仅使用新版工作台，下一次正常保存再更新标记。
@@ -89,9 +89,10 @@ function normalize(raw) {
     }))
   // 旧版把路径放在角色中。首次加载时按工具、路径归集；同一工具有两个不同路径时分别保留。
   if (Array.isArray(raw?.cliCatalog)) {
-    const entries = raw.cliCatalog.filter((c) => TOOLS.includes(c?.tool) && [c.tool, c.tool + '-alt'].includes(c.id))
+    const entries = raw.cliCatalog.filter((c) => TOOLS.includes(c?.tool) && (c.id === c.tool || (c.tool !== 'agy' && c.id === c.tool + '-alt')))
     s.cliCatalog = entries.filter((c, i) => entries.findIndex((v) => v.id === c.id) === i).map((c) => ({
       id: c.id, tool: c.tool,
+      ...(c.tool === 'agy' && /^[a-f0-9]{64}$/.test(c.fingerprint) && /^[a-f0-9]{16}$/.test(c.link) ? { fingerprint: c.fingerprint, link: c.link } : {}),
       ...(c.disabled === true ? { disabled: true } : {}),
       ...(c.path ? { path: text(c.path, 1024) } : {}),
       models: [...new Set((Array.isArray(c.models) ? c.models : []).map((m) => text(m, 200)).filter(Boolean))].slice(0, MAX_MODELS),
@@ -147,9 +148,11 @@ function resolveCli(s, r, restore = false) {
   return { ...r, cliId: c.id, path: c.path }
 }
 
-function role(v, profiles, cliCatalog = [], restore = false) {
+function role(v, profiles, cliCatalog = [], restore = false, chat = false) {
   if (!v || typeof v !== 'object') return null
   if (v.kind === 'cli' && TOOLS.includes(v.tool)) {
+    // Antigravity 只允许普通项目对话显式选用已读取的模型，不接受全局角色或旧路径回退。
+    if (v.tool === 'agy' && (!chat || v.cliId !== 'agy' || !v.model || Object.hasOwn(v, 'path'))) return null
     const out = { kind: 'cli', tool: v.tool }
     if (typeof v.cliId !== 'string' || !v.cliId) return null
     out.cliId = v.cliId

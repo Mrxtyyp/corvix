@@ -302,6 +302,23 @@ test('本机 CLI 区分路径不存在和版本检测失败，提示只重检已
   assert.match(plainText(html), /重新检测.*已保存.*Codex 未找到.*Claude Code 无法运行/)
 })
 
+test('Antigravity 只出现在项目对话，模型必须连接后读取，不能充当执行、复核或常驻岗位', () => {
+  const d = data()
+  d.settings.cliCatalog = [{ id: 'agy', tool: 'agy', models: ['demo'] }]
+  const list = usage => ui.choices(d.settings, usage)
+  assert.deepEqual(list('chat'), [])
+  d.settings.cliCatalog[0].link = 'connected'
+  assert.deepEqual(list('chat').map(g => g.label), ['Antigravity'])
+  assert.deepEqual(list('chat')[0].choices.map(o => o.label), ['demo'])
+  for (const use of ['executor', 'reviewer', 'agent']) assert.equal(list(use).length,0)
+  d.settings.clis = { agy: { tool: 'agy', status: 'login-unknown', version: '1.5.32' } }
+  const html = render(ui.CliSettings, { data: d, initialTab: 'cli', cliId: 'agy', error: '', send: assert.fail, close: assert.fail })
+  assert.match(plainText(html), /Antigravity.*仅文字.*重新连接并刷新模型/)
+  assert.doesNotMatch(html,/codex login|claude auth|<textarea/)
+  d.settings.cliCatalog[0].disabled = true
+  assert.equal(list('chat').length,0)
+})
+
 test('终端智能体按用途选用，已停用只保留设置和原绑定', () => {
   const d = data()
   const cli = { kind: 'cli', tool: 'codex', cliId: 'codex' }
