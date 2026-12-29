@@ -26,3 +26,15 @@ function Assert-Registration([string]$Version) {
       !$arp[0].UninstallString -or $arp[0].SystemComponent -eq 1) { throw '卸载列表缺失、隐藏或出现冲突条目' }
   return $entries[0].Product
 }
+
+function Assert-InstallerRollback([string]$Trace) {
+  # msiexec 的文件不一定使用 UTF-16。所有待核对的操作名和返回码均为 ASCII。
+  $log = [IO.File]::ReadAllText($Trace)
+  if ($log.Contains([char]0)) { $log = [IO.File]::ReadAllText($Trace, [Text.Encoding]::Unicode) }
+  $actions = @($log -split '\r?\n' | Where-Object { $_ -match '^Action (start|ended) .*(RemoveExistingProducts|TestRollback)' })
+  $actions | ForEach-Object { Write-Host $_ }
+  $chain = $actions -join '|'
+  if ($chain -notmatch 'Action ended [^|]*RemoveExistingProducts\. Return value 1.*Action start [^|]*TestRollback.*Action ended [^|]*TestRollback\. Return value 3') {
+    throw '缺少旧版移除成功后触发指定故障的完整回执'
+  }
+}

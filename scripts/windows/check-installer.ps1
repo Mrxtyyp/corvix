@@ -26,7 +26,7 @@ function Invoke-InstallTest([string]$Action,[string]$Package,[string]$Stage,[int
   $process = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList $argsLine -PassThru
   if (!$process.WaitForExit(90000)) { throw "安装进程超时 $Stage" }
   if ($process.ExitCode -ne $Expected) {
-    Get-Content $trace -Encoding Unicode | Select-String -Pattern 'Return value 3|Error [0-9]+|RequireIdle|CXNEWER|WixCloseApplications' |
+    [IO.File]::ReadAllLines($trace) | Select-String -Pattern 'Return value 3|Error [0-9]+|RequireIdle|CXNEWER|WixCloseApplications' |
       Select-Object -Last 14 | ForEach-Object { $_.Line.Substring(0,[Math]::Min(170,$_.Line.Length)) }
     throw "$Stage 返回 $($process.ExitCode)，预期 $Expected"
   }
@@ -110,7 +110,7 @@ function Assert-Retained {
 $before = (Get-FileHash $exe).Hash
 Invoke-InstallTest '/i' (Join-Path $env:RUNNER_TEMP 'corvix-baseline\rollback.msi') 'rollback' 1603
 $trace = Join-Path $env:RUNNER_TEMP 'installer-rollback.log'
-if (!(Select-String -Path $trace -Encoding Unicode -Pattern 'Action start .*TestRollback' -Quiet)) { throw '失败没有发生在预期的回滚点' }
+Assert-InstallerRollback $trace
 if ((Assert-Installed $old) -ne $oldId -or (Get-FileHash $exe).Hash -ne $before -or !(Test-Path $legacy)) { throw '升级失败没有恢复旧版' }
 Assert-Retained
 Assert-Canvas
