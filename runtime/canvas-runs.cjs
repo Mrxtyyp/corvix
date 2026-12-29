@@ -227,7 +227,7 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
       const now = change(id, run.id, (r) => Object.assign(r, { status: 'working', began: Date.now(), sent: true }))
       guard(now, '没有这次生成的记录，没有发送')
-      const child = spawn(process.execPath, [path.join(__dirname, 'media-runner.cjs'), run.id], { detached: true, stdio: ['pipe', 'pipe', 'ignore'], cwd: dir, env: { HOME: root, TMPDIR: root, PATH: '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1', ...env } })
+      const child = spawn(process.execPath, [path.join(__dirname, 'media-runner.cjs'), run.id], { windowsHide: true, detached: true, stdio: ['pipe', 'pipe', 'ignore'], cwd: dir, env: { ...require('./platform.cjs').systemEnv(), HOME: root, TMPDIR: root, PATH: process.platform === 'win32' ? process.env.PATH : '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1', ...env } })
       const state = { child, now: '', result: null }
       live.set(run.id, state)
       started = true

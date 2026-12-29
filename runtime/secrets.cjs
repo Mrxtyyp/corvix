@@ -1,4 +1,4 @@
-// 模型服务的 API Key 只存 macOS 钥匙串，不写进任何文件、任务库或日志。
+// 模型服务的 API Key 只存 macOS 钥匙串或 Windows 凭据管理器，不写进任何文件、任务库或日志。
 // 调度器自身的 HOME 是数据目录，钥匙串要用用户真实的 HOME 才能找到，所以调用 security 时单独传入。
 // 写入走 `security -i` 的标准输入，密钥不出现在命令行参数（进程列表）里。
 // 测试档默认只用内存。仅跨重启测试显式指定 CORVIX_SECRET_FILE，禁止退回系统钥匙串。
@@ -31,6 +31,7 @@ function backend(env = process.env, testProfile = false) {
       remove: (id) => values.delete(check(id)),
     }
   }
+  if (process.platform === 'win32') return windowsVault(require('./windows-host.cjs').credential)
   return keychain(env.CORVIX_USER_HOME)
 }
 
@@ -87,6 +88,30 @@ function keychain(home, exec) {
   }
 }
 
+// 与钥匙串相同，拒绝访问和条目不存在必须分开。仅通过管道交接凭据内容。
+function windowsVault(run) {
+  return {
+    lookup(id) {
+      const { status } = run(['lookup', check(id)])
+      return status === 0 ? 'present' : status === NOT_FOUND ? 'absent' : 'unknown'
+    },
+    get(id) {
+      const r = run(['get', check(id)])
+      return r.status === 0 && VALUE.test(r.stdout) ? r.stdout : null
+    },
+    has(id) { return this.lookup(id) === 'present' },
+    set(id, value) {
+      guardValue(value)
+      if (run(['save', check(id)], value).status !== 0 || this.get(id) !== value)
+        throw Error('Windows 凭据管理器保存失败，未改用明文保存')
+    },
+    remove(id) {
+      run(['remove', check(id)])
+      if (this.lookup(id) !== 'absent') throw Error('无法核实 Windows 凭据是否已删除')
+    },
+  }
+}
+
 // 测试用：一个 0600 的 JSON 文件。
 function fileStore(file) {
   const read = () => {
@@ -125,4 +150,4 @@ function guardValue(value) {
     throw Error('API Key 格式不对：应为 8–512 位可见字符，不能含空格或引号')
 }
 
-module.exports = { backend, keychain, service, VALUE }
+module.exports = { backend, keychain, windowsVault, service, VALUE }

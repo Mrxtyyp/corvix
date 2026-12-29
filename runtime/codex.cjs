@@ -1,7 +1,7 @@
 // Codex CLI 的发现、启动参数、环境和事件解析。
 // 事件格式在 2026-12-21 用 codex-cli 0.179.0-alpha.5.1 实测核对过，见 test/fixtures/codex-real-events.jsonl。
-const fs = require('node:fs')
 const os = require('node:os')
+const { windows, systemEnv, executable, findTool } = require('./platform.cjs')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 const { PROMPT: PLAN_PROMPT } = require('./plan.cjs')
@@ -19,23 +19,13 @@ const FORBIDDEN = [
   '--yolo',
 ]
 
-function executable(file) {
-  try {
-    const s = fs.statSync(file)
-    return s.isFile() && (s.mode & 0o111) !== 0
-  } catch {
-    return false
-  }
-}
-
 // 明确指定了 CORVIX_CODEX_PATH 时只用它，不再往下找，避免悄悄换成另一个程序。
 function locate(env, fallback = BUNDLED) {
   if (env.CORVIX_CODEX_PATH) {
     const p = env.CORVIX_CODEX_PATH
     return path.isAbsolute(p) && executable(p) ? p : null
   }
-  const dirs = (env.CORVIX_USER_PATH || '').split(':').filter((d) => path.isAbsolute(d))
-  const found = dirs.map((d) => path.join(d, 'codex')).find(executable)
+  const found = findTool('codex', env.CORVIX_USER_PATH)
   if (found) return found
   return fallback && executable(fallback) ? fallback : null
 }
@@ -48,7 +38,7 @@ function env(source = process.env) {
     PATH: source.CORVIX_USER_PATH || '/usr/bin:/bin:/usr/sbin:/sbin',
     USER: info.username,
     LOGNAME: info.username,
-    SHELL: info.shell || '/bin/zsh',
+    ...(windows ? systemEnv(source) : { SHELL: info.shell || '/bin/zsh' }),
     LANG: 'en_US.UTF-8',
   }
   if (source.CORVIX_USER_TMPDIR) out.TMPDIR = source.CORVIX_USER_TMPDIR
@@ -61,7 +51,7 @@ function detect(source = process.env, fallback = BUNDLED) {
   const bin = locate(source, fallback)
   if (!bin) return { status: 'missing', at: Date.now() }
   const run = (args) =>
-    spawnSync(bin, args, { encoding: 'utf8', timeout: 10000, env: env(source), stdio: ['ignore', 'pipe', 'pipe'] })
+    spawnSync(bin, args, { windowsHide:true, encoding: 'utf8', timeout: 10000, env: env(source), stdio: ['ignore', 'pipe', 'pipe'] })
   const v = run(['--version'])
   if (v.status !== 0) return { status: 'missing', path: bin, reason: '无法运行', at: Date.now() }
   const version = v.stdout.trim().split('\n')[0].slice(0, 80)

@@ -153,7 +153,7 @@ function search(workspace, query, rel = '.') {
     if (x.error) continue
     const lines = x.text.split('\n')
     for (let i = 0; i < lines.length && hits.length < LIMITS.search; i++)
-      if (lines[i].includes(query)) hits.push({ path: path.relative(root, abs), line: i + 1, text: lines[i].slice(0, 300) })
+      if (lines[i].includes(query)) hits.push({ path: path.relative(root, abs).split(path.sep).join('/'), line: i + 1, text: lines[i].slice(0, 300) })
     if (hits.length >= LIMITS.search) break
   }
   return { query, hits, truncated: hits.length >= LIMITS.search }
@@ -307,8 +307,11 @@ function applyPatch(workspace, plan, { nextName = () => '.corvix-tmp-' + randomU
   return { results, stopped }
 }
 
+// Windows 的命令宿主等待所有后代。只按本进程的句柄停止，不复用历史 PID。
+const winGroups = new Map()
 // 进程组是否还有进程。
 function groupAlive(pgid) {
+  if (process.platform === 'win32') return winGroups.has(pgid)
   try {
     process.kill(-pgid, 0)
     return true
@@ -325,6 +328,10 @@ async function killGroup(pgid) {
       await new Promise((r) => setTimeout(r, 50))
     }
     return !groupAlive(pgid)
+  }
+  if (process.platform === 'win32') {
+    winGroups.get(pgid)?.kill()
+    return wait(5000)
   }
   try {
     process.kill(-pgid, 'SIGTERM')
@@ -349,7 +356,8 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
     let timedOut = false
     let child
     try {
-      child = spawn(cmd, args, {
+      const start = process.platform === 'win32' ? require('./windows-host.cjs').run : spawn
+      child = start(cmd, args, {
         cwd: fs.realpathSync.native(workspace),
         env: { PATH: PATH || '/usr/bin:/bin', HOME: home, LANG: 'en_US.UTF-8', CI: '1' },
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -357,6 +365,10 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
       })
     } catch (e) {
       return resolve({ code: null, error: '无法启动 · ' + (e.code || e.message), startedAt, endedAt: Date.now(), durationMs: 0, groupGone: true })
+    }
+    if (process.platform === 'win32' && child.pid) {
+      winGroups.set(child.pid, child)
+      child.once('exit', () => winGroups.delete(child.pid))
     }
     if (child.pid) onStart?.(child.pid)
     const cap = (acc, c) => (acc.length < LIMITS.output ? acc + c : acc)

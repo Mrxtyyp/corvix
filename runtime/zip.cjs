@@ -11,6 +11,7 @@ const fail = (m) => {
 function safePath(name) {
   if (!name || name.length > 512 || /[\\\u0000-\u001f\u007f]/.test(name) || name.startsWith('/') || /^[A-Za-z]:/.test(name)) return ''
   const parts = name.replace(/\/$/, '').split('/')
+  if (process.platform === 'win32' && !require('./platform.cjs').safeWindowsPath(parts.join('/'))) return ''
   return parts.some((p) => !p || p === '.' || p === '..' || p.length > 255) ? '' : parts.join('/')
 }
 

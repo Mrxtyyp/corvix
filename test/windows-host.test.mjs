@@ -1,0 +1,78 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { randomUUID } from 'node:crypto'
+import { setTimeout as wait } from 'node:timers/promises'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { once } from 'node:events'
+const require=createRequire(import.meta.url)
+const secrets=require('../runtime/secrets.cjs')
+const win=process.platform==='win32'
+
+test('凭据仅走标准输入，后端拒绝、缺失与未知状态分开',()=>{
+  const entries = new Map()
+  const secret = 'test-' + randomUUID()
+  const vault = secrets.windowsVault((args, input)=>{
+    assert.ok(!JSON.stringify(args).includes(secret))
+    const [op,key]=args
+    if(op==='save')entries.set(key,input)
+    if(op==='remove')entries.delete(key)
+    if(op==='get' || op==='lookup')return entries.has(key) ? {status:0,stdout:entries.get(key)} : {status:44}
+    return {status:0}
+  })
+  assert.throws(()=>vault.set('../bad',secret))
+  assert.throws(()=>vault.set('test','short'))
+  vault.set('test',secret)
+  assert.equal(vault.get('test'),secret)
+  vault.remove('test')
+  assert.equal(vault.get('test'),null)
+  const blocked=secrets.windowsVault(()=>({status:1,stdout:secret}))
+  assert.equal(blocked.lookup('test'),'unknown')
+  assert.throws(()=>blocked.set('test',secret), e=>!e.message.includes(secret))
+  assert.throws(()=>blocked.remove('test'))
+})
+
+test('Windows 当前用户的合成凭据跨进程读写、覆盖和删除', {skip:!win},()=>{
+  const ref='test-'+randomUUID()
+  const a=secrets.backend()
+  assert.equal(a.lookup(ref),'absent')
+  const value=randomUUID()
+  try {
+    a.set(ref,value)
+    assert.equal(secrets.backend().get(ref),value)
+    a.set(ref,value+'-2')
+    assert.equal(a.get(ref),value+'-2')
+  } finally {a.remove(ref)}
+  assert.equal(a.lookup(ref),'absent')
+})
+
+test('Windows 受控工作进程保持参数和管道，收到退出时后代也已结束', {skip:!win,timeout:20000},async t=>{
+  const host = require('../runtime/windows-host.cjs')
+  const strange=['','中文 文件夹','a"b','ab\\','a\\\\"b','&& exit']
+  const script="const s=require('node:fs').readFileSync(0,'utf8');console.log(JSON.stringify([s,...process.argv.slice(1)]));const c=require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},400)'],{stdio:'ignore'});c.unref()"
+  const child=host.run(process.execPath,['-e',script,...strange],{stdio:['pipe','pipe','pipe']})
+  const started=Date.now()
+  let out=''
+  child.stdout.on('data',b=>out+=b)
+  child.stdin.end('offline')
+  const [code]=await once(child,'close')
+  assert.equal(code,0)
+  assert.deepEqual(JSON.parse(out),['offline',...strange])
+  assert.ok(Date.now()-started>=400)
+})
+
+test('Windows 命令超时只停止自己创建的任务树', {skip:!win,timeout:20000},async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'cx-win-'))
+  t.after(()=>fs.rmSync(root,{force:true,recursive:true,maxRetries:5}))
+  const {runCommand}=require('../runtime/agent-tools.cjs')
+  const script="const c=require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},30000)'],{stdio:'ignore'});console.log(c.pid);c.unref();setTimeout(()=>{},30000)"
+  const r=await runCommand(root,{cmd:process.execPath,args:['-e',script]},{timeout:2500,home:root})
+  assert.equal(r.timedOut,true)
+  assert.ok(r.groupGone)
+  const pid=Number(r.stdout.trim())
+  assert.ok(pid>1)
+  await wait(300)
+  assert.throws(()=>process.kill(pid,0),{code:'ESRCH'})
+})

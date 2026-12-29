@@ -2,6 +2,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const crypto = require('node:crypto')
 const { spawn, execFileSync } = require('node:child_process')
+const { windows } = require('./platform.cjs')
 const readline = require('node:readline')
 const {
   init,
@@ -656,7 +657,8 @@ function closeIPC(stage, error) {
     if (t?.op?.id !== opId || !r.live) continue
     try {
       r.child.stdin.end()
-      process.kill(r.child.pid, 'SIGTERM')
+      if (windows) r.child.kill()
+      else process.kill(r.child.pid, 'SIGTERM')
     } catch {}
   }
   if (process.connected) process.disconnect()
@@ -828,6 +830,11 @@ function alive(pid) {
 // 真实仓库操作由哪个执行进程来跑。
 const runnerOf = (op) => (op.tool?.name === 'agent' ? 'agent-runner.cjs' : op.kind === 'chat' ? 'codex-chat-runner.cjs' : 'codex-runner.cjs')
 function matches(pid, op) {
+  // Windows 仅认可本调度器仍持有的子进程句柄。重开后不按旧 PID 发送停止命令。
+  if (windows) {
+    const target = running.get(op.id)?.child
+    return !!target && target.pid === pid && pid === op.pid && target.exitCode === null && target.signalCode === null
+  }
   if (alive(pid) !== true) return false
   try {
     const output = execFileSync('/bin/ps', ['-p', String(pid), '-ww', '-o', 'pgid=,command='], {
@@ -846,7 +853,7 @@ function matches(pid, op) {
 }
 function processes({ pid, child, groups = [] }) {
   // 无权确认进程状态时不能把未知当成已退出。
-  const states = [pid, ...groups].map((g) => alive(-g))
+  const states = [pid, ...groups].map((g) => alive(windows ? g : -g))
   const group = states.includes(true) ? true : states.includes(null) ? null : false
   return { leader: alive(pid), group, child: child ? alive(child) : false }
 }
@@ -883,7 +890,8 @@ function stop(t, cmd) {
   } finally {
     // 即使数据库拒写，也只向二次核对过的本次受控进程发信号。
     if (matches(target, op)) {
-      process.kill(target, 'SIGTERM')
+      if (windows) running.get(op.id).child.kill()
+      else process.kill(target, 'SIGTERM')
       log(t, 'stop', { target })
     }
   }
@@ -2020,11 +2028,12 @@ function dispatch(id, token, prepare) {
         op.kind,
         ...argsFor(launch.profile, op.fault),
       ]
-  const child = spawn(process.execPath, argv, {
+  const start = windows ? require('./windows-host.cjs').run : spawn
+  const child = start(process.execPath, argv, {
     detached: true,
     stdio: ['pipe', 'pipe', 'ignore'],
     cwd: isRepo ? t.repo.workspace : root,
-    env: { HOME: root, TMPDIR: root, PATH: '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' },
+    env: { HOME: root, TMPDIR: root, PATH: windows ? process.env.PATH : '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' },
   })
   const receipt = {}
   running.set(op.id, { child, fault: token.fault, task: t.id, live: isRepo && (op.tool?.name === 'agent' || op.kind === 'chat') })

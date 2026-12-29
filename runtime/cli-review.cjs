@@ -135,7 +135,8 @@ function run({ tool, bin, model, workspace, scratch, prompt, env, redact, timeou
     }
     let child
     try {
-      child = spawn(bin, cmd.args, { cwd: cmd.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
+      const start = process.platform === 'win32' ? require('./windows-host.cjs').run : spawn
+      child = start(bin, cmd.args, { cwd: cmd.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
     } catch (e) {
       return finish({ status: 'failed', error: '无法启动 ' + tool + ' · ' + (e.code || e.message), responseText: '' })
     }

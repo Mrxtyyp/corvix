@@ -30,6 +30,11 @@ jobs:
           npm run runtime
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run build
+      - name: 验证凭据管理器和独立任务树
+        run: |
+          node scripts/windows/build-host.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test test/windows-host.test.mjs
       - name: 校验本机路径、数据目录和 Git 工作树
         run: node --test test/desktop-platform.test.mjs
       - name: 打开工作台并在新进程重开画布

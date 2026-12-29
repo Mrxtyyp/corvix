@@ -144,6 +144,7 @@ function macHost() {
 }
 
 if (process.platform !== 'darwin') {
+  if (process.platform === 'win32') require('./windows/build-host.cjs')()
   require('electron/cli.js')
 } else {
   // 与锁定 Electron CLI 保持一致，参数原样传递，退出信号转给直接子进程。

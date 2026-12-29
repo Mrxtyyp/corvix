@@ -1,33 +1,23 @@
 // 本机编程 CLI 的查找与检测：Codex、Claude Code。
 // 只读检测：运行 --version 和登录状态命令，不发起任何会话。环境沿用 codex.env（用户真实 HOME 和 PATH）。
-const fs = require('node:fs')
+const { executable, findTool } = require('./platform.cjs')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 const codex = require('./codex.cjs')
 
 const NAMES = { codex: 'Codex', claude: 'Claude Code' }
 
-function executable(file) {
-  try {
-    fs.accessSync(file, fs.constants.X_OK)
-    return fs.statSync(file).isFile()
-  } catch {
-    return false
-  }
-}
-
 function locateClaude(env, explicit) {
   const own = explicit || env.CORVIX_CLAUDE_PATH
   if (own) return path.isAbsolute(own) && executable(own) ? own : null
-  const dirs = (env.CORVIX_USER_PATH || '').split(':').filter((d) => path.isAbsolute(d))
-  return dirs.map((d) => path.join(d, 'claude')).find(executable) ?? null
+  return findTool('claude', env.CORVIX_USER_PATH) ?? null
 }
 
 function detectClaude(env, explicit) {
   const bin = locateClaude(env, explicit)
   if (!bin) return { tool: 'claude', status: 'missing', at: Date.now() }
   const run = (args) =>
-    spawnSync(bin, args, { encoding: 'utf8', timeout: 15000, env: codex.env(env), stdio: ['ignore', 'pipe', 'pipe'] })
+    spawnSync(bin, args, { windowsHide:true, encoding: 'utf8', timeout: 15000, env: codex.env(env), stdio: ['ignore', 'pipe', 'pipe'] })
   const v = run(['--version'])
   if (v.status !== 0) return { tool: 'claude', status: 'missing', path: bin, reason: '无法运行', at: Date.now() }
   const version = 'claude ' + v.stdout.trim().split('\n')[0].slice(0, 60)
