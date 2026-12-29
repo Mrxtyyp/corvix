@@ -1,0 +1,27 @@
+# Windows Installer 登记以升级族和产品号核对，不能依赖同名卸载项或单一注册表视图。
+function Get-CorvixEntry {
+  $installer = New-Object -ComObject WindowsInstaller.Installer
+  $family = '{72BE7318-86C4-42D1-A2F9-52594E4838C1}'
+  foreach ($code in $installer.RelatedProducts($family)) {
+    [PSCustomObject]@{
+      Product = $code
+      Name = $installer.ProductInfo($code,'InstalledProductName')
+      Version = $installer.ProductInfo($code,'VersionString')
+      Scope = $installer.ProductInfo($code,'AssignmentType')
+      State = $installer.ProductState($code)
+    }
+  }
+}
+function Assert-Registration([string]$Version) {
+  $entries = @(Get-CorvixEntry)
+  $keys = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKCU:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
+  $arp = @(Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Corvix' })
+  Write-Host "Corvix registrations $($entries.Count) ARP $($arp.Count) version $($entries.Version) expected $Version scope $($entries.Scope) state $($entries.State)"
+  if ($entries.Count -ne 1 -or $entries[0].Version -ne $Version -or $entries[0].Name -ne 'Corvix' -or
+      $entries[0].State -ne 5 -or $entries[0].Scope -ne '0') { throw '当前用户的产品登记异常' }
+  if ($arp.Count -gt 0 -and ($arp.Count -ne 1 -or $arp[0].PSChildName -ne $entries[0].Product)) { throw '卸载列表出现冲突条目' }
+  return $entries[0].Product
+}

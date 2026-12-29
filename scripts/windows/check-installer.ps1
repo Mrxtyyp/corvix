@@ -11,10 +11,7 @@ $manifest = Join-Path $root 'resources\app\package.json'
 $legacy = Join-Path $root 'resources\app\dist\assets\old-only.js'
 $links = @((Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Corvix.lnk'),
            (Join-Path ([Environment]::GetFolderPath('Programs')) 'Corvix.lnk'))
-$arp = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
-function Get-CorvixEntry {
-  Get-ItemProperty -Path $arp -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'Corvix'
-}
+. "$PSScriptRoot/registration.ps1"
 function Get-TestPackage([string]$Folder) {
   $items = @(Get-ChildItem $Folder -Filter 'Corvix-*-setup.msi')
   if ($items.Count -ne 1) { throw '没有唯一 MSI' }
@@ -36,16 +33,16 @@ function Invoke-InstallTest([string]$Action,[string]$Package,[string]$Stage,[int
   Write-Host "MSI $Stage exit=$Expected"
 }
 function Assert-Installed($Package) {
-  $entry = @(Get-CorvixEntry)
-  if ($entry.Count -ne 1 -or $entry[0].DisplayVersion -ne $Package.Name.Split('-')[1]) { throw '卸载登记或版本错误' }
+  $version = $Package.Name.Split('-')[1]
+  $code = Assert-Registration $version
   if (!(Test-Path $exe) -or !(Test-Path (Join-Path $root 'resources\app\runtime\CorvixHost.exe'))) { throw '安装缺少程序' }
   $meta = Get-Content -Raw $manifest | ConvertFrom-Json
-  if ($meta.windowsBuild -ne $entry[0].DisplayVersion -or $meta.buildCommit.Substring(0,7) -cne $Package.Name.Split('-')[2]) { throw '程序仍是旧版' }
+  if ($meta.windowsBuild -ne $version -or $meta.buildCommit.Substring(0,7) -cne $Package.Name.Split('-')[2]) { throw '程序仍是旧版' }
   $shell = New-Object -ComObject WScript.Shell
   foreach ($link in $links) {
     if (!(Test-Path $link) -or $shell.CreateShortcut($link).TargetPath -ne $exe) { throw '快捷方式缺失或路径不符' }
   }
-  return $entry[0].PSChildName
+  return $code
 }
 function Start-Installed([string]$Launch = $exe) {
   $p = Start-Process -FilePath $Launch -PassThru

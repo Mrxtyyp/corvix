@@ -20,6 +20,8 @@ jobs:
           python -B scripts/windows/previous.py --dialog-test
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./scripts/windows/check-dialog.ps1 -Package (Join-Path $env:RUNNER_TEMP 'dialog.msi')
+          . ./scripts/windows/registration.ps1
+          Assert-Registration '200.5.18'
 
   windows:
     runs-on: windows-2025
