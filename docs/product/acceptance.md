@@ -4,6 +4,16 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="a23"></a>
+
+## A23 · Windows 开发预览与 Mac 兼容性 · 2026-12-29
+
+[#237](https://github.com/iquhe/corvix/issues/237) · [Windows 构建说明](../../scripts/windows/README.md) · [验收运行](https://github.com/iquhe/corvix/actions/runs/52431965551)
+
+- Windows x64 使用 GitHub 标准运行器完成 50 项 Node 测试，固定提交 `9181c71`。离线用例涵盖工作树和目录权限边界、系统凭据、进程树、账号授权和项目对话。用测试档打开实际 Electron 工作台，保存两张卡片，重启核对内容和窄窗口。另从完整提交构建预览 ZIP、校验摘要、解压到含中文和空格的路径。两次启动 Corvix.exe 后检查窗口、调度器和数据登记。
+- Apple 芯片 Mac 在独立测试档用 Computer Use 核对模型服务、版本入口和快捷键，创建带中文名称的画布并重开。通过本机 Node 回归 1132 项，另有 6 项 Windows 专用用例在 Mac 跳过。历史升级 11 项、打包回归 30 项、Electron 33 组窗口及 10 组扩展场景通过。本文与 README 图片来自 Mac 演示数据。
+- Mac 的本机临时签名 DMG 与 Windows ZIP 均为 `200.5.16`，前者用 Computer Use 核对了构建号并接续测试库。账号与对话使用离线替身。Windows 测试只写入本轮随机凭据。未验证真实 Windows 11 用户电脑、生产账号或计费模型，未对外发包。Windows 签名、安装器、自动升级及卸载留给 [#243](https://github.com/iquhe/corvix/issues/243)。
+
 <a id="a22-update"></a>
 
 ## 客户端更新 · 2026-12-29

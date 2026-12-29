@@ -98,7 +98,7 @@ export function AccountEntry() {
     {opened && <Modal title={user ? '账号与积分' : code ? '浏览器授权' : '登录 Corvix'} close={() => show(false)}>
       {!user && !code && <div className="login-intro">
         <strong><img src={logo} alt="" />Corvix 鸦序</strong>
-        <h2>项目和画布<br />始终留在你的 Mac 上。</h2>
+        <h2>项目和画布<br />始终留在本机。</h2>
         <p>登录后可使用官方模型。使用本机工具或自备服务，无需登录。</p>
         <button className="quiet" onClick={() => show(false)}>暂不登录，继续本地使用</button>
       </div>}
@@ -128,7 +128,7 @@ export function AccountEntry() {
             <button disabled={loading} className="primary end" onClick={() => void call('open', 'account')}>兑换积分与查看流水 <ExternalLink /></button>
           </div>
         </> : code ? <>
-          <p>请在官网登录或注册，再输入这台 Mac 的一次性授权码。</p>
+          <p>请在官网登录或注册，再输入这台电脑显示的一次性授权码。</p>
           <strong className="pair-code">{code}</strong>
           <small>10 分钟内有效。不要向他人提供授权码。</small>
           <div className="actions"><button onClick={() => void cancel()}>取消</button>

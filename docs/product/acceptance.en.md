@@ -4,6 +4,16 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a23"></a>
+
+## A23 · Windows developer preview and Mac compatibility · 2026-12-29
+
+[#237](https://github.com/iquhe/corvix/issues/237) · [Build instructions](../../scripts/windows/README.md) · [CI evidence](https://github.com/iquhe/corvix/actions/runs/52431965551)
+
+- A standard GitHub-hosted Windows x64 runner tested commit `9181c71` with 50 offline Node tests for local worktrees, file boundaries, system credentials, process lifetime, account authorization and project conversations. The actual Electron window saved a two-card canvas, reopened it in a new process and checked the narrow layout. A second check built and verified the preview ZIP, extracted it to a path containing spaces and Chinese characters, launched Corvix.exe twice and checked the window, scheduler and data location.
+- Computer Use on an Apple silicon Mac verified model settings, About, shortcuts and reopening a canvas with a Chinese name. 1132 Node tests passed, with 6 Windows-only tests skipped on Mac. Also passed 11 upgrade checks, 30 packaging tests and 33 Electron window groups plus 10 extended scenarios. Screenshots use Mac demo data.
+- Both the locally signed Mac DMG and the Windows ZIP carried build `200.5.16`. On Mac, the packaged app reopened the prior test database. Tests used local account and model fixtures and random, temporary Windows credentials. No production account, paid model or Windows 11 PC was tested. Windows signing, installation, automatic updates and uninstall are pending under [#243](https://github.com/iquhe/corvix/issues/243). No package was published.
+
 <a id="a22-update"></a>
 
 ## Desktop updates · 2026-12-29

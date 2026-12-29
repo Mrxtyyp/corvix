@@ -8,11 +8,11 @@
 
 # Corvix
 
-**Build, test and review code with a team of agents on your Mac. Create images and videos on a local canvas.**
+**Build, test and review code with a team of agents on your Mac or Windows PC. Create images and videos on a local canvas.**
 
 Corvix is a local-first desktop workbench. Set up a service or CLI once and pick a compatible model for each agent, conversation, task, review or canvas card. Coding tasks use separate Git worktrees, with reviews and acceptance records tied to each version. The canvas works without a repository.
 
-> **Alpha · macOS on Apple silicon · Chinese interface**
+> **Alpha · macOS on Apple silicon and Windows x64 developer preview · Chinese interface**
 > Source on `alpha/integration` is at `0.2.0-beta.1` (unreleased). The [Apple silicon prerelease 104.5.11](https://github.com/iquhe/corvix/releases/tag/v0.1.4-rc.5-build.104.5.11) is an earlier build. See the [release notes](CHANGELOG.md).
 
 [Quick start](#quick-start) · [Task center](#task-center) · [Install and upgrade](docs/product/install-checklist.en.md) · [Project board](https://github.com/users/iquhe/projects/1/views/1) · [Available tasks](https://github.com/users/iquhe/projects/1/views/5)
@@ -22,7 +22,7 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 **Light workbench.** The source build now uses a single light interface, including for existing profiles. Your projects and model settings carry over. Earlier installers keep their original interface.
 
 - Enter a goal in 对话 (Chats) to preview a plan, or select 项目对话 to open a local project. Local planning runs offline. Optional advice and dispatch each require confirmation.
-- Press **⌘K** and start typing. Use ↑ or ↓ to select a task, conversation, member, Skill or changed file name. Press Return to open it or Esc to cancel. [See search in action](docs/assets/desk-search.png). Use **⌘B** to toggle the list or use the menu at the top left in a narrow window.
+- Press **⌘K** (**Ctrl+K** on Windows) and start typing. Use ↑ or ↓ to select a task, conversation, member, Skill or changed file name. Press Return to open it or Esc to cancel. [See search in action](docs/assets/desk-search.png). Use **⌘B** (**Ctrl+B** on Windows) to toggle the list or use the menu at the top left in a narrow window.
 - Browse runs by project in 会话 (Sessions). Inspect files and changes in 工作区 (Workspace), look up versions in 资料库 (Library) and edit templates in 自动化 (Automation).
 - The inbox separates pending, running, failed and unresolved work. The latest delivery shows formal results. Open the task center to read replies to separate questions.
 - Usage covers local runs, preparation requests and independent reviews. Missing charges are marked unknown. Check each canvas for generation costs and your account for official credit transactions.
@@ -49,7 +49,19 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 
 ## Quick start
 
-### Installing the test DMG
+### Windows x64 developer preview
+
+Use Git for Windows, Node.js 22.14 or later, npm 11 or later and .NET Framework 4.x. In PowerShell, open the source directory and run the following commands.
+
+```powershell
+npm.cmd ci --ignore-scripts
+npm.cmd run runtime
+npm.cmd start
+```
+
+Source builds keep data under `installs` in the repository. When testing the preview ZIP, extract it first and start `Corvix.exe`. Data stays in `%LOCALAPPDATA%\Corvix\local`. Select native `.exe` files for local CLIs. The signed installer and Windows updates are pending. [Build and test](scripts/windows/README.md) · [Verification](docs/product/acceptance.en.md#a23)
+
+### Installing the macOS test DMG
 
 Apple silicon test build `104.5.11` is Developer ID signed and notarized by Apple. It declares macOS 13 as its minimum. Verify the source, filename and [SHA-256 digest](docs/product/acceptance.en.md#a22-notary). Share only the final `-notarized.dmg`. Keep intermediate and ad hoc builds local. If macOS blocks the app, stop, record the message and see [Apple’s guidance](https://support.apple.com/en-us/102445).
 
@@ -61,7 +73,7 @@ Apple silicon test build `104.5.11` is Developer ID signed and notarized by Appl
 
 Finish reviews, handoffs, model checks and canvas generation before switching. Corvix records the location and keeps both stores separate. Leave the original data and parent folders in place to preserve worktree paths. Avoid downgrading until compatibility has been verified. [Upgrade checklist](docs/product/install-checklist.en.md) · [Build, sign and notarize the DMG](scripts/macos/README.md)
 
-### Check for updates
+### Check for updates on macOS
 
 Open **Corvix → 关于 Corvix** (About) or use the same tab in Settings. Choose a channel and click **检查更新**. Stable is the default. Enable periodic checks to check at startup and every 24 hours while running. No sign-in is required. Downloading and restarting each require your approval.
 
@@ -71,7 +83,7 @@ Save drafts first. If work is running or its outcome is uncertain, finish it or 
 
 [Verification and limitations](docs/product/acceptance.en.md#a22-update) · [Small window](docs/assets/desk-updates-small.png)
 
-### Run from source
+### Run from source on macOS
 
 Use a Mac with Apple silicon, Git, Node.js 22.14 or later and npm 11 or later. The first installation downloads the dependencies and the Electron runtime.
 
@@ -89,9 +101,9 @@ The first launch creates a locally signed `Corvix.app` under `.cache/` and reuse
 
 ### Sign in from the desktop app
 
-Select the bottom-left avatar to sign in or register. Enter the username or email and password you registered on the website. Use [前往官网注册](https://corvix.cc/register) to register or choose browser authorization and enter the one-time code from your own Mac. Third-party sign-in becomes available when the service is configured.
+Select the bottom-left avatar to sign in or register. Enter the username or email and password you registered on the website. Use [前往官网注册](https://corvix.cc/register) to register or choose browser authorization and enter the one-time code from your own computer. Third-party sign-in becomes available when the service is configured.
 
-Sign-in is optional. The desktop session lasts 30 days and is stored in macOS Keychain. Signing in does not sync projects, chats or boards. If you choose a hosted chat model, requests pass through the Corvix service to the provider. Each request spends credits, including model checks and additional calls within a turn. Your own API services and local CLIs do not spend Corvix credits. Earlier private test DMGs lack this sign-in screen.
+Sign-in is optional. The desktop session lasts 30 days and is stored in macOS Keychain or Windows Credential Manager. Signing in does not sync projects, chats or boards. If you choose a hosted chat model, requests pass through the Corvix service to the provider. Each request spends credits, including model checks and additional calls within a turn. Your own API services and local CLIs do not spend Corvix credits. Earlier private test DMGs lack this sign-in screen.
 
 **Upgrading from an older build?** Sign in again with your existing [corvix.cc](https://corvix.cc) account or [pair your device](https://corvix.cc/device). Corvix does not forward old sign-in credentials to the new domain. Review and revoke unused devices in your [account](https://corvix.cc/account).
 
@@ -169,7 +181,7 @@ Earlier interface example — [After a model switch, the next model uses the agr
 
 ### Shared model settings
 
-Under 模型服务 (Model services), enter the base URL without an endpoint, query string or credentials. Use HTTPS for remote services. HTTP is also supported on loopback addresses. Keys stay in the macOS Keychain. Leave the key field empty to retain the key for the original service. If you change the host, enter the key again. Whitespace in the key blocks saving and chat model discovery.
+Under 模型服务 (Model services), enter the base URL without an endpoint, query string or credentials. Use HTTPS for remote services. HTTP is also supported on loopback addresses. Keys stay in macOS Keychain or Windows Credential Manager. Leave the key field empty to retain the key for the original service. If you change the host, enter the key again. Whitespace in the key blocks saving and chat model discovery.
 
 - **Chat models.** Confirm the destination for a single `GET /models` request. This sends no project or conversation content. Corvix reuses a saved key only for the matching base URL. An exact model ID appears first in search results. Each page shows up to 100 matches. Selections persist across pages and searches. You can also enter up to 20 IDs, one per line. The first is the default.
 - **Canvas models.** Set one optional default each for images and videos. Enter model IDs or load the public `/images/models` and `/videos/models` catalogs without a key. Generation requires compatible catalogs and the corresponding `/images` or `/videos` endpoints. Saving a service does not start generation.
@@ -329,9 +341,9 @@ A skill is a folder whose `SKILL.md` says when to use it and what to do. The for
 | Outbound data | A review shows the full request first, and cancelling sends nothing. A conversation names the recipient first. Changing the service, address, key or executor asks again. Switching models hands over a tidied version of the earlier conversation, without command output and with recognized local paths removed |
 | Skills | `~/.agents/skills` changes only when you create, edit, install, update or remove a skill. Other tools share this folder. Removed skills move to the task data folder and are not deleted. Test profiles can pass `--cx-user-home=/absolute/path` to isolate the Codex user Skill directory without changing the normal app HOME |
 | GitHub | `api.github.com` and `codeload.github.com` are contacted only when you install a skill or check for updates. No account information is sent |
-| API keys | Stored only in the macOS keychain. Saved keys are masked before anything reaches the task database, logs or interface |
-| Optional account | The session is stored in Keychain. Official models use credits per request. Signing in does not upload projects or boards |
-| Canvas | Boards and media stay on your Mac. Generation sends the card's prompt, parameters and connected reference images to the selected service. A batch may incur multiple charges |
+| API keys | Stored only in macOS Keychain or Windows Credential Manager. Saved keys are masked before anything reaches the task database, logs or interface |
+| Optional account | The session uses the system credential store. Official models use credits per request. Signing in does not upload projects or boards |
+| Canvas | Boards and media stay on your computer. Generation sends the card's prompt, parameters and connected reference images to the selected service. A batch may incur multiple charges |
 | Local data | Source builds use `installs/CorvixData/development/` inside the checkout. Installed builds use the user Library or the original `CorvixData/local/` when linked. Each store is separate |
 
 Limits to be aware of:
@@ -343,7 +355,7 @@ Limits to be aware of:
 
 ## Known limitations
 
-- Verified on macOS 27.3 (Apple silicon) only. First launch of the private build on other machines remains unverified.
+- Tested on an Apple silicon Mac and a GitHub-hosted Windows x64 runner. Installation and upgrade on a Windows 11 PC and a second Mac still need verification.
 - API chat and review use Chat Completions-compatible services. The canvas uses the media endpoints described above.
 - API reviews and remote model checks in Settings read `https_proxy`/`HTTPS_PROXY` and `no_proxy`/`NO_PROXY` from the app launch environment. Lowercase takes precedence. An empty `https_proxy` disables the proxy. Loopback and matching exceptions connect directly. Corvix does not read macOS network settings for this feature. Project chat, canvas, media and local CLIs keep their existing network behavior.
 - Claude Code can be selected in the settings but has not been verified with the real tool.
