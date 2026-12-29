@@ -189,8 +189,8 @@ Under 模型服务 (Model services), enter the base URL without an endpoint, que
 
 - **Chat models.** Confirm the destination for a single `GET /models` request. This sends no project or conversation content. Corvix reuses a saved key only for the matching base URL. An exact model ID appears first in search results. Each page shows up to 100 matches. Selections persist across pages and searches. You can also enter up to 20 IDs, one per line. The first is the default.
 - **Canvas models.** Set one optional default each for images and videos. Enter model IDs or load the public `/images/models` and `/videos/models` catalogs without a key. Generation requires compatible catalogs and the corresponding `/images` or `/videos` endpoints. Saving a service does not start generation.
-- **[Terminal agents](docs/assets/desk-terminal-agents.png)** — Open 模型与工具 → 终端智能体. Refresh the list and expand Codex or Claude Code. Leave the path blank for auto-discovery or browse for a trusted executable. Windows accepts local native `.exe` files. Saving checks the version and login state without sending a model request.
-- **Shared choices** — For Codex and Claude Code, register up to 20 model IDs per tool or use the tool default. Agents and project chats support Codex and API models. Single tasks and review also support Claude Code. Changing to a new Codex path requires confirmation before sending.
+- **[Terminal agents](docs/assets/desk-terminal-agents.png)** — Open 模型与工具 → 终端智能体. Refresh the list and expand a tool. Leave the path blank for auto-discovery or browse for a trusted executable. Windows accepts local native `.exe` files. Saving checks the version and login state without sending a model request.
+- **Shared choices** — For Codex and Claude Code, register up to 20 model IDs per tool or use the tool default. Agents and project chats support Codex and API models. Claude Code supports individual tasks and reviews. Verify your login to use it in project chats. Changing to a new Codex path requires confirmation before sending.
 - **Antigravity project chat** — Install [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli) and sign in locally with `agy login`. In 终端智能体, expand Antigravity and select 连接并读取模型. Choose a model in the project chat picker, check the executable and recipient, and confirm. Connecting and granting access do not submit a prompt. On Windows select a native `agy.exe`.
 - **Disable and restore** — Disabling an entry hides it from new selections and keeps its path, models and existing assignments. Active work shows its owner and blocks changes. Wait for completion or resolve uncertain work first. Re-enabling restores the assignment. Stale task previews still require a new confirmation.
 
@@ -201,6 +201,19 @@ If your previous settings used two paths for the same tool, both are preserved. 
 [Model services screenshot](docs/assets/desk-models.png) · [Desktop checks](docs/product/acceptance.en.md#a24)
 
 [View the service, CLI and role settings overview](docs/assets/corvix-alpha-models.png)
+
+### Follow up with DeepSeek Harness or Claude Code
+
+Set up each tool once in **模型与工具 → 终端智能体**. In a project chat, select the tool and model below the input, check the recipient and click 同意，继续. Send the first message when ready.
+
+- **DeepSeek Harness** — Choose 连接并读取模型 and select a provider and model from your local Harness configuration. Corvix recognizes standalone `dsh`, native Windows `dsh.exe` and supported desktop bundles. On Windows, select `DeepSeek Harness.exe` for the desktop app. A catalog can appear even without an active account. Check provider pricing before sending.
+- **Claude Code** — Use version 2.1.268 or later. Sign in with `claude auth login` and choose 验证登录并启用对话. Use the tool default or save preferred model IDs. Corvix checks the account before each send. Verify again after changing the account or executable. Account usage rules apply.
+
+![Two follow-up messages in DeepSeek Harness after switching from Claude Code. Replies use an offline fixture.](docs/assets/desk-terminal-chat.png)
+
+Each turn starts in a fresh empty directory. Across restarts, Corvix includes up to six completed text exchanges from this chat for the same connection and model, capped at 24,000 characters of history. Local CLI settings still apply. Corvix excludes project files and Skills and denies tool access. If a request ends without a clear result, check usage before choosing whether to retry.
+
+[Shared settings](docs/assets/desk-terminal-multi.png) · [Desktop checks and limitations](docs/product/acceptance.en.md#terminal-chat)
 
 ### Antigravity scope
 
@@ -376,7 +389,7 @@ Limits to be aware of:
 - Tested on an Apple silicon Mac and a GitHub-hosted Windows x64 runner. Installation and upgrade on a Windows 11 PC and a second Mac still need verification.
 - API chat and review use Chat Completions-compatible services. The canvas uses the media endpoints described above.
 - API reviews and remote model checks in Settings read `https_proxy`/`HTTPS_PROXY` and `no_proxy`/`NO_PROXY` from the app launch environment. Lowercase takes precedence. An empty `https_proxy` disables the proxy. Loopback and matching exceptions connect directly. Corvix does not read macOS network settings for this feature. Project chat, canvas, media and local CLIs keep their existing network behavior.
-- Claude Code can be selected in the settings but has not been verified with the real tool.
+- On macOS, we verified real DeepSeek Harness catalog discovery and the signed-out Claude Code prompt. Multi-turn messages used offline fixtures for both tools. Live model replies and billing remain unverified.
 - Codex conversations rely on an interface that Codex marks as experimental. It was verified with codex-cli 0.179.0 and may need changes after an upgrade.
 - The T08 / #35 validation used the real Codex CLI `0.180.0-alpha.5.1` and the public GitHub Skill `obra/superpowers/systematic-debugging` locked to commit `522986d`. The GitHub preview, `SKILL.md` display, install, update check, removal, content-change auto-disable and failure recovery were checked in a Computer Use macOS window. The Codex round read a Skill attachment through the isolated Skill copy. `read_skill_file` is an internal tool for the built-in API agent, while Codex CLI reads the read-only Skill copy directly. Only public repositories are supported.
 - [List prices and coverage](docs/usage-pricing.md) were checked on 2026-12-26. USD estimates may lag provider prices. Check OpenRouter charges against its statement and Corvix credits separately in the account ledger.

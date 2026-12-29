@@ -4,6 +4,19 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="terminal-chat"></a>
+
+## DeepSeek Harness and Claude Code multi-turn text chat
+
+[#249](https://github.com/iquhe/corvix/issues/249) · [#250](https://github.com/iquhe/corvix/issues/250) · [b417c9e](https://github.com/iquhe/corvix/commit/b417c9ece5b28c9800b5da0e3ff03732a4c6297a) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52478599186)
+
+- **Installed tools** — On 2026-12-29, Computer Use opened an isolated macOS arm64 build. Corvix found DeepSeek Harness Desktop 0.3.0-rc.2 and read `deepseek-official / deepseek-v4-flash` over ACP on explicit connection. Claude Code 2.1.351 was signed out. Verification suggested `claude auth login`. A startup check with empty input and networking disabled exited successfully. No prompts went to either live model. Generation and billing remain unverified.
+- **Offline conversations** — In the desktop UI, select lab from two providers offering the same model. Confirm and send two messages. Switch to Claude Code sonnet, confirm again and restart between the first and second messages. The fixtures recorded only the matching first exchange in each follow-up. All four empty working directories were removed and earlier replies retained their original authors. A separate interrupted turn showed an uncertain outcome. Previewing and cancelling a retry produced no duplicate request.
+- **Scope** — Fresh processes reconstruct up to six completed text exchanges from local history. Corvix never resumes a native CLI session or retries automatically. It rejects tool permission requests and provides no project file or command access. The CLI retains its own local permissions. Windows tests used native EXE fixtures on a standard x64 runner. No third-party accounts were tested on a physical Windows computer.
+- **Regression** — macOS passed 1164 Node tests with 7 skipped and 20 Electron scripts including desktop reopening. Windows passed 77 Node tests, 7 packaging tests, installation, upgrade, rollback, stopping and reopening. Windows skipped one macOS process-group test. Both independent reviewers cleared the fixes for streamed tool requests, inherited write access after changing the default executor, and Windows launcher handling. Computer Use on Mac also verified tool rejection, invalid model ID feedback, and sending after the global switch. The Windows path alias test simulated OS path resolution. Two earlier CI attempts stalled during installation for an undetermined reason. The results above come from a full rerun of the unchanged workflow on the reviewed commit.
+- **Reproduce** — Build the Windows host first with `node scripts/windows/build-host.cjs`. Run `node --test test/terminal-chat.test.mjs test/acp.test.mjs` on either platform. On macOS also run `node --test test/ui-view.test.mjs`. After `npm run build`, run `node scripts/start.cjs test/desktop.smoke.cjs --cx-test=desktop-dialog` to check bundle discovery in Electron. Repeat with `--reopen`.
+- [Live catalog](../assets/desk-terminal-discovery.png) · [Offline settings](../assets/desk-terminal-multi.png) · [Offline chat](../assets/desk-terminal-chat.png)
+
 <a id="acp"></a>
 
 ## Antigravity text chat over ACP v1

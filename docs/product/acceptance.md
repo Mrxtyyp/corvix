@@ -4,6 +4,19 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="terminal-chat"></a>
+
+## DeepSeek Harness 与 Claude Code 多轮文字对话
+
+[#249](https://github.com/iquhe/corvix/issues/249) · [#250](https://github.com/iquhe/corvix/issues/250) · [b417c9e](https://github.com/iquhe/corvix/commit/b417c9ece5b28c9800b5da0e3ff03732a4c6297a) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52478599186)
+
+- **真实工具**　2026-12-29 在 macOS arm64 用 Computer Use 打开隔离的 Corvix。DeepSeek Harness 0.3.0-rc.2 桌面版自动发现后完成 ACP 协商，返回 `deepseek-official / deepseek-v4-flash`。仅在设置点连接时读取目录。Claude Code 2.1.351 未登录，点击验证后提示 `claude auth login`。禁网空目录中以空输入检查启动参数，进程正常退出。没有向这两款真实模型发送问题，没有验证上游生成和计费。
+- **离线多轮**　用 Computer Use 选择同名模型中的 lab 服务，确认接收方后发送两轮。切换 Claude Code 的 sonnet 重新确认，首轮完成后重启，再问第二轮。检查替身实际收到的文字，第二轮只携带各自的首轮记录，四个空工作目录已清理。之前的回复保留原署名。另测慢响应时停止、提示结果未知、预览重试后取消。被中断的问题只发送了一次。
+- **恢复与边界**　每轮启动独立进程，从本机历史恢复最近最多六轮已完成文字。不复用 CLI 原生会话，不自动重发。拒绝工具权限请求，未授权项目文件和命令能力。工具自身的本机权限依然适用。Windows 使用标准 x64 运行器和原生 EXE 替身，未在 Windows 物理设备上登录第三方账号。
+- **回归**　Mac Node 1164 项通过、7 项跳过，20 个 Electron 脚本通过，含桌面重开。Windows Node 77 项、打包清单 7 项、安装升级回滚、停止与重开通过。Windows 跳过 1 项 macOS 进程组测试。首轮独立复核提出流式工具块漏拦、旧写权限对话跟随全局 Claude 后卡住及 Windows 入口不一致。修复后测试与架构两岗均复验通过。Mac 另用 Computer Use 复验拒绝流式工具、错误模型 ID、旧对话切换全局工具后正常发送。Windows 的路径别名测试模拟系统解析结果。两次早期运行在安装步骤停滞，原因未确认。上述结果来自同一修复提交使用原工作流的完整重跑。
+- **复现**　Windows 先运行 `node scripts/windows/build-host.cjs`。两端可运行 `node --test test/terminal-chat.test.mjs test/acp.test.mjs`。Mac 另跑 `node --test test/ui-view.test.mjs`。运行 `npm run build` 后用 `node scripts/start.cjs test/desktop.smoke.cjs --cx-test=desktop-dialog` 验证桌面包资源识别，再用同一命令加 `--reopen` 重开。
+- [真实目录](../assets/desk-terminal-discovery.png) · [离线设置](../assets/desk-terminal-multi.png) · [离线续聊](../assets/desk-terminal-chat.png)
+
 <a id="acp"></a>
 
 ## Antigravity 项目文字对话与 ACP v1

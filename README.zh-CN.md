@@ -189,8 +189,8 @@ npm start
 
 - **图片和视频**各有一个可选的默认模型。可以手填 ID，或点“读取模型列表”查询公开的 `/images/models` 和 `/videos/models`，查询不带密钥。画布生成需要兼容这些目录和相应的 `/images`、`/videos` 接口，手填 ID 仍需通过能力校验。新卡片优先使用列表里第一个已绑定密钥且配置了同类模型的服务。已有卡片可在右栏自行选择服务和模型。
 - **对话模型**可点击“读取对话模型”并确认接收地址，随后搜索并勾选。完整 ID 匹配项排在最前。每页最多显示 100 项，翻页和更换搜索词都会保留已选模型。此操作只请求一次 `GET /models`，有密钥时携带该服务的密钥，不包含项目或对话。仅在地址匹配时复用已存密钥。也可每行手填一个 ID，最多 20 个，首行为默认模型。只配置媒体模型的服务不出现在对话列表中。
-- **[终端智能体](docs/assets/desk-terminal-agents.png)**　打开「模型与工具 → 终端智能体」，点刷新，展开 Codex 或 Claude Code。留空自动查找，也可浏览选择可信的可执行文件。Windows 只接受本机原生 `.exe`。保存后会检测版本和登录状态，不提交模型请求。
-- **只配置一次**　Codex 和 Claude Code 每个入口可填最多 20 个模型 ID，每行一个。留空使用工具默认模型。Codex 可用于成员、项目对话、执行和复核。Claude Code 支持单次执行和复核。切换 Codex 路径后，发送前需重新确认接收方。
+- **[终端智能体](docs/assets/desk-terminal-agents.png)**　打开「模型与工具 → 终端智能体」，点刷新，展开要用的工具。留空自动查找，也可浏览选择可信的可执行文件。Windows 只接受本机原生 `.exe`。保存后会检测版本和登录状态，不提交模型请求。
+- **只配置一次**　Codex 和 Claude Code 每个入口可填最多 20 个模型 ID，每行一个。留空使用工具默认模型。Codex 可用于成员、项目对话、执行和复核。Claude Code 保留单次执行和复核，验证登录后还能在项目对话里选择。切换 Codex 路径后，发送前需重新确认接收方。
 - **Antigravity 项目对话**　安装 [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli) 并在本机完成 `agy login`。在「终端智能体」展开 Antigravity，点击「连接并读取模型」。进入「项目对话」，用底部选择器选模型，核对程序、接收方和用量后点「同意，继续」。连接和同意都不会替你发送问题。Windows 请选择原生 `agy.exe`。
 - **停用与恢复**　停用后保留路径、模型和原绑定，新选择中隐藏该入口。任务占用时会显示来源，待结束或核实后再修改。重新启用无需重填，已失效的任务预览仍需重新确认。
 - 保存不会发起生成或收费检测。开发态配置按工作树分别保存。旧版执行与复核采用不同路径时会保留两项。旧程序无法识别新的 `cliCatalog` 和岗位权限，避免用旧程序覆盖配置或继续岗位对话。
@@ -200,6 +200,19 @@ npm start
 [模型服务配置截图](docs/assets/desk-models.png) · [双端验收记录](docs/product/acceptance.md#a24)
 
 [查看模型服务、CLI 和岗位设置总览](docs/assets/corvix-alpha-models.png)
+
+### 用 DeepSeek Harness 或 Claude Code 连续追问
+
+只需在「模型与工具 → 终端智能体」设置一次。回到**项目对话**，在输入框下方选择工具和模型，核对接收方后点「同意，继续」。然后手动发送第一条消息。
+
+- **DeepSeek Harness**　使用本机已配置的 Harness。点「连接并读取模型」，按服务商和模型名选择。支持独立 `dsh`、Windows 原生 `dsh.exe` 和可识别的桌面版。Windows 手选桌面版时选择 `DeepSeek Harness.exe`。能读取目录不代表已登录或有免费额度，发送前请核对服务商计费。
+- **Claude Code**　需要 2.1.268 或更高版本。用 `claude auth login` 登录后点「验证登录并启用对话」。使用默认模型即可，也可保存常用模型 ID。每次发送前会核对登录账号。更换账号或程序后需重新验证。用量按登录账户的规则计算。
+
+![从 Claude Code 切到 DeepSeek Harness 后连续追问，回复来自离线替身。](docs/assets/desk-terminal-chat.png)
+
+每轮从临时空目录开始。Corvix 仅附带本对话中同一连接、同一模型最近最多 6 轮已完成的文字，合计不超过 24,000 字符。重启后可继续追问。工具的本机配置仍然生效。Corvix 不附带项目文件或 Skills，不开放工具操作。中断后若结果未知，请先核实用量，再决定是否重试。
+
+[统一设置截图](docs/assets/desk-terminal-multi.png) · [双端验收和未覆盖项](docs/product/acceptance.md#terminal-chat)
 
 ### Antigravity 的使用边界
 
@@ -375,7 +388,7 @@ npm start
 - Mac 在 Apple 芯片设备验收。Windows x64 已在 GitHub 托管运行器上测试，Windows 11 用户电脑、其他 Mac 的首次安装和升级仍待验证。
 - 对话与复核使用 Chat Completions 兼容接口，画布使用上文所述的媒体接口。
 - API 复核和设置页的远程检测会读取启动应用时传入的 `https_proxy`/`HTTPS_PROXY` 和 `no_proxy`/`NO_PROXY`。小写优先，`https_proxy` 设为空字符串可关闭代理。回环地址和匹配例外规则的目标直连。Corvix 不会为此读取 macOS 网络设置。项目对话、画布、媒体和本机 CLI 保持原有的连接方式。
-- 设置里可以选 Claude Code，但还没有用真实的 Claude Code 验证过。
+- 本轮在 Mac 上验证了 DeepSeek Harness 真实目录和 Claude Code 未登录提示。两款工具的多轮消息均使用离线替身验证，真实模型回复和计费尚未验证。
 - Codex 的多轮对话用的是它标为实验性的接口，在 codex-cli 0.179.0 上验证过，升级后可能要调整。
 - T08 / #35 已使用真实 Codex CLI `0.180.0-alpha.5.1` 和公开 GitHub Skill `obra/superpowers/systematic-debugging` 做过验证，来源锁定提交 `522986d`。Computer Use 真机检查了 GitHub 预览、`SKILL.md` 展开、安装、更新检查、移走、内容变化自动停用和失败恢复。Codex 回合通过隔离的技能副本读取了附件。`read_skill_file` 是内置 API 智能体的内部工具，Codex CLI 按设计直接读取只读的 Skill 副本。只支持公开仓库。
 - [标准价与覆盖清单](docs/usage-pricing.md)于 2026-12-26 核对。美元估算可能落后于公开价格，OpenRouter 扣费请查服务账单，Corvix 积分请另查账号流水。
