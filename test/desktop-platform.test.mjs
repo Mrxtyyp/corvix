@@ -30,13 +30,14 @@ test('切换系统不应让 Windows 查到 macOS 的 DMG', async t => {
   const { desktop, preferences } = require('../runtime/updates.cjs')
   preferences(root).save({channel:'beta',auto:true})
   let sent = 0
-  const api = desktop({root, bundle:null, platform:'win32', version:'0.2.0-beta.1', notify(){},
+  const api = desktop({root, bundle:null, platform:'win32', windowsBuild:'200.5.19', version:'0.2.0-beta.1', notify(){},
     request:async()=>{sent++; return Response.json({available:false})}})
   t.after(()=>api.close())
   await api.action('check')
   assert.equal(sent,0)
   assert.equal(api.view().canInstall,false)
   assert.equal(api.view().auto,false)
+  assert.equal(api.view().build,'200.5.19')
 })
 
 test('Windows 本地数据和工作树的路径不能指向共享、设备或备用数据流', () => {

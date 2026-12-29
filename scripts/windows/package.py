@@ -58,6 +58,12 @@ def main():
         (resources/'default_app.asar').unlink()
         app = resources/'app'
         expected = payload(src, app, commit)
+        # 同一产品版本可以有多个构建，用户核对覆盖升级时需要与 MSI 一致的三段编号。
+        package = app/'package.json'
+        info = json.loads(package.read_bytes())
+        info['windowsBuild'] = build
+        package.write_text(json.dumps(info, indent=2) + '\n', encoding='utf-8')
+        expected['package.json'] = digest(package)
         host = app/'runtime/CorvixHost.exe'
         host.write_bytes((src/'.cache/CorvixHost.exe').read_bytes())
         expected['runtime/CorvixHost.exe'] = digest(host)

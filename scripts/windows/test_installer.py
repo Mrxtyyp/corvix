@@ -39,6 +39,23 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(len(tree.findall('.//{*}File')),5)
         self.assertTrue(tree.findall('.//{*}Dialog'))
 
+    def test_installation_does_not_replace_an_unmanaged_shortcut_or_application(self):
+        root = self.tree()
+        search = {item.attrib['Name'] for item in root.findall('.//{*}FileSearch')}
+        self.assertEqual(search, {'Corvix.exe','Corvix.lnk'})
+        collision = next(x.text for x in root.findall('.//{*}Product/{*}Condition') if 'CXEXISTING' in x.text)
+        for prop in ['CXOLDER', 'CXEXISTING', 'CXDESKLINK', 'CXMENULINK']:
+            self.assertIn(prop, collision)
+        self.assertTrue(all(s.get('Target') == '[#DesktopExe]' for s in root.findall('.//{*}Shortcut')))
+        self.assertTrue(all(not s.get('Arguments') for s in root.findall('.//{*}Shortcut')))
+        self.assertIsNone(root.find(".//{*}CustomAction[@Id='TestRollback']"))
+
+    def test_wrong_build_number_is_refused_before_compilation(self):
+        p = self.dist/'resources/app/package.json'
+        p.write_text('{"version":"0.2.0-beta.1","buildCommit":"'+('a'*40)+'","windowsBuild":"200.5.18"}')
+        with self.assertRaisesRegex(ValueError,'版本不符'):
+            installer.build_msi(self.dist,'200.5.19','a'*40,'0.2.0-beta.1',self.dist.parent)
+
     def test_upgrade_and_rollback(self):
         old, new = self.tree(), self.tree('200.5.20','b'*40)
         product = lambda t: t.find('.//{*}Product')

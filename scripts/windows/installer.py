@@ -88,14 +88,19 @@ def author(dist, build, commit, version):
 def build_msi(dist, build, commit, version, output):
     target = output/f'Corvix-{build}-{commit[:7]}-win32-x64-setup.msi'
     check(not target.exists() and not target.with_suffix('.msi.sha256').exists(), '同名 MSI 或摘要已存在')
+    meta = json.loads((dist/'resources/app/package.json').read_bytes())
+    check(meta['buildCommit'] == commit and meta['version'] == version and
+          meta['windowsBuild'] == build, '安装源和构建版本不符')
+    return compile_msi(author(dist, build, commit, version), target)
+
+
+def compile_msi(document, target):
     tools = Path(os.environ.get('WIX',r'C:\Program Files (x86)\WiX Toolset v3.14'))/'bin'
     check(tools.is_absolute() and all((tools/x).is_file() for x in ('candle.exe','light.exe')),
           '请安装 WiX Toolset 3.14.1 并设置 WIX 指向安装根目录')
-    meta = json.loads((dist/'resources/app/package.json').read_bytes())
-    check(meta['buildCommit']==commit and meta['version']==version, '安装源和构建版本不符')
-    with tempfile.TemporaryDirectory(dir=output) as temp:
+    with tempfile.TemporaryDirectory(dir=target.parent) as temp:
         tmp = Path(temp)
-        ET.ElementTree(author(dist,build,commit,version)).write(tmp/'app.wxs',encoding='utf-8',xml_declaration=True)
+        ET.ElementTree(document).write(tmp/'app.wxs',encoding='utf-8',xml_declaration=True)
         common = ['-nologo','-ext','WixUtilExtension']
         subprocess.run([tools/'candle.exe',*common,'app.wxs'],cwd=tmp,check=True)
         subprocess.run([tools/'light.exe',*common,'-ext','WixUIExtension','-cultures:zh-cn',

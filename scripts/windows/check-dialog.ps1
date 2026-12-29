@@ -12,16 +12,18 @@ $buttons = [Windows.Automation.PropertyCondition]::new([Windows.Automation.Autom
 $approved = $false
 $finished = $false
 $seen = [Collections.Generic.HashSet[string]]::new()
-for ($i=0; $i -lt 300 -and !$client.HasExited; $i++) {
+for ($i=0; $i -lt 140 -and !$client.HasExited; $i++) {
   Start-Sleep -Milliseconds 250
+  $client.Refresh()
   $windows = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,$process)
+  if ($i -in @(5,20,60)) { Write-Host "MSI foreground handle $($client.MainWindowHandle) title $($client.MainWindowTitle) windows $($windows.Count)" }
   foreach ($window in $windows) {
     try {
       $title = $window.Current.Name
-      if ($title -notmatch 'Corvix') { continue }
+      if ($seen.Add("Window $title")) { Write-Host "MSI window $title" }
       foreach ($button in $window.FindAll([Windows.Automation.TreeScope]::Descendants,$buttons)) {
         $label = $button.Current.Name
-        $null = $seen.Add($label)
+        if ($seen.Add($label)) { Write-Host "MSI button $label" }
         if (!$button.Current.IsEnabled) { continue }
         if (!$approved -and $title -eq 'Corvix 安装程序' -and $label -eq '安装') {
           $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()

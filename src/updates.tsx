@@ -32,8 +32,8 @@ export function About({ state }: { state?: Update }) {
   const [error, setError] = useState('')
   if (windows) return <section className="update-panel" aria-label="版本与更新">
     <header><img src={logo} alt="" /><div><h3>Corvix</h3>
-      <p>{__CORVIX_VERSION__} · Windows x64 · 开发预览</p></div></header>
-    <p>请退出后再更换程序文件。项目和设置保存在本机用户目录。</p>
+      <p>{__CORVIX_VERSION__}{state?.build && ' · 构建 ' + state.build} · Windows x64 · 开发预览</p></div></header>
+    <p>升级前请保存工作并退出 Corvix，再双击新版 MSI。卸载会保留本机项目、画布和设置。</p>
   </section>
   const request = async (op: string, value?: string | boolean) => {
     setError('')

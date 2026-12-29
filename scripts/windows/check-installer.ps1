@@ -40,7 +40,7 @@ function Assert-Installed($Package) {
   if ($entry.Count -ne 1 -or $entry[0].DisplayVersion -ne $Package.Name.Split('-')[1]) { throw '卸载登记或版本错误' }
   if (!(Test-Path $exe) -or !(Test-Path (Join-Path $root 'resources\app\runtime\CorvixHost.exe'))) { throw '安装缺少程序' }
   $meta = Get-Content -Raw $manifest | ConvertFrom-Json
-  if ($meta.buildCommit.Substring(0,7) -cne $Package.Name.Split('-')[2]) { throw '程序仍是旧版' }
+  if ($meta.windowsBuild -ne $entry[0].DisplayVersion -or $meta.buildCommit.Substring(0,7) -cne $Package.Name.Split('-')[2]) { throw '程序仍是旧版' }
   $shell = New-Object -ComObject WScript.Shell
   foreach ($link in $links) {
     if (!(Test-Path $link) -or $shell.CreateShortcut($link).TargetPath -ne $exe) { throw '快捷方式缺失或路径不符' }
@@ -85,7 +85,7 @@ foreach ($file in @($exe)+$links) {
   if ([IO.File]::ReadAllText($file) -cne $probe) { throw '同名文件被覆盖' }
   [IO.File]::Delete($file)
 }
-& "$PSScriptRoot/check-dialog.ps1" -Package $old.FullName
+Invoke-InstallTest '/i' $old.FullName 'first'
 $oldId = Assert-Installed $old
 if (!(Test-Path $legacy)) { throw '缺少待清理的旧资源' }
 $app = Start-Installed
@@ -109,6 +109,13 @@ function Assert-Retained {
   $now = @($files | ForEach-Object { (Get-FileHash $_).Hash })
   if (($now -join ',') -ne ($hashes -join ',')) { throw '用户数据或非受管文件已变化' }
 }
+$before = (Get-FileHash $exe).Hash
+Invoke-InstallTest '/i' (Join-Path $env:RUNNER_TEMP 'corvix-baseline\rollback.msi') 'rollback' 1603
+$trace = Join-Path $env:RUNNER_TEMP 'installer-rollback.log'
+if (!(Select-String -Path $trace -Encoding Unicode -Pattern 'Action start .*TestRollback' -Quiet)) { throw '失败没有发生在预期的回滚点' }
+if ((Assert-Installed $old) -ne $oldId -or (Get-FileHash $exe).Hash -ne $before -or !(Test-Path $legacy)) { throw '升级失败没有恢复旧版' }
+Assert-Retained
+Assert-Canvas
 Invoke-InstallTest '/i' $new.FullName 'upgrade'
 $newId = Assert-Installed $new
 if ($newId -eq $oldId -or (Test-Path $legacy)) { throw '旧产品或旧资源未清理' }

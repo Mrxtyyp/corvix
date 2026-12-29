@@ -177,10 +177,10 @@ function create({ current, prefs, install, notify, confirm, commit, request = fe
   } }
 }
 
-function desktop({ bundle, root, version, platform = process.platform, ...hooks }) {
+function desktop({ bundle, root, version, windowsBuild, platform = process.platform, ...hooks }) {
   // 服务端尚未发布 Windows 通道，不发送 Mac 的检查请求，也不接收旧的自动检查偏好。
   if (platform === 'win32') {
-    const view = () => ({ version, phase: 'idle', channel: 'stable', auto: false, canInstall: false })
+    const view = () => ({ version, build: windowsBuild, phase: 'idle', channel: 'stable', auto: false, canInstall: false })
     return { view, action: view, close() {} }
   }
   let current = { version, build: '0.0.0' }, install

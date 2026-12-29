@@ -251,6 +251,7 @@ async function start() {
   updater = updateAPI.desktop({
     bundle: installed && process.platform === 'darwin' ? path.resolve(process.execPath, '../../..') : null,
     root, version: app.getVersion(),
+    windowsBuild: windows && app.isPackaged ? require('../package.json').windowsBuild : undefined,
     notify: value => { if (win && !win.isDestroyed()) win.webContents.send('update', value) },
     confirm: release => dialog.showMessageBoxSync(win, {
       type: 'question', buttons: ['更新并重启', '稍后'], defaultId: 1, cancelId: 1,

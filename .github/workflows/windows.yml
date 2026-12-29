@@ -8,6 +8,19 @@ permissions:
   contents: read
 
 jobs:
+  dialog:
+    runs-on: windows-2025
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: 检查 MSI 文件关联和安装确认页
+        run: |
+          python -B scripts/windows/previous.py --dialog-test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/windows/check-dialog.ps1 -Package (Join-Path $env:RUNNER_TEMP 'dialog.msi')
+
   windows:
     runs-on: windows-2025
     timeout-minutes: 15
