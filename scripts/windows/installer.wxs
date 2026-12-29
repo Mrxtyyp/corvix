@@ -14,6 +14,24 @@
     <Condition Message="请在当前用户下安装 Windows x64 版本。">VersionNT64 AND NOT ALLUSERS</Condition>
     <Condition Message="已安装相同或更高版本，不能降级。">Installed OR NOT CXNEWER</Condition>
 
+    <!-- 未由本产品登记的同名程序或快捷方式，不可当作可覆盖的旧版本。 -->
+    <Property Id="CXEXISTING">
+      <DirectorySearch Id="ExistingDir" Path="[LocalAppDataFolder]Programs\Corvix" Depth="0">
+        <FileSearch Id="ExistingApp" Name="Corvix.exe"/>
+      </DirectorySearch>
+    </Property>
+    <Property Id="CXDESKLINK">
+      <DirectorySearch Id="ExistingDesktop" Path="[DesktopFolder]" Depth="0">
+        <FileSearch Id="DesktopLink" Name="Corvix.lnk"/>
+      </DirectorySearch>
+    </Property>
+    <Property Id="CXMENULINK">
+      <DirectorySearch Id="ExistingMenu" Path="[ProgramMenuFolder]" Depth="0">
+        <FileSearch Id="MenuLink" Name="Corvix.lnk"/>
+      </DirectorySearch>
+    </Property>
+    <Condition Message="目标位置有其他同名程序或快捷方式，请先核对并移走。">Installed OR CXOLDER OR NOT (CXEXISTING OR CXDESKLINK OR CXMENULINK)</Condition>
+
     <!-- 只查询进程，禁止发关闭消息、终止或主动重启。检测和拒绝均早于卸载旧版。 -->
     <util:CloseApplication Id="CheckDesktop" Target="Corvix.exe" Property="CXDESKTOP"
         CloseMessage="no" ElevatedCloseMessage="no" RebootPrompt="no"/>

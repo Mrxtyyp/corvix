@@ -75,7 +75,17 @@ foreach ($file in @($root,$data,$log)+$links) {
 if (Get-CorvixEntry) { throw '存在其他安装，停止' }
 $old = Get-TestPackage (Join-Path $env:RUNNER_TEMP 'corvix-baseline')
 $new = Get-TestPackage 'release'
-Invoke-InstallTest '/i' $old.FullName 'first'
+# 普通同名文件必须拒绝覆盖，探针只操作刚才确认不存在、由本次测试独占创建的路径。
+$probe = [guid]::NewGuid().ToString()
+foreach ($file in @($exe)+$links) {
+  [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file)) | Out-Null
+  $stream = [IO.File]::Open($file, 'CreateNew', 'Write')
+  try { $stream.Write([Text.Encoding]::ASCII.GetBytes($probe),0,$probe.Length) } finally { $stream.Dispose() }
+  Invoke-InstallTest '/i' $old.FullName ('collision-' + [IO.Path]::GetRandomFileName()) 1603
+  if ([IO.File]::ReadAllText($file) -cne $probe) { throw '同名文件被覆盖' }
+  [IO.File]::Delete($file)
+}
+& "$PSScriptRoot/check-dialog.ps1" -Package $old.FullName
 $oldId = Assert-Installed $old
 if (!(Test-Path $legacy)) { throw '缺少待清理的旧资源' }
 $app = Start-Installed
@@ -83,8 +93,14 @@ Invoke-InstallTest '/i' $new.FullName 'busy-upgrade' 1603
 if ($app.HasExited -or (Assert-Installed $old) -ne $oldId) { throw '升级不得中断任务或破坏旧版' }
 Close-Installed $app
 $profile = Join-Path $data 'local'
-$sample = Join-Path $profile '用户的画布样本.txt'
-[IO.File]::WriteAllText($sample,[guid]::NewGuid().ToString())
+$canvasId = node scripts/windows/check-canvas.cjs
+if ($LASTEXITCODE -or $canvasId -notmatch '^[0-9a-f-]{36}$') { throw '创建测试画布失败' }
+$sample = Join-Path $profile "canvases\$canvasId\canvas.json"
+function Assert-Canvas {
+  $id = node scripts/windows/check-canvas.cjs $canvasId
+  if ($LASTEXITCODE -or $id -ne $canvasId) { throw '旧画布无法重开' }
+  Write-Host 'Canvas reopen OK'
+}
 $keep = Join-Path $root '用户自存的文件.txt'
 [IO.File]::WriteAllText($keep,[guid]::NewGuid().ToString())
 $files = @($sample,$keep,(Join-Path $data 'location.json'),(Join-Path $profile 'state.db'))
@@ -97,6 +113,7 @@ Invoke-InstallTest '/i' $new.FullName 'upgrade'
 $newId = Assert-Installed $new
 if ($newId -eq $oldId -or (Test-Path $legacy)) { throw '旧产品或旧资源未清理' }
 Assert-Retained
+Assert-Canvas
 Invoke-InstallTest '/i' $old.FullName 'downgrade' 1603
 if ((Assert-Installed $new) -ne $newId) { throw '旧构建覆盖了新构建' }
 $app = Start-Installed
@@ -112,6 +129,7 @@ Invoke-InstallTest '/i' $new.FullName 'reinstall'
 Assert-Retained
 $id = Assert-Installed $new
 Close-Installed (Start-Installed)
+Assert-Canvas
 $hashes[3] = (Get-FileHash $files[3]).Hash
 Invoke-InstallTest '/x' $id 'finish'
 Assert-Retained

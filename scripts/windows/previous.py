@@ -5,7 +5,8 @@ import subprocess
 import sys
 from zipfile import ZipFile
 
-from installer import PROJECT, build_msi, check, digest
+from installer import build_msi
+from dmg import PROJECT, check, digest
 
 BASE = 'c5bfde40d114ef02593c9648a728faff8886cd46'
 

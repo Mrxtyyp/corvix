@@ -22,6 +22,11 @@ class InstallerTests(unittest.TestCase):
         doc = installer.author(self.dist, version, commit, '0.2.0-beta.1')
         return ET.fromstring(ET.tostring(doc))
 
+    def test_baseline_module_loads(self):
+        import previous
+        self.assertTrue((previous.PROJECT/'runtime/main.cjs').is_file())
+        self.assertEqual(len(previous.BASE),40)
+
     def test_scope_and_shortcuts(self):
         tree = self.tree()
         self.assertEqual(tree.find('.//{*}Package').get('InstallScope'), 'perUser')
