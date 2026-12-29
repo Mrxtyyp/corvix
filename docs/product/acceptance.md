@@ -4,6 +4,21 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="interactive-terminal"></a>
+
+## Git 项目内嵌交互终端
+
+[#251](https://github.com/iquhe/corvix/issues/251) · [46a8207](https://github.com/iquhe/corvix/commit/46a820707b0e34377a903206134f63ec8f0685eb) · [Windows x64 CI](https://github.com/iquhe/corvix/actions/runs/52489088544)
+
+- **入口**　在终端智能体中设置首选方式。新建普通 Git 对话，默认 CLI 只提供启动预览。取消后回到聊天，无新进程。手动打开需再次确认程序与工作树。验证旧批准、已作废的预览、错误会话号和变更的程序均不能启动原请求。
+- **Mac 实际操作**　Computer Use 在 Apple 芯片 Mac 上打开隔离工作台和临时签名应用，使用中文项目名及带空格的可执行路径。确认真实 PTY 的中文输入和回显，多行粘贴取消、返回前取消退出、明确结束、应用关闭回收进程。聊天仍单独要求同意。使用本机离线程序验证，不把示例回复作为真实模型生成证据。
+- **Windows**　标准 x64 运行器通过独立 ConPTY 进程和 Electron 工作台回归。早期子进程继承宿主管道，首次诊断显示输入、输出、错误三个流均非 TTY。调整启动信息后，三者均为 TTY，已收到首屏与键盘回执。确认中文回显、终端行列变化、停止、异常退出与调度连接断开后回收。
+- **边界**　普通文件夹、历史、成员和团队任务没有本入口。程序使用自己的本机配置和权限，工作树不能限制其全部文件或网络访问。客户端未向真实模型发送消息，未验证真实订阅会话或 Windows 实体机上的输入法选词。Windows 测试包未做发行签名，Mac 测试包未提交 Apple 公证。Mac 上的 DeepSeek Harness 桌面版拒绝加载 `tui` 配置，继续保留其 ACP 文字入口。
+- **修复复验**　Mac 上长粘贴时可继续回显。验证 4 KB 至接近 64 KB 输入、程序退出时排空尾部输出、终止同终端会话内的后台进程组。停用后恢复、换路径后改回和刷新均作废旧预览。Claude 改路径时清除默认开启 CLI 的偏好。手动破坏本地配置导致程序指纹缺失时，可能仍看到不可用提示，无法自动启动。
+- **结果**　Mac 全量 1,177 项通过、8 项 Windows 专项跳过。21 个 Electron 脚本共运行 22 次，包含工作台重开。临时签名 DMG 构建、应用校验和随包终端回显通过。Windows 运行器通过 10 项 ConPTY 测试、77 项其他 Node 测试、7 项打包测试及 MSI 安装、覆盖升级、回滚与卸载保留数据。首次安装步骤停滞，采用相同提交的完整重跑结果。测试与架构独立复验均通过。
+- **复现**　安装依赖与锁定的 Electron 后运行 `npm run build`。Windows 先运行 `node scripts/windows/build-host.cjs`。两端使用 `node --test test/interactive.test.mjs` 和 `node scripts/start.cjs test/interactive.electron.cjs --cx-test=desktop-localpty`，重复桌面测试时换一个空测试档名。
+- [终端智能体设置](../assets/desk-pty-settings.png) · [终端实测](../assets/desk-pty-session.png)
+
 <a id="terminal-chat"></a>
 
 ## DeepSeek Harness 与 Claude Code 多轮文字对话

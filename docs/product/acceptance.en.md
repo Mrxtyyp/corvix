@@ -4,6 +4,21 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="interactive-terminal"></a>
+
+## Embedded terminal in Git projects
+
+[#251](https://github.com/iquhe/corvix/issues/251) · [46a8207](https://github.com/iquhe/corvix/commit/46a820707b0e34377a903206134f63ec8f0685eb) · [Windows x64 CI](https://github.com/iquhe/corvix/actions/runs/52489088544)
+
+- **Opening a terminal** — Set an opening preference in Terminal agents. New Git project chats show a launch preview when CLI is the default. Cancelling returns to chat without starting a process. A manual launch needs a fresh confirmation of the executable and worktree. Previous chat approvals, spent tokens, a mismatched session and a replaced binary cannot authorize it.
+- **Mac desktop** — Computer Use exercised an isolated Apple silicon workbench and an ad hoc signed app with a Chinese project name and a program path containing spaces. Checks covered Chinese input and echo, cancelling multiline paste, cancelling an exit, ending the session and closing the app with a live process. Chat still required its own consent. A local test program provided the responses.
+- **Windows** — A standard x64 runner exercised ConPTY and the Electron workbench. An early version inherited the host pipes. After the startup fix, all three standard streams reported a TTY. Checks covered the initial screen, input, Chinese text, resizing, stopping, abnormal exits and cleanup on disconnect.
+- **Limits** — This entry is unavailable in plain folders, historical versions, role chats and team tasks. A worktree does not confine the program's filesystem or network permissions. No prompts were sent to live models. Subscription conversations, candidate selection with a physical Windows IME, Windows signing and Apple notarization were outside this run. DeepSeek Harness Desktop on this Mac lacked the `tui` profile. Its ACP text chat remains available.
+- **Retest** — Verified Mac echo during 4 KB to nearly 64 KB pastes, tail output after exit and cleanup of background process groups in the same terminal session. Disable and restore, changing a path and changing it back, and refreshing invalidate a pending launch. Changing the Claude path clears the CLI opening preference. A manually damaged configuration with a missing program fingerprint may retain an unavailable preference. It cannot authorize a launch.
+- **Results** — On Mac, 1,177 tests passed with eight Windows cases skipped. All 21 Electron scripts passed across 22 launches including reopening. The ad hoc signed DMG, bundled executable and terminal echo passed local checks. Windows passed 10 ConPTY tests, 77 other Node tests, 7 packaging checks, and MSI installation, upgrade, rollback and data retention after uninstall. An earlier installation step stalled. The linked full rerun used the same commit. Both independent reviewers approved the fixes.
+- **Reproduce** — Install dependencies and the pinned Electron runtime, then run `npm run build`. On Windows first run `node scripts/windows/build-host.cjs`. Run `node --test test/interactive.test.mjs` and `node scripts/start.cjs test/interactive.electron.cjs --cx-test=desktop-localpty`. Use a new profile name for each desktop run.
+- [Shared settings](../assets/desk-pty-settings.png) · [Interactive terminal](../assets/desk-pty-session.png)
+
 <a id="terminal-chat"></a>
 
 ## DeepSeek Harness and Claude Code multi-turn text chat

@@ -89,7 +89,7 @@ Apple 芯片 Mac 的内测构建 `104.5.11` 已使用 Developer ID 签名并通�
 
 ### 在 Mac 上从源码启动
 
-准备 Apple 芯片 Mac、Git、Node.js 22.14 以上和 npm 11 以上。首次安装需要联网下载依赖和 Electron 运行时。
+准备 Apple 芯片 Mac、Git、Xcode 命令行工具、Node.js 22.14 以上和 npm 11 以上。开发启动时会用 Clang 编译本机 PTY 辅助程序。安装包已包含该程序。首次安装需要联网下载依赖和 Electron 运行时。
 
 ```sh
 git clone --branch alpha/integration https://github.com/iquhe/corvix.git
@@ -201,6 +201,20 @@ npm start
 
 [查看模型服务、CLI 和岗位设置总览](docs/assets/corvix-alpha-models.png)
 
+### 在聊天中打开 CLI
+
+![在终端智能体设置里选择新会话的默认方式，使用离线示例](docs/assets/desk-pty-settings.png)
+
+1. 在「模型与工具 → 终端智能体」配置一次可信的本机程序。Codex 和已验证聊天的 Claude Code 可设为新 Git 项目对话的默认打开方式。选择 CLI 后，新对话会先显示启动确认。切换设置不会启动工具或改变已有对话。
+2. 在普通 Git 项目对话里选 Codex、Claude Code 或已连接的 Antigravity，点顶部的 **CLI**。核对程序、模型与工作树，选择「启动 CLI」。不需要重复填写路径或 API Key。DeepSeek Harness 桌面版目前保留 ACP 文字对话。
+3. 在终端内直接输入。多行粘贴前会提示确认。用工具自己的退出方式，或点「返回聊天」并确认结束。重开 Corvix 不会自动重启程序。
+
+![在项目工作树中输入中文，终端内运行本机离线示例](docs/assets/desk-pty-session.png)
+
+终端在该对话的独立 Git 工作树中运行。工具使用自己的账号、权限和本机配置，可能访问文件、联网或产生费用。每次启动单独确认。聊天内容、Skills 和旧的审批不会带进终端。Corvix 不保存终端滚屏内容，也不会根据输出判定任务已完成。工具自身可能保留记录。结束进程无法撤回已提交的请求。macOS 上主动脱离终端会话的后台服务可能继续运行。
+
+[双端验收与限制](docs/product/acceptance.md#interactive-terminal)
+
 ### 用 DeepSeek Harness 或 Claude Code 连续追问
 
 只需在「模型与工具 → 终端智能体」设置一次。回到**项目对话**，在输入框下方选择工具和模型，核对接收方后点「同意，继续」。然后手动发送第一条消息。
@@ -214,7 +228,7 @@ npm start
 
 [统一设置截图](docs/assets/desk-terminal-multi.png) · [双端验收和未覆盖项](docs/product/acceptance.md#terminal-chat)
 
-### Antigravity 的使用边界
+### Antigravity 文字聊天的使用边界
 
 ![在终端智能体中一次连接、读取模型。图中为离线演示。](docs/assets/desk-acp-settings.png)
 

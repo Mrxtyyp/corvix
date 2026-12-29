@@ -89,7 +89,7 @@ Save drafts first. If work is running or its outcome is uncertain, finish it or 
 
 ### Run from source on macOS
 
-Use a Mac with Apple silicon, Git, Node.js 22.14 or later and npm 11 or later. The first installation downloads the dependencies and the Electron runtime.
+Use a Mac with Apple silicon, Git, Xcode Command Line Tools, Node.js 22.14 or later and npm 11 or later. Source builds compile the local PTY helper with Clang. The packaged app includes the helper. The first installation downloads the dependencies and the Electron runtime.
 
 ```sh
 git clone --branch alpha/integration https://github.com/iquhe/corvix.git
@@ -202,6 +202,20 @@ If your previous settings used two paths for the same tool, both are preserved. 
 
 [View the service, CLI and role settings overview](docs/assets/corvix-alpha-models.png)
 
+### Open a CLI from project chat
+
+![Choose how new project chats open. Shown with a local test program.](docs/assets/desk-pty-settings.png)
+
+1. Configure a trusted local executable once in 模型与工具 → 终端智能体. Set the opening preference for Codex or a chat-enabled Claude Code entry. Choosing CLI shows a confirmation for new Git project chats. Changing the preference leaves existing conversations alone.
+2. In a regular Git project chat, select Codex, Claude Code or a connected Antigravity entry. Click **CLI** at the top, check the executable, model and working directory, then choose 启动 CLI. The terminal reuses your selection. DeepSeek Harness Desktop currently supports ACP text chat only.
+3. Type directly into the terminal. Multiline pastes require confirmation. Use the tool's own quit action, or select 返回聊天 and confirm. Restarting Corvix never relaunches a terminal automatically.
+
+![Chinese input in an embedded terminal running an offline test program.](docs/assets/desk-pty-session.png)
+
+The program runs in this chat's Git worktree with its own account, permissions and local configuration. It can access files, connect to services and incur charges. Each launch needs fresh consent. Chat messages, Skills and previous approvals stay out of the terminal. Corvix keeps no transcript and never treats output as task completion. The tool may retain its own records. Stopping the process cannot retract a submitted request. On macOS a service that detaches into its own session may keep running.
+
+[Desktop checks and limitations](docs/product/acceptance.en.md#interactive-terminal)
+
 ### Follow up with DeepSeek Harness or Claude Code
 
 Set up each tool once in **模型与工具 → 终端智能体**. In a project chat, select the tool and model below the input, check the recipient and click 同意，继续. Send the first message when ready.
@@ -215,7 +229,7 @@ Each turn starts in a fresh empty directory. Across restarts, Corvix includes up
 
 [Shared settings](docs/assets/desk-terminal-multi.png) · [Desktop checks and limitations](docs/product/acceptance.en.md#terminal-chat)
 
-### Antigravity scope
+### Antigravity chat scope
 
 ![Connect and read the model list using offline fixtures.](docs/assets/desk-acp-settings.png)
 

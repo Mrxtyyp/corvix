@@ -17,8 +17,12 @@ find "$HOME/Library/Caches/electron" -name 'electron-v*-darwin-arm64.zip'
 
 ```sh
 python3 -B -m unittest discover -s scripts/macos
-node --test test/install-data.test.mjs test/runtime-isolation.test.mjs
+node --test test/install-data.test.mjs test/runtime-isolation.test.mjs test/interactive.test.mjs
+npm run build
+node scripts/start.cjs test/interactive.electron.cjs --cx-test=desktop-terminal
 ```
+
+终端用例使用独立测试档和离线交互程序。重复运行时请更换档名。开发启动时会编译 `.cache/CorvixTerminal`，打包时将同一来源的程序作为独立工具签入 `Contents/Helpers/CorvixTerminal`。核对长粘贴、缩放、退出后尾部输出和后台进程组回收。
 
 ## 选择构建模式
 

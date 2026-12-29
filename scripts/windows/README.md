@@ -18,14 +18,15 @@ npm.cmd start
 
 ```powershell
 node scripts/windows/build-host.cjs
-node --test test/desktop-platform.test.mjs test/windows-host.test.mjs
+node --test test/desktop-platform.test.mjs test/windows-host.test.mjs test/interactive.test.mjs
 npm.cmd run build
 $case = 'desktop-' + [guid]::NewGuid().ToString('N').Substring(0,12)
 node scripts/start.cjs test/desktop.smoke.cjs "--cx-test=$case"
 node scripts/start.cjs test/desktop.smoke.cjs "--cx-test=$case" --reopen
+node scripts/start.cjs test/interactive.electron.cjs "--cx-test=$case-cli"
 ```
 
-使用本机样本、临时工作树、合成凭据与离线 CLI 替身。Windows 凭据用例会生成随机测试条目，先核对条目不存在，再写入、更新和删除，不需要用户密钥。窄窗口和重启测试使用独立测试档。`scripts/windows/check-package.ps1`、`check-dialog.ps1` 和 `check-installer.ps1` 只在一次性 Windows CI 中运行。测试会检查桌面入口、按当前用户安装、新旧构建替换、运行保护、回滚、同名文件保护和重装读取画布。仅短期保留没有个人资料的 Windows 版本页截图，不上传程序、测试库或 MSI。
+使用本机样本、临时工作树、合成凭据与离线 CLI 替身。`CorvixHost.exe` 包括 ConPTY 入口。核对三个标准流都连接到控制台、中文和窗口尺寸往返，并验证程序退出后 Job 中不再有测试进程。Windows 凭据用例会生成随机测试条目，先核对条目不存在，再写入、更新和删除，不需要用户密钥。窄窗口和重启测试使用独立测试档。`scripts/windows/check-package.ps1`、`check-dialog.ps1` 和 `check-installer.ps1` 只在一次性 Windows CI 中运行。测试会检查桌面入口、按当前用户安装、新旧构建替换、运行保护、回滚、同名文件保护和重装读取画布。仅短期保留没有个人资料的 Windows 版本页截图，不上传程序、测试库或 MSI。
 
 ## 双击安装和升级
 
