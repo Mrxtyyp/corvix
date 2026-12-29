@@ -299,3 +299,17 @@ test('模型服务：缓存命中数进记录；回环地址报的 cost 不当�
   const u = w.task().operations.at(-1).usage
   assert.deepEqual([u.input, u.cached, u.output, u.model, u.usd], [100, 30, 20, 'agent-m', undefined])
 })
+
+test('Agent Teams · 合成并发用量需要逐会话回执，缺项不当作零或账单', () => {
+  // 假设每个会话 2,000 个输入和 500 个输出 token，刻意不假定收费标准及并行折扣。
+  const turn = () => ({ consumed: 1, ended: 2, usage: settle({ input: 2000, output: 500 }, {name:'claude',model:'sonnet'}) })
+  for (const [members, total] of [[0,2500],[2,7500],[4,12500]]) {
+    const receipts = Array.from({length:1 + members},turn)
+    const usage = ui.totalTokens(receipts)
+    assert.equal(usage.input + usage.output,total)
+    assert.equal(ui.totalMoney(receipts).text,'金额未知')
+  }
+  const missing = [turn(),{consumed:1,ended:2}]
+  assert.deepEqual(ui.totalTokens(missing),{input:null,output:null,estimated:false})
+  assert.equal(ui.totalMoney(missing).text,'金额未知')
+})

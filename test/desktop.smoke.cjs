@@ -91,6 +91,8 @@ async function exercise(win) {
   assert.ok(await js(() => !document.querySelector('[data-cli=dsh] textarea')))
   await click('配置 Claude Code')
   await see('验证登录并启用对话')
+  await see('Claude Agent Teams 暂未接入')
+  assert.ok(await js(()=>!document.querySelector('[data-cli=claude-teams]')))
   assert.ok(await js(() => !!document.querySelector('[data-cli=claude] textarea')))
   await click('配置 Codex')
   await see(windows ? '本机 .exe' : '留空自动查找')

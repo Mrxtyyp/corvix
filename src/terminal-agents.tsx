@@ -177,6 +177,7 @@ export function CliCatalog({ cliId, data, send, error, saving, setSaving, drafts
             </div>
             {c.link && <p className="small">{c.models.map(m => modelLabel(c.tool, m)).join(' · ')}</p>}
           </div>}
+          {isClaude && !c.disabled && <p className="small">Claude Agent Teams 暂未接入。多岗位协作请用任务中心。</p>}
           {isClaude && !c.disabled && !dirty && <div className="actions inline">
             <span className="small grow">{c.link && status?.status === 'runnable' ? '已启用项目文字对话' : '多轮对话使用 Claude 订阅，禁用工具。'}</span>
             <button disabled={paused || status?.status === 'missing'} onClick={connect}>

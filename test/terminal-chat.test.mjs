@@ -6,6 +6,11 @@ import test from 'node:test'
 import {harness, makeRepo, tempDir, until} from './helpers/harness.mjs'
 import {idle,items} from './helpers/chat.mjs'
 import terminal from '../runtime/terminal-chat.cjs'
+import interactive from '../runtime/interactive.cjs'
+import settings from '../runtime/settings.cjs'
+import claudeChat from '../runtime/claude-chat.cjs'
+import claudeTask from '../runtime/claude.cjs'
+import review from '../runtime/cli-review.cjs'
 
 const win=process.platform==='win32'
 const pair=org=>JSON.stringify([org,'deepseek-v4-flash'])
@@ -34,9 +39,9 @@ function fixture(t,tool,desktop=false){
   const calls=()=>fs.existsSync(log)?fs.readFileSync(log,'utf8').trim().split('\n').map(JSON.parse):[]
   return {mode,bin,dir,calls,prompts:()=>calls().filter(x=>x.prompt)}
 }
-async function setup(t){
+async function setup(t,env={}){
   const dsh=fixture(t,'dsh'), claude=fixture(t,'claude')
-  const h=harness(t,{env:{CORVIX_CLAUDE_PATH:claude.bin,CORVIX_USER_PATH:dsh.dir}})
+  const h=harness(t,{env:{...env,CORVIX_CLAUDE_PATH:claude.bin,CORVIX_USER_PATH:dsh.dir}})
   const w=h.launch(),repo=makeRepo(t)
   await w.ready()
   await w.command('open-repo',{path:repo})
@@ -235,4 +240,92 @@ test('Windows · 识别桌面附带运行时，使用固定 CLI 入口且不执�
   assert.deepEqual(result.models,[pair('studio'),pair('lab')])
   fs.appendFileSync(path.join(d.dir,'resources','app.asar'),'updated')
   assert.notEqual(terminal.identity(bin,'dsh'),fingerprint)
+})
+
+test('Agent Teams · 三条非交互通道不开放组队工具，设置不注册外部团队或成员',()=>{
+  const commands=[
+    [claudeTask.args(),'Read,Edit,Write,Glob,Grep'],
+    [review.command({tool:'claude',scratch:'empty'}).args,''],
+    [claudeChat.args('sonnet', 'test-session'),'']
+  ]
+  for(const [args,allowed] of commands){
+    assert.equal(args[0],'-p')
+    assert.ok(args.includes('--tools') && args.includes('--setting-sources') && args.includes('--settings'))
+    assert.equal(args[args.indexOf('--tools')+1],allowed)
+    assert.equal(args[args.indexOf('--setting-sources')+1],'')
+    assert.deepEqual(JSON.parse(args[args.indexOf('--settings')+1]),{disableAllHooks:true})
+    assert.ok(!args.some(s=>/^--(agents?|teammate-mode|team-name|resume|continue)$/.test(s)))
+  }
+  const normalized=settings.normalize({...settings.DEFAULTS,cliCatalog:[
+    {id:'claude',tool:'claude',teams:true,teammateMode:'auto'},
+    {id:'claude-teams',tool:'claude-teams',models:['demo']}
+  ]})
+  assert.equal(normalized.cliCatalog.some(c=>c.tool==='claude-teams'),false)
+  assert.deepEqual(normalized.cliCatalog.find(c=>c.id==='claude'),{id:'claude',tool:'claude',models:[]})
+  assert.equal(settings.role({kind:'cli',tool:'claude-teams',cliId:'claude-teams'},[],normalized.cliCatalog),null)
+})
+
+test('Agent Teams · 单终端不继承实验配置，伪造的团队输出不触发派发、不入账、不交付', {timeout:45000},async t=>{
+  if(!win) await import('../scripts/macos/build-terminal.cjs')
+  const {w,h,claude,link}=await setup(t,{
+    CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS:'1',CLAUDE_CODE_TEAM_NAME:'foreign',CLAUDE_CODE_AGENT_ID:'other',
+    CLAUDE_CONFIG_DIR:'outside'
+  })
+  if(!win){
+    fs.mkdirSync(path.join(h.dir,'.cache'),{recursive:true})
+    fs.copyFileSync(interactive.helper,path.join(h.dir,'.cache','CorvixTerminal'))
+  }
+  // 使用真实调度器与伪终端，只有程序本身由离线样例替代。
+  await link('claude')
+  await set(w,'cli-mode',{cliId:'claude',cli:true})
+  await pick(w,'claude','sonnet')
+  assert.equal(claude.calls().length,0)
+  assert.ok(!w.data.terminal)
+  assert.equal(w.data.chatTarget.granted,false)
+  const before=structuredClone(w.data.teams)
+  claude.mode('single-cli')
+  let output=''
+  w.child.on('message',m=>{if(m.terminalOutput)output+=m.terminalOutput.text})
+  const prepare=async()=>{
+    await w.command('terminal',{action:'prepare'})
+    return w.data.terminal.id
+  }
+  const close=async session=>{
+    await w.command('terminal',{action:'close',session})
+    await until(()=>!w.data.terminal)
+  }
+  await close(await prepare())
+  assert.equal(claude.calls().length,0)
+  const session=await prepare()
+  await w.command('terminal',{action:'start',session,confirm:true,cols:100,rows:25,
+    args:['--teammate-mode','tmux'],env:{CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS:'1'}})
+  try {
+    await until(()=>output.includes('shutdown_request denied') || w.data.terminal?.phase==='failed',10000)
+    assert.match(output,/TaskCompleted/)
+    assert.equal(w.data.terminal.phase,'running')
+    assert.match(w.data.settings.cliBusy.claude,/交互终端/)
+    await w.command('terminal',{action:'prepare'},/终端/)
+    assert.equal(w.task().operations.length,0)
+    assert.deepEqual(w.data.teams,before)
+    const [run]=claude.calls()
+    assert.equal(run.flag,'0')
+    assert.equal(run.inherited,false)
+    assert.deepEqual(run.args,['--permission-mode','plan','--settings',
+      JSON.stringify({env:{CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS:'0'}}),'--model','sonnet'])
+  } finally { await close(session) }
+  const pid=claude.calls()[0].pid
+  assert.ok(pid>1)
+  await until(()=>{try{process.kill(pid,0);return false}catch(e){return e.code==='ESRCH'}},8000)
+  assert.equal(w.data.settings.cliBusy.claude,undefined)
+  assert.equal(w.data.chatTarget.granted,false)
+  assert.doesNotMatch(JSON.stringify(w.data),/TaskCompleted|shutdown_request/)
+  await w.close()
+  const next=h.launch()
+  await next.ready()
+  assert.ok(!next.data.terminal)
+  assert.equal(next.data.chatTarget.granted,false)
+  assert.doesNotMatch(JSON.stringify(next.data),/TaskCompleted|shutdown_request/)
+  assert.deepEqual(next.data.teams,before)
+  assert.equal(next.task().operations.length,0)
+  assert.equal(claude.calls().length,1)
 })

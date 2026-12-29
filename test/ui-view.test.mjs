@@ -355,6 +355,9 @@ test('DeepSeek 和 Claude 各自一次连接，仅展示已启用且适配的用
   assert.deepEqual(choices('chat')[0].choices.map(o=>o.label),['local / flash','cloud / flash'])
   assert.deepEqual(choices('chat')[1].choices.map(o=>o.label),['工具默认模型','sonnet'])
   assert.deepEqual(choices('agent'),[])
+  const panel = render(ui.CliSettings,{data:d,initialTab:'cli',cliId:'claude',error:'',send:assert.fail,close:assert.fail})
+  assert.match(plainText(panel), /Claude Agent Teams 暂未接入.*任务中心/)
+  assert.doesNotMatch(panel,/data-cli="claude-teams"|aria-label="启用 Claude Agent Teams"/)
   for (const usage of ['executor','reviewer']) assert.deepEqual(choices(usage).map(t=>t.id),['claude'])
   tools[0].disabled=true
   assert.equal(choices('chat').length,1)

@@ -8,6 +8,9 @@ const { validModel } = require('./claude-chat.cjs')
 const terminal = require('./terminal-chat.cjs')
 const codex = require('./codex.cjs')
 
+// 仅对 Corvix 启动的 Claude CLI 声明关闭实验团队。环境和会话设置同时覆盖，不改写用户配置。
+const singleClaude = { CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '0' }
+
 const root = path.dirname(__dirname)
 const installed = root.endsWith(path.join(windows ? 'resources' : 'Resources','app'))
 const helper = installed
@@ -27,7 +30,8 @@ function describe(role, env) {
   guard(executable(helper), '终端组件不可用，请重新构建或安装客户端')
   guard(!role.model || validModel(role.model), '当前模型 ID 不支持交互终端，请重新选择')
   const args = tool === 'codex' ? ['--sandbox','workspace-write','--ask-for-approval','on-request']
-    : tool === 'claude' ? ['--permission-mode','plan'] : ['--mode','plan','--sandbox','--no-server']
+    : tool === 'claude' ? ['--permission-mode','plan','--settings',JSON.stringify({env:singleClaude})]
+    : ['--mode','plan','--sandbox','--no-server']
   if (role.model) args.push('--model',role.model)
   return {tool,cliId:role.cliId,model:role.model,bin:file,fingerprint,args}
 }
@@ -37,6 +41,7 @@ function launch(spec,cols,rows,onOutput,onExit) {
   const {bin,tool,args,cwd} = spec
   guard(terminal.identity(bin,tool) === spec.fingerprint,'本机工具已变化，请重新确认')
   const env = tool === 'codex' ? codex.env() : terminal.environment(process.env)
+  if (tool === 'claude') Object.assign(env, singleClaude)
   Object.assign(env, {TERM:'xterm-256color',COLORTERM:'truecolor',TERM_PROGRAM:'Corvix'})
   const child = spawn(helper,[...(windows ? ['pty'] : []),String(cols),String(rows),bin,...args],{
     cwd,env,windowsHide:true,stdio:['pipe','pipe','ignore']
