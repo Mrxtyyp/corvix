@@ -51,8 +51,12 @@ test('Windows 当前用户的合成凭据跨进程读写、覆盖和删除', {sk
 test('Windows 受控工作进程保持参数和管道，收到退出时后代也已结束', {skip:!win,timeout:20000},async t=>{
   const host = require('../runtime/windows-host.cjs')
   const strange=['','中文 文件夹','a"b','ab\\','a\\\\"b','&& exit']
-  const script="const s=require('node:fs').readFileSync(0,'utf8');console.log(JSON.stringify([s,...process.argv.slice(1)]));const c=require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},400)'],{stdio:'ignore'});c.unref()"
-  const child=host.run(process.execPath,['-e',script,...strange],{stdio:['pipe','pipe','pipe']})
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cx-group-'))
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true,maxRetries:5}))
+  // 后代脱离 Node 自身的生命周期，单独验证外层 Job 在父进程退出后仍等待它完成。
+  const descendant="setTimeout(()=>require('node:fs').writeFileSync('complete','ok'),400)"
+  const script="const s=require('node:fs').readFileSync(0,'utf8');console.log(JSON.stringify([s,...process.argv.slice(1)]));const c=require('node:child_process').spawn(process.execPath,['-e',"+JSON.stringify(descendant)+"],{detached:true,windowsHide:true,stdio:'ignore'});c.unref()"
+  const child=host.run(process.execPath,['-e',script,...strange],{cwd:dir,stdio:['pipe','pipe','pipe']})
   const watchdog=setTimeout(()=>child.kill(),10000)
   t.after(()=>{clearTimeout(watchdog);if(child.exitCode===null)child.kill()})
   const started=Date.now()
@@ -65,6 +69,7 @@ test('Windows 受控工作进程保持参数和管道，收到退出时后代也
   if(code!==0) console.error('runner exit',code,stderr.slice(0,300),out.length)
   assert.equal(code,0)
   assert.deepEqual(JSON.parse(out),['offline',...strange])
+  assert.equal(fs.readFileSync(path.join(dir,'complete'),'utf8'),'ok')
   assert.ok(Date.now()-started>=400)
 })
 
@@ -72,7 +77,7 @@ test('Windows 命令超时只停止自己创建的任务树', {skip:!win,timeout
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'cx-win-'))
   t.after(()=>fs.rmSync(root,{force:true,recursive:true,maxRetries:5}))
   const {runCommand}=require('../runtime/agent-tools.cjs')
-  const script="const c=require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},30000)'],{stdio:'ignore'});console.log(c.pid);c.unref();setTimeout(()=>{},30000)"
+  const script="const c=require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},30000)'],{detached:true,windowsHide:true,stdio:'ignore'});console.log(c.pid);c.unref();setTimeout(()=>{},30000)"
   const r=await runCommand(root,{cmd:process.execPath,args:['-e',script]},{timeout:2500,home:root})
   assert.equal(r.timedOut,true)
   assert.ok(r.groupGone)

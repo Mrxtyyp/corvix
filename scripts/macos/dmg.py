@@ -90,7 +90,7 @@ def verify_payload(resources, expected):
     check((app / 'runtime/main.cjs').is_file() and (app / 'runtime/scheduler.cjs').is_file()
           and (app / 'runtime/preload.cjs').is_file(), '缺少 Corvix 运行入口')
     check(json.loads((app / 'package.json').read_bytes())['main'] == 'runtime/main.cjs', '启动入口不符')
-    html = (app / 'dist/index.html').read_text()
+    html = (app / 'dist/index.html').read_text(encoding='utf-8')
     refs = re.findall(r'(?:src|href)="\./(assets/[^"]+)"', html)
     check(any(x.endswith('.js') for x in refs) and any(x.endswith('.css') for x in refs)
           and all('dist/' + x in expected for x in refs), '前端入口缺少脚本或样式')

@@ -23,6 +23,8 @@ jobs:
         with:
           node-version: '22.14.0'
           package-manager-cache: false
+      - name: 使用项目声明的 npm 版本
+        run: npm install --global npm@11.8.0 --no-audit --no-fund
       - name: 构建前端和锁定的 Electron
         run: |
           npm ci --ignore-scripts --no-audit --no-fund

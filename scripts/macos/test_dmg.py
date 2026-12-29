@@ -22,7 +22,7 @@ class DmgChecks(unittest.TestCase):
             name='corvix-offline', version='0.1.4-rc.5', private=True, type='module',
             main='runtime/main.cjs', devDependencies={'example': '1'})))
         (self.src / 'dist/assets').mkdir(parents=True)
-        (self.src / 'dist/index.html').write_text('<link href="./assets/a.css"><script src="./assets/a.js"></script>')
+        (self.src / 'dist/index.html').write_text('<title>Corvix 鸦序</title><link href="./assets/a.css"><script src="./assets/a.js"></script>', encoding='utf-8')
         for f in ('a.css', 'a.js'):
             (self.src / 'dist/assets' / f).write_text('/* test */')
         (self.src / 'state.db').touch()
