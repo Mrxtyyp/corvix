@@ -4,6 +4,19 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="acp"></a>
+
+## Antigravity text chat over ACP v1
+
+[#247](https://github.com/iquhe/corvix/issues/247) · [#248](https://github.com/iquhe/corvix/issues/248) · [21c766d](https://github.com/iquhe/corvix/commit/21c766d2c378a69a73c204ef8c06462d577c7dd3) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52471221743)
+
+- **Live check** — On 2026-12-29 Computer Use tested the first candidate and opened an isolated profile and empty folder on Apple silicon. Antigravity CLI 1.6.5 listed eight models. After recipient confirmation, one synthetic prompt went to `gemini-4-neon`. It returned the requested phrase in 4.9 seconds. The local test database recorded one turn, a final response and exit code zero. Exact usage and cost were unavailable. No additional live prompts were submitted after fixes. [Mac screenshot](../assets/desk-acp-chat.png)
+- **Offline checks** — Both platforms exercised negotiation, model selection, separate consent, context boundaries, permission refusal, cancellation, missing receipts and invalid frames. Run `node --test test/acp.test.mjs`. On Windows run `node scripts/windows/build-host.cjs` first. Mac UI checks covered onboarding, reconnecting and cancelling a retry without sending another prompt.
+- **Scope** — Standard Windows runners used an EXE fixture. Physical Windows 11 desktops and real Google accounts on Windows remain unverified. Project chat is text only. Corvix does not grant file access or terminal capabilities to ACP. Local CLI settings and plugins may have their own permissions.
+- **Recovery** — The patched build was tested with local fixtures for recipient changes, retrying the first or a later unsent message, closing during the handshake, timeouts and inherited pipes. A preflight failure is not a submitted prompt. Missing terminal receipts stay unknown and never trigger automatic resends. Mac UI checks also covered cleanup of temporary directories, child processes and tool occupancy.
+
+- **Final regression** — On 21c766d, 1,154 tests passed on Mac and six Windows-only tests were skipped. All 20 Electron scripts passed, including a profile reopen. The standard Windows Server 2025 x64 runner passed 69 Node tests including 11 ACP cases, seven packaging tests, the MSI lifecycle and both desktop launches. Both reviewers cleared the fix independently. The live prompt ran on 9420c41. Regression tests on the final patch used fixtures only.
+
 <a id="a24"></a>
 
 ## Terminal agents · Shared settings and availability

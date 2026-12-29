@@ -6,6 +6,7 @@
 
 Updated 2026-12-29. Source version `0.2.0-beta.1` is unreleased. The published test DMG is still `0.1.4-rc.5` (104.5.11).
 
+- Connect Antigravity over ACP in project chats. Read available models, confirm the recipient, stream text, cancel, reconnect and confirm retries after uncertain results.
 - Manage local Codex and Claude Code entries under Terminal agents. Reuse model choices across supported workflows and keep bindings when disabling an idle tool.
 - Reduced oversized headings and adjusted the workbench, settings and conversation text while retaining button hit areas.
 - Check the stable or beta channel in About. Periodic checks are optional. Review the notes, download in the background and confirm before restarting.

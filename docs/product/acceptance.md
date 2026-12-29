@@ -4,6 +4,19 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="acp"></a>
+
+## Antigravity 项目文字对话与 ACP v1
+
+[#247](https://github.com/iquhe/corvix/issues/247) · [#248](https://github.com/iquhe/corvix/issues/248) · [21c766d](https://github.com/iquhe/corvix/commit/21c766d2c378a69a73c204ef8c06462d577c7dd3) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52471221743)
+
+- **真实联调**　2026-12-29 在 macOS arm64 首轮候选中使用已登录的 Antigravity CLI 1.6.5。Computer Use 打开隔离档与空项目，显式连接读取 8 个模型，确认接收方后仅发送一条合成问题给 `gemini-4-neon`。4.9 秒返回“山谷回声 248”。独立测试库仅一轮，收到结束回执，进程退出码为 0。没有测量到准确的 Token 用量和金额。修复后未重复消耗真实模型额度。[实机对话](../assets/desk-acp-chat.png)
+- **离线验证**　两端使用固定替身验证握手、模型切换、单独授权、上下文范围、权限拒绝、取消、无回执退出和异常帧。用 `node --test test/acp.test.mjs` 复现。Windows 需先运行 `node scripts/windows/build-host.cjs`。Mac 另测首次入口、取消、重连后重新确认，取消重试后没有新增请求。
+- **范围**　Windows 标准运行器采用原生 EXE 替身，没有在 Windows 11 物理设备或 Windows 的真实 Google 账号上验证。仅支持普通项目文字交流，不授予文件或终端能力，不能保证本机 CLI 和既有插件不具有其他权限。
+- **异常恢复**　修复版在本机替身中验证接收方变更、首次或后续未派发消息重试、握手中关闭、取消超时及管道被孙进程占用。派发前失败时不将其误记为已发送。取消后若没有明确终态，保留结果未知，不自动重发。原生窗口另验了连接中退出和停止后的临时目录、测试进程及占用清理。
+
+- **最终回归**　21c766d 通过 Mac 全量 1,154 项，跳过 6 项 Windows 专用测试。20 个 Electron 脚本通过，含同一档重开。标准 Windows Server 2025 x64 运行器通过 69 项 Node 测试（含 11 项 ACP）、7 项打包测试、安装升级回滚和两次桌面启动。测试开发与架构两岗在独立副本复验通过。真实问答发生在首轮 9420c41，最终修复只使用替身复验。
+
 <a id="a24"></a>
 
 ## 终端智能体 · 统一配置和启停

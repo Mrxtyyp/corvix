@@ -190,7 +190,8 @@ Under 模型服务 (Model services), enter the base URL without an endpoint, que
 - **Chat models.** Confirm the destination for a single `GET /models` request. This sends no project or conversation content. Corvix reuses a saved key only for the matching base URL. An exact model ID appears first in search results. Each page shows up to 100 matches. Selections persist across pages and searches. You can also enter up to 20 IDs, one per line. The first is the default.
 - **Canvas models.** Set one optional default each for images and videos. Enter model IDs or load the public `/images/models` and `/videos/models` catalogs without a key. Generation requires compatible catalogs and the corresponding `/images` or `/videos` endpoints. Saving a service does not start generation.
 - **[Terminal agents](docs/assets/desk-terminal-agents.png)** — Open 模型与工具 → 终端智能体. Refresh the list and expand Codex or Claude Code. Leave the path blank for auto-discovery or browse for a trusted executable. Windows accepts local native `.exe` files. Saving checks the version and login state without sending a model request.
-- **Shared choices** — Register up to 20 model IDs per tool or use the tool default. Agents and project chats support Codex and API models. Single tasks and review also support Claude Code. Changing to a new Codex path requires confirmation before sending.
+- **Shared choices** — For Codex and Claude Code, register up to 20 model IDs per tool or use the tool default. Agents and project chats support Codex and API models. Single tasks and review also support Claude Code. Changing to a new Codex path requires confirmation before sending.
+- **Antigravity project chat** — Install [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli) and sign in locally with `agy login`. In 终端智能体, expand Antigravity and select 连接并读取模型. Choose a model in the project chat picker, check the executable and recipient, and confirm. Connecting and granting access do not submit a prompt. On Windows select a native `agy.exe`.
 - **Disable and restore** — Disabling an entry hides it from new selections and keeps its path, models and existing assignments. Active work shows its owner and blocks changes. Wait for completion or resolve uncertain work first. Re-enabling restores the assignment. Stale task previews still require a new confirmation.
 
 If your previous settings used two paths for the same tool, both are preserved. Avoid opening agent conversations or saving the new `cliCatalog` settings with older builds.
@@ -200,6 +201,15 @@ If your previous settings used two paths for the same tool, both are preserved. 
 [Model services screenshot](docs/assets/desk-models.png) · [Desktop checks](docs/product/acceptance.en.md#a24)
 
 [View the service, CLI and role settings overview](docs/assets/corvix-alpha-models.png)
+
+### Antigravity scope
+
+![Connect and read the model list using offline fixtures.](docs/assets/desk-acp-settings.png)
+
+- [ACP](https://antigravity.google/docs/ide/extensions/acp/) supports plain text in regular project chats. Task execution, reviews, reusable agents and team mode remain separate. Each turn starts in a fresh empty directory. Corvix sends the current text and up to six completed text exchanges for this connection and model. It excludes repository paths, project files, other models’ history and Skills.
+- Corvix provides no filesystem or terminal capabilities and rejects ACP tool permission requests. Use only trusted binaries. The CLI’s own login, pre-authorized actions and storage rules still apply. Keep sensitive material out of the prompt.
+- Check the recipient when switching models, changing binaries or reconnecting. Stop requests cancellation. If the final receipt is missing, check your usage before retrying. Corvix never resends automatically. Your Google account determines usage and billing. Unreported figures remain unknown.
+- [Mac text check](docs/assets/desk-acp-chat.png) · [Desktop validation](docs/product/acceptance.en.md#acp)
 
 ### Agent center
 
