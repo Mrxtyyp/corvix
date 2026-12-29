@@ -63,8 +63,6 @@ static partial class CorvixHost {
         IntPtr read, write, input, output, console;
         if (!CreatePipe(out input, out write, IntPtr.Zero, 0) || !CreatePipe(out read, out output, IntPtr.Zero, 0)
             || CreatePseudoConsole(size, input, output, 0, out console) != 0) return 125;
-        CloseHandle(input);
-        CloseHandle(output);
         var info = new StartInfo { Size=Marshal.SizeOf(typeof(StartInfo)) };
         var bytes = IntPtr.Zero;
         InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref bytes);
@@ -75,8 +73,11 @@ static partial class CorvixHost {
         for (int i = 3; i < args.Length; i++) argv.Append(Quote(args[i])).Append(' ');
         ChildInfo child;
         // 读取输出和写入控制台必须使用独立线程，避免输入、输出管道相互等待。
-        var drain = Forward(new FileStream(new SafeFileHandle(read,true),FileAccess.Read),Console.OpenStandardOutput());
+        var drain = Forward(new FileStream(new SafeFileHandle(read,true),FileAccess.Read,1,false),Console.OpenStandardOutput());
         if (!CreateProcessW(file,argv,IntPtr.Zero,IntPtr.Zero,false,0x80000,IntPtr.Zero,null,ref info,out child)) return 125;
+        // CreateProcess 完成接入后，父进程才释放控制台一侧的管道句柄。
+        CloseHandle(input);
+        CloseHandle(output);
         DeleteProcThreadAttributeList(info.Attributes);
         Marshal.FreeHGlobal(info.Attributes);
         CloseHandle(child.Thread);

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import {spawn} from 'node:child_process'
 import path from 'node:path'
 import {harness,makeRepo,tempDir,until} from './helpers/harness.mjs'
 import {fixture} from './helpers/interactive.mjs'
@@ -48,6 +49,37 @@ async function setup(t,plain=false){
   }
   return {h,w,file,repo,io,ready,read:()=>output}
 }
+// 直接观察系统控制台，不依赖桌面、调度器或任何真实用户工具。
+test('ConPTY · 区分控制台接入、首屏刷新和输入回执',{skip:!win},async t=>{
+  const cwd=tempDir(t,'cx-tty-')
+  const js=[
+    "const fs=require('fs');const mark=s=>fs.appendFileSync('tty.txt',s+' ')",
+    "mark('started');mark('tty='+[process.stdin.isTTY,process.stdout.isTTY,process.stderr.isTTY].map(Boolean).join(','))",
+    "process.stdout.write('screen-ready\\r\\n');mark('printed')",
+    "if(process.stdin.isTTY)process.stdin.setRawMode(true)",
+    "process.stdin.once('data',()=>{mark('input');process.stdout.write('screen-done\\r\\n');setTimeout(()=>process.exit(0),180)})",
+    "setTimeout(()=>process.exit(2),6000)"
+  ].join(';')
+  const proc=spawn(pty.helper,['pty','90','24',process.execPath,'-e',js],{cwd,windowsHide:true,stdio:'pipe'})
+  let output='',closed=false
+  proc.stdout.on('data',b=>{output+=b})
+  proc.once('close',()=>{closed=true})
+  proc.stdin.on('error',()=>{})
+  try{
+    await new Promise(r=>setTimeout(r,1600))
+    const line=Buffer.from([2,0,0,0,65,13])
+    if(!closed)proc.stdin.write(line)
+    await until(()=>closed,7500)
+  }finally{
+    if(!closed)proc.kill()
+    const marker=path.join(cwd,'tty.txt')
+    console.log('ConPTY stages',fs.existsSync(marker)?fs.readFileSync(marker,'utf8'):'none',proc.exitCode,JSON.stringify(output.slice(0,180)))
+  }
+  assert.equal(proc.exitCode,0)
+  assert.match(output,/screen-ready/)
+  assert.match(output,/screen-done/)
+})
+
 test('交互终端 · 原生宿主直接连接双向 TTY，不依赖包装器',async t=>{
   const cwd=tempDir(t,'cx-native-')
   const bin=process.execPath
