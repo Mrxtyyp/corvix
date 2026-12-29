@@ -17,6 +17,29 @@ function fail(error) {
   app.exit(1)
 }
 async function exercise(win) {
+  // Node 的普通文件测试无法覆盖 Electron 对 app.asar 的虚拟目录处理。
+  const fs = require('original-fs')
+  const terminal = require('../runtime/terminal-chat.cjs')
+  const base = fs.mkdtempSync(path.join(app.getPath('temp'), 'corvix-dsh-'))
+  try {
+    const res = path.join(base, windows ? 'resources' : 'DeepSeek Harness.app/Contents/Resources')
+    const host = path.join(res, windows ? '../DeepSeek Harness.exe' : '../MacOS/DeepSeek Harness')
+    const shim = path.join(res, 'runtime/cli/bin', windows ? 'dsh.cmd' : 'dsh')
+    for (const file of [host, shim]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, '', { mode: 0o700 })
+    }
+    const bin = windows ? host : shim
+    const archive = path.join(res, 'app.asar')
+    assert.equal(terminal.identity(bin, 'dsh'), undefined)
+    fs.writeFileSync(archive, 'fixture')
+    const id = terminal.identity(bin, 'dsh')
+    assert.ok(id)
+    fs.appendFileSync(archive, 'updated')
+    assert.notEqual(terminal.identity(bin, 'dsh'), id)
+  } finally {
+    fs.rmSync(base, { recursive:true, force:true })
+  }
   const wc = win.webContents
   const js = (fn, ...args) => wc.executeJavaScript('(' + fn + ')(...' + JSON.stringify(args) + ')',true)
   async function until(fn, hint) {

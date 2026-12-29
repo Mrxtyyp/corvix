@@ -1,7 +1,8 @@
 // 终端文字对话只使用每轮独立的空目录。程序路径、参数、协议和凭据范围均由主机确定。
 const { spawn } = require('node:child_process')
 const { createHash } = require('node:crypto')
-const fs = require('node:fs')
+// Electron 默认把其他桌面应用的 app.asar 当成虚拟目录。发现与接收方校验必须取磁盘文件的真实属性。
+const fs = process.versions.electron ? require('original-fs') : require('node:fs')
 const path = require('node:path')
 const { windows, windowsDirs, findTool, executable, localDrive } = require('./platform.cjs')
 const codex = require('./codex.cjs')
