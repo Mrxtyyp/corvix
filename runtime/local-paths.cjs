@@ -19,8 +19,19 @@ function create(dirs) {
   // 同一个路径的几种写法：原样、网址编码、命令行转义，以及文件名的另一种 Unicode 写法。
   const rules = known.flatMap(([d, to]) => [...new Set([d, d.normalize('NFC'), d.normalize('NFD')].flatMap((x) => [x, encodeURI(x), shell(x)]))].map((x) => [new RegExp(escapeRe(x) + '(?![A-Za-z0-9_-])', 'g'), to]))
   const roots = [...new Set(known.map(([d]) => flat(d)))]
+  // Git 路径和系统日志可能在同一行混用两种分隔符。单独规范化 Windows 路径，
+  // 不改变 Unix 对命令行转义字符的处理。
+  const foldDrive = s => s.replace(/(?:%[0-9a-f]{2})+/gi, decode)
+    .replace(/\\(?= )/g, '').replace(/[\\/]+/g, '/').normalize('NFC').toLowerCase()
+  const drives = [...new Set(known.filter(([d]) => /^[A-Za-z]:[\\/]/.test(d)).map(([d]) => foldDrive(d)))]
   const swap = (s) => rules.reduce((x, [re, to]) => x.replace(re, () => to), s)
-  const leaks = (s) => roots.some((d) => flat(s).includes(d))
+  const leaks = (s) => {
+    const normal = flat(s)
+    if (roots.some(d => normal.includes(d))) return true
+    if (!drives.length) return false
+    const folded = foldDrive(s)
+    return drives.some(d => folded.includes(d))
+  }
   return {
     // 一段文字：换掉认得出的；换完还有残留的那几行整行省略。
     text(s) {

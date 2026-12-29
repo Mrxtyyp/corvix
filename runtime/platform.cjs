@@ -8,7 +8,7 @@ function localDrive(dir) {
 }
 
 function safeWindowsPath(file) {
-  return file.split(/[\\/]/).every(part => part === '.' || (
+  return file.replace(/[\\/]$/, '').split(/[\\/]/).every(part => part === '.' || (
     part && !/[:<>"|?*\x00-\x1f]|[. ]$/.test(part) &&
     !/^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³])(?:\s*\.|$)/i.test(part)
   ))
@@ -21,8 +21,14 @@ function owned(stat) {
 
 function systemEnv(env = process.env) {
   if (!windows) return {}
-  const names = ['SystemRoot', 'WINDIR', 'ProgramFiles', 'LOCALAPPDATA', 'APPDATA', 'USERPROFILE', 'TEMP', 'TMP']
+  const names = ['SystemRoot', 'WINDIR', 'ProgramFiles']
   return Object.fromEntries(names.filter(key => env[key]).map(key => [key, env[key]]))
+}
+
+// 只为指定用途映射用户目录。受控命令的 home 是本轮独立工作目录，不能继承桌面用户目录。
+function commandHome(home) {
+  if (!windows) return {}
+  return { USERPROFILE:home, LOCALAPPDATA:home, APPDATA:home, TEMP:home, TMP:home }
 }
 
 function executable(file) {
@@ -60,4 +66,4 @@ const gitEnv = {
   GIT_NO_REPLACE_OBJECTS: '1',
   GIT_NO_LAZY_FETCH: '1',
 }
-module.exports = { windows, localDrive, safeWindowsPath, owned, systemEnv, executable, findTool, gitBin, gitEnv }
+module.exports = { windows, localDrive, safeWindowsPath, owned, systemEnv, commandHome, executable, findTool, gitBin, gitEnv }

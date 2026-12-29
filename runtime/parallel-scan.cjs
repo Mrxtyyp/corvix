@@ -72,8 +72,8 @@ function inspect({ id, repo }, root) {
   const source = repo.source
   guard(fs.realpathSync.native(source) === source && identity(source) === repo.sourceId)
   const gitRoot = common(source)
-  guard(gitRoot === common(dir) && read(dir, 'rev-parse', '--show-toplevel').trim() === dir)
-  guard(read(source, 'rev-parse', '--show-toplevel').trim() === source)
+  guard(gitRoot === common(dir) && path.normalize(read(dir, 'rev-parse', '--show-toplevel').trim()) === dir)
+  guard(path.normalize(read(source, 'rev-parse', '--show-toplevel').trim()) === source)
   const gitDir = path.normalize(read(dir, 'rev-parse', '--absolute-git-dir').trim())
   guard(path.dirname(gitDir) === path.join(gitRoot, 'worktrees') && fs.realpathSync.native(gitDir) === gitDir)
   const link = path.join(gitDir, 'gitdir')

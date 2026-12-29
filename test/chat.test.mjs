@@ -65,7 +65,13 @@ test('完整流程：讨论两轮 → 允许改代码 → 批准补丁和命令 
   }
   await review()
   await w.command('chat-send', { review: w.task().reviews[0].id, findings: [w.task().reviews[0].findings[0].id] })
-  await waitPending(w, 'patch')
+  await until(() => !w.task().op || w.task().op.pending)
+  assert.equal(w.task().op?.pending?.kind, 'patch', JSON.stringify({
+    phase:w.task().operations.at(-1)?.phase,
+    reply:seen.at(-1)?.messages.at(-1)?.role,
+    result:seen.at(-1)?.messages.at(-1)?.role === 'tool' ? seen.at(-1).messages.at(-1).content.slice(0,150) : undefined,
+    links:fs.statSync(path.join(w.task().repo.workspace,'notes.txt')).nlink,
+  }))
   await decideOn(w, 'approve')
   await idle(w)
   assert.equal(w.task().reviews[0].stale, true, '改动后旧复核过期')

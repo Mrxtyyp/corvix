@@ -60,7 +60,7 @@ async function main() {
   const row = (kind, body, id = randomUUID()) => print({ turn: { id, kind, body } })
 
   // ---- 与 app-server 通信 ----
-  const child = spawn(bin, ['app-server'], { cwd: workspace, env, stdio: ['pipe', 'pipe', 'pipe'] })
+  const child = spawn(bin, ['app-server'], { windowsHide: true, cwd: workspace, env, stdio: ['pipe', 'pipe', 'pipe'] })
   let gone = null
   const closed = new Promise((r) => {
     child.on('error', (e) => r((gone = { error: '无法启动 Codex · ' + (e.code || e.message) })))

@@ -16,7 +16,7 @@ const base = t => {
 
 test('接力时同一 Windows 路径的反斜杠、正斜杠和 URL 编码都要遮蔽', () => {
   const local = require('../runtime/local-paths.cjs').create([['C:\\Users\\Dev Name\\项目', '工作树']])
-  for (const file of ['C:\\Users\\Dev Name\\项目','C:/Users/Dev Name/项目','file:///C:/Users/Dev%20Name/项目']) {
+  for (const file of ['C:\\Users\\Dev Name\\项目','C:/Users/Dev Name/项目','C:\\Users\\Dev Name/项目','C:\\Users/Dev%20Name\\项目','file:///C:/Users/Dev%20Name/项目']) {
     assert.doesNotMatch(local.text(file + '/main.ts'), /users|项目/i)
   }
 })
@@ -43,6 +43,8 @@ test('Windows 本地数据和工作树的路径不能指向共享、设备或备
     assert.ok(!safeWindowsPath(p),p)
   }
   assert.ok(safeWindowsPath('demo/中文 空格.md'))
+  for (const p of ['src/', 'src\\']) assert.ok(safeWindowsPath(p))
+  assert.ok(localDrive('C:\\Program Files\\Git\\cmd\\'))
 })
 
 test('用户数据独立于安装目录，接续数据库和画布，不接受更换的标记', t => {
@@ -81,11 +83,17 @@ test('Git 中文目录、工作树、变更、联接点和只读文件', t => {
   repo.git(dir,['add','.'])
   repo.git(dir,['-c','user.name=Test','-c','user.email=fixture@example.invalid','commit','-m','init'])
   const source=repo.openRepo(dir)
-  const {workspace}=repo.createWorkspace(source,root,randomUUID())
+  const id=randomUUID()
+  const workspaceInfo=repo.createWorkspace(source,root,id)
+  const {workspace}=workspaceInfo
   assert.equal(fs.readFileSync(path.join(workspace,'说明.txt'),'utf8'),'v1\n')
   fs.writeFileSync(path.join(workspace,'说明.txt'),'v2\n')
   assert.match(repo.git(workspace,['diff']),/\+v2/)
   assert.equal(repo.openRepo(dir).dirty,false)
+  const scan=require('../runtime/parallel-scan.cjs').scan([{id,repo:workspaceInfo}],root)
+  assert.equal(scan.trees.length,1)
+  assert.ok(!scan.trees[0].invalid)
+  assert.ok(scan.trees[0].changes.some(c=>c.file==='说明.txt'))
   const {resolveIn}=require('../runtime/agent-tools.cjs')
   fs.symlinkSync(dir,path.join(workspace,'outside'),windows?'junction':'dir')
   assert.ok(!resolveIn(workspace,'outside/说明.txt').ok)

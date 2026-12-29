@@ -120,3 +120,17 @@ test('Windows 离线派发，停止仍在运行的本机替身后才释放占用
   for(const p of [pid,child])assert.throws(()=>process.kill(p,0),{code:'ESRCH'})
   assert.ok(!fs.existsSync(path.join(task.repo.workspace,'notes.txt')))
 })
+
+test('Windows 受控工作只使用本次 home，隔离 CLI 不读取宿主用户目录', {skip:!win},async t=>{
+  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'cx-user-')))
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true,maxRetries:5}))
+  const {runCommand}=require('../runtime/agent-tools.cjs')
+  const keys=['USERPROFILE','LOCALAPPDATA','APPDATA','TEMP','TMP','HOME']
+  const probe='console.log(JSON.stringify('+JSON.stringify(keys)+'.map(k=>process.env[k])))'
+  const r=await runCommand(root,{cmd:process.execPath,args:['-e',probe]},{home:root})
+  assert.equal(r.code,0)
+  assert.ok(JSON.parse(r.stdout).every(d=>d===root))
+  const codex=require('../runtime/codex.cjs')
+  const env=codex.env({...process.env,CORVIX_USER_HOME:root,CORVIX_USER_TMPDIR:root})
+  assert.ok(keys.every(k=>env[k]===root || env[k].startsWith(root+path.sep)))
+})

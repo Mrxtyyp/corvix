@@ -359,7 +359,7 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
       const start = process.platform === 'win32' ? require('./windows-host.cjs').run : spawn
       child = start(cmd, args, {
         cwd: fs.realpathSync.native(workspace),
-        env: { PATH: PATH || '/usr/bin:/bin', HOME: home, LANG: 'en_US.UTF-8', CI: '1' },
+        env: { ...require('./platform.cjs').commandHome(home), PATH: PATH || '/usr/bin:/bin', HOME: home, LANG: 'en_US.UTF-8', CI: '1' },
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,
       })

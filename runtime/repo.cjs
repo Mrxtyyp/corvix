@@ -91,7 +91,7 @@ function openFolder(input, home, dataRoot) {
   })()
   guard(!within(mine, real), '不能打开整个用户主目录或它的上级目录，范围太大。请选择具体的项目文件夹')
   guard(!within(real, dataRoot) && !within(dataRoot, real), '不能打开 Corvix 自己的数据目录')
-  const top0 = real.slice(mine.length + 1).split(path.sep)[0]
+  const top0 = path.relative(mine,real).split(path.sep)[0]
   guard(!within(real, mine) || !(top0.startsWith('.') || top0 === 'Library' || (windows && top0.toLowerCase() === 'appdata')), '不能打开主目录里的隐藏目录或资源库，里面多是配置和凭据')
   // 版本库内部：路径里有 .git，或 Git 认得它却没有工作区（裸仓库、单独存放的版本库目录）。
   guard(!real.split(path.sep).some((x) => x.toLowerCase() === '.git'), '这是 Git 仓库的内部目录，不能打开。请选择仓库的根目录')

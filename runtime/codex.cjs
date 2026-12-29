@@ -41,6 +41,11 @@ function env(source = process.env) {
     ...(windows ? systemEnv(source) : { SHELL: info.shell || '/bin/zsh' }),
     LANG: 'en_US.UTF-8',
   }
+  if (windows) {
+    const temp = source.CORVIX_USER_TMPDIR || out.HOME
+    Object.assign(out, { USERPROFILE:out.HOME, APPDATA:path.join(out.HOME, 'AppData', 'Roaming'),
+      LOCALAPPDATA:path.join(out.HOME, 'AppData', 'Local'), TEMP:temp, TMP:temp })
+  }
   if (source.CORVIX_USER_TMPDIR) out.TMPDIR = source.CORVIX_USER_TMPDIR
   if (source.CODEX_HOME) out.CODEX_HOME = source.CODEX_HOME
   return out

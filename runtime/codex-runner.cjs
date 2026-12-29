@@ -34,6 +34,7 @@ async function main() {
 
   const argv = tool === 'claude' ? claude.args({ model }) : execArgs({ workspace, model })
   const child = spawn(bin, argv, {
+    windowsHide: true,
     cwd: workspace,
     env,
     stdio: ['pipe', 'pipe', 'pipe'],

@@ -397,6 +397,10 @@ async function start() {
     'CORVIX_REVIEW_MODEL',
   ])
     if (host[key]) env[key === 'TMPDIR' ? 'CORVIX_USER_TMPDIR' : key] = host[key]
+  if (windows && isolated && requestedHome) {
+    delete env.CODEX_HOME
+    env.CORVIX_USER_TMPDIR = isolatedHome
+  }
   Object.assign(env, proxyEnv(host))
   worker = fork(path.join(__dirname, 'scheduler.cjs'), argsFor(profile, fault), {
     cwd: root,

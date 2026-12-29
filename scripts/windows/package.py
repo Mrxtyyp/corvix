@@ -25,7 +25,7 @@ def main():
     target = args.output.resolve()
     target.mkdir(parents=True, exist_ok=True)
     name = f'Corvix-{build}-{commit[:7]}-win32-x64-preview.zip'
-    check(not (target/name).exists(), '已存在同名产物')
+    check(not (target/name).exists() and not (target/(name + '.sha256')).exists(), '已存在同名产物或摘要')
     with tempfile.TemporaryDirectory(dir=target) as temp:
         tmp = Path(temp)
         src, dist = tmp/'src', tmp/'Corvix'
