@@ -46,6 +46,7 @@ test('只读实测：同源路径交集、各层状态、异仓和同名不同�
   const before = dirs.map(evidence)
   const fresh = [left, right].map((d) => digest(path.join(d, '中文 路径/新文件.txt')))
   const result = await scan(w)
+  assert.ok(!fs.readdirSync(path.dirname(path.dirname(left))).some(name => name.startsWith('corvix-compare-')))
   assert.equal(result.incomplete, false, JSON.stringify(result))
   assert.equal(result.trees.length, 3)
   assert.equal(new Set(result.trees.map((x) => x.group)).size, 2)

@@ -30,7 +30,7 @@ function equal(a, b) {
   return a === b || (a !== null && b !== null && a.equals(b))
 }
 
-function trial(base, left, right) {
+function trial(base, left, right, dataRoot) {
   // 共用编号，只保留行的相等关系。保留末尾 LF 的有无，空文件不产生编号。
   const ids = new Map()
   function encode(buffer) {
@@ -40,8 +40,9 @@ function trial(base, left, right) {
     })
   }
 
-  // 固定系统临时根，避免环境变量把临时文件引到工作树。
-  const root = fs.realpathSync('/tmp')
+  // Windows 没有固定 /tmp。只用调度器已经核实的本机数据目录，不信任仓库或 TEMP。
+  const root = process.platform === 'win32' ? dataRoot : fs.realpathSync('/tmp')
+  if (!root || fs.realpathSync.native(root) !== root) return null
   const dir = fs.mkdtempSync(path.join(root, 'corvix-compare-'))
   const created = []
   function write(name, buffer) {
@@ -80,7 +81,7 @@ function trial(base, left, right) {
 }
 
 // 调用方还须核对文件类型和 Git 属性，不能只靠字节推断文本格式。
-function compare(base, left, right) {
+function compare(base, left, right, dataRoot) {
   const unknown = { kind: 'unknown', reason: '本次内容试算无法确认，待核实' }
   try {
     if (![base, left, right].every(valid)) return unknown
@@ -89,7 +90,7 @@ function compare(base, left, right) {
     if (base === null) return { kind: 'conflict', reason: '本次对比两侧新增内容不同' }
     if (left === null || right === null) return { kind: 'conflict', reason: '本次对比一侧删除，另一侧修改' }
 
-    const status = trial(base, left, right)
+    const status = trial(base, left, right, dataRoot)
     if (status === 0) return { kind: 'clean', reason: '本次文本试算未发现冲突' }
     // merge-file 返回冲突数，最多 127。其他退出状态不能当作试算结论。
     if (Number.isInteger(status) && status > 0 && status <= 127) {

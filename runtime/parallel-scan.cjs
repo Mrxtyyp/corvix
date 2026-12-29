@@ -140,7 +140,7 @@ function inspect({ id, repo }, root) {
     group: sha(gitRoot + '\0' + identity(gitRoot)), name: path.basename(gitRoot) === '.git' ? path.basename(path.dirname(gitRoot)) : path.basename(source) }
 }
 
-function checkPair(a, b, dirs) {
+function checkPair(a, b, dirs, root) {
   const unknown = (reason) => ({ kind: 'unknown', reason })
   const file = a.change.file
   if (a.change.stages.includes('未解决') || b.change.stages.includes('未解决'))
@@ -161,7 +161,7 @@ function checkPair(a, b, dirs) {
       const attr = nul(read(dir, 'check-attr', '-z', 'diff', 'merge', 'filter', 'working-tree-encoding', 'eol', '--', file))
       if (attr.length !== 15 || attr.some((s, i) => i % 3 === 2 && s !== 'unspecified')) return unknown('使用自定义 Git 属性')
     }
-    return compare(original(left, a.tree.baseline, file), current(left, file), current(right, file))
+    return compare(original(left, a.tree.baseline, file), current(left, file), current(right, file), root)
   } catch {
     return unknown('文件过大、不是普通文件或检查时发生变化')
   }
@@ -199,7 +199,7 @@ function scan(tasks, root) {
         const a = group[i], b = group[j]
         if (a.tree.id === b.tree.id) continue
         if (pairs.length === MAX_PAIRS || Date.now() >= deadline) { partial = true; break }
-        pairs.push({ a: a.tree.id, b: b.tree.id, file: a.change.file, other: b.change.file, ...checkPair(a, b, dirs) })
+        pairs.push({ a: a.tree.id, b: b.tree.id, file: a.change.file, other: b.change.file, ...checkPair(a, b, dirs, root) })
       }
       if (partial) break
     }
