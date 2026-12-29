@@ -39,7 +39,17 @@ async function exercise(win) {
   await click('模型与工具')
   await click('关于 Corvix')
   await see(windows ? 'Windows x64' : 'Apple 芯片')
-  if (windows) assert.ok(!await js(()=>document.querySelector('.update-panel').innerText.includes('检查更新')))
+  if (windows) {
+    assert.ok(!await js(()=>document.querySelector('.update-panel').innerText.includes('检查更新')))
+    await see('双击新版 MSI')
+    if (!returning && process.env.RUNNER_ENVIRONMENT === 'github-hosted' && process.env.GITHUB_ACTIONS === 'true') {
+      // 只保留本次隔离工作台的视图。系统桌面、其他应用与 MSI 文件均不进入截图归档。
+      await js(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))))
+      const image = await wc.capturePage()
+      assert.ok(!image.isEmpty())
+      require('node:fs').writeFileSync(path.join(process.env.RUNNER_TEMP,'windows-about.png'), image.toPNG(), {flag:'wx'})
+    }
+  }
   await click('关闭')
   await click('用卡片和连线生成图片、视频')
   if (returning) {

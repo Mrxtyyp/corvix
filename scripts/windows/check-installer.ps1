@@ -152,7 +152,7 @@ Invoke-InstallTest '/x' $newId 'uninstall'
 Assert-Retained
 foreach ($file in @($exe,$manifest)+$links) { if (Test-Path $file) { throw '受管文件或快捷方式未清理' } }
 if (Get-CorvixEntry) { throw '残留卸载登记' }
-& "$PSScriptRoot/check-dialog.ps1" -Package $new.FullName -SaveDialog
+& "$PSScriptRoot/check-dialog.ps1" -Package $new.FullName
 Assert-Retained
 $id = Assert-Installed $new
 Close-Installed (Start-Installed)

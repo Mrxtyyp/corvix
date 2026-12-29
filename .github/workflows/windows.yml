@@ -78,13 +78,6 @@ jobs:
       - name: 检查当前用户安装、覆盖升级、停止保护和卸载保留
         timeout-minutes: 4
         run: ./scripts/windows/check-installer.ps1
-      - name: 仅保留测试向导的脱敏截图一天
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: installer-screen
-          path: ${{ runner.temp }}/install-window.png
-          retention-days: 1
-          if-no-files-found: error
       - name: 校验本机路径、数据目录和 Git 工作树
         if: ${{ !cancelled() }}
         run: node --test test/desktop-platform.test.mjs
@@ -95,6 +88,13 @@ jobs:
           node scripts/start.cjs test/desktop.smoke.cjs --cx-test=desktop-win
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/start.cjs test/desktop.smoke.cjs --cx-test=desktop-win --reopen
+      - name: 仅保留Windows 版本页的脱敏截图一天
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installer-screen
+          path: ${{ runner.temp }}/windows-about.png
+          retention-days: 1
+          if-no-files-found: error
       - name: 验证 Windows 凭据管理器
         if: ${{ !cancelled() }}
         timeout-minutes: 2
