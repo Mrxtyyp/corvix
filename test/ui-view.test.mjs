@@ -301,6 +301,25 @@ test('本机 CLI 区分路径不存在和版本检测失败，提示只重检已
   assert.match(plainText(html), /重新检测.*已保存.*Codex 未找到.*Claude Code 无法运行/)
 })
 
+test('终端智能体按用途选用，已停用只保留设置和原绑定', () => {
+  const d = data()
+  const cli = { kind: 'cli', tool: 'codex', cliId: 'codex' }
+  d.settings.executor = cli
+  d.settings.cliCatalog = [
+    { tool: 'codex', id: 'codex', models: ['demo'], disabled: true },
+    { tool: 'claude', id: 'claude', models: [] },
+  ]
+  for (const usage of ['agent','chat','executor','reviewer']) {
+    assert.deepEqual(ui.choices(d.settings, usage).map(g => g.id), ['agent','chat'].includes(usage) ? [] : ['claude'])
+  }
+  assert.match(ui.roleProblem(d, cli), /已停用/)
+  assert.match(ui.executorLabel(d), /已停用/)
+  const html = render(ui.CliSettings, { data: d, initialTab: 'cli', cliId: 'codex', error: '', send: assert.fail, close: assert.fail })
+  assert.match(html, /role="switch"[^>]+aria-checked="false"/)
+  assert.match(plainText(html), /已停用.*执行遵循任务授权.*只读/)
+  assert.doesNotMatch(html, /dangerously|dsh-tui|一键更新/)
+})
+
 test('仓库任务和项目对话：失效预览只显示原因和恢复入口，新预览仍需批准', () => {
   for (const [mode, kind] of [['chat', 'review'], [undefined, 'review'], [undefined, 'implement'], [undefined, 'rework']]) {
     const preview = { kind, body: '旧正文', prompt: '旧提示词', url: '旧地址', tool: { path: '旧路径' } }

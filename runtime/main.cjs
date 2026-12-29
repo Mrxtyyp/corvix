@@ -13,7 +13,8 @@ const { windows, systemEnv } = require('./platform.cjs')
 const isolated = !!profile
 process.umask(0o077)
 const devRoot = path.resolve(__dirname, '../installs')
-if (!app.isPackaged && windows) fs.mkdirSync(devRoot, { recursive: true })
+// 全新检出的开发工作树没有被忽略的 installs 目录，两端都需在解析真实路径前建立它。
+if (!app.isPackaged) fs.mkdirSync(devRoot, { recursive: true, mode: 0o700 })
 const parent = fs.realpathSync.native(app.isPackaged
   ? (windows ? path.dirname(process.execPath) : path.resolve(process.execPath, '../../../..')) : devRoot)
 const installed = app.isPackaged && !isolated
@@ -262,6 +263,14 @@ async function start() {
   })
   ipcMain.on('update-read', event => {
     if (localFrame(event)) event.reply('update', updater.view())
+  })
+  ipcMain.handle('pick-cli', async event => {
+    if (!localFrame(event) || swapping || lost) return
+    const result = await dialog.showOpenDialog(win, {
+      title: '选择本机可执行文件', properties: ['openFile'],
+      ...(windows ? { filters: [{ name: '可执行文件', extensions: ['exe'] }] } : {}),
+    })
+    if (!result.canceled && !lost && !swapping && localFrame(event)) return result.filePaths[0]
   })
   ipcMain.handle('update', async (event, op, input) => {
     if (!localFrame(event) || swapping) return

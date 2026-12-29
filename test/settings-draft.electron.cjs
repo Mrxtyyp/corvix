@@ -80,6 +80,7 @@ async function check(theme, stage) {
     await click('.sidebar .foot > button')
     if (cli) {
       await click('.service-tabs button:nth-child(2)')
+      await click('.cli-entry .cli-summary')
       await input('.cli-entry input', '/tmp/演示工具')
       await input('.cli-entry textarea', '演示甲\n演示乙')
     } else if (stage === 'roles') {

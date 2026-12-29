@@ -18,7 +18,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { diffLines, lineCount, openFirst, shown } from './diff'
-import { codexCheck } from './model-picker'
+import { cliDisabled, codexCheck } from './model-picker'
 import { hitRate, money, tokens } from './usage'
 import { commandHeader } from './command'
 import { reviewOf } from './panes'
@@ -148,7 +148,7 @@ export function NewTask({ data, send, close, pending, blocked, notice }: pick.Pr
           <Bot />
           执行者 · {executorLabel(data)}
         </h3>
-        {data.settings && data.settings.executor.kind === 'cli' && data.settings.executor.tool === 'codex' ? (
+        {cliDisabled(data.settings, data.settings?.executor) ? <p className="muted">可先创建任务，执行前请启用终端智能体或更换执行者。</p> : data.settings && data.settings.executor.kind === 'cli' && data.settings.executor.tool === 'codex' ? (
         <>
         <div className="row">
           {!tools ? (
@@ -1263,6 +1263,7 @@ export function staleBanner(t: Task | undefined, history: boolean): string {
 export function executorLabel(data: Data, t?: Task): string {
   const e = t?.chat?.executor ?? data.settings?.executor
   if (e?.kind === 'invalid') return '原选择已失效，请在设置里重新选择'
+  if (e?.kind === 'cli' && cliDisabled(data.settings, e)) return (e.tool === 'codex' ? 'Codex' : 'Claude Code') + ' · 已停用'
   if (!e || (e.kind === 'cli' && e.tool === 'codex')) {
     const { tools, manual } = codexCheck(data, e)
     return ['Codex', manual && '手选路径', tools?.version, e?.model].filter(Boolean).join(' · ')

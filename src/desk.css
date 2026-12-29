@@ -6,11 +6,16 @@
   --panel: 0px;
   --bar: 45px;
   --wash: #f5f3ff;
+  /* 操作文字略紧凑，阅读与输入留大一档，不缩放窗口和点击区域。 */
+  --ui-size: 13px;
+  --reading-size: 14px;
+  --heading-size: 15px;
+  --detail-size: 18px;
   height: 100dvh;
   display: grid;
   grid-template: var(--bar) minmax(0, 1fr) / var(--rail) var(--list) minmax(0,1fr) var(--panel) var(--tools);
   grid-template-areas: "top top top top top" "rail list body panel tools";
-  font-size: 14px;
+  font-size: var(--ui-size);
   -webkit-font-smoothing: antialiased;
 }
 .shell.with-list { --list: 281px }
@@ -30,7 +35,7 @@
 .shell header small, .desk-person small, .desk-rail .mark, .shell .desk-group, .desk-delivery small, .desk-speaker small {
   color: var(--cx-text-muted); font-size: 12px; line-height: 1.55; font-weight: 400;
 }
-.shell main > header h1 { font-size: 16px; min-width: 66px; line-height: 23px }
+.shell main > header h1 { font-size: var(--heading-size); font-weight: 600; min-width: 66px; line-height: 23px }
 .shell header > span, .shell header > button, .shell header small { white-space: nowrap }
 .shell .panel > nav { padding: 0 10px; gap: 0; overflow-x: auto }
 .shell .panel > nav > button { padding: 0 7px; font-size: 13px }
@@ -76,7 +81,7 @@
 .desk-tools hr { width: 22px; height: 1px; border: none; margin: 5px auto; background: var(--cx-border-default) }
 .desk-list { grid-area: list; background: var(--card); border-right: var(--line); gap: 0; align-items: stretch }
 .shell:not(.with-list) .desk-list { display: none }
-.desk-heading h1 { font-size: 17px; margin: 0; font-weight: 600 }
+.desk-heading h1 { font-size: var(--heading-size); margin: 0; font-weight: 600 }
 .desk-list .desk-heading { border: none }
 .desk-heading > button { padding: 4px 6px; min-height: 27px }
 .desk-search { height: 34px; flex: none; background: white; border: var(--line); border-radius: 8px; padding: 0 10px; margin: 0 15px 12px; color: var(--muted) }
@@ -96,7 +101,7 @@
 .desk-person b, .desk-person small, .desk-list .name, .desk-list .mark, .desk-group .fold span, .desk-palette span, .desk-delivery > button > span, .desk-inbox section button > span {
   display: block; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;
 }
-.desk-person b { font-weight: 550; margin-bottom: 2px }
+.desk-person b { font-weight: 500; margin-bottom: 2px }
 .desk-list .mark { font-size: 11px; max-width: 44% }
 .desk-list .entry { display: flex; padding: 13px; border-top: var(--line); gap: 7px }
 .desk-list .entry button { flex: 1; font-size: 13px; padding: 4px 6px }
@@ -114,7 +119,7 @@
 .desk-run { display: grid; gap: 5px; border-top: var(--line); padding: 15px 0; overflow-wrap: anywhere }
 .desk-run > b { font-weight: 550 }
 .desk-run span { color: var(--muted); font-size: 13px }
-.desk-record > h2 { margin: 12px 0 20px; font-size: 24px }
+.desk-record > h2 { margin: 12px 0 20px; font-size: var(--detail-size); font-weight: 600 }
 .desk-record p { white-space: pre-wrap; line-height: 1.85 }
 .desk-record > h3 { margin: 30px 0 10px }
 .desk-record > .row { margin-bottom: 24px }
@@ -126,17 +131,17 @@
   flex: 1; min-height: 0; overflow-y: auto; display: flex; align-items: center; flex-direction: column;
   padding: 24px max(24px, calc((100% - 736px) / 2)) 22px; color: var(--muted);
 }
-.desk-greeting { margin: auto 0 40px; text-align: center }
-.desk-greeting .desk-avatar { width: 70px; height: 70px; margin: 0 auto }
-.desk-greeting h2 { font-size: 28px; letter-spacing: -.6px; line-height: 1.45; font-weight: 600; color: var(--cx-text-primary); margin: 24px 0 8px }
-.desk-greeting p { font-size: 15px; margin: 0 }
+.desk-greeting { margin: auto 0 30px; text-align: center }
+.desk-greeting .desk-avatar { width: 56px; height: 56px; margin: 0 auto }
+.desk-greeting h2 { font-size: 21px; letter-spacing: -.3px; line-height: 1.45; font-weight: 600; color: var(--cx-text-primary); margin: 18px 0 6px }
+.desk-greeting p { font-size: var(--ui-size); margin: 0 }
 .desk-compose, .shell .composer {
   flex: none; padding: 12px 14px; border: 1px solid var(--soft-line); background: #fff;
   box-shadow: 0 3px 12px #21203608,0 1px 3px #15142605; border-radius: 17px;
 }
 .desk-compose { width: 100%; padding: 16px 20px; border-color: var(--cx-accent-border); box-shadow: 0 0 0 3px var(--wash),0 6px 20px #2323410a }
 .desk-compose:focus-within, .shell .composer:focus-within { border-color: #977ff8; box-shadow: 0 0 0 3px var(--wash) }
-.desk-compose textarea, .desk-compose textarea:hover { border: none; padding: 4px 2px; display: block; width: 100%; height: 105px; resize: none; outline: none; font-size: 16px; color: var(--cx-text-primary) }
+.desk-compose textarea, .desk-compose textarea:hover { border: none; padding: 4px 2px; display: block; width: 100%; height: 105px; resize: none; outline: none; font-size: var(--reading-size); color: var(--cx-text-primary) }
 .desk-compose .row { margin-top: 4px; font-size: 13px; gap: 4px }
 .desk-compose .muted { margin-left: 10px; border-left: var(--line); padding-left: 14px }
 .desk-compose .primary { border-radius: 50%; width: 34px; height: 34px; padding: 0 }
@@ -146,7 +151,7 @@
 .desk-examples button { font-size: 13px; min-height: 33px }
 .desk-home > small { color: var(--cx-text-muted); font-size: 12px; margin: 58px 0 auto }
 .desk-home.recent > small { margin: 12px 0 0 }
-.desk-home.recent textarea { height: 66px; font-size: 15px }
+.desk-home.recent textarea { height: 66px; font-size: var(--reading-size) }
 .desk-feed { flex: 1; width: 100%; padding: 25px 0 35px; color: var(--cx-text-primary) }
 .desk-speaker { margin: 22px 0 13px }
 .desk-request, .shell .bubble.mine { margin: 0 0 14px auto; background: var(--wash); width: fit-content; max-width: 85%; padding: 13px 16px; border-radius: 14px 4px 14px 14px; white-space: pre-wrap; overflow-wrap: anywhere }
@@ -163,9 +168,9 @@
 .shell .bubble.mine { margin-block: 12px }
 .shell .talk { gap: 9px; padding-top: 24px }
 .shell .bubble:not(.mine) { position: relative; padding-left: 47px }
-.shell .bubble .text { font-size: 15px; line-height: 1.8 }
+.shell .bubble .text { font-size: var(--reading-size); line-height: 1.7 }
 .shell .composer { margin-block: 10px 20px; padding: 8px 10px }
-.shell .composer textarea { min-height: 74px; font-size: 15px }
+.shell .composer textarea { min-height: 74px; font-size: var(--reading-size) }
 .shell .composer .row .primary { border-radius: 20px }
 .shell.workspace main > .panel { flex: 1; border: none; overflow: hidden }
 .shell.workspace main > .panel > nav { padding-inline: 20px; gap: 18px; height: 48px }
@@ -245,7 +250,7 @@
   .desk-home.recent .desk-feed { overflow-y: auto; min-height: 0; padding-block: 4px 14px }
   .desk-home.recent textarea { min-height: 40px; height: 42px }
   .desk-greeting .desk-avatar { width: 42px; height: 42px }
-  .desk-greeting h2 { font-size: 21px; margin-top: 10px }
+  .desk-greeting h2 { font-size: var(--detail-size); margin-top: 10px }
   .desk-compose textarea { height: 56px }
   .shell .desk-compose { padding: 9px }
   .desk-greeting { margin-bottom: 14px }
@@ -258,7 +263,8 @@
 
 
 /* 本机账号和模型设置共用单一入口，小窗口回到顶部标签。 */
-.shell dialog { background: var(--base) }
+.shell dialog { background: var(--base); font-size: var(--ui-size) }
+.shell dialog > .row > h2 { font-size: var(--heading-size); font-weight: 600 }
 .settings-body { min-width: 0 }
 .settings-body > .form:first-child { margin-top: 0; border-top: 0 }
 .login-intro { display: none }
@@ -270,7 +276,7 @@
   dialog:has(.service-tabs) > .row { grid-area: 1 / 2; padding: 25px 28px 10px }
   dialog:has(.service-tabs) > [role=alert] { grid-area: 2 / 2; margin: 6px 26px; max-height: 18vh; overflow: auto }
   .shell .service-tabs { grid-area: 1 / 1 / 4 / 2; flex-direction: column; margin: 0; padding: 24px 14px; background: var(--card); border: none; border-right: var(--line) }
-  .shell .service-tabs::before { content: '设置'; margin: 0 12px 17px; font-size: 17px; font-weight: 600 }
+  .shell .service-tabs::before { content: '设置'; margin: 0 12px 17px; font-size: var(--heading-size); font-weight: 600 }
   .shell .service-tabs button { border: 0; justify-content: flex-start; border-radius: 8px; padding: 11px 12px; background: transparent }
   .shell .service-tabs button[aria-pressed=true] { background: var(--pick) }
   .settings-body { grid-area: 3 / 2; overflow: auto; padding: 0 28px 24px }
@@ -295,14 +301,14 @@
 .ac-heading .desk-avatar { width: 54px; height: 54px }
 .shell .ac-spec { grid-template-columns: 102px minmax(0,1fr); gap: 21px; padding: 8px 0 }
 .shell .ac-spec dd { font-size: 14px }
-.shell .tc-detail h2 { font-size: 24px }
+.shell .tc-detail h2, .shell .ac h2 { font-size: var(--detail-size); line-height: 1.45; font-weight: 600 }
 .shell .tc-compose { flex-direction: column }
 .shell .tc-compose textarea { min-height: 100px }
 .shell .tc-copy { line-height: 1.85 }
 .shell .tc-people .row svg { color: var(--violet) }
 .shell .tc-next { background: #fafafd }
 .shell .tc-tabs button { display: flex; justify-content: space-between }
-.shell .desk-record h3, .shell .ac-details h3 { font-size: 15px }
+.shell .desk-record h3, .shell .ac-details h3 { font-size: var(--reading-size) }
 @media (min-width: 1160px) {
   .shell .ac-details:has(.desk-activity) {
     width: auto; max-width: none; padding: 35px min(5vw, 76px) 35px 48px; margin: 0 319px 0 0;
@@ -358,8 +364,8 @@
 .dispatch-meta > b { font-size: 13px; font-weight: 600; margin-right: 3px }
 .dispatch-meta > span + span { border-left: 1px solid #d9dae4; padding-left: 10px; line-height: 13px }
 .dispatch-meta time { margin-left: auto }
-.shell .dispatch-brief h3 { display: block; font-size: 19px; line-height: 1.45; letter-spacing: -.3px; margin: 17px 0 6px }
-.dispatch-brief p { margin: 0; white-space: pre-wrap; font-size: 15px; line-height: 1.7; color: #414253 }
+.shell .dispatch-brief h3 { display: block; font-size: 16px; line-height: 1.45; letter-spacing: -.3px; margin: 17px 0 6px }
+.dispatch-brief p { margin: 0; white-space: pre-wrap; font-size: var(--reading-size); line-height: 1.7; color: #414253 }
 .dispatch-checks { margin: 16px 0 0; font-size: 14px }
 .dispatch-checks b { font-size: 13px; font-weight: 600; color: var(--muted) }
 .dispatch-checks ol { margin: 7px 0 0; padding: 0; display: grid; gap: 6px }
@@ -380,7 +386,7 @@
 .dispatch-brief details[open] .dispatch-more, .dispatch-brief details:not([open]) .dispatch-less { display: none }
 .dispatch-skipped { font-size: 13px; color: var(--muted); padding-block: 8px }
 .dispatch-skipped pre, .dispatch-brief pre { padding: 16px; margin: 0 0 18px; user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 44vh; overflow: auto; background: var(--card); font: 13px/1.7 var(--cx-font-sans) }
-.shell .team-talk .desk-author { line-height: 23px; font-size: 15px; flex-wrap: wrap; gap: 10px }
+.shell .team-talk .desk-author { line-height: 23px; font-size: var(--reading-size); flex-wrap: wrap; gap: 10px }
 .shell .team-talk .desk-author b { font-weight: 600 }
 .shell .team-talk .desk-author .desk-avatar { width: 35px; height: 35px; top: 0 }
 .turn-verdict { display: inline-flex; border-radius: 6px; font-size: 12px; gap: 4px; padding: 0 7px; line-height: 22px; font-weight: 550 }
@@ -395,13 +401,13 @@
   .shell .team-talk { padding: 18px 16px 24px }
   .dispatch-brief { padding: 15px 16px 0 }
   .dispatch-brief details { margin-top: 14px }
-  .shell .dispatch-brief h3 { margin-top: 10px; font-size: 17px }
+  .shell .dispatch-brief h3 { margin-top: 10px; font-size: var(--heading-size) }
 }
 
 @media (max-height: 630px) {
   .shell .team-talk { padding-block: 12px; gap: 6px }
   .team-talk .dispatch-brief { padding-top: 11px; margin-bottom: 8px }
-  .shell .team-talk .dispatch-brief h3 { margin: 7px 0 3px; font-size: 17px }
+  .shell .team-talk .dispatch-brief h3 { margin: 7px 0 3px; font-size: var(--heading-size) }
   .team-talk .dispatch-checks { margin-top: 8px }
   .team-talk .dispatch-checks ol { margin-top: 4px; gap: 3px }
   .team-talk .dispatch-skills { margin-top: 8px }

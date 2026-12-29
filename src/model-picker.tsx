@@ -7,8 +7,14 @@ export const cliName = (tool: string) => tool === 'claude' ? 'Claude Code' : 'Co
 export const cliLabel = (c: CliEntry) => cliName(c.tool) + (c.id !== c.tool ? ' · 备用路径' : '')
 export const catalog = (s: Settings) => s.cliCatalog ?? [{ id: 'codex', tool: 'codex', models: [] }, { id: 'claude', tool: 'claude', models: [] }] as CliEntry[]
 
+export function cliDisabled(s: Settings | undefined, role: Settings['executor'] | Settings['reviewer'] | undefined) {
+  return !!s && role?.kind === 'cli' && catalog(s).some(c => c.disabled && c.tool === role.tool &&
+    (role.cliId ? c.id === role.cliId : (c.path || '') === (role.path || '')))
+}
+
 // 打开仓库只检测自动路径。手选路径的结果按工具编号取，旧对话按原路径匹配。
 export function codexCheck(data: Data, role = data.settings?.executor) {
+  if (cliDisabled(data.settings, role)) return { manual: false, tools: undefined }
   const automatic = { manual: false, tools: data.tools }
   if (role?.kind !== 'cli' || role.tool !== 'codex') return automatic
   if (!role.cliId && !role.path) return automatic
@@ -24,6 +30,7 @@ export function codexCheck(data: Data, role = data.settings?.executor) {
 
 // 未检测不等于不可用。只有已知的错误才阻止启动，保存配置仍允许稍后补齐。
 export function cliProblem(data: Data, role = data.settings?.executor) {
+  if (role?.kind === 'cli' && cliDisabled(data.settings, role)) return cliName(role.tool) + ' 已停用，请在终端智能体中启用或改选。'
   if (role?.kind !== 'cli' || role.tool !== 'codex') return ''
   const { tools, manual } = codexCheck(data, role)
   if (tools?.status === 'login-unknown') return 'Codex 尚未登录，请在终端运行 codex login 后重新检测。'
@@ -43,7 +50,7 @@ export function profileLabel(p: Profile, profiles: Profile[]) {
 // 每个入口只交换服务、工具和模型的引用。旧对话按原路径匹配，不能因为列表排序切到另一个模型。
 type Usage = 'agent' | 'chat' | 'executor' | 'reviewer'
 export function choices(s: Settings, usage: Usage) {
-  const local = catalog(s).filter((c) => usage === 'executor' || usage === 'reviewer' || c.tool === 'codex').map((c) => ({
+  const local = catalog(s).filter((c) => !c.disabled && (usage === 'executor' || usage === 'reviewer' || c.tool === 'codex')).map((c) => ({
     id: c.id, label: cliLabel(c),
     choices: ['', ...c.models].map((model) => ({
       label: model || '工具默认模型', reason: '',
@@ -76,6 +83,7 @@ export function roleOption(data: Data, role: Role) {
 export function roleProblem(data: Data, role: Role) {
   if (!data.settings) return ''
   const item = roleOption(data, role)
+  if (cliDisabled(data.settings, role)) return cliProblem(data, role)
   if (!item) return '原模型或工具已移除，请重新选择'
   return item.reason || cliProblem(data, role)
 }
@@ -88,7 +96,7 @@ export function ModelPicker({ settings, usage, value, change, disabled, label }:
   const groups = choices(settings, usage)
   const selected = selectedOption(settings, groups, value)
   const group = groups.find((g) => g.choices.some((o) => o === selected))
-  const current = selected && group ? group.label + ' · ' + selected.label : '选择已配置的模型或工具'
+  const current = selected && group ? group.label + ' · ' + selected.label : value?.kind === 'cli' && cliDisabled(settings, value) ? cliName(value.tool) + ' · 已停用' : '选择已配置的模型或工具'
   const query = filter.trim().toLowerCase()
   const matches = groups.map((g) => ({
     ...g, choices: g.choices.filter((o) => (g.label + ' ' + o.label).toLowerCase().includes(query)),

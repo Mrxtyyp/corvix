@@ -2,7 +2,7 @@
 // 只读检测：运行 --version 和登录状态命令，不发起任何会话。环境沿用 codex.env（用户真实 HOME 和 PATH）。
 const { executable, findTool } = require('./platform.cjs')
 const path = require('node:path')
-const { spawnSync } = require('node:child_process')
+const { spawnSync, execFile } = require('node:child_process')
 const codex = require('./codex.cjs')
 
 const NAMES = { codex: 'Codex', claude: 'Claude Code' }
@@ -36,6 +36,29 @@ function detect(tool, env = process.env, explicit) {
   return { tool: 'codex', ...r }
 }
 
+// 列表检测不阻塞调度器，防止一个慢工具拖住其他任务的停止和审批。目录最多四项。
+async function inspect(c, env) {
+  const claude = c.tool === 'claude'
+  const bin = claude ? locateClaude(env, c.path) : codex.locate(c.path ? { ...env, CORVIX_CODEX_PATH: c.path } : env)
+  const result = { tool: c.tool, status: 'missing', at: Date.now() }
+  if (!bin) return result
+  const run = args => new Promise(resolve => {
+    const child = execFile(bin, args, { windowsHide: true, env: codex.env(env), timeout: 10000,
+      killSignal: 'SIGKILL', maxBuffer: 65536 }, (error, stdout) => resolve(error ? null : stdout))
+    child.stdin?.end()
+  })
+  result.path = bin
+  const v = await run(['--version'])
+  if (v === null) return { ...result, reason: '无法运行' }
+  result.version = (claude ? 'claude ' : '') + v.trim().split('\n')[0].slice(0, claude ? 60 : 80)
+  const reply = await run(claude ? ['auth', 'status', '--json'] : ['login', 'status'])
+  let ok = reply !== null
+  if (claude && ok) {
+    try { ok = JSON.parse(reply)?.loggedIn === true } catch { ok = false }
+  }
+  return { ...result, status: ok ? 'runnable' : 'login-unknown' }
+}
+
 // 版本比较：从 “claude 2.1.351 (Claude Code)” 这类文字里取 x.y.z。取不到按不满足处理。
 function versionAtLeast(text, min) {
   const m = String(text ?? '').match(/(\d+)\.(\d+)\.(\d+)/)
@@ -48,4 +71,4 @@ function versionAtLeast(text, min) {
 // Claude Code 执行者用到的 --permission-prompts 需要 2.1.259 及以上（官方 CLI 参考）。
 const CLAUDE_MIN = '2.1.259'
 
-module.exports = { NAMES, CLAUDE_MIN, detect, locateClaude, versionAtLeast }
+module.exports = { NAMES, CLAUDE_MIN, detect, inspect, locateClaude, versionAtLeast }

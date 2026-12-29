@@ -276,6 +276,31 @@ test('升级前缺少会话归属时，重新授权的新路径不得收到旧 t
   assert.match(h.calls().filter((c) => c.rpc === 'turn/start').at(-1).params.input[0].text, /记住青柠/)
 })
 
+test('停用只阻断新发送与岗位选择，原对话和绑定在重启后仍能恢复', async t => {
+  const { w, h } = await setup(t)
+  await save(w)
+  const a = w.data.agents[0]
+  await start(w, a)
+  await grant(w)
+  await say(w, '记住青柠')
+  const before = w.task().id
+  const set = (x, enabled) => x.command('settings', { action: 'toggle-cli', cliId: 'codex', enabled })
+  await set(w, false)
+  assert.match(w.data.chatTarget.reason, /已停用/)
+  await w.command('chat-send', { text: '不能发送' }, /已停用/)
+  await start(w, a, /已失效|已停用/)
+  await save(w, { name: '停用期间新增' }, null, /配置 Codex/)
+  await w.close()
+  const next = h.launch()
+  await next.ready()
+  assert.equal(next.task().id, before)
+  assert.deepEqual(next.data.agents[0].executor, a.executor)
+  assert.match(next.data.chatTarget.reason, /已停用/)
+  await set(next, true)
+  await say(next, '暗号是什么')
+  assert.equal(h.calls().filter(x => x.rpc === 'turn/start').length, 2)
+})
+
 test('备用路径失效不创建工作树，发送失败不污染健康的默认工具', async (t) => {
   const h = harness(t)
   const other = path.join(h.dir, '备用工具')

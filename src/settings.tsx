@@ -1,20 +1,19 @@
-import { vaultName, windows } from './platform'
+import { CliCatalog, type CliDrafts } from './terminal-agents'
+import { vaultName } from './platform'
 // 设置页：开发执行者、独立复核者各自选接入方式（本机 CLI / 模型服务），以及模型服务列表。
 // API Key 只在输入框里停留到保存为止：保存后立刻清空，界面只显示“已设置 / 未设置”。
 import { useContext, useEffect, useRef, useState } from 'react'
 import { About, type Update } from './updates'
-import { Info, Bot, KeyRound, Plus, RefreshCw, Terminal, ShieldCheck, Trash2 } from 'lucide-react'
-import { catalog, cliLabel, ModelPicker, profileLabel } from './model-picker'
+import { Info, Bot, KeyRound, Plus, Terminal, ShieldCheck, Trash2 } from 'lucide-react'
+import { catalog, cliDisabled, ModelPicker, profileLabel } from './model-picker'
 import { ProfileForm } from './model-service'
 import { Badge, Modal } from './views'
 import { SettingsStatus } from './settings-status'
-import { modelsOf, time, type CliEntry, type CliTool, type Command, type Data, type Profile, type Role, type Settings } from './model'
+import { modelsOf, time, type CliTool, type Command, type Data, type Profile, type Role, type Settings } from './model'
 
 declare const __CORVIX_VERSION__: string
 
 const CLI_NAMES: Record<CliTool, string> = { codex: 'Codex', claude: 'Claude Code' }
-const STATUS: Record<string, string> = { runnable: '可运行', 'login-unknown': '已安装 · 未登录或登录未知', missing: '未找到' }
-
 type AnyRole = Settings['executor'] | Settings['reviewer']
 
 // 执行者与复核者来自同一工具或同一厂商时，复核的独立性会打折。只提示，不禁止。
@@ -37,25 +36,26 @@ export function SettingsPage({ data, send, error, close, useHere, mediaFirst, cl
   const [tab, select] = useState(initialTab)
   const [saving, setSaving] = useState(false)
   const [unknown, setUnknown] = useState(false)
-  const readOnly = lost || unknown
+  const [drafts, editCli] = useState<CliDrafts>({})
+  const readOnly = lost || unknown || !!data.outage
   useEffect(() => {
-    if (!readOnly && tab === 'cli' && !s?.clis) send('settings', { action: 'detect' })
-  }, [tab, readOnly])
+    if (!readOnly && tab === 'cli' && s && !s.clis && !s.detectingCli) send('settings', { action: 'detect' })
+  }, [tab, readOnly, s?.clis == null])
   if (!s) return null
   const warn = sameSource(data)
   return (
-    <Modal title={tab === 'about' ? '关于 Corvix' : '模型与工具'} close={() => { if (!saving || readOnly) close() }}>
-      {readOnly && <p role="alert">{lost ? '调度失联' : '保存结果未知'}，请先复制需要保留的设置，重开后核实。</p>}
+    <Modal title={tab === 'about' ? '关于 Corvix' : tab === 'cli' ? '终端智能体' : '模型与工具'} close={() => { if (!saving || readOnly) close() }}>
+      {readOnly && <p role="alert">{lost ? '调度失联' : data.outage ? '数据不可用' : '保存结果未知'}，请先复制需要保留的设置，重开后核实。</p>}
       <div className="service-tabs" role="group" aria-label="设置分类">
         <button disabled={saving || readOnly} aria-pressed={tab === 'profiles'} onClick={() => select('profiles')}><KeyRound />模型服务</button>
-        <button disabled={saving || readOnly} aria-pressed={tab === 'cli'} onClick={() => select('cli')}><Terminal />本机 CLI</button>
+        <button disabled={saving || readOnly} aria-pressed={tab === 'cli'} onClick={() => select('cli')}><Terminal />终端智能体</button>
         <button data-section="roles" disabled={saving || readOnly} aria-pressed={tab === 'roles'} onClick={() => select('roles')}><Bot />执行与复核</button>
         <button disabled={saving || readOnly} aria-pressed={tab === 'about'} onClick={() => select('about')}><Info />关于 Corvix</button>
       </div>
       <div className="settings-body">
       <SettingsStatus.Provider value={{ readOnly, serial: data.serial, profiles: s.profiles, uncertain: () => setUnknown(true) }}>
         {tab === 'about' ? <About state={updates} /> : tab === 'cli' ? (
-          <CliCatalog cliId={cliId} data={data} send={send} error={error} close={close} />
+          <CliCatalog {...{ cliId, data, send, error, saving, setSaving, drafts, editCli }} />
         ) : tab === 'profiles' ? (
           <Profiles useHere={useHere} mediaFirst={mediaFirst} data={data} send={send} error={error} close={close} saving={saving} setSaving={setSaving} />
         ) : !readOnly && (
@@ -76,49 +76,6 @@ export function SettingsPage({ data, send, error, close, useHere, mediaFirst, cl
   )
 }
 
-function CliCatalog({ data, send, error, close, cliId }: ServiceContext & { data: Data; send: Command; error: string; close: () => void }) {
-  const { readOnly } = useContext(SettingsStatus)
-  const s = data.settings!
-  return (
-    <section className="form">
-      <div className="row"><h3>本机命令行工具</h3>
-        <button className="end" disabled={readOnly} onClick={() => send('settings', { action: 'detect' })}><RefreshCw />重新检测</button>
-      </div>
-      <p className="small">重新检测使用已保存的路径，留空自动查找。保存后，所有引用此工具的岗位和对话都从这里读取路径。Claude Code 目前仅用于单次任务与复核。</p>
-      {error && <p role="alert">{error}</p>}
-      {[...catalog(s)].sort((a, b) => Number(b.id === cliId) - Number(a.id === cliId)).map((c) => <CliRow key={c.id} entry={c} data={data} send={send} readOnly={readOnly} />)}
-      <div className="actions"><button className="end primary" onClick={close}>完成</button></div>
-    </section>
-  )
-}
-
-function CliRow({ entry: c, data, send, readOnly }: { entry: CliEntry; data: Data; send: Command; readOnly: boolean }) {
-  const [path, setPath] = useState(c.path ?? '')
-  const [models, setModels] = useState(c.models.join('\n'))
-  const pathChanged = (c.path ?? '') !== path.trim()
-  const status = pathChanged ? undefined : data.settings?.clis?.[c.id]
-  const label = status?.status === 'missing' && status.reason === '无法运行' ? '无法运行' : status && STATUS[status.status]
-  const list = [...new Set(models.split('\n').map((m) => m.trim()).filter(Boolean))]
-  const longPath = path.length > 1024
-  const invalid = list.length > 20 || list.some((m) => m.length > 200)
-  const dirty = pathChanged || JSON.stringify(list) !== JSON.stringify(c.models)
-  return (
-    <article className="cli-entry">
-      <div className="row"><h3><Terminal />{cliLabel(c)}</h3>
-        <span className="end" /><Badge text={pathChanged ? '路径待保存' : label ? [label, status?.version].filter(Boolean).join(' · ') : '未检测'} />
-      </div>
-      <label className="field">可执行文件路径<input readOnly={readOnly} aria-label={cliLabel(c) + ' 路径'} aria-invalid={longPath} value={path} placeholder={status?.path || (windows ? '留空查找原生 .exe，或填写完整路径' : '留空自动查找')} onChange={(e) => setPath(e.target.value)} />
-        {longPath && <span className="conflict" role="alert">路径不能超过 1024 个字符。</span>}
-      </label>
-      <label className="field">可选模型 ID<textarea readOnly={readOnly} aria-label={cliLabel(c) + ' 可选模型 ID'} rows={2} placeholder="每行一个；不填时使用工具默认模型" value={models} onChange={(e) => setModels(e.target.value)} /></label>
-      <div className="actions inline">
-        <span className="small grow">{invalid ? '最多 20 个模型，每个 ID 不超过 200 字' : dirty ? '更改待保存' : '当前配置 · ' + (c.models.length ? c.models.length + ' 个模型及工具默认值' : '工具默认模型')}</span>
-        <button className="primary" disabled={readOnly || longPath || invalid || !dirty} onClick={() => send('settings', { action: 'save-cli', cliId: c.id, path: path.trim(), models: list })}>保存 {cliLabel(c)}</button>
-      </div>
-    </article>
-  )
-}
-
 function RoleCard({ data, send, role }: { data: Data; send: Command; role: 'executor' | 'reviewer' }) {
   const s = data.settings!
   const current = s[role]
@@ -130,10 +87,12 @@ function RoleCard({ data, send, role }: { data: Data; send: Command; role: 'exec
     const c = catalog(s).find((x) => x.tool === current.tool && (current.cliId ? x.id === current.cliId : (x.path || '') === (current.path || '')))
     if (c) return { kind: 'cli', tool: c.tool, cliId: c.id, model: current.model }
   })
+  const paused = !off && cliDisabled(s, value)
   const title = role === 'executor' ? '开发执行者' : '独立复核者'
   return (
     <section className="form">
       <h3>{role === 'executor' ? <Bot /> : <ShieldCheck />}{title}<span className="end" /><Badge text={describe(current, data)} /></h3>
+      {paused && <p className="conflict">终端智能体已停用。可重新启用，或选择其他工具。</p>}
       {current?.kind === 'invalid' && <p className="conflict">原选择已失效，请重新选择并保存。</p>}
       {role === 'reviewer' && <label className="radio"><input type="checkbox" checked={!off} onChange={(e) => disable(!e.target.checked)} />指定独立复核者</label>}
       {off ? <p className="muted">{s.envReviewer ? '使用启动命令中的复核配置 · ' + s.envReviewer.model : '不复核'}</p> : <>
@@ -141,7 +100,7 @@ function RoleCard({ data, send, role }: { data: Data; send: Command; role: 'exec
         <small className="muted">{role === 'executor' ? '内置智能体要求模型通过工具调用检测。' : '复核使用只读方式，建议选择不同的模型。'}</small>
       </>}
       <div className="actions inline">
-        <button className="primary" disabled={!off && !value} onClick={() => send('settings', { action: 'set-role', role, value: off ? null : value })}>保存{title}</button>
+        <button className="primary" disabled={paused || (!off && !value)} onClick={() => send('settings', { action: 'set-role', role, value: off ? null : value })}>保存{title}</button>
       </div>
     </section>
   )
@@ -150,7 +109,7 @@ function RoleCard({ data, send, role }: { data: Data; send: Command; role: 'exec
 function describe(r: AnyRole, data: Data): string {
   if (!r) return '未设置'
   if (r.kind === 'invalid') return '原选择已失效'
-  if (r.kind === 'cli') return CLI_NAMES[r.tool] + (r.cliId?.endsWith('-alt') ? ' · 备用路径' : '') + ' · ' + (r.model || '工具默认模型')
+  if (r.kind === 'cli') return CLI_NAMES[r.tool] + (cliDisabled(data.settings, r) ? ' · 已停用' : '') + (r.cliId?.endsWith('-alt') ? ' · 备用路径' : '') + ' · ' + (r.model || '工具默认模型')
   if (!('profile' in r)) return '模型服务 · 启动命令'
   const profiles = data.settings?.profiles ?? []
   const p = profiles.find((x) => x.id === r.profile)

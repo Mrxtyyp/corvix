@@ -80,7 +80,7 @@ jobs:
         run: ./scripts/windows/check-installer.ps1
       - name: 校验本机路径、数据目录和 Git 工作树
         if: ${{ !cancelled() }}
-        run: node --test test/desktop-platform.test.mjs
+        run: node --test test/desktop-platform.test.mjs test/terminal-agents.test.mjs
       - name: 打开工作台并在新进程重开画布
         if: ${{ !cancelled() }}
         timeout-minutes: 3

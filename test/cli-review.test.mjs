@@ -31,7 +31,7 @@ async function setup(t, role, { env = {}, vars = {} } = {}) {
 }
 
 test('Claude Code 只读复核：预览写明范围；发出的提示词与预览逐字节一致；禁用全部工具，在空目录运行；问题照常解析', async (t) => {
-  const claude = fakeClaude(t, { FAKE_CLAUDE_REPLY: JSON.stringify(FINDINGS) })
+  const claude = fakeClaude(t, { FAKE_CLAUDE_REPLY: JSON.stringify(FINDINGS), FAKE_CLAUDE_REVIEW_DELAY: '600' })
   const { h, w } = await setup(t, { kind: 'cli', tool: 'claude' }, { env: { CORVIX_CLAUDE_PATH: claude.file } })
   await w.command('preview', { item: 'review', files: ['notes.txt'] })
   const p = w.task().preview
@@ -40,7 +40,10 @@ test('Claude Code 只读复核：预览写明范围；发出的提示词与预�
   assert.match(p.cli.disclosure, /禁用全部内置工具/)
   assert.ok(p.body.includes('notes.txt') && p.body.includes('独立的代码复核者'))
   await w.command('approve')
+  assert.match(w.data.settings.cliBusy.claude, /独立复核/)
+  await w.command('settings', { action: 'toggle-cli', cliId: 'claude', enabled: false }, /正在使用/)
   await until(() => w.task().reviews?.[0]?.status === 'done')
+  assert.equal(w.data.settings.cliBusy.claude, undefined)
   const [call] = claude.calls()
   assert.equal(Buffer.compare(Buffer.from(call.input), Buffer.from(p.body)), 0, '提示词与预览逐字节一致')
   const at = (flag) => call.args[call.args.indexOf(flag) + 1]

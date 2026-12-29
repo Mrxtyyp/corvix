@@ -92,6 +92,7 @@ function normalize(raw) {
     const entries = raw.cliCatalog.filter((c) => TOOLS.includes(c?.tool) && [c.tool, c.tool + '-alt'].includes(c.id))
     s.cliCatalog = entries.filter((c, i) => entries.findIndex((v) => v.id === c.id) === i).map((c) => ({
       id: c.id, tool: c.tool,
+      ...(c.disabled === true ? { disabled: true } : {}),
       ...(c.path ? { path: text(c.path, 1024) } : {}),
       models: [...new Set((Array.isArray(c.models) ? c.models : []).map((m) => text(m, 200)).filter(Boolean))].slice(0, MAX_MODELS),
     }))
@@ -117,7 +118,8 @@ function normalize(raw) {
       if (matches.length !== 1) return { ...INVALID }
       v = { kind: 'cli', tool: v.tool, cliId: matches[0].id, ...(v.model ? { model: v.model } : {}) }
     }
-    return role(v, s.profiles, s.cliCatalog) ?? { ...INVALID }
+    // 停用只影响可用性。恢复旧引用时仍须验证工具、路径和模型，不能把角色永久写成失效。
+    return role(v, s.profiles, s.cliCatalog, true) ?? { ...INVALID }
   }
   s.executor = restore(raw?.executor)
   s.reviewer = raw?.reviewer === null ? null : restore(raw?.reviewer)
@@ -128,14 +130,21 @@ function normalize(raw) {
 }
 
 // 新配置只持有 CLI 编号与模型名。执行前从目录解析，不能让请求指定可执行文件。
-function resolveCli(s, r) {
+function disabledCli(s, r) {
+  if (r?.kind !== 'cli') return false
+  // 早期对话只保存了路径，主备路径相同时不能自动借用另一个入口。
+  return s.cliCatalog.some(c => c.disabled && c.tool === r.tool &&
+    (r.cliId ? c.id === r.cliId : (c.path || '') === (r.path || '')))
+}
+function resolveCli(s, r, restore = false) {
+  if (!restore && disabledCli(s, r)) return { kind: 'invalid', disabled: true, tool: r.tool }
   if (r?.kind !== 'cli' || !r.cliId) return r
   const c = s.cliCatalog.find((x) => x.id === r.cliId && x.tool === r.tool)
   if (!c || (c.path && !path.isAbsolute(c.path)) || (r.model && !c.models.includes(r.model))) return INVALID
   return { ...r, path: c.path }
 }
 
-function role(v, profiles, cliCatalog = []) {
+function role(v, profiles, cliCatalog = [], restore = false) {
   if (!v || typeof v !== 'object') return null
   if (v.kind === 'cli' && TOOLS.includes(v.tool)) {
     const out = { kind: 'cli', tool: v.tool }
@@ -145,7 +154,7 @@ function role(v, profiles, cliCatalog = []) {
       if (typeof v.model !== 'string' || !v.model.trim() || v.model.length > 200) return null
       out.model = v.model.trim()
     }
-    return resolveCli({ cliCatalog }, out).kind === 'cli' ? out : null
+    return resolveCli({ cliCatalog }, out, restore).kind === 'cli' ? out : null
   }
   if (v.kind === 'api') {
     const p = profiles.find((x) => x.id === v.profile)
@@ -184,4 +193,4 @@ const newRev = () => randomBytes(8).toString('hex')
 const newId = () => 'p-' + randomBytes(4).toString('hex')
 const newKeyRef = (id) => id + '-k-' + randomBytes(4).toString('hex')
 
-module.exports = { FILE, TOOLS, THEMES, MAX_MODELS, modelsOf, resolve, resolveCli, DEFAULTS, load, save, normalize, role, signature, newRev, newId, newKeyRef }
+module.exports = { FILE, TOOLS, THEMES, MAX_MODELS, modelsOf, resolve, resolveCli, disabledCli, DEFAULTS, load, save, normalize, role, signature, newRev, newId, newKeyRef }

@@ -38,6 +38,7 @@ import './handoff.css'
 import './desk.css'
 import './consult.css'
 import './delivery.css'
+import './terminal-agents.css'
 
 // 窄窗口里右栏默认收起，需要时盖在对话上面。
 const NARROW = 940
@@ -385,7 +386,7 @@ function App() {
   }
   const chatSettings = (tab: 'profiles' | 'cli' = 'profiles') => {
     const local = standard && !workspace && chat && t && !t.team && !t.parentTeam && !t.chat?.agent && !history
-    configure({ tab, chat: local ? t.id : undefined, epoch: data.epoch, cliId: ex?.kind === 'cli' ? ex.cliId : undefined })
+    configure({ tab, chat: local ? t.id : undefined, epoch: data.epoch, cliId: tab === 'cli' && ex?.kind === 'cli' ? ex.cliId ?? ex.tool : undefined })
   }
   const startIssue = cliProblem(data)
   const apiReady = data.settings?.profiles.some(p => !p.legacyOfficial && p.keySet && modelsOf(p).some(x => x.check?.ok && x.check.tools))

@@ -7,6 +7,9 @@ const { pathToFileURL } = require('node:url')
 const windows = process.platform === 'win32'
 assert.ok(process.argv.some(arg => /^--cx-test=desktop-[a-zA-Z0-9]+$/.test(arg)))
 const returning = process.argv.includes('--reopen')
+// 两端都固定到不存在的入口，避免探测开发机的真实登录。
+process.env.CORVIX_CODEX_PATH = path.resolve(__dirname, 'missing-codex.exe')
+process.env.CORVIX_CLAUDE_PATH = path.resolve(__dirname, 'missing-claude.exe')
 const url = pathToFileURL(path.resolve(__dirname, '../dist/index.html')).href
 const timer = setTimeout(() => fail(Error('工作台启动超时')), 60000)
 function fail(error) {
@@ -50,6 +53,21 @@ async function exercise(win) {
       require('node:fs').writeFileSync(path.join(process.env.RUNNER_TEMP,'windows-about.png'), image.toPNG(), {flag:'wx'})
     }
   }
+  await click('终端智能体')
+  const state = value => until(() => js(v => {
+    const toggle = document.querySelector('[data-cli=codex] [role=switch]')
+    return toggle && !toggle.disabled && toggle.getAttribute('aria-checked') === v
+  }, value), '启用状态 ' + value)
+  await state(String(!returning))
+  await click('配置 Codex')
+  await see(windows ? '本机 .exe' : '留空自动查找')
+  await click('启用 Codex')
+  await state(String(returning))
+  await click('执行与复核')
+  await until(() => js(on => {
+    const button = document.querySelector('.model-choice')
+    return button && button.textContent.includes('Codex') && button.textContent.includes('已停用') === !on
+  }, returning), '角色保留引用')
   await click('关闭')
   await click('用卡片和连线生成图片、视频')
   if (returning) {

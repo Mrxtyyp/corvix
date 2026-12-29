@@ -2,7 +2,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const crypto = require('node:crypto')
 const { spawn, execFileSync } = require('node:child_process')
-const { windows } = require('./platform.cjs')
+const { windows, localDrive } = require('./platform.cjs')
 const vaultName = windows ? 'Windows 凭据管理器' : '钥匙串'
 const readline = require('node:readline')
 const {
@@ -294,16 +294,16 @@ function reviewEnv() {
   }
 }
 // 给界面的设置视图：不含任何密钥，只说明是否已绑定。
-function settingsView() {
+function settingsView(tasks) {
   if (!secretCache) refreshSecrets()
   const bound = boundCache
   // 投影里的文字字段一律再用全部已知密钥遮蔽一遍（例如环境变量里的地址、检测结果）。
-  return redaction.deepScrub(settingsShape(bound), redactAll())
+  return redaction.deepScrub(settingsShape(bound, tasks), redactAll())
 }
 // 只向界面暴露配置标识。即使同一主机换了凭据，旧确认也不能用于新配置。
 const profileBind = (p) => sha(JSON.stringify([p.id, p.baseUrl, p.keyRef])).slice(0, 24)
 const checks = new Map()
-function settingsShape(bound) {
+function settingsShape(bound, tasks) {
   return {
     theme: settings.theme,
     executor: settings.executor,
@@ -318,10 +318,51 @@ function settingsShape(bound) {
     // 启动命令里带的复核配置（不含密钥）；只在设置里没选复核者时使用。
     envReviewer: envReviewer(),
     cliCatalog: settings.cliCatalog,
-    clis: clis,
+    clis,
+    detectingCli,
+    cliBusy: cliUsage(tasks),
   }
 }
 let clis = null
+let detectingCli = false
+// 来自持久化快照的占用，含已批准待派发、停止中和退出结果待核实的操作。
+function cliUsage(tasks) {
+  const used = {}
+  for (const t of tasks) {
+    const tool = t.op?.tool
+    for (const c of settings.cliCatalog) {
+      if (used[c.id]) continue
+      const working = tool?.name === c.tool && (!tool.cliId || tool.cliId === c.id)
+      const reviewing = t.reviews?.some(r => r.status === 'sending' &&
+        (r.cliId ? r.cliId === c.id : r.url?.startsWith('cli:' + c.tool + ':')))
+      if (working || reviewing) used[c.id] = (reviewing ? '独立复核' : t.mode === 'chat' ? '对话' : '开发任务') +
+        ' · ' + (t.title || t.id).slice(0, 80)
+    }
+  }
+  return used
+}
+function automaticCodex() {
+  return settings.cliCatalog.some(c => c.id === 'codex' && c.disabled) ? null : codex.detect(process.env)
+}
+// 同一时间只允许一轮。检测期内禁止修改目录，结果不覆盖其他设置或未保存草稿。
+async function detectCatalog(req) {
+  if (closing) return
+  if (detectingCli) return fail(Error('终端智能体正在检测中'), req.id)
+  detectingCli = true
+  try {
+    send()
+    const entries = settings.cliCatalog.filter(c => !c.disabled)
+    const found = await Promise.all(entries.map(async c => [c.id, await clis_.inspect(c, process.env)]))
+    clis = Object.fromEntries(found)
+    for (const c of entries) if (!c.path && c.tool === 'codex') tools = clis[c.id]
+  } catch {
+    detectingCli = false
+    if (!closing) fail(Error('检测未完成，请核对工具路径后刷新'), req.id)
+    return
+  }
+  detectingCli = false
+  send(req.id)
+}
 const PROFILE_PLACEHOLDER = 'placeholder-key-not-sent'
 function profileText(v, max, name) {
   guard(typeof v === 'string' && v.trim().length > 0 && v.trim().length <= max, name + '不能为空，且不超过 ' + max + ' 字')
@@ -369,20 +410,25 @@ function applySettings(req) {
     settings.theme = settingsStore.DEFAULTS.theme
     return commitSettings()
   }
-  if (a === 'detect') {
-    clis = {}
-    for (const c of settings.cliCatalog) {
-      clis[c.id] = clis_.detect(c.tool, process.env, c.path)
-      if (!c.path && c.tool === 'codex') tools = clis[c.id]
-    }
-    return
-  }
-  if (a === 'save-cli') {
+  if (a === 'save-cli' || a === 'toggle-cli') {
+    guard(!outage && !detectingCli, '无法更改工具，请等待检测完成或恢复连接')
     const c = settings.cliCatalog.find((x) => x.id === req.cliId)
     guard(c, '本机工具不存在')
-    guard(!busy.some((t) => t.op.tool?.name === c.tool), '有对话正在使用这个工具，请先停止或等待完成')
+    const usage = cliUsage(store.all())[c.id]
+    guard(!usage, '正在使用这个工具，请先停止或等待完成 · ' + (usage ? redaction.deepScrub(usage, redactAll()) : ''))
+    if (a === 'toggle-cli') {
+      guard(typeof req.enabled === 'boolean', '请选择启用或停用')
+      if (req.enabled === !c.disabled) return
+      c.disabled = !req.enabled
+      commitSettings()
+      if (clis) delete clis[c.id]
+      if (req.enabled) clis = null
+      if (c.tool === 'codex') tools = null
+      return
+    }
     const bin = req.path ? profileText(req.path, 1024, '路径') : ''
     guard(!bin || path.isAbsolute(bin), '工具路径必须是绝对路径')
+    guard(!windows || !bin || (localDrive(bin) && /\.exe$/i.test(bin)), 'Windows 请选择本机原生 .exe 文件')
     guard(Array.isArray(req.models) && req.models.length <= settingsStore.MAX_MODELS, '一个工具最多配置 20 个模型')
     const models = [...new Set(req.models.map((m) => profileText(m, 200, '模型 ID')))]
     guard(![bin, ...models].some((v) => /[\r\n\0]/.test(v)), '工具路径和模型 ID 不能包含换行或空字符')
@@ -735,7 +781,7 @@ function send(id, error, refused) {
   const teams = shown(center.list(all))
   const exchange = redaction.deepScrub(handoffs.view(all, epoch), redaction.cleaner(knownSecrets()))
   const parallelView = redaction.deepScrub(parallel.view(all, teams, exchange, outage), redaction.cleaner(knownSecrets()))
-  const data = { tasks, agents, teams, canvasBusy: canvasBusy(), nextPreview: nextTurns.view(all, epoch, selected, outage), consult: consultations.view(all, epoch, selected, outage), advice: shown(planner.view()), handoff: exchange, parallel: parallelView, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools, opened, settings: settingsView(), ...chatData(all) }
+  const data = { tasks, agents, teams, canvasBusy: canvasBusy(), nextPreview: nextTurns.view(all, epoch, selected, outage), consult: consultations.view(all, epoch, selected, outage), advice: shown(planner.view()), handoff: exchange, parallel: parallelView, selected, history, epoch, outage, serial: ++serial, masks: knownSecrets().length, tools: redaction.deepScrub(tools, redactAll()), opened, settings: settingsView(all), ...chatData(all) }
   try {
     process.send({ id, data, error, refused }, (e) => {
       if (e) closeIPC('callback', e)
@@ -1552,6 +1598,7 @@ const chatRole = (t) => settingsStore.resolveCli(settings, t?.chat?.executor ?? 
 // 对话的接收方。bind 标明内容会交给谁：换了服务、地址、Key 或执行者就要同意一次，同一个服务里换模型不用。
 // 每个对话记住同意过谁，换回来不用再问。
 function chatTarget(t, e = chatRole(t), { textOnly = false } = {}) {
+  if (e?.disabled || settingsStore.disabledCli(settings, e)) return { ok: false, reason: '终端智能体已停用，请在设置中重新启用或改选' }
   if (t?.chat?.agent && e?.kind === 'invalid') return { ok: false, reason: '岗位使用的工具或模型已失效，请重新编辑智能体' }
   if (t?.chat?.executor && e?.kind === 'invalid') return { ok: false, reason: '这个对话选的模型已不在设置里，请改选一个' }
   if (t?.chat?.agent) {
@@ -2250,6 +2297,7 @@ function previewStaleReason(p) {
 // 按设置确认开发执行者可用。预览前重新检测，避免沿用过期的登录状态。
 function ensureExecutor(e = settings.executor) {
   e = settingsStore.resolveCli(settings, e)
+  guard(!e?.disabled, '终端智能体已停用，请先启用或更换开发执行者')
   // 执行者配置会进任务记录和子进程参数：出现已保存的密钥就拒绝（防止旧配置或手改文件绕过设置页的检查）。
   for (const v of [e?.model, e?.path]) guard(!v || !redaction.exposes(v, knownSecrets()), '执行者配置里出现了已保存的密钥，请在设置里改掉')
   if (e?.kind === 'api') {
@@ -2279,14 +2327,14 @@ function ensureExecutor(e = settings.executor) {
     guard(d.status !== 'missing', '未找到 Claude Code。请在设置里重新检测或手选路径')
     guard(d.status === 'runnable', 'Claude Code 尚未登录，请先在终端运行 claude auth login')
     guard(clis_.versionAtLeast(d.version, clis_.CLAUDE_MIN), 'Claude Code 版本过旧（' + d.version + '），需要 ' + clis_.CLAUDE_MIN + ' 及以上才能保证需要审批的调用被直接拒绝，请先升级')
-    return { name: 'claude', path: d.path, version: d.version, model: e.model || '' }
+    return { name: 'claude', cliId: e.cliId, path: d.path, version: d.version, model: e.model || '' }
   }
   const detected = codex.detect(e.path ? { ...process.env, CORVIX_CODEX_PATH: e.path } : process.env)
   // tools 只表示自动查找的默认工具。自定义路径的失败不能让其他岗位不可用。
   if (!e.path) tools = detected
   guard(detected.status !== 'missing', '未找到 Codex。请在模型与工具中检查路径')
   guard(detected.status === 'runnable', 'Codex 登录状态未知，请先在终端运行 codex login')
-  return { name: 'codex', path: detected.path, version: detected.version, model: e.model || '' }
+  return { name: 'codex', cliId: e.cliId, path: detected.path, version: detected.version, model: e.model || '' }
 }
 // 任务记录里的执行者名称，按本次操作保存的工具快照来写。早期任务没有快照，当时只有 Codex。
 function executorName(tool) {
@@ -2336,6 +2384,7 @@ function pickFindings(t, req, hash) {
 // bind 标明“这份配置是哪一份”：角色版本号加上实际配置（都不是密钥）。预览时记下，批准时必须相同。
 function reviewerTarget() {
   const r = settingsStore.resolveCli(settings, settings.reviewer)
+  if (r?.disabled) return { ok: false, reason: '复核工具已停用，请先启用或更换复核者' }
   if (r?.kind === 'invalid') return { ok: false, reason: '未配置复核服务：设置里原来选的复核者已失效，请在设置里重新选择' }
   const p0 = r?.kind === 'api' ? settings.profiles.find((x) => x.id === r.profile) : null
   const bind = reviewerBind()
@@ -2431,6 +2480,7 @@ function approveReview(t, p, cmd) {
     truncated: p.truncated,
     bodySha: p.bodySha,
     status: 'sending',
+    ...(cfg.kind === 'cli' ? { cliId: settings.reviewer.cliId } : {}),
     at: Date.now(),
   })
   event(t, '复核请求已发送 · ' + p.host + ' · ' + p.totalBytes + ' 字节')
@@ -2560,9 +2610,12 @@ function readConditions(list) {
   guard(Array.isArray(list) && list.length >= 1 && list.length <= 10, '验收条件需要 1 到 10 条')
   return list.map((c, i) => ({ id: 'C' + (i + 1), text: text(c, 300, '验收条件') }))
 }
-function action(req) {
+function validateRequest(req) {
   guard(req && req.protocol === 1 && typeof req.id === 'string' && /^[a-f0-9-]{36}$/.test(req.id), '无效请求')
   guard(!Object.hasOwn(req, 'fault'), '请求不能指定测试故障')
+}
+function action(req) {
+  validateRequest(req)
   const { type, item } = req
   if (type === 'read') return
   // 设置请求在请求摘要之前处理：请求里可能带着刚输入的密钥，不能进摘要或审计。
@@ -2647,11 +2700,11 @@ function action(req) {
       found = openPlain(req.path)
     }
     opened = { ...found, req: typeof req.id === 'string' ? req.id : null }
-    tools = codex.detect(process.env)
+    tools = automaticCodex()
     return
   }
   if (type === 'detect') {
-    tools = codex.detect(process.env)
+    tools = automaticCodex()
     return
   }
   guard(!history, '历史版本只读')
@@ -3109,11 +3162,15 @@ process.on('message', req => {
   if (req?.type === 'update-idle') {
     let idle = false
     try {
-      idle = !closing && !outage && !running.size && !checks.size && !skillsPending && !canvasBusy() &&
+      idle = !closing && !outage && !detectingCli && !running.size && !checks.size && !skillsPending && !canvasBusy() &&
         require('./install-data.cjs').mayRestart({ tasks: store.all(), advice: planner.view() }, false)
     } catch { /* 读库异常时拒绝更新，不中断现有调度。 */ }
     if (process.connected) process.send({ updateIdle: req.id, idle }, e => { if (e) closeIPC('callback', e) })
     return
+  }
+  if (req?.type === 'settings' && req.action === 'detect') {
+    try { validateRequest(req) } catch (e) { return fail(e, req.id) }
+    return void detectCatalog(req)
   }
   if (req?.type === 'canvas') return void viewCanvas(req)
   return req?.type === 'files' ? viewFiles(req) : req?.type === 'skills' ? void viewSkills(req) : wrap(() => action(req), req.id)

@@ -389,7 +389,7 @@ export type Profile = {
   extra?: { model: string; check?: ModelCheck }[]
 }
 export const modelsOf = (p: Profile) => p.model ? [{ model: p.model, check: p.check }, ...(p.extra ?? [])] : []
-export type CliEntry = { id: string; tool: CliTool; path?: string; models: string[] }
+export type CliEntry = { id: string; tool: CliTool; path?: string; models: string[]; disabled?: boolean }
 export type CliStatus = Tools & { tool: CliTool; at?: number }
 export type Settings = {
   theme?: 'light'
@@ -404,6 +404,8 @@ export type Settings = {
   envReviewer: { baseUrl: string; model: string } | null
   profiles: Profile[]
   cliCatalog?: CliEntry[]
+  cliBusy?: Record<string, string>
+  detectingCli?: boolean
   pendingDelete?: number
   clis: Partial<Record<string, CliStatus>> | null
 }
@@ -477,6 +479,7 @@ declare global {
   interface Window {
     workbench: {
       platform?: string
+      pickCli?: () => Promise<string | undefined>
       command: (msg: object) => void
       update?: (op: string, value?: unknown) => Promise<import('./updates').Update | undefined>
       onUpdate?: (receive: (state: import('./updates').Update | {open: true}) => void) => () => void

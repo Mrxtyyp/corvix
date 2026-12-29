@@ -35,6 +35,7 @@ if (args.includes('stream-json')) {
     process.exit(0)
   }
 } else {
+if (process.env.FAKE_CLAUDE_REVIEW_DELAY) await new Promise(resolve => setTimeout(resolve, Number(process.env.FAKE_CLAUDE_REVIEW_DELAY)))
 const reply = process.env.FAKE_CLAUDE_REPLY ?? '{"findings":[]}'
 const out = reply.startsWith('raw:')
   ? { type: 'result', subtype: 'success', is_error: false, result: reply.slice(4) }

@@ -1,7 +1,7 @@
 .update-panel { max-width: 670px; margin: 0 auto; padding: 8px 4px 20px; overflow-wrap: anywhere }
 .update-panel header { display: flex; align-items: center; gap: 16px; padding: 16px 0 26px }
 .update-panel header img { width: 62px; height: 62px }
-.update-panel h3 { font-size: 23px; letter-spacing: -.5px; margin: 0 }
+.update-panel h3 { font-size: var(--detail-size); letter-spacing: -.5px; margin: 0 }
 .update-panel h4 { margin: 0 0 8px }
 .update-panel p, .update-panel small { margin: 5px 0 0; color: var(--muted); line-height: 1.55; font-size: 13px; display: block }
 .update-panel p.conflict { color: var(--cx-warning-text); padding-bottom: 12px }

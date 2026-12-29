@@ -88,9 +88,6 @@
 .model-options button span { flex: 1; overflow-wrap: anywhere; }
 .model-options button[aria-pressed=true], .model-options button:hover:enabled { background: var(--cx-accent-subtle); }
 .model-options small { color: var(--muted); }
-.cli-entry { padding: 15px; }
-.cli-entry .field { margin-top: 10px; }
-.cli-entry textarea { min-height: 58px; }
 .model-catalog { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; }
 .model-catalog > div { max-height: 155px; overflow: auto; border: var(--line); border-radius: var(--cx-radius-sm); }
 .model-catalog button[aria-pressed] { display: block; width: 100%; background: transparent; border: 0; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }

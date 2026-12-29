@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('workbench', {
   platform: process.platform,
+  pickCli: () => ipcRenderer.invoke('pick-cli'),
   command: (request) => ipcRenderer.send('command', request),
   update: (op, input) => ipcRenderer.invoke('update', op, input),
   onUpdate: (callback) => {
