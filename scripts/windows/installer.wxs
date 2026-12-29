@@ -30,11 +30,11 @@
       <Directory Id="DesktopFolder"/>
       <Directory Id="ProgramMenuFolder"/>
       <Directory Id="LocalAppDataFolder">
-        <Directory Id="UserPrograms" Name="Programs">
-          <Directory Id="AppFolder" Name="Corvix"/>
-        </Directory>
+        <Directory Id="AppFolder" Name="Corvix Desktop"/>
       </Directory>
     </Directory>
+    <!-- Programs 是当前用户的共享目录。仅登记自有子目录，禁止卸载时移除共享父目录。 -->
+    <SetDirectory Id="AppFolder" Value="[LocalAppDataFolder]Programs\Corvix" Sequence="both"/>
     <Feature Id="Desktop" Title="Corvix" Level="1" Absent="disallow" />
 
     <UI>

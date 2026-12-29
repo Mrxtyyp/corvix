@@ -33,6 +33,8 @@ def author(dist, build, commit, version):
     tree = ET.parse(HERE/'installer.wxs').getroot()
     product = tree.find('{*}Product')
     feature = product.find('{*}Feature')
+    add(product, 'Icon', Id='Corvix.exe', SourceFile=str(HERE/'Corvix.ico'))
+    add(product, 'Property', Id='ARPPRODUCTICON', Value='Corvix.exe')
     family = uuid.UUID(product.attrib['UpgradeCode'])
     product.set('Version', build)
     product.set('Id', str(uuid.uuid5(family, build + '/' + commit)).upper())
@@ -74,7 +76,7 @@ def author(dist, build, commit, version):
         if name == 'Corvix.exe':
             for dest in ['DesktopFolder','ProgramMenuFolder']:
                 add(component, 'Shortcut', Id='Link'+dest, Name='Corvix', Directory=dest,
-                    WorkingDirectory='AppFolder', Target='[#DesktopExe]', Advertise='no')
+                    WorkingDirectory='AppFolder', Target='[#DesktopExe]', Icon='Corvix.exe', Advertise='no')
             shell = component
         add(feature,'ComponentRef',Id='C'+token)
     # MSI 只回收已登记的文件和空目录，不使用目录通配符，也不递归删除。

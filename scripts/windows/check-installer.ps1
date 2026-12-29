@@ -1,0 +1,118 @@
+# 在 GitHub 一次性 Windows 运行器上走真实 Windows Installer，不重定向或接触开发者数据。
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+  throw '仅供 GitHub 标准 Windows 运行器验证'
+}
+$root = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Corvix'
+$data = Join-Path $env:LOCALAPPDATA 'Corvix'
+$log = Join-Path $env:LOCALAPPDATA 'Corvix Logs\desktop.ndjson'
+$exe = Join-Path $root 'Corvix.exe'
+$manifest = Join-Path $root 'resources\app\package.json'
+$legacy = Join-Path $root 'resources\app\dist\assets\old-only.js'
+$links = @((Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Corvix.lnk'),
+           (Join-Path ([Environment]::GetFolderPath('Programs')) 'Corvix.lnk'))
+$arp = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+function Get-CorvixEntry {
+  Get-ItemProperty -Path $arp -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'Corvix'
+}
+function Get-TestPackage([string]$Folder) {
+  $items = @(Get-ChildItem $Folder -Filter 'Corvix-*-setup.msi')
+  if ($items.Count -ne 1) { throw '没有唯一 MSI' }
+  $file = $items[0]
+  $hash = (Get-FileHash $file.FullName).Hash.ToLowerInvariant()
+  if ((Get-Content -Raw "$($file.FullName).sha256").Trim() -cne "$hash  $($file.Name)") { throw 'MSI 摘要不符' }
+  return $file
+}
+function Invoke-InstallTest([string]$Action,[string]$Package,[string]$Stage,[int]$Expected=0) {
+  $trace = Join-Path $env:RUNNER_TEMP "installer-$Stage.log"
+  $argsLine = "$Action `"$Package`" /qn /norestart /l*v `"$trace`""
+  $process = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList $argsLine -PassThru
+  if (!$process.WaitForExit(90000)) { throw "安装进程超时 $Stage" }
+  if ($process.ExitCode -ne $Expected) {
+    Get-Content $trace -Encoding Unicode | Select-String -Pattern 'Return value 3|Error [0-9]+|RequireIdle|CXNEWER|WixCloseApplications' |
+      Select-Object -Last 14 | ForEach-Object { $_.Line.Substring(0,[Math]::Min(170,$_.Line.Length)) }
+    throw "$Stage 返回 $($process.ExitCode)，预期 $Expected"
+  }
+  Write-Host "MSI $Stage exit=$Expected"
+}
+function Assert-Installed($Package) {
+  $entry = @(Get-CorvixEntry)
+  if ($entry.Count -ne 1 -or $entry[0].DisplayVersion -ne $Package.Name.Split('-')[1]) { throw '卸载登记或版本错误' }
+  if (!(Test-Path $exe) -or !(Test-Path (Join-Path $root 'resources\app\runtime\CorvixHost.exe'))) { throw '安装缺少程序' }
+  $meta = Get-Content -Raw $manifest | ConvertFrom-Json
+  if ($meta.buildCommit.Substring(0,7) -cne $Package.Name.Split('-')[2]) { throw '程序仍是旧版' }
+  $shell = New-Object -ComObject WScript.Shell
+  foreach ($link in $links) {
+    if (!(Test-Path $link) -or $shell.CreateShortcut($link).TargetPath -ne $exe) { throw '快捷方式缺失或路径不符' }
+  }
+  return $entry[0].PSChildName
+}
+function Start-Installed {
+  $p = Start-Process -FilePath $exe -PassThru
+  for ($i=0; $i -lt 120; $i++) {
+    Start-Sleep -Milliseconds 250
+    $p.Refresh()
+    if ($p.HasExited) { throw '安装后应用提前退出' }
+    if ((Test-Path $log) -and $p.MainWindowHandle -ne 0) {
+      $events = Get-Content $log | ConvertFrom-Json | Where-Object { $_.pid -eq $p.Id }
+      if ($events.event -contains 'runtime-error') { throw '运行时异常' }
+      if ($events.event -contains 'loaded') {
+        $boot = $events | Where-Object event -eq 'boot' | Select-Object -First 1
+        $script:worker = Get-Process -Id $boot.scheduler
+        $null = $script:worker.Handle
+        return $p
+      }
+    }
+  }
+  throw '安装后窗口加载超时'
+}
+function Close-Installed($App) {
+  if (!$App.CloseMainWindow() -or !$App.WaitForExit(15000) -or $App.ExitCode -ne 0 -or !$script:worker.WaitForExit(15000)) { throw '应用没有正常结束' }
+}
+foreach ($file in @($root,$data,$log)+$links) {
+  if (Test-Path $file) { throw '验收目录已存在，拒绝覆盖' }
+}
+if (Get-CorvixEntry) { throw '存在其他安装，停止' }
+$old = Get-TestPackage (Join-Path $env:RUNNER_TEMP 'corvix-baseline')
+$new = Get-TestPackage 'release'
+Invoke-InstallTest '/i' $old.FullName 'first'
+$oldId = Assert-Installed $old
+if (!(Test-Path $legacy)) { throw '缺少待清理的旧资源' }
+$app = Start-Installed
+Invoke-InstallTest '/i' $new.FullName 'busy-upgrade' 1603
+if ($app.HasExited -or (Assert-Installed $old) -ne $oldId) { throw '升级不得中断任务或破坏旧版' }
+Close-Installed $app
+$profile = Join-Path $data 'local'
+$sample = Join-Path $profile '用户的画布样本.txt'
+[IO.File]::WriteAllText($sample,[guid]::NewGuid().ToString())
+$keep = Join-Path $root '用户自存的文件.txt'
+[IO.File]::WriteAllText($keep,[guid]::NewGuid().ToString())
+$files = @($sample,$keep,(Join-Path $data 'location.json'),(Join-Path $profile 'state.db'))
+$hashes = @($files | ForEach-Object { (Get-FileHash $_).Hash })
+function Assert-Retained {
+  $now = @($files | ForEach-Object { (Get-FileHash $_).Hash })
+  if (($now -join ',') -ne ($hashes -join ',')) { throw '用户数据或非受管文件已变化' }
+}
+Invoke-InstallTest '/i' $new.FullName 'upgrade'
+$newId = Assert-Installed $new
+if ($newId -eq $oldId -or (Test-Path $legacy)) { throw '旧产品或旧资源未清理' }
+Assert-Retained
+Invoke-InstallTest '/i' $old.FullName 'downgrade' 1603
+if ((Assert-Installed $new) -ne $newId) { throw '旧构建覆盖了新构建' }
+$app = Start-Installed
+Invoke-InstallTest '/x' $newId 'busy-uninstall' 1603
+if ($app.HasExited) { throw '卸载中断了应用' }
+Close-Installed $app
+$hashes[3] = (Get-FileHash $files[3]).Hash
+Invoke-InstallTest '/x' $newId 'uninstall'
+Assert-Retained
+foreach ($file in @($exe,$manifest)+$links) { if (Test-Path $file) { throw '受管文件或快捷方式未清理' } }
+if (Get-CorvixEntry) { throw '残留卸载登记' }
+Invoke-InstallTest '/i' $new.FullName 'reinstall'
+Assert-Retained
+$id = Assert-Installed $new
+Close-Installed (Start-Installed)
+$hashes[3] = (Get-FileHash $files[3]).Hash
+Invoke-InstallTest '/x' $id 'finish'
+Assert-Retained
+Write-Host 'MSI lifecycle OK'
