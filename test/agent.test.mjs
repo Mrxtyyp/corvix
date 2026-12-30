@@ -237,10 +237,14 @@ test('工具参数是 null、数组或读不了的目录：告诉模型出错，
   const locked = path.join(w.task().repo.workspace, 'locked')
   fs.mkdirSync(locked)
   fs.chmodSync(locked, 0)
-  t.after(() => { try { fs.chmodSync(locked, 0o755) } catch {} })
-  await w.command('preview', { item: 'implement' })
-  await w.command('approve')
-  await until(() => !w.task().op)
+  // 在测试里就恢复权限：清理按登记顺序执行，等到那时整个目录已经在删了，Node 24 删不掉没有权限的目录。
+  try {
+    await w.command('preview', { item: 'implement' })
+    await w.command('approve')
+    await until(() => !w.task().op)
+  } finally {
+    fs.chmodSync(locked, 0o755)
+  }
   const results = toolResults(mock).map((x) => JSON.parse(x))
   assert.equal(results.filter((r) => /必须是 JSON 对象/.test(r.error)).length >= 2, true)
   assert.ok(results.some((r) => /无法读取 · EACCES/.test(r.error)), JSON.stringify(results))

@@ -216,4 +216,12 @@ test('首版 T09 · 拒绝、失败和只重跑一项的记录分开，局部通
   assert.equal(w.task().state, '检查失败')
   await w.command('accept', {}, /验收条件已变化/)
   assert.equal(w.task().decisions.length, 0)
+  // 点错了可以在同一版本上补测更正：以最后一次为准，之前的记录保留。
+  await w.command('manual', { item: 'C2', verdict: 'pass', reference: '再次打开', note: '备注列在最后一列' })
+  assert.equal(w.task().state, '待验收')
+  await w.command('manual', { item: 'C2', verdict: 'fail', reference: '第三次打开', note: '备注列是空的' })
+  assert.equal(w.task().state, '检查失败')
+  await w.command('accept', {}, /验收条件已变化/)
+  assert.deepEqual(w.task().evidence.filter(e => e.item === 'C2').map(e => e.passed), [false, true, false])
+  assert.equal(w.task().versions.length, 1)
 })

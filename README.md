@@ -46,7 +46,7 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 - **Independent review.** Filter files by path, expand diffs and check your selection. Corvix flags file count and path length limits before preview. Inspect the request before sending and choose which findings to send back for rework.
 - **Privacy cleanup.** Text saved later as a model key is removed from canvases, moved canvases and generation records. File names containing a saved key are masked in the change list, and cleanup state survives restarts.
 - **Skills.** Write a routine down once as a skill, then type `/` in a conversation to use it. Skills can be written, imported and exported, or installed and updated from public GitHub repositories.
-- **Acceptance by version.** You record the evidence for each criterion. The executor’s own account and the review findings are for reference only.
+- **Acceptance by version.** You record the evidence for each criterion. The executor’s own account and the review findings are for reference only. If you make a mistake, check the criterion again on the same version. The latest check counts.
 - **Visible usage.** Each turn shows the model, duration, cache hit rate and cost. Codex usage is converted at OpenAI’s list prices as an equivalent, OpenRouter shows the charge it reports, and anything that cannot be worked out is shown as unknown.
 
 ![Versioned changes and review scope in the workspace.](docs/assets/desk-workspace.png)
@@ -134,7 +134,7 @@ For a unique match on the same account and model, choose 更新旧版授权 (Upd
 
 1. **Open a project.** On the [home screen](docs/assets/desk-first.png), select 项目对话 and open a local project. If Codex is unavailable, [check the CLI path or connect a model service](docs/assets/desk-cli-fix.png). Register your endpoint, credentials or CLI path once in shared settings.
 2. **Select a model.** Enter the chat model ID in [Model services](docs/assets/desk-chat-models.png) and save. The optional 远程检测 action sends up to three fixed samples and may incur charges. An API model must pass the tool check before use in chat. Select 用于当前对话, verify the destination and select 同意，继续 if prompted. This sends no conversation content and leaves other chats and the global executor unchanged.
-3. **Approve changes.** With a model service, you approve every patch and every command. Codex edits the task worktree directly inside its sandbox and asks only when it needs network access or wants to write elsewhere.
+3. **Approve changes.** With a model service, you approve every patch and every command. Codex edits the task worktree directly inside its sandbox and asks only when it needs network access or wants to write elsewhere. A 新建任务 run has no such prompts, so network access and extra writable folders stay off.
 4. **Review and accept.** Request a review under 变更 (Changes) in the right panel, then record your evidence for each criterion under 验收 (Acceptance).
 
 ![Use a checked model in the current conversation](docs/assets/desk-use-here.png)
@@ -431,6 +431,8 @@ npm run typecheck
 npm run build
 npm test
 ```
+
+Pull requests to `alpha/integration` run all three automatically on macOS with Node.js 22.14.0 and 24. The window tests in `test/*.electron.cjs` need a desktop, so run them locally.
 
 ### Website migration and review retries
 

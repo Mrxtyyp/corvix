@@ -67,7 +67,9 @@ function detect(source = process.env, fallback = BUNDLED) {
 // 不再用 -o 让 Codex 自己写最后一条消息：那个文件会先以明文落盘，再由我们改写，中间有窗口。
 // 最后一条消息改由包装进程从已遮蔽的事件流里取。
 function execArgs({ workspace, model }) {
-  const args = ['exec', '--json', '-C', workspace, '-s', 'workspace-write', ...(model ? ['-m', model] : []), '-']
+  // 用户的 Codex 配置可能给沙箱开了联网或额外可写目录。没有人在旁边逐条批准，这里一律关掉，和项目对话的要求一致。
+  const box = ['-c', 'sandbox_workspace_write.network_access=false', '-c', 'sandbox_workspace_write.writable_roots=[]']
+  const args = ['exec', '--json', '-C', workspace, '-s', 'workspace-write', ...box, ...(model ? ['-m', model] : []), '-']
   if (args.some((a) => FORBIDDEN.includes(a))) throw Error('启动参数包含禁止项')
   return args
 }

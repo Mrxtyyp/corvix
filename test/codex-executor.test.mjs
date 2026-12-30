@@ -98,7 +98,9 @@ test('认不出的事件原样保留，不丢弃', () => {
 test('启动参数固定为 workspace-write，不含任何跳过确认的参数', () => {
   const args = codex.execArgs({ workspace: '/w' })
   // 不传 -o：最后一条消息从已遮蔽的事件流里取，避免 Codex 先写明文文件。
-  assert.deepEqual(args, ['exec', '--json', '-C', '/w', '-s', 'workspace-write', '-'])
+  // 用户配置里开了联网或额外可写目录，也用命令行参数关掉。
+  assert.deepEqual(args, ['exec', '--json', '-C', '/w', '-s', 'workspace-write',
+    '-c', 'sandbox_workspace_write.network_access=false', '-c', 'sandbox_workspace_write.writable_roots=[]', '-'])
   for (const flag of codex.FORBIDDEN) assert.ok(!args.includes(flag), flag)
 })
 

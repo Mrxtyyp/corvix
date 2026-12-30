@@ -80,7 +80,8 @@ function create({ store, root, publish }) {
     }
     const at = Date.now()
     const worker = new Worker(path.join(__dirname, 'parallel-scan.cjs'), {
-      workerData: { tasks, root }, execArgv: [], env: { ...require('./platform.cjs').gitEnv },
+      // 主目录只用来认用户自己的 Git 忽略规则，见 repo.cjs 的 excludesFile。
+      workerData: { tasks, root }, execArgv: [], env: { ...require('./platform.cjs').gitEnv, CORVIX_USER_HOME: process.env.CORVIX_USER_HOME ?? '' },
     })
     job = worker
     result = { loading: true }

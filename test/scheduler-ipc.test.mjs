@@ -302,6 +302,35 @@ test('普通命令与故障隔离 · 重复批准仍单写，读回后正常断�
   assert.deepEqual(trace.filter((r) => r.event === 'drained').map((r) => r.timers), [0])
 })
 
+test('磁盘写满：任务库和本机日志都写不进去时停止派发，不退出，仍能停止', async (t) => {
+  const { root, launch } = setup(t)
+  // 任务库出错以后，这个调度器往本机日志补记的内容也全部写不进去。
+  const s = launch('db-after', `
+    const fs = require('node:fs')
+    const append = fs.appendFileSync
+    let full = false
+    fs.appendFileSync = (file, data, ...rest) => {
+      if (String(file).endsWith('audit.ndjson') && (full ||= String(data).includes('sqlite-error')))
+        throw Object.assign(Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+      return append(file, data, ...rest)
+    }`)
+  await s.ready()
+  await s.command('new', { item: 'order' })
+  await s.command('preview', { item: 'write' })
+  await s.command('approve')
+  await until(() => s.outage() || s.status.exit)
+  assert.equal(s.status.exit, undefined, s.stderr)
+  assert.match(s.outage(), /已停止派发。请检查磁盘空间/)
+  const { pid } = s.task().op
+  await s.command('stop', {}, /结果未知/)
+  await until(() => !alive(pid) && !alive(-pid))
+  await s.command('approve', {}, /./)
+  assert.match((await s.command('read')).data.outage, /已停止派发/)
+  await s.close()
+  assert.equal(count(rows(root), 'sqlite-error'), 0)
+  checkExit(s, 0)
+})
+
 // 仅以下边界测试在单个调度器内注入传输错误。上面的 db-after 两组不替换任何发送。
 // 标记请求以前全部走原生 IPC。记录发包尝试，防止 wrap 将传输错误转交 fail 二次发送。
 for (const [mode, code, stage, exit] of [

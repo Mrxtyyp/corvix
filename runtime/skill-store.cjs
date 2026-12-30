@@ -5,7 +5,7 @@ const path = require('node:path')
 const { createHash, randomUUID } = require('node:crypto')
 const kit = require('./skills.cjs')
 const github = require('./skills-github.cjs')
-const { lineDiff } = require('./agent-tools.cjs')
+const { lineDiff, linesOf } = require('./agent-tools.cjs')
 
 const FILE = 'skills.json'
 const MAX_PICK = 3
@@ -63,7 +63,19 @@ function create({ root, home, exposes, clean, env = process.env }) {
 
   // project：{ source 源仓库路径, dir 当前对话的工作目录 }。没有打开项目就只有“我的”。
   function all(project) {
-    const mine = kit.scan(mineRoot).map((s) => {
+    const found = kit.scan(mineRoot)
+    // 用户自己放进来的技能第一次见到时记下内容，之后变了才认得出来，和装进来的一样会自动停用。
+    const fresh = found.filter((s) => !s.error && s.hash && !state.approved[s.at] && !state.from[s.at])
+    if (fresh.length) {
+      const next = { ...state, approved: { ...state.approved, ...Object.fromEntries(fresh.map((s) => [s.at, s.hash])) } }
+      try {
+        save(next)
+      } catch {
+        // 写不进磁盘时本次运行内照样有效，不挡住查看技能。
+        state = next
+      }
+    }
+    const mine = found.map((s) => {
       const from = state.from[s.at]
       const baseline = state.approved[s.at] ?? from?.hash
       const changed = !!baseline && baseline !== s.hash
@@ -157,10 +169,7 @@ function create({ root, home, exposes, clean, env = process.env }) {
     const r = kit.textOf(still(project, used), rel)
     if (r.error) return r
     if (exposes(r.text) || exposes(r.path)) return { error: '这个文件里出现了已保存的密钥，不读取' }
-    const lines = r.text.split('\n')
-    const from = Math.max(1, Number(start) || 1)
-    const to = Math.min(lines.length, Number(end) || lines.length)
-    return { path: r.path, totalLines: lines.length, from, to, content: lines.slice(from - 1, to).join('\n') }
+    return { path: r.path, ...linesOf(r.text, start, end) }
   }
   // 整份交给会自己读文件的工具之前：除了授权，每个文件名和内容都要过一遍，和导出用同一套规则。
   function share(project, used, list) {
@@ -338,6 +347,8 @@ function create({ root, home, exposes, clean, env = process.env }) {
     const temp = path.join(s.dir, '.corvix-' + randomUUID())
     fs.writeFileSync(temp, text, { flag: 'wx', mode: 0o644 })
     fs.renameSync(temp, at)
+    // 内容在别处变过、还没重新看过的，改一次 SKILL.md 不等于看过其他文件：保持停用，由用户看过再启用。
+    if (s.changed) return {}
     const approved = { ...state.approved, [s.at]: kit.digest(kit.snapshot(s.dir)) }
     return remember({ ...state, approved }, '技能已经保存，但启用状态没有记下来')
   }

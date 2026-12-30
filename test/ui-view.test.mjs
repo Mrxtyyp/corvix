@@ -568,6 +568,15 @@ test('历史验收：显示当时的条件原文；原文没有保存时不配�
   assert.ok(lost.includes('当时的条件原文没有保存') && lost.includes('订单列已通过') && !lost.includes('检查退款列'))
 })
 
+test('补测更正：被后来的核实取代的记录留着，并写明', () => {
+  const row = (passed, note, source = 'manual') => ({ item: 'C1', version: 1, hash: 'hash-1', criteria: 1, source, passed, at: 1, note, reference: 'a' })
+  const page = (evidence) => plainText(render(ui.RepoAcceptance, { m: model({ conditions: [{ id: 'C1', text: '导出正确' }], evidence }, { n: 1, results: [{ item: 'C1', status: '通过', text: '导出正确' }] }) }))
+  const both = page([row(false, '点错了'), row(true, '重新看过')])
+  assert.equal(both.split('已被后来的核实取代').length, 2)
+  assert.ok(both.indexOf('已被后来的核实取代') < both.indexOf('点错了') && both.includes('重新看过'))
+  assert.ok(!page([row(false, '点错了')]).includes('已被后来的核实取代'))
+})
+
 test('历史版本：页签、概况和复核页只数这个版本的；整项任务的累计不当成当时的现场', () => {
   const review = { id: 'r', version: 2, hash: 'hash-2', model: '复核模型', status: 'done', findings: [], at: 1, files: [] }
   const task = {

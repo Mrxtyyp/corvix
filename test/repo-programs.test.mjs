@@ -134,3 +134,49 @@ test('界面打开这样的项目：说明过滤程序没有运行', { skip }, a
   assert.ok(w.data.chat.items.some((x) => /内容过滤程序（evil）.*不运行/.test(x.text ?? '')))
   assert.equal(fired(), '')
 })
+
+test('用户自己的 Git 忽略规则：打开、快照、提交步骤都认；全局配置里的程序照旧不读', { skip }, (t) => {
+  const { cmd, fired } = trap(t)
+  const home = tempDir(t, 'cx-home-')
+  const had = process.env.CORVIX_USER_HOME
+  process.env.CORVIX_USER_HOME = home
+  t.after(() => (had === undefined ? delete process.env.CORVIX_USER_HOME : (process.env.CORVIX_USER_HOME = had)))
+  fs.mkdirSync(path.join(home, '.config', 'git'), { recursive: true })
+  fs.writeFileSync(path.join(home, '.config', 'git', 'ignore'), '.DS_Store\n')
+  const global = `[filter "evil"]\n\tclean = ${JSON.stringify(cmd('global'))}\n`
+  fs.writeFileSync(path.join(home, '.gitconfig'), global)
+
+  // 没设 core.excludesFile：用 Git 的默认位置。
+  const dir = makeRepo(t)
+  fs.writeFileSync(path.join(dir, '.DS_Store'), 'x')
+  assert.equal(repos.openRepo(dir).dirty, false)
+  fs.writeFileSync(path.join(dir, 'notes.log'), 'x')
+  assert.equal(repos.openRepo(dir).dirty, true)
+
+  // 设了就用它，~ 按用户的主目录展开。
+  fs.writeFileSync(path.join(home, '.gitconfig'), global + '[core]\n\texcludesFile = ~/ignore me\n')
+  fs.writeFileSync(path.join(home, 'ignore me'), '.DS_Store\n*.log\n')
+  const other = makeRepo(t)
+  fs.writeFileSync(path.join(other, '.gitattributes'), '*.csv filter=evil\n')
+  git(other, 'add', '.')
+  git(other, 'commit', '-qm', 'attributes')
+  for (const f of ['.DS_Store', 'notes.log']) fs.writeFileSync(path.join(other, f), 'x')
+  const source = repos.openRepo(other)
+  assert.equal(source.dirty, false)
+  const repo = repos.createWorkspace(source, tempDir(t, 'cx-root-'), randomUUID())
+  for (const f of ['.DS_Store', 'notes.log', 'new.txt']) fs.writeFileSync(path.join(repo.workspace, f), 'x')
+  touch(path.join(repo.workspace, 'orders.csv'))
+  assert.deepEqual(snapshot(repo.workspace, repo.baseline, 1).untracked.map((u) => u.file), ['new.txt'])
+  const tree = repos.worktreeTree(repo.workspace, path.join(tempDir(t, 'cx-index-'), 'index'))
+  assert.equal(git(repo.workspace, 'diff-tree', '--no-commit-id', '--name-only', '-r', repo.baseline, tree), 'new.txt')
+  assert.equal(fired(), '')
+
+  // 仓库自己的设置优先，和用户直接运行 git status 一致。
+  const own = makeRepo(t)
+  fs.writeFileSync(path.join(home, 'mine'), '*.tmp\n')
+  git(own, 'config', 'core.excludesFile', path.join(home, 'mine'))
+  fs.writeFileSync(path.join(own, 'a.tmp'), 'x')
+  assert.equal(repos.openRepo(own).dirty, false)
+  fs.writeFileSync(path.join(own, 'notes.log'), 'x')
+  assert.equal(repos.openRepo(own).dirty, true)
+})

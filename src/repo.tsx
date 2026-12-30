@@ -23,7 +23,7 @@ import { hitRate, money, tokens } from './usage'
 import { commandHeader } from './command'
 import { reviewOf } from './panes'
 import { Badge, Modal } from './views'
-import { activeApproval, time, type Command, type Data, type Finding, type Model, type ReviewRecord, type Task } from './model'
+import { activeApproval, replaced, time, type Command, type Data, type Finding, type Model, type ReviewRecord, type Task } from './model'
 import * as pick from './open-request'
 import { profileLabel } from './model-picker'
 
@@ -836,6 +836,7 @@ function AcceptanceBody({ m, go, open }: { m: Model; go: (i: number) => void; op
                   <span className="end" />
                   <Badge text={e.passed ? '通过' : '不通过'} />
                 </div>
+                {replaced(rows, e) && <p className="muted">已被后来的核实取代，只留作记录。</p>}
                 {e.reference && <p className="muted">来源　{e.reference}</p>}
                 <p>依据　{e.note}</p>
               </div>

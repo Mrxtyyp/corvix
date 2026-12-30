@@ -4,8 +4,9 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
+import { createRequire } from 'node:module'
 import { fakeClaude } from './helpers/claude.mjs'
-import { harness, implement, makeRepo, newTask, until } from './helpers/harness.mjs'
+import { harness, implement, makeRepo, newTask, tempDir, until } from './helpers/harness.mjs'
 
 const FINDINGS = { findings: [{ id: 'F1', file: 'notes.txt', line: 1, severity: 'major', title: '缺少说明', detail: '补一行用途说明' }] }
 
@@ -102,4 +103,27 @@ test('Codex 只读复核：只读沙箱、输出格式文件、工作目录为�
   await w.command('refresh')
   assert.equal(w.task().versions.length, before, '只读复核不产生新版本')
   assert.equal(w.task().reviews[0].findings[0].id, 'F1')
+})
+
+test('汉字正好被切在两块输出之间：复核意见和错误说明都不出现乱码', { skip: process.platform === 'win32' && '用 sh 之外的可执行脚本，只在 macOS 和 Linux 上跑' }, async (t) => {
+  const { run } = createRequire(import.meta.url)('../runtime/cli-review.cjs')
+  const dir = tempDir(t, 'cx-cut-')
+  // 每次只写几个字节，中间隔开，让读的一方分块收到。
+  const fake = (name, fd, text, code) => {
+    const file = path.join(dir, name)
+    fs.writeFileSync(file, `#!${process.execPath}
+const data = Buffer.from(${JSON.stringify(text)})
+const cut = data.indexOf(Buffer.from('缺')) + 1
+const out = process.${fd}
+out.write(data.subarray(0, cut), () => setTimeout(() => out.write(data.subarray(cut), () => process.exit(${code})), 200))
+`, { mode: 0o755 })
+    return file
+  }
+  const go = (bin) => run({ tool: 'claude', bin, workspace: dir, scratch: path.join(dir, randomUUID()), prompt: 'x', env: { PATH: '/usr/bin:/bin' }, redact: (s) => s, timeout: 20000 })
+  const good = await go(fake('good', 'stdout', JSON.stringify({ type: 'result', result: JSON.stringify(FINDINGS) }), 0))
+  assert.equal(good.status, 'done', JSON.stringify(good))
+  assert.equal(good.findings[0].title, '缺少说明')
+  assert.ok(!good.responseText.includes('\ufffd'))
+  const bad = await go(fake('bad', 'stderr', '缺少登录信息', 1))
+  assert.match(bad.error, /缺少登录信息/)
 })

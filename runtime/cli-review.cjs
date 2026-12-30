@@ -146,6 +146,9 @@ function run({ tool, bin, model, workspace, scratch, prompt, env, redact, timeou
       } catch {}
       finish({ status: 'failed', error: '超时', responseText: redact(out).slice(0, MAX_OUTPUT) })
     }, timeout)
+    // 按 UTF-8 解码后再拼接：一个汉字可能正好被切在两块输出之间。
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
     child.stdout.on('data', (c) => {
       if (out.length < MAX_OUTPUT) out += c
     })

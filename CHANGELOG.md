@@ -95,6 +95,13 @@ Updated 2026-12-30. Source version `0.2.0-beta.1` is unreleased. The published t
 - Replacing an API key no longer blocks ongoing team tasks or fetching a video that was already submitted. Dispatch previews opened before the change must be reviewed again.
 - Committing exactly what you accepted keeps a team task marked as completed. It is flagged if the content changed after acceptance, or if you staged or committed something else, including removing a file from the repository while leaving it on disk.
 - Team tasks that use up their rework rounds no longer end as failed. Add another round, or record why you are not adopting the rework request and then accept the delivery yourself. The original verdict and your reason stay in the history.
+- When a file, search, folder listing or command output is too long for the built-in agent, the result now says what was left out and how to read on. Command output keeps its beginning and end, so a failure on the last line is no longer lost.
+- Your global Git ignore rules now apply. Ignored files such as `.DS_Store` no longer make a clean repository look modified, and they stay out of task branches.
+- If you marked a criterion as failed by mistake, check it again on the same version. The latest manual check counts, and earlier ones stay in the history marked as replaced. A failed automated check is never overridden.
+- When the disk is full, Corvix stops dispatching work and asks you to check free space. You can still stop running tasks. Previously the scheduler quit.
+- Personal skills you placed in the skills folder yourself are now disabled when their files change elsewhere. Editing a changed skill no longer turns it back on. Review the current files and enable it again.
+- Single Codex tasks always run with network access and extra writable folders turned off, whatever your Codex configuration says.
+- Long Chinese review findings from a local CLI no longer contain occasional garbled characters.
 - Handoff notes and unchanged selections are kept when the worktree or another role updates. Materials whose content changed need to be selected again.
 - Unsaved member details are restored when you leave or cancel the form and open it again, with an option to start over. They are not kept after you quit.
 - Corvix saves every canvas before restarting to install an update. If a canvas can't be saved, the update stops and asks you to check it first.

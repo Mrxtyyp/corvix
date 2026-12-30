@@ -1,0 +1,65 @@
+# 每个合到 alpha/integration 的 PR 自动跑类型检查、构建和全部离线测试。
+# 只读权限，不用任何密钥；模型服务、Codex 和 Claude Code 都是本机替身，不联网调用、不产生费用。
+# 窗口测试（test/*.electron.cjs）要占用真实桌面，仍由提交人在本机运行。
+name: PR checks
+on:
+  pull_request:
+    branches: ['alpha/integration']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: 类型检查和构建
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22.14.0'
+          package-manager-cache: false
+      - name: 检查行尾空格和冲突标记
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: git diff --check "$BASE...HEAD"
+      - name: 使用项目声明的 npm 版本
+        run: npm install --global npm@11.8.0 --no-audit --no-fund
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+
+  test:
+    name: 测试 Node ${{ matrix.node }}（${{ matrix.shard }}/3）
+    runs-on: macos-15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22.14.0 是 package.json 声明的最低版本，24 是桌面应用内置 Electron 使用的大版本。
+        node: ['22.14.0', '24']
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: 使用项目声明的 npm 版本
+        run: npm install --global npm@11.8.0 --no-audit --no-fund
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: 全部离线测试的三分之一
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: node --test --test-concurrency=2 --test-shard="$SHARD/3" test/*.test.mjs

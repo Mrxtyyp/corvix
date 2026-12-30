@@ -13,7 +13,7 @@ import {
   Terminal,
   X,
 } from 'lucide-react'
-import { detail, summary, items, time, type Model, type Task } from './model'
+import { detail, summary, items, replaced, time, type Model, type Task } from './model'
 
 // 状态文字该用什么语气。
 export function tone(text: string): 'red' | 'yellow' | 'green' | 'neutral' {
@@ -300,7 +300,7 @@ export function Acceptance({ m }: { m: Model }) {
       </div>
       {results.map(({ item, status }) => {
         const rows = m.unverified ? [] : t.evidence.filter((e) => e.item === item && e.version === n)
-        const conflict = new Set(rows.filter((e) => !e.legacy).map((e) => e.passed)).size > 1
+        const conflict = new Set(rows.filter((e) => !e.legacy && !replaced(rows, e)).map((e) => e.passed)).size > 1
         return (
           <article key={item}>
             <h3>
@@ -331,6 +331,7 @@ export function Acceptance({ m }: { m: Model }) {
                 </div>
                 {e.note ? (
                   <>
+                    {replaced(rows, e) && <p className="muted">已被后来的核实取代，只留作记录。</p>}
                     {e.reference && <p className="muted">来源　{e.reference}</p>}
                     <p>
                       {e.legacy ? '旧版原文' : '实测'}　{e.note}

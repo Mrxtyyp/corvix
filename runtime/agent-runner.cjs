@@ -53,8 +53,8 @@ const WRITE_TOOLS = ['propose_patch', 'run_command']
 
 const TOOL_DEFS = [
   fn('list_dir', '列出工作树里一个目录的内容', { path: { type: 'string', description: '相对路径，默认 .' } }, []),
-  fn('read_file', '读取工作树里的文本文件（可指定行范围）', { path: { type: 'string' }, start_line: { type: 'integer' }, end_line: { type: 'integer' } }, ['path']),
-  fn('search', '在工作树里按文本搜索', { query: { type: 'string' }, path: { type: 'string' } }, ['query']),
+  fn('read_file', '读取工作树里的文本文件（可指定行范围）。结果里有 truncated 时没有给全，按 note 继续读', { path: { type: 'string' }, start_line: { type: 'integer' }, end_line: { type: 'integer' } }, ['path']),
+  fn('search', '在工作树里按文本搜索。path 可以是目录或单个文件', { query: { type: 'string' }, path: { type: 'string' } }, ['query']),
   fn(
     'propose_patch',
     '提出文件改动，等待用户批准后写入',
@@ -480,7 +480,7 @@ async function main() {
         : !usable
         ? { error: '工具参数必须是 JSON 对象，没有执行，请重新调用' }
         : await runTool(call.function?.name, argsIn)
-      const content = hide(JSON.stringify(result)).slice(0, 64 * 1024)
+      const content = tools.pack(result, hide)
       push('tool', { role: 'tool', tool_call_id: call.id, content })
       record({ turn: turns, tool: call.function?.name, result: content.slice(0, 4000) })
       if (call.function?.name === 'finish') {

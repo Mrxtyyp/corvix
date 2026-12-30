@@ -5,7 +5,7 @@ const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 const { identity, requireThat: guard, GuardError } = require('./repository.cjs')
 
-// 与样例仓库相同的加固：不读用户全局配置，禁用钩子、外部 diff、textconv 和网络协议。
+// 与样例仓库相同的加固：不读用户全局配置（忽略规则除外，见 excludesFile），禁用钩子、外部 diff、textconv 和网络协议。
 const { gitEnv, gitBin, windows, systemEnv, localDrive } = require('./platform.cjs')
 const MAX_OUTPUT = 8 * 1024 * 1024
 
@@ -58,9 +58,36 @@ function disarm(keys) {
   return n ? { ...env, GIT_CONFIG_COUNT: String(n) } : {}
 }
 
+// 用户自己的忽略规则（core.excludesFile，没设时是 ~/.config/git/ignore）。不认它，.DS_Store 之类的文件会让
+// 用户眼里干净的仓库变成“有未提交改动”，还会被提交进任务分支。只取这一项，全局配置里的别名、程序照旧不读。
+const IGNORING = new Set(['status', 'ls-files', 'add'])
+const excludes = new Map()
+function excludesFile(dir) {
+  const home = process.env.CORVIX_USER_HOME
+  if (!home) return ''
+  const had = excludes.get(dir)
+  if (had && Date.now() - had.at < 10000) return had.file
+  // 按用户在这个目录里实际生效的设置取，仓库自己的设置优先，和用户直接运行 git status 一致。
+  const r = userConfig(dir, home, ['--type=path', '--get', 'core.excludesFile'])
+  const file = r.status === 0 ? r.stdout.replace(/\n$/, '') : r.status === 1 ? path.join(home, '.config', 'git', 'ignore') : ''
+  if (excludes.size > 200) excludes.clear()
+  excludes.set(dir, { at: Date.now(), file })
+  return file
+}
+// 用用户的主目录读 Git 配置。只读配置，不执行别的。
+const userConfig = (dir, home, args) =>
+  spawnSync(gitBin, ['config', ...args], { cwd: dir, timeout: 5000, encoding: 'utf8', windowsHide: true, env: { ...systemEnv(), PATH: gitEnv.PATH, HOME: home, LC_ALL: 'C' } })
+
 function run(dir, args, timeout, extra, input) {
   let at = 0
   while (args[at] === '-c') at += 2
+  if (IGNORING.has(args[at])) {
+    const file = excludesFile(dir)
+    if (file) return start(dir, ['-c', 'core.excludesFile=' + file, ...args], at + 2, timeout, extra, input)
+  }
+  return start(dir, args, at, timeout, extra, input)
+}
+function start(dir, args, at, timeout, extra, input) {
   return raw(dir, args, timeout, PLAIN.has(args[at]) ? extra : { ...extra, ...disarm(programs(dir, extra)) }, input)
 }
 
@@ -212,7 +239,7 @@ function createWorkspace(source, root, taskId, baseRef = 'HEAD') {
 // 读取用户在源仓库里生效的 Git 身份（含全局配置和按目录区分的配置）。只读配置，不执行别的。读不到返回 null。
 function author(source, home) {
   const read = (key) => {
-    const r = spawnSync(gitBin, ['config', '--get', key], { cwd: source, timeout: 5000, encoding: 'utf8', windowsHide: true, env: { ...systemEnv(), PATH: gitEnv.PATH, HOME: home, LC_ALL: 'C' } })
+    const r = userConfig(source, home, ['--get', key])
     return r.status === 0 ? r.stdout.trim() : ''
   }
   const [name, email] = [read('user.name'), read('user.email')]

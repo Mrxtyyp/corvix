@@ -227,3 +227,79 @@ test('超时的命令即使有脱离进程组的后代，也按时结束', { ski
   assert.equal(r.detached, true)
   assert.equal(r.groupGone, true)
 })
+
+test('截断要说清楚：读文件只报实际给出的行，并能按提示接着读完', (t) => {
+  const { ws } = workspace(t)
+  const line = (i) => `const value_${i} = compute(${i}, "第 ${i} 行")`
+  const all = Array.from({ length: 4000 }, (_, i) => line(i + 1))
+  fs.writeFileSync(path.join(ws, 'src/long.js'), all.join('\n'))
+  const got = []
+  let from = 1
+  for (let n = 0; n < 10 && from <= 4000; n++) {
+    const sent = JSON.parse(tools.pack(tools.readFile(ws, 'src/long.js', from)))
+    got.push(...sent.content.split('\n'))
+    assert.equal(sent.content.split('\n').at(-1), line(sent.to), '声称读到的那一行确实在内容里')
+    if (sent.to < 4000) assert.match(sent.note, new RegExp('start_line=' + (sent.to + 1)))
+    else assert.equal(sent.truncated, undefined)
+    from = sent.to + 1
+  }
+  assert.deepEqual(got, all)
+  // 界面看文件不受这个上限影响。
+  assert.equal(tools.readFile(ws, 'src/long.js', undefined, undefined, Infinity).to, 4000)
+  // 一行就超过上限：只给这一行，写明中间省略，后面的行还能读到。落在裁口附近的密钥也不露出。
+  const secret = 'sk-' + 'z'.repeat(40)
+  fs.writeFileSync(path.join(ws, 'src/min.js'), ('x'.repeat(50) + secret).repeat(1500) + '\n尾行')
+  const text = tools.pack(tools.readFile(ws, 'src/min.js'), (s) => s.replaceAll(secret, '***'))
+  const min = JSON.parse(text)
+  assert.equal(min.to, 1)
+  assert.match(min.content, /中间省略约 \d+ 个字符/)
+  assert.ok(!text.includes('zzz'))
+  assert.equal(tools.readFile(ws, 'src/min.js', 2).content, '尾行')
+})
+
+test('截断要说清楚：目录和搜索写明没列全、没搜全；指定文件时只搜这个文件', (t) => {
+  const { ws } = workspace(t)
+  fs.mkdirSync(path.join(ws, 'many'))
+  for (let i = 0; i < 503; i++) fs.writeFileSync(path.join(ws, 'many', 'f' + i), 'needle\n')
+  const list = tools.listDir(ws, 'many')
+  assert.deepEqual([list.entries.length, list.more], [500, 3])
+  assert.match(list.note, /还有 3 项没有列出/)
+  assert.equal(tools.listDir(ws, 'src').more, undefined)
+  const found = tools.search(ws, 'needle')
+  assert.deepEqual([found.hits.length, found.truncated], [200, true])
+  const one = tools.search(ws, 'needle', 'many/f7')
+  assert.deepEqual([one.hits.map((h) => h.path), one.truncated, one.note], [['many/f7'], false, undefined])
+  fs.writeFileSync(path.join(ws, 'src/huge.js'), 'needle\n'.repeat(60000))
+  assert.match(tools.search(ws, 'needle', 'src').note, /有 1 个文件超过 256 KB，没有搜/)
+  const scan = tools.LIMITS.scan
+  tools.LIMITS.scan = 10
+  try {
+    const part = tools.search(ws, '不存在的词', 'many')
+    assert.deepEqual([part.hits.length, part.truncated], [0, true])
+    assert.match(part.note, /没搜到不等于没有/)
+  } finally {
+    tools.LIMITS.scan = scan
+  }
+})
+
+test('命令输出太长时保留开头和结尾；中文不乱码，裁口上的密钥不露半截，结果始终是完整的 JSON', async (t) => {
+  const { ws } = workspace(t)
+  const secret = 'sk-' + 'q'.repeat(60)
+  const redact = (s) => s.replaceAll(secret, '***')
+  const run = (code) => tools.runCommand(ws, { cmd: process.execPath, args: ['-e', code] }, { path: process.env.PATH, home: ws, redact })
+  const r = await run(`for (let i = 0; i < 6000; i++) console.log('测试通过 ' + i); console.log('FAIL 最后的失败信息'); process.exitCode = 1`)
+  assert.equal(r.code, 1)
+  assert.match(r.stdout, /^测试通过 0\n/)
+  assert.match(r.stdout, /中间省略约 \d+ 个字符/)
+  assert.match(r.stdout, /FAIL 最后的失败信息\n$/)
+  assert.ok(!r.stdout.includes('\ufffd'))
+  assert.ok(r.stdout.length <= tools.LIMITS.output + 100)
+  const masked = await run(`process.stdout.write(${JSON.stringify(secret)}.repeat(5000))`)
+  assert.ok(!masked.stdout.includes('qq') && !masked.stdout.includes('sk-'))
+  // 控制字符转义后会变长好几倍，也不能把 JSON 从中间切断。
+  const wild = await run(`process.stdout.write('\\u0001'.repeat(100000)); process.stderr.write('\\u0001'.repeat(100000))`)
+  const sent = tools.pack(wild, redact)
+  assert.ok(sent.length <= tools.LIMITS.result)
+  assert.equal(JSON.parse(sent).code, 0)
+  assert.equal((await run('console.log("短")')).stdout, '短\n')
+})

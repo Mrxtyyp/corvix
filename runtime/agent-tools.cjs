@@ -4,14 +4,16 @@
 // - 补丁：先生成待确认方案（含差异），批准后才写；写入前重读目标文件，内容变了或新文件重名就阻止。
 //   中途失败列出已写、未写、状态未知的文件，停止后续，不自动回滚。
 // - 命令：不经过 shell，只在工作树里运行，最小环境变量（不含代理、密钥），有超时和输出上限。
+// - 发给模型的结果有长度上限：没给全的一律写明缺了多少、怎样继续，不能让模型以为看全了。
 const fs = require('node:fs')
 const path = require('node:path')
 const { isUtf8 } = require('node:buffer')
 const { createHash, randomUUID } = require('node:crypto')
 const { spawn } = require('node:child_process')
+const { StringDecoder } = require('node:string_decoder')
 
 // diff：单个文件的差异超过这个长度就拒绝（界面必须能完整展示将写入的内容，不截断）。args：命令参数个数上限，超出拒绝。
-const LIMITS = { file: 256 * 1024, list: 500, search: 200, output: 64 * 1024, timeout: 120000, patchFiles: 20, diff: 20000, args: 50 }
+const LIMITS = { file: 256 * 1024, list: 500, search: 200, scan: 5000, result: 64 * 1024, output: 24 * 1024, timeout: 120000, patchFiles: 20, diff: 20000, args: 50 }
 // 名称比较一律不分大小写（macOS 默认卷不区分大小写，.GIT 就是 .git）。
 const EXCLUDE_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'out', '.next', '.cache', 'coverage', 'target', '.venv', 'venv', '__pycache__'])
 // .env 开头的一律排除（.env、.env.local、.envrc、.env-example……）。
@@ -72,16 +74,21 @@ function listDir(workspace, rel = '.') {
   if (!fs.statSync(r.abs).isDirectory()) return { error: '不是目录' }
   const entries = []
   let skipped = 0
+  let more = 0
   for (const d of fs.readdirSync(r.abs, { withFileTypes: true })) {
     if (excludedDir(d.name) || excludedFile(d.name)) {
       skipped++
       continue
     }
-    if (entries.length >= LIMITS.list) break
+    if (entries.length >= LIMITS.list) {
+      more++
+      continue
+    }
     entries.push({ name: d.name, type: d.isDirectory() ? 'dir' : d.isSymbolicLink() ? 'link' : 'file' })
   }
-  return { path: r.rel, entries, skipped }
+  return { path: r.rel, ...unlisted(more), entries, skipped }
 }
+const unlisted = (more) => (more ? { more, note: `还有 ${more} 项没有列出，可以用 search 查找，或查看具体的子目录` } : {})
 
 // 给界面的目录树用：范围和 listDir 相同，目录排在前面，如实说明有多少项没列出来。
 function browse(workspace, rel = '.') {
@@ -101,14 +108,31 @@ function readText(abs) {
   if (!st.isFile()) return { error: '不是普通文件' }
   // 硬链接的几个名字是同一个文件，其中可能有 .env 这样受保护的名字，或在工作树外面，从这个名字看不出来。
   if (st.nlink > 1) return { error: '这个文件有多个硬链接，没法确认是不是受保护的文件，不读取' }
-  if (st.size > LIMITS.file) return { error: `文件过大（${st.size} 字节，上限 ${LIMITS.file}）` }
+  if (st.size > LIMITS.file) return { error: `文件过大（${st.size} 字节，上限 ${LIMITS.file}）`, large: true }
   const buf = fs.readFileSync(abs)
   if (buf.includes(0)) return { error: '二进制文件，跳过' }
   // lossy：不是 UTF-8（例如 GBK）。解出来的文字里已有字符被换成 U+FFFD，只能看，写回去会损坏原文件。
   return { text: buf.toString('utf8'), sha: sha(buf), ...(isUtf8(buf) ? {} : { lossy: true }) }
 }
 
-function readFile(workspace, rel, start, end) {
+// 送回给模型的工具结果有总长上限。按行取，只取放得下的部分，并说清还剩多少、怎样接着读：
+// 不能声称读到了第 N 行，实际却没有送到。
+function linesOf(text, start, end, max = LIMITS.result - 4096) {
+  const lines = text.split('\n')
+  const from = Math.max(1, Number(start) || 1)
+  const last = Math.min(lines.length, Number(end) || lines.length)
+  let room = max
+  let to = from - 1
+  while (to < last && (room -= JSON.stringify(lines[to]).length) >= 0) to++
+  const head = { totalLines: lines.length, from }
+  if (to >= last) return { ...head, to: last, content: lines.slice(from - 1, last).join('\n') }
+  // 一行就放不下（例如压缩过的脚本）：只给这一行，由 pack 遮蔽后再省略中间。
+  if (to < from) return { ...head, to: from, ...(from < last ? { truncated: true, note: `第 ${from} 行太长，这次只读这一行。后面的行用 start_line=${from + 1} 继续读` } : {}), content: lines[from - 1] }
+  return { ...head, to, truncated: true, note: `内容太长，只给出第 ${from} 到 ${to} 行，还有 ${last - to} 行没有给出。用 start_line=${to + 1} 继续读`, content: lines.slice(from - 1, to).join('\n') }
+}
+
+// max 是给模型的长度上限；界面的“文件”页签要看全文，传 Infinity。
+function readFile(workspace, rel, start, end, max) {
   const r = resolveIn(workspace, rel)
   if (!r.ok) return { error: r.reason }
   let x
@@ -118,24 +142,19 @@ function readFile(workspace, rel, start, end) {
     return { error: '文件不可读' }
   }
   if (x.error) return { error: x.error }
-  const lines = x.text.split('\n')
-  const from = Math.max(1, Number(start) || 1)
-  const to = Math.min(lines.length, Number(end) || lines.length)
-  return {
-    path: r.rel, totalLines: lines.length, from, to,
-    ...(x.lossy ? { note: '这个文件不是 UTF-8 编码，部分文字显示为乱码。只能查看，不能用补丁修改' } : {}),
-    content: lines.slice(from - 1, to).join('\n'),
-  }
+  const { content, ...part } = linesOf(x.text, start, end, max)
+  const notes = [x.lossy && '这个文件不是 UTF-8 编码，部分文字显示为乱码。只能查看，不能用补丁修改', part.note].filter(Boolean)
+  return { path: r.rel, ...part, ...(notes.length ? { note: notes.join('。') } : {}), content }
 }
 
 function walk(root, dir, out, budget) {
   for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (budget.files <= 0) return
+    if (budget.full) return
     if (excludedDir(d.name) || excludedFile(d.name) || d.isSymbolicLink()) continue
     const abs = path.join(dir, d.name)
     if (d.isDirectory()) walk(root, abs, out, budget)
     else if (d.isFile()) {
-      budget.files--
+      if (out.length >= budget.files) return void (budget.full = true)
       out.push(abs)
     }
   }
@@ -147,8 +166,12 @@ function search(workspace, query, rel = '.') {
   if (!r.ok) return { error: r.reason }
   const root = fs.realpathSync.native(workspace)
   const files = []
-  walk(root, fs.statSync(r.abs).isDirectory() ? r.abs : path.dirname(r.abs), files, { files: 5000 })
+  const budget = { files: LIMITS.scan }
+  // 指定的是文件就只搜这个文件。
+  if (fs.statSync(r.abs).isDirectory()) walk(root, r.abs, files, budget)
+  else files.push(r.abs)
   const hits = []
+  let large = 0
   for (const abs of files) {
     let x
     try {
@@ -156,13 +179,20 @@ function search(workspace, query, rel = '.') {
     } catch {
       continue
     }
+    if (x.large) large++
     if (x.error) continue
     const lines = x.text.split('\n')
     for (let i = 0; i < lines.length && hits.length < LIMITS.search; i++)
       if (lines[i].includes(query)) hits.push({ path: path.relative(root, abs).split(path.sep).join('/'), line: i + 1, text: lines[i].slice(0, 300) })
     if (hits.length >= LIMITS.search) break
   }
-  return { query, hits, truncated: hits.length >= LIMITS.search }
+  const enough = hits.length >= LIMITS.search
+  const notes = [
+    enough && `已到 ${LIMITS.search} 条上限，可能还有更多结果`,
+    !enough && budget.full && `文件太多，只搜了前 ${LIMITS.scan} 个，没搜到不等于没有`,
+    large && `有 ${large} 个文件超过 ${LIMITS.file / 1024} KB，没有搜`,
+  ].filter(Boolean)
+  return { query, truncated: enough || !!budget.full, ...(notes.length ? { note: notes.join('。') + '。可以用 path 缩小范围' } : {}), hits }
 }
 
 // 简单的行差异：去掉相同的开头和结尾，中间部分整段标为删除和新增。够人工核对用。
@@ -352,6 +382,62 @@ async function killGroup(pgid) {
   return wait(2000)
 }
 
+// 命令的输出：太长时留开头和结尾，中间省略并写明。失败原因通常在最后，不能只留开头。
+// 先遮蔽再裁：多留一段余量，正好落在裁口上的密钥也是整个遮住，不会剩下半截。
+const MARGIN = 8192
+const OMITTED = (n) => `\n…（中间省略约 ${n} 个字符）…\n`
+function middle(text, limit) {
+  if (text.length <= limit) return text
+  const half = Math.floor(limit / 2)
+  return (text.slice(0, half) + OMITTED(text.length - half * 2) + text.slice(-half)).toWellFormed()
+}
+function capture(limit) {
+  const decoder = new StringDecoder('utf8')
+  const room = Math.floor(limit / 2) + MARGIN
+  let head = ''
+  let tail = ''
+  let lost = 0
+  const add = (s) => {
+    const free = room - head.length
+    if (free > 0) {
+      head += s.slice(0, free)
+      s = s.slice(free)
+    }
+    if (!s) return
+    tail += s
+    if (tail.length > room) {
+      lost += tail.length - room
+      tail = tail.slice(-room)
+    }
+  }
+  return {
+    push: (chunk) => add(decoder.write(chunk)),
+    read(redact) {
+      add(decoder.end())
+      if (!lost) return middle(redact(head + tail), limit)
+      // 两段靠近缺口的一端可能停在密钥中间，遮不住，所以连同余量一起去掉。
+      const half = Math.floor(limit / 2)
+      const [a, b] = [redact(head).slice(0, -MARGIN / 2).slice(0, half), redact(tail).slice(MARGIN / 2).slice(-half)]
+      return (a + OMITTED(lost + head.length + tail.length - a.length - b.length) + b).toWellFormed()
+    },
+  }
+}
+// 工具结果转成发给模型的文字：总长有上限，放不下就缩短内容并写明，始终是完整的 JSON。
+function pack(result, redact = (s) => s) {
+  const write = (x) => redact(JSON.stringify(x))
+  const fits = (s) => s.length <= LIMITS.result
+  let text = write(result)
+  if (fits(text)) return text
+  for (let n = LIMITS.output; n >= 512; n = Math.floor(n / 2)) {
+    const less = { ...result }
+    for (const key of ['stdout', 'stderr', 'content']) if (typeof less[key] === 'string') less[key] = middle(redact(less[key]), n)
+    for (const key of ['hits', 'entries'])
+      if (Array.isArray(less[key])) Object.assign(less, { truncated: true, note: '结果太长，只给出前一部分，请缩小范围', [key]: less[key].slice(0, Math.floor(n / 64)) })
+    if (fits((text = write(less)))) return text
+  }
+  return write({ note: '结果太长，没有完整给出', partial: write(result).slice(0, LIMITS.result / 4) })
+}
+
 // 进程组清空后再等多久（每次 100 毫秒）输出管道还不关，就当作有脱离的后代。
 const DRAIN_TICKS = 15
 // 运行已批准的命令：argv 形式，不经 shell；只在工作树里；最小环境；自成进程组，超时或取消时结束整个组并核实。
@@ -362,8 +448,8 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
     const left = Math.min(timeout, deadline - startedAt)
     if (left <= 0) return resolve({ code: null, notStarted: true, error: '本次运行的总时长已到，命令没有启动', startedAt, endedAt: startedAt, durationMs: 0, groupGone: true })
     const byDeadline = left < timeout
-    let out = ''
-    let err = ''
+    const out = capture(LIMITS.output)
+    const err = capture(LIMITS.output)
     let timedOut = false
     let settled = false
     let child
@@ -383,9 +469,8 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
       child.once('exit', () => winGroups.delete(child.pid))
     }
     if (child.pid) onStart?.(child.pid)
-    const cap = (acc, c) => (acc.length < LIMITS.output ? acc + c : acc)
-    child.stdout.on('data', (c) => (out = cap(out, c)))
-    child.stderr.on('data', (c) => (err = cap(err, c)))
+    child.stdout.on('data', out.push)
+    child.stderr.on('data', err.push)
     let killing = null
     const timer = setTimeout(() => {
       timedOut = true
@@ -423,8 +508,8 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
         startedAt,
         endedAt,
         durationMs: endedAt - startedAt,
-        stdout: redact(out).slice(0, LIMITS.output),
-        stderr: redact(err).slice(0, LIMITS.output),
+        stdout: out.read(redact),
+        stderr: err.read(redact),
       })
     }
     child.on('close', (code, signal) => void finish(code, signal, false))
@@ -442,4 +527,4 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
   })
 }
 
-module.exports = { LIMITS, excludedFile, excludedDir, resolveIn, listDir, browse, readFile, search, planPatch, applyPatch, runCommand, killGroup, groupAlive, lineDiff, sha }
+module.exports = { LIMITS, excludedFile, excludedDir, resolveIn, listDir, browse, readFile, search, planPatch, applyPatch, runCommand, linesOf, pack, killGroup, groupAlive, lineDiff, sha }

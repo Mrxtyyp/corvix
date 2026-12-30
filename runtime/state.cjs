@@ -208,6 +208,7 @@ function conditionsAt(t, version) {
   const v = t.versions[version - 1]
   return !v || v.criteria === t.criteria ? t.conditions : (v.conditions ?? null)
 }
+// 同一版本上可以补测更正：每条只认最后一次人工核实，之前的留作记录。自动检查的结果不能用人工核实盖掉。
 function assessment(t, version = t.versions.length) {
   const v = t.versions[version - 1]
   const entries = t.evidence.filter(
@@ -224,7 +225,9 @@ function assessment(t, version = t.versions.length) {
   const known = repo ? conditionsAt(t, version) : null
   const items = !repo ? ['C1', 'C2'] : known ? known.map((c) => c.id) : [...new Set(entries.map((e) => e.item))].sort()
   const results = items.map((item) => {
-    const list = entries.filter((e) => e.item === item)
+    const all = entries.filter((e) => e.item === item)
+    const last = all.findLast((e) => e.source === 'manual')
+    const list = all.filter((e) => e.source !== 'manual' || e === last)
     const status =
       repo && !known
         ? '无法核实'

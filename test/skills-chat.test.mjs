@@ -160,6 +160,8 @@ test('同名的两个技能各用各的附件；同一个技能内容变过再�
   assert.deepEqual(items(w, 'user')[0].skills, ['same', 'same'], '界面仍显示原来的名字')
   // 我的那份改了内容，再选一次：旧叫法读不到，新叫法读到新的。
   fs.writeFileSync(path.join(mineOf(h), 'same/note.md'), '我的新版')
+  assert.equal((await ask(w, 'list')).list.find((s) => s.id === mine.id).changed, true, '在别处改过就停用')
+  await ask(w, 'toggle', { skill: mine.id, on: true, hash: (await ask(w, 'list')).list.find((s) => s.id === mine.id).hash })
   want.push({ skill: 'same', path: 'note.md' }, { skill: 'same-3', path: 'note.md' })
   await say(w, '再用', { skills: [mine.id] })
   assert.match(last(2)[0].error, /内容变了/)
