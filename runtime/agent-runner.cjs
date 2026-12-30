@@ -8,7 +8,7 @@
 // 密钥只在内存里用于请求头和遮蔽；每次出站前检查请求正文里没有任何已知密钥。
 const fs = require('node:fs')
 const path = require('node:path')
-const readline = require('node:readline')
+const { createLines } = require('./lines.cjs')
 const { randomUUID } = require('node:crypto')
 const tools = require('./agent-tools.cjs')
 const { scrubber, scrubFields, rowText, scrubLine, intact, exposes } = require('./redact.cjs')
@@ -109,13 +109,14 @@ function fn(name, description, properties, required) {
 
 main().catch((e) => {
   print({ event: { type: 'error', text: '内置智能体出错 · ' + e.message } })
-  print({ done: { code: 1, signal: null, sessionId: '', lastMessage: '', stopped: false, failed: true } })
   process.exitCode = 1
+  // 标准输入还开着，不主动退出进程就会一直留着，任务也就一直停在“执行中”。
+  process.stdout.write(JSON.stringify({ done: { code: 1, signal: null, sessionId: '', lastMessage: '', stopped: false, failed: true } }) + '\n', () => process.exit())
 })
 
 async function main() {
   if (role !== 'worker' || !/^[a-f0-9-]{36}$/.test(op ?? '')) throw Error('启动参数无效')
-  const lines = readline.createInterface({ input: process.stdin })[Symbol.asyncIterator]()
+  const lines = createLines(process.stdin)[Symbol.asyncIterator]()
   const first = await lines.next()
   const cfg = JSON.parse(first.value)
   const { workspace, prompt, url, model, key, runDir, home, userPath, secrets = [], refuse, chat, skills = [] } = cfg
@@ -469,10 +470,15 @@ async function main() {
       try {
         argsIn = JSON.parse(call.function?.arguments || '{}')
       } catch {}
+      // null、数字、数组也是合法 JSON，但不是工具参数。
+      const usable = !!argsIn && typeof argsIn === 'object' && !Array.isArray(argsIn)
+      if (!usable) argsIn = {}
       const result = tainted.has(call.id)
         ? { error: '参数里出现了已知密钥，已拒绝，没有执行。不要在参数里写入密钥' }
         : broken.has(call.id)
         ? { error: '工具参数不是合法的 JSON，没有执行，请重新调用' }
+        : !usable
+        ? { error: '工具参数必须是 JSON 对象，没有执行，请重新调用' }
         : await runTool(call.function?.name, argsIn)
       const content = hide(JSON.stringify(result)).slice(0, 64 * 1024)
       push('tool', { role: 'tool', tool_call_id: call.id, content })
@@ -565,20 +571,29 @@ async function main() {
     say('error', what + '里出现了刚保存的密钥，没有执行')
     return { error: what + '里出现了已知密钥，没有执行。不要在内容里写入密钥' }
   }
+  // 读取类工具不改动任何东西，目录没有权限之类的错误告诉模型就行，不必让整次运行失败。
+  // 补丁和命令不这样兜底：出了意外不知道做到哪一步，由 main 的收尾如实报告失败。
+  function reading(read) {
+    try {
+      return read()
+    } catch (e) {
+      return { error: '无法读取 · ' + (e.code || e.message) }
+    }
+  }
   async function runTool(name, a) {
     if (name === 'run_command' && chat?.commands === false) return { error: '岗位禁止运行命令' }
     if (!allowed.includes(name)) return { error: WRITE_TOOLS.includes(name) ? '现在是只读讨论，不能改文件或运行命令。请用户切换到“允许改代码”' : '未知工具：' + name }
     if (name === 'list_dir') {
       say('command', '查看目录 · ' + (a.path || '.'))
-      return tools.listDir(workspace, a.path || '.')
+      return reading(() => tools.listDir(workspace, a.path || '.'))
     }
     if (name === 'read_file') {
       say('command', '读取文件 · ' + a.path)
-      return tools.readFile(workspace, a.path, a.start_line, a.end_line)
+      return reading(() => tools.readFile(workspace, a.path, a.start_line, a.end_line))
     }
     if (name === 'search') {
       say('command', '搜索 · ' + a.query)
-      return tools.search(workspace, a.query, a.path || '.')
+      return reading(() => tools.search(workspace, a.query, a.path || '.'))
     }
     if (name === 'read_skill_file') {
       say('command', '读取技能文件 · ' + a.skill + '/' + a.path)
@@ -653,7 +668,8 @@ async function main() {
       commandGroup = null
       print({ outcome: { id: d.id, results: [{ code: r.code, signal: r.signal ?? null, timedOut: !!r.timedOut, ...(r.notStarted ? { status: 'not-run', reason: r.error } : r.note ? { reason: r.note } : {}), groupGone: r.groupGone, startedAt: r.startedAt, endedAt: r.endedAt }] } })
       print({ checkpoint: true })
-      say('command', r.notStarted ? r.error : `命令结束 · 退出码 ${r.code ?? '无'}${r.timedOut ? (r.note ? '（总时长已到，已终止）' : '（超时）') : ''} · ${Math.round((r.durationMs ?? 0) / 100) / 10} 秒 · ${[a.cmd, ...args].join(' ')}`)
+      say('command', r.notStarted ? r.error : `命令结束 · 退出码 ${r.code ?? '无'}${r.timedOut ? (/总时长/.test(r.note) ? '（总时长已到，已终止）' : '（超时）') : ''} · ${Math.round((r.durationMs ?? 0) / 100) / 10} 秒 · ${[a.cmd, ...args].join(' ')}`)
+      if (r.detached) say('error', r.note)
       if (!r.groupGone) {
         // 命令的进程组没能确认全部退出：停止本次运行，交给调度器按“状态未知”处理。
         failure = '命令的进程组没能确认全部退出，已停止，请人工核实'

@@ -310,6 +310,8 @@ export type TeamView = {
   rows?: { id: string; status: 'blocked' | 'ready' | 'running' | 'approval' | 'retry' | 'rework' | 'done'; pending: Job[] }[]
   next?: { node: string; role: Job; retry: boolean }[]
   gate?: string; back?: boolean; write?: boolean
+  // 设置变过、派发前要重新核对的岗位。next 是可以直接改用的新设置，没有就要先按 reason 处理。
+  stale?: { role: Job; reason: string; next?: { title: string; detail: string; access: 'read' | 'write'; rev: number } }[]
   id: string; rev: string; label: string; status: string; round: number; turns: Turn[]
   stage: '' | 'dev' | 'repair' | 'retry' | 'check' | 'accept' | 'reply'
   preview?: {
@@ -384,6 +386,8 @@ export type Profile = {
   videoModel?: string
   host: string
   keySet: boolean
+  // 绑定过密钥，但现在从钥匙串读不到
+  keyLocked?: boolean
   check?: ModelCheck
   // 同一个服务的其他模型
   extra?: { model: string; check?: ModelCheck }[]

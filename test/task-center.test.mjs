@@ -1066,7 +1066,7 @@ test('停用再启用保留原岗位身份，须重新预览，实际编辑后�
   assert.equal(board(w).stage, 'accept')
   const a = current()
   await w.command('agent-profile', { action: 'save', agentId: a.id, agentRev: a.rev, profile: { ...a, prompt: '修改职责' } })
-  await team(w, 'ask', { role: 'qa', text: '补充说明' }, /配置已更新/)
+  await team(w, 'ask', { role: 'qa', text: '补充说明' }, /岗位设置已更新，请先在任务里重新核对岗位/)
   assert.equal(seen.length, 3)
 })
 

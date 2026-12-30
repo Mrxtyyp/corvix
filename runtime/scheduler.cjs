@@ -4,7 +4,7 @@ const crypto = require('node:crypto')
 const { spawn, execFileSync } = require('node:child_process')
 const { windows, localDrive } = require('./platform.cjs')
 const vaultName = windows ? 'Windows 凭据管理器' : '钥匙串'
-const readline = require('node:readline')
+const { createLines } = require('./lines.cjs')
 const {
   init,
   inspect,
@@ -102,32 +102,53 @@ let secretCache = null
 // 当前对话的界面投影缓存，见 chatView。
 let chatCache = null
 let boundCache = {}
+// 存过、现在却读不出来的密钥条目（钥匙串锁着、拒绝访问等）。读不到就遮不住，也查不出外发内容里有没有它。
+let unreadable = new Set()
+// 本次启动后读到过的条目。之后再锁上也不影响遮蔽，因为认识的密钥只增不减。
+const seenRefs = new Set()
+// 读一个条目。确认不存在返回 null；读不到又不能确认不存在的，记进 missed。
+function readKey(ref, missed) {
+  try {
+    const key = vault().get(ref)
+    if (key) {
+      seenRefs.add(ref)
+      return key
+    }
+    if (vault().lookup && vault().lookup(ref) !== 'absent') missed.add(ref)
+  } catch {
+    missed.add(ref)
+  }
+  return null
+}
 function refreshSecrets() {
   const list = [process.env.CORVIX_REVIEW_API_KEY]
   const refs = new Map()
   const bound = {}
+  const missed = new Set()
   for (const p of settings.profiles) {
-    let key = null
-    try {
-      key = p.keyRef ? vault().get(p.keyRef) : null
-    } catch {}
+    const key = p.keyRef ? readKey(p.keyRef, missed) : null
     // 只有绑定时的主机与当前地址主机一致，才算“已设置”。遮蔽则不论主机，凡已存的密钥都遮。
     bound[p.id] = !!key && p.keyHost === p.host && !legacyOfficial(p)
     list.push(key)
     if (key) refs.set(key, p.keyRef)
   }
   for (const ref of settings.trash ?? []) {
-    try {
-      const key = vault().get(ref)
-      list.push(key)
-      if (key) refs.set(key, ref)
-    } catch {}
+    const key = readKey(ref, missed)
+    list.push(key)
+    if (key) refs.set(key, ref)
   }
   // 只增不减：本次启动后见过的密钥，换掉或删除后仍继续检查和遮蔽，迟到的回显也带不出去。
   const first = !secretCache
   const fresh = list.filter((k) => k && !secretCache?.includes(k))
   secretCache = [...new Set([...(secretCache ?? []), ...fresh])]
   boundCache = bound
+  unreadable = missed
+  // 以前登记过“已清理完”也作废：认不出它的这段时间里，新写下的原文没有遮蔽。下次读到（包括重启以后）重新清一遍。
+  try {
+    for (const ref of missed) if (!seenRefs.has(ref)) store.forgetPurged(ref)
+  } catch (e) {
+    audit(root, { event: 'purge-error', stage: 'mark', code: e.code ?? 'ERROR' })
+  }
   chatCache = null
   // 正在运行的内置智能体和对话执行进程也要认得新保存的密钥，用来遮蔽和检查。只发给我们自己的执行进程，它不会转给外部 CLI。
   for (const r of running.values())
@@ -138,6 +159,21 @@ function refreshSecrets() {
   }
   // 启动时第一次读到的，放到后台处理；保存设置时的由 commitSettings 立即处理并报告结果。
   if (first) sweepSoon()
+}
+// 启动时没读到、现在能读了：补进遮蔽清单，并清理这期间可能已经原样留下的文字。
+function rereadSecrets() {
+  const before = knownSecrets().length
+  refreshSecrets()
+  if (secretCache.length > before) sweepSoon()
+}
+const lockedKey = (p) => !!p?.keyRef && unreadable.has(p.keyRef)
+// 要把内容发给模型服务之前问这一句：还有从没读到过的密钥，或这次要用的密钥读不到时，返回原因，不发送。
+// 只看缓存，不在这里重读：钥匙串锁着时每读一次系统都可能弹一次解锁窗口，由用户点按钮重读。
+function sendingBlocked(use) {
+  if (!secretCache) refreshSecrets()
+  const names = settings.profiles.filter((p) => lockedKey(p) && (p.id === use?.id || !seenRefs.has(p.keyRef))).map((p) => '“' + p.name + '”')
+  if (!names.length) return ''
+  return names.slice(0, 3).join('、') + (names.length > 3 ? '等 ' + names.length + ' 个服务' : '') + '的密钥暂时从' + vaultName + '读不到，已停止发送。请解锁后到设置里点“重新读取密钥”，或重新输入、解除绑定'
 }
 // ---------- 事后清理 ----------
 // 刚认识的密钥可能早就作为普通文字留在历史、任务和执行日志里。“已知”（立即遮蔽）和“存量已清理完”分开记：
@@ -182,7 +218,8 @@ function sweepStore() {
         // 后来才绑定的密钥也不能留在岗位提示词里。被遮蔽的配置要重新核对后才能再用。
         const safe = redaction.deepScrub(a, clean)
         if (JSON.stringify(a) === JSON.stringify(safe)) return a
-        return { ...safe, id: a.id, enabled: false, version: uuid(), rev: a.rev + 1 }
+        // 旧版本号一并作废，不能靠改回原样绕过核对。
+        return { ...safe, id: a.id, enabled: false, version: uuid(), versions: {}, rev: a.rev + 1 }
       },
     )
     chatCache = null
@@ -263,11 +300,10 @@ function sweepSoon() {
 // 取某个模型服务的密钥：必须有绑定条目，且绑定时的主机就是当前地址的主机；否则不给，调用方停止。
 function profileKey(p) {
   if (!p?.keyRef || !p.keyHost || p.keyHost !== p.host || legacyOfficial(p)) return null
-  try {
-    return vault().get(p.keyRef)
-  } catch {
-    return null
-  }
+  const key = readKey(p.keyRef, new Set())
+  // 启动时读不到、现在能读了：先让遮蔽认得它，再交给调用方去用。
+  if (key && (!knownSecrets().includes(key) || unreadable.has(p.keyRef))) rereadSecrets()
+  return key
 }
 // 所有已知密钥：环境变量里的复核密钥，加上每个模型服务绑定在钥匙串里的密钥。用于遮蔽，不对外展示。
 function knownSecrets() {
@@ -315,8 +351,8 @@ function settingsShape(bound, tasks) {
       ? { kind: 'api', origin: 'env', ...envReviewer() }
       : settings.reviewer && { ...settings.reviewer, origin: 'settings' },
     profiles: settings.profiles.map(({ keyRef, keyHost, ...p }) => legacyOfficial(p)
-      ? { ...p, legacyOfficial: true, legacyKeyBound: !!keyRef, keySet: false, check: undefined, extra: p.extra?.map(({ model }) => ({ model })) }
-      : { ...p, checkBind: profileBind({ ...p, keyRef }), keySet: !!bound[p.id] }),
+      ? { ...p, legacyOfficial: true, legacyKeyBound: !!keyRef, keyLocked: lockedKey({ keyRef }) || undefined, keySet: false, check: undefined, extra: p.extra?.map(({ model }) => ({ model })) }
+      : { ...p, checkBind: profileBind({ ...p, keyRef }), keySet: !!bound[p.id], keyLocked: lockedKey({ keyRef }) || undefined }),
     // 解除绑定后没能从钥匙串删除、等待重试的旧密钥个数。
     pendingDelete: (settings.trash ?? []).length,
     // 启动命令里带的复核配置（不含密钥）；只在设置里没选复核者时使用。
@@ -623,6 +659,11 @@ function applySettings(req) {
     if (p.keyRef) settleDrops(dropKey(p.keyRef))
     return
   }
+  if (a === 'read-keys') {
+    rereadSecrets()
+    guard(!settings.profiles.some(lockedKey), '还有密钥读不到。请先解锁' + vaultName + '并允许 Corvix 访问，或重新输入、解除绑定')
+    return
+  }
   if (a === 'purge-keys') {
     const results = [...(settings.trash ?? [])].map(dropKey)
     commitSettings()
@@ -650,7 +691,7 @@ function applySettings(req) {
     guard(!legacyOfficial(p), '旧版官方模型已暂停，请在账号与积分中更新授权')
     guard(req.confirm === true, '远程检测会向这个服务发送一条样例请求，可能产生少量费用，请先确认')
     const key = profileKey(p)
-    guard(key, '这个模型服务还没有绑定 API Key，或绑定时的主机与现在的地址不一致')
+    guard(key, lockedKey(p) ? sendingBlocked(p) : '这个模型服务还没有绑定 API Key，或绑定时的主机与现在的地址不一致')
     // 每个模型分开检测，不指定就检测默认模型。
     const model = req.model ?? p.model
     const slot = (x) => (x.model === model ? x : (x.extra ?? []).find((y) => y.model === model))
@@ -847,7 +888,7 @@ function send(id, error, refused) {
   const all = store.all()
   const tasks = all.map(projection)
   // masks：已知密钥的个数。变多了，界面手里旧的文件名和内容就可能不该再显示。
-  const agents = redaction.deepScrub(roster.all(), redactAll())
+  const agents = redaction.deepScrub(roster.all().map(({ versions, ...a }) => a), redactAll())
   const teams = shown(center.list(all))
   const exchange = redaction.deepScrub(handoffs.view(all, epoch), redaction.cleaner(knownSecrets()))
   const parallelView = redaction.deepScrub(parallel.view(all, teams, exchange, outage), redaction.cleaner(knownSecrets()))
@@ -1768,10 +1809,13 @@ function chatTarget(t, e = chatRole(t), { textOnly = false } = {}) {
   if (!x) return { ok: false, reason: t?.chat?.executor ? '这个对话选的模型已不在设置里，请改选一个' : '设置里选的模型服务已不存在，请重新选择开发执行者' }
   const { p, model, check } = x
   if (legacyOfficial(p)) return { ok: false, reason: '旧版官方模型已暂停，请在账号与积分中更新授权' }
-  if (!secretCache) refreshSecrets()
+  const blocked = sendingBlocked(p)
+  if (blocked) return { ok: false, reason: blocked }
   if (!boundCache[p.id]) return { ok: false, reason: '“' + p.name + '”还没有绑定 API Key，请在设置里输入' }
   if (!check?.ok || (!textOnly && !check.tools)) return { ok: false, reason: '先在设置里对“' + p.name + ' · ' + model + '”做远程检测，确认它支持工具调用' }
-  return { ok: true, kind: 'api', name: p.name, host: p.host, model, billing: modelEndpoint(p.baseUrl, OFFICIAL) ? '官方积分' : '自备 API', ...as(['api', p.id, p.baseUrl, p.keyRef, p.keyHost]) }
+  return { ok: true, kind: 'api', name: p.name, host: p.host, model, billing: modelEndpoint(p.baseUrl, OFFICIAL) ? '官方积分' : '自备 API',
+    // who 不含 Key 的编号：只用来认“还是不是同一个服务”，授权和派发仍看 bind。
+    who: sha(JSON.stringify(['api', p.id, p.baseUrl, p.keyHost])).slice(0, 24), ...as(['api', p.id, p.baseUrl, p.keyRef, p.keyHost]) }
 }
 // 后台对话也跟随默认服务切换。回到已授权服务时不会再次授权，所以离开前要记住实际目标。
 function rememberDefaultApi() {
@@ -2203,6 +2247,19 @@ function acpText(t, op) {
   }
   return scrub((context.length ? '先前的文字记录（仅作上下文）\n' + JSON.stringify(context) + '\n本轮问题\n' : '') + latest)
 }
+// 执行进程没有启动成功，或者调度器在记下进程号之前就退出了：里面什么都没有执行，释放占用，可以重新发起。
+function unstarted(t, why) {
+  const op = t.op
+  log(t, 'spawn-failed')
+  op.end = t.versions.length
+  op.ended = Date.now()
+  op.phase = '启动失败 · 未执行'
+  // 与重启前没来得及派发的批准一样，不算发出过：用量、协作进度和重试都按没有执行处理。
+  delete op.consumed
+  delete op.handoff
+  event(t, why)
+  store.save(t, null, 'release', op.kind === 'chat' ? [note(t, why + '。消息没有发出，可以重试', 'error')] : [])
+}
 function dispatch(id, token, prepare) {
   const t = current(id, token)
   const op = t.op
@@ -2260,6 +2317,9 @@ function dispatch(id, token, prepare) {
   if (op.kind === 'chat') op.sent = store.chat(t.id).at(-1)?.seq ?? 0
   op.phase = '已登记派发'
   op.consumed = Date.now()
+  // 真实仓库的执行进程启动后只等标准输入里的配置，而配置在进程号落库之后才发。
+  // 带这个标记又没有进程号，就说明它还什么都没做；旧版本留下的记录没有标记，仍按结果未知处理。
+  if (t.type === 'repo') op.handoff = 'after-pid'
   event(t, '许可已消费，记录派发意图')
   if (op.fault === 'db-before') blockDB(t, 'db-before')
   store.save(t)
@@ -2267,7 +2327,6 @@ function dispatch(id, token, prepare) {
   if (op.fault === 'intent') interrupt(t, 'intent')
   store.own(t)
   const isRepo = t.type === 'repo'
-  if (isRepo) resolveWorkspace(t.repo)
   // 真实仓库任务启动 Codex 包装进程，订单样例任务启动原执行器。两者都自成进程组，命令行带操作编号。
   const argv = isRepo
     ? [path.join(__dirname, runnerOf(op)), op.id, 'worker', t.id, String(op.generation)]
@@ -2281,12 +2340,23 @@ function dispatch(id, token, prepare) {
         ...argsFor(launch.profile, op.fault),
       ]
   const start = windows ? require('./windows-host.cjs').run : spawn
-  const child = start(process.execPath, argv, {
-    detached: true,
-    stdio: ['pipe', 'pipe', 'ignore'],
-    cwd: isRepo && !acpRequest ? t.repo.workspace : root,
-    env: { HOME: root, TMPDIR: root, PATH: windows ? process.env.PATH : '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' },
-  })
+  let child
+  try {
+    if (isRepo) resolveWorkspace(t.repo)
+    child = start(process.execPath, argv, {
+      detached: true,
+      stdio: ['pipe', 'pipe', 'ignore'],
+      cwd: isRepo && !acpRequest ? t.repo.workspace : root,
+      env: { HOME: root, TMPDIR: root, PATH: windows ? process.env.PATH : '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' },
+    })
+  } catch (e) {
+    return unstarted(t, '执行进程没有启动 · ' + (e.code || e.message))
+  }
+  if (!child.pid) {
+    // 系统拒绝创建进程时没有进程号，原因随后由 error 事件给出，这里要接住它。
+    child.on('error', (e) => log({ ...t, op }, 'spawn-error', { code: e.code }))
+    return unstarted(t, '执行进程没有启动，请检查系统资源后重试')
+  }
   const receipt = {}
   running.set(op.id, { child, fault: token.fault, task: t.id, live: isRepo && (op.tool?.name === 'agent' || op.kind === 'chat') })
   child.on('error', () => {
@@ -2295,8 +2365,7 @@ function dispatch(id, token, prepare) {
   child.stdin.on('error', () => {
     receipt.failed = true
   })
-  readline
-    .createInterface({ input: child.stdout })
+  createLines(child.stdout)
     // 正在输出的文字只转给界面看，不入库、不触发整份投影。
     .on('line', (line) => (line.startsWith('{"live":') ? sendLive(id, line) : wrap(() => handleOutput(id, op, line, receipt))))
   child.on('close', (code, signal) => {
@@ -2315,8 +2384,8 @@ function dispatch(id, token, prepare) {
       if (!outage) reconcile(latest, receipt.failed ? null : { ...receipt, code, signal })
     })
   })
-  if (!child.pid) return
   op.pid = child.pid
+  delete op.handoff
   op.phase = '执行中'
   event(t, '进程启动 · PID ' + child.pid)
   try {
@@ -2449,6 +2518,9 @@ function recover() {
       op.phase = '批准失效'
       event(t, '重启前未派发，旧许可作废')
       store.save(t, null, 'release')
+    } else if (op.handoff === 'after-pid' && !op.pid) {
+      scan(t)
+      unstarted(t, '上次在启动执行进程时退出，这次操作没有执行')
     } else {
       op.observation = observe(t)
       scan(t)
@@ -2478,6 +2550,8 @@ function agentTarget(tool) {
   if (!binding.ok) return binding
   const p = binding.profile
   const key = profileKey(p)
+  const blocked = sendingBlocked(p)
+  if (blocked) return { ok: false, reason: blocked }
   if (!key) return { ok: false, reason: '模型服务的密钥不可用（未绑定或绑定主机不符）' }
   const cfg = review.config({ CORVIX_REVIEW_BASE_URL: p.baseUrl, CORVIX_REVIEW_MODEL: tool.model, CORVIX_REVIEW_API_KEY: key })
   if (!cfg.ok) return { ok: false, reason: cfg.reason }
@@ -2511,7 +2585,10 @@ function ensureExecutor(e = settings.executor) {
     guard(x, '设置里选的模型服务已不存在，请重新选择开发执行者')
     const { p, model, check } = x
     guard(!legacyOfficial(p), '旧版官方模型已暂停，请在账号与积分中更新授权')
-    guard(profileKey(p), '这个模型服务还没有绑定 API Key，或绑定时的主机与现在的地址不一致，请在设置里重新输入')
+    const key = profileKey(p)
+    const blocked = sendingBlocked(p)
+    guard(!blocked, blocked)
+    guard(key, '这个模型服务还没有绑定 API Key，或绑定时的主机与现在的地址不一致，请在设置里重新输入')
     guard(check?.ok && check?.tools, '先在设置里对“' + p.name + ' · ' + model + '”做远程检测，确认它支持工具调用后才能用内置智能体')
     // 冻结本次的接收目标：地址、模型、密钥绑定条目、检测时间。批准和派发时都要与当前设置一致。
     return {
@@ -2590,9 +2667,12 @@ function pickFindings(t, req, hash) {
 // bind 标明“这份配置是哪一份”：角色版本号加上实际配置（都不是密钥）。预览时记下，批准时必须相同。
 function reviewerTarget() {
   const r = settingsStore.resolveCli(settings, settings.reviewer)
+  const p0 = r?.kind === 'api' ? settings.profiles.find((x) => x.id === r.profile) : null
+  const key = p0 && profileKey(p0)
+  const blocked = sendingBlocked(p0)
+  if (blocked) return { ok: false, reason: blocked }
   if (r?.disabled) return { ok: false, reason: '复核工具已停用，请先启用或更换复核者' }
   if (r?.kind === 'invalid') return { ok: false, reason: '未配置复核服务：设置里原来选的复核者已失效，请在设置里重新选择' }
-  const p0 = r?.kind === 'api' ? settings.profiles.find((x) => x.id === r.profile) : null
   const bind = reviewerBind()
   if (!reviewFromEnv() && r?.kind === 'cli')
     for (const v of [r.model, r.path])
@@ -2611,7 +2691,7 @@ function reviewerTarget() {
   if (r?.kind === 'api') {
     if (!p0) return { ok: false, reason: '未配置复核服务：设置里选的模型服务已不存在，请重新选择' }
     if (legacyOfficial(p0)) return { ok: false, reason: '旧版官方模型已暂停，请在账号与积分中更新授权' }
-    if (!profileKey(p0)) return { ok: false, reason: '未配置复核服务：“' + p0.name + '”还没有可用的 API Key，请在设置里填写' }
+    if (!key) return { ok: false, reason: '未配置复核服务：“' + p0.name + '”还没有可用的 API Key，请在设置里填写' }
   }
   const cfg = review.config(reviewEnv())
   if (!cfg.ok && !reviewFromEnv() && !r) return { ok: false, reason: '未配置复核服务：在设置里选择独立复核者，或设置 CORVIX_REVIEW_* 环境变量' }
@@ -2804,9 +2884,13 @@ function createRepoTask(req, cmd, agent, team) {
   team?.init(t)
   scan(t)
   guard(!t.issue, '工作树初始化失败 · ' + t.issue)
+  const filters = source.filters?.length && '仓库配置了内容过滤程序（' + redactAll()(source.filters.slice(0, 5).join('、')).slice(0, 200) + '）。Corvix 不运行仓库自带的程序，相关文件按仓库里存的原样显示'
   event(t, plain ? '打开文件夹 · 只对话' : '创建工作树 · 分支 ' + repo.branch + ' · 基线 ' + repo.baseline.slice(0, 7))
+  if (filters) event(t, filters)
   if (team?.draft) return t
-  store.save(t, cmd, undefined, agent && !agent.directory ? [] : plain ? [note(t, source.plain + '，只能对话，不能改代码。要改代码，先建仓库并提交一次，再重新打开')] : chat && source.dirty ? [note(t, '源仓库有 ' + source.dirtyCount + ' 处未提交改动，不在这个对话里。对话从提交 ' + repo.baseline.slice(0, 7) + ' 开始')] : [])
+  const first = agent && !agent.directory ? [] : plain ? [note(t, source.plain + '，只能对话，不能改代码。要改代码，先建仓库并提交一次，再重新打开')] : chat && source.dirty ? [note(t, '源仓库有 ' + source.dirtyCount + ' 处未提交改动，不在这个对话里。对话从提交 ' + repo.baseline.slice(0, 7) + ' 开始')] : []
+  if (filters && chat && !(agent && !agent.directory)) first.push(note(t, filters))
+  store.save(t, cmd, undefined, first)
   selected = id
   if (team) history = 0
   epoch++
@@ -3152,7 +3236,7 @@ function textDestination(role, sending) {
   return { ...target, url: cfg.url, key }
 }
 const center = collaboration.create({
-  destination: textDestination, finish: wrap,
+  destination: textDestination, finish: wrap, event,
   store, roster, text, conditions: readConditions, refresh, createTask: createRepoTask,
   // 与投影使用同一套截断密钥处理，预览被替换过的材料不得原样派发。
   exposed: (value) => !redaction.intact(value, knownSecrets()),
@@ -3346,6 +3430,8 @@ const boards = canvasRuns.create({
     const p = settings.profiles.find((x) => x.id === id)
     if (!p) return { ok: false, reason: '这个模型服务已经不在设置里，请重新选' }
     const key = profileKey(p)
+    const blocked = sendingBlocked(p)
+    if (blocked) return { ok: false, reason: blocked }
     if (!key) return { ok: false, reason: '“' + p.name + '”还没有绑定 API Key，请到设置里输入' }
     // 换了服务、地址或 Key，都算另一个接收方，要重新同意。
     return { ok: true, id: p.id, name: p.name, host: p.host, base: p.baseUrl, key, bind: crypto.createHash('sha256').update(JSON.stringify([p.id, p.baseUrl, p.keyRef, p.keyHost])).digest('hex') }

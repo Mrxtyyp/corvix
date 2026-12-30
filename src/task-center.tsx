@@ -18,6 +18,7 @@ import { partialReply } from './reply-draft'
 import { useReplyDraft, type Submit } from './use-reply-draft'
 import { ReplyQuestions } from './reply-questions'
 import { ReviewFiles } from './task-center-files'
+import { StaleMembers } from './stale-members'
 import { when } from './sidebar'
 
 const jobs = ['dev', 'qa', 'arch'] as const
@@ -494,6 +495,7 @@ function Detail({ focus, view, tasks, data, submit, open, off, send, action }: {
       </div>
       {focus && <ReplyQuestions task={parent} view={view} open={open} disabled={disabled || !!preview} />}
       {parent.issue && <p>{parent.issue}</p>}
+      <StaleMembers team={team} view={view} off={off || !!preview} submit={submit} />
       {live.some((x) => x.phase === '等待进程组退出') && <small>回执已保存。进程全部退出后，系统会自动核对交付版本。</small>}
       {live.map((x) => <button key={x.id} disabled={off} onClick={() => open(x.task, 'chat')}>{member(x.role).title} · {
         x.pending ? '查看审批请求' : x.phase === '等待进程组退出' ? '查看收尾进度' :

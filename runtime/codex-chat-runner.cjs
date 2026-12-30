@@ -8,7 +8,7 @@
 // 接口在 2026-12-22 用 codex-cli 0.179.0 实测过；它标着“实验性”，升级 Codex 后要重新核对。
 const fs = require('node:fs')
 const path = require('node:path')
-const readline = require('node:readline')
+const { createLines } = require('./lines.cjs')
 const { randomUUID } = require('node:crypto')
 const { spawn } = require('node:child_process')
 const { scrubber, scrubLine, intact } = require('./redact.cjs')
@@ -47,7 +47,7 @@ main().catch((e) => {
 
 async function main() {
   if (role !== 'worker' || !/^[a-f0-9-]{36}$/.test(op ?? '')) throw Error('启动参数无效')
-  const lines = readline.createInterface({ input: process.stdin })[Symbol.asyncIterator]()
+  const lines = createLines(process.stdin)[Symbol.asyncIterator]()
   const cfg = JSON.parse((await lines.next()).value)
   const { workspace, bin, env, runDir, access, thread, rows, all, unsure, echo, lastTurn = '', instructions, model = '', secrets = [] } = cfg
   if (fs.realpathSync.native(process.cwd()) !== workspace) throw Error('工作目录与任务工作树不符')
@@ -68,7 +68,7 @@ async function main() {
   })
   child.stdin.on('error', () => {})
   if (child.pid) print({ started: child.pid })
-  readline.createInterface({ input: child.stderr }).on('line', (l) => fs.writeSync(errors, hide(l) + '\n'))
+  createLines(child.stderr).on('line', (l) => fs.writeSync(errors, hide(l) + '\n'))
   let seq = 0
   const waiting = new Map()
   const send = (m) => {
@@ -98,7 +98,7 @@ async function main() {
   let spent = { events: [], history: [], fresh: false }
   let lastError = ''
 
-  readline.createInterface({ input: child.stdout }).on('line', (line) => {
+  createLines(child.stdout).on('line', (line) => {
     // 逐字增量不进日志，完整的回复随后会有一条。
     if (!line.includes('"item/agentMessage/delta"')) fs.writeSync(raw, scrubLine(line, hide) + '\n')
     let m

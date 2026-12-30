@@ -144,6 +144,14 @@ function Profiles({ data, send, error, close, saving, setSaving, mediaFirst, use
         </button>
       </h3>
       {!profiles.length && <p className="muted">兼容 Chat Completions 的服务，例如 OpenRouter、DeepSeek、本机 Ollama。</p>}
+      {profiles.some((p) => p.keyLocked) && (
+        <p className="conflict" role="alert">
+          有已保存的密钥暂时从{vaultName}读不到，无法检查外发内容里有没有它，已停止向模型服务发送。请先解锁并允许访问，再点重新读取。
+          <button className="end" onClick={() => send('settings', { action: 'read-keys' })}>
+            重新读取密钥
+          </button>
+        </p>
+      )}
       {!!pendingDelete && (
         <p className="conflict">
           上次刷新时，有 {pendingDelete} 个已解除绑定的旧密钥还没确认从{vaultName}删除，不会再用于模型请求。后台可能已经清理，点击重试可确认当前状态。
@@ -157,7 +165,7 @@ function Profiles({ data, send, error, close, saving, setSaving, mediaFirst, use
           <div className="row">
             <strong>{profileLabel(p, profiles)}</strong>
             <span className="end" />
-            <Badge text={p.legacyOfficial ? '旧版授权已暂停' : p.keySet ? 'API Key 已设置' : '未设置 API Key'} />
+            <Badge text={p.legacyOfficial ? '旧版授权已暂停' : p.keyLocked ? 'API Key 暂时读不到' : p.keySet ? 'API Key 已设置' : '未设置 API Key'} />
           </div>
           {p.legacyOfficial
             ? <p className="muted">官网已迁移至 corvix.cc。请从侧栏登录原账号，在「账号与积分」重新授权同一模型。若另加了新服务，请在使用前重新选择。</p>
@@ -192,7 +200,7 @@ function Profiles({ data, send, error, close, saving, setSaving, mediaFirst, use
           </ul>
           <div className="actions inline">
             <button onClick={() => edit(p)}>编辑</button>
-            <button disabled={!p.keySet && !p.legacyKeyBound} onClick={() => send('settings', { action: 'unbind-key', profile: p.id })}>
+            <button disabled={!p.keySet && !p.keyLocked && !p.legacyKeyBound} onClick={() => send('settings', { action: 'unbind-key', profile: p.id })}>
               解除密钥绑定
             </button>
             <button className="quiet" aria-label={'删除 ' + profileLabel(p, profiles)} onClick={() => send('settings', { action: 'remove-profile', profile: p.id })}>

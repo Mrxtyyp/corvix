@@ -5,7 +5,7 @@
 //   result.json  最后结果，写完才算结束
 const fs = require('node:fs')
 const path = require('node:path')
-const readline = require('node:readline')
+const { createLines } = require('./lines.cjs')
 const { randomUUID } = require('node:crypto')
 const api = require('./media-api.cjs')
 const { scrubber, exposes } = require('./redact.cjs')
@@ -18,7 +18,7 @@ const print = (m) => {
 process.stdout.on('error', () => {})
 
 async function main() {
-  const lines = readline.createInterface({ input: process.stdin })[Symbol.asyncIterator]()
+  const lines = createLines(process.stdin)[Symbol.asyncIterator]()
   const cfg = JSON.parse((await lines.next()).value)
   const { kind, base, key, body, dir, secrets = [], every = 10000, patience = 60 * 60 * 1000 } = cfg
   let { job = '' } = cfg

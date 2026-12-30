@@ -75,3 +75,5 @@
   .tc-guide > div { padding-inline: 4px; }
   .tc .ac-footer { flex-wrap: wrap; }
 }
+.tc-next .tc-stale { display: grid; justify-items: start; gap: 8px; overflow-wrap: anywhere; }
+.tc-next .tc-stale p { margin: 0; }

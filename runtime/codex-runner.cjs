@@ -2,7 +2,7 @@
 // 命令行里带操作编号，调度器停止前靠它核对进程身份。
 const fs = require('node:fs')
 const path = require('node:path')
-const readline = require('node:readline')
+const { createLines } = require('./lines.cjs')
 const { spawn } = require('node:child_process')
 const { normalize, execArgs } = require('./codex.cjs')
 const claude = require('./claude.cjs')
@@ -59,7 +59,7 @@ async function main() {
   child.stdin.end(prompt)
   if (child.pid) print({ started: child.pid })
 
-  readline.createInterface({ input: child.stdout }).on('line', (line) => {
+  createLines(child.stdout).on('line', (line) => {
     const safe = scrubLine(line, hide)
     fs.writeSync(raw, safe + '\n')
     const events = tool === 'claude' ? claude.normalize(safe) : [normalize(safe)]
@@ -74,7 +74,7 @@ async function main() {
       print({ event })
     }
   })
-  readline.createInterface({ input: child.stderr }).on('line', (line) => fs.writeSync(errors, hide(line) + '\n'))
+  createLines(child.stderr).on('line', (line) => fs.writeSync(errors, hide(line) + '\n'))
 
   // 先只停 Codex 本身。8 秒后它若还没退出，再向本进程组发一次 SIGTERM。不发 SIGKILL：结果交给调度器核实。
   process.on('SIGTERM', () => {

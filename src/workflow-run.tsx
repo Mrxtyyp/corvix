@@ -14,6 +14,7 @@ import { partialReply } from './reply-draft'
 import { useReplyDraft, type Submit } from './use-reply-draft'
 import { ReplyQuestions } from './reply-questions'
 import { ReviewFiles } from './task-center-files'
+import { StaleMembers } from './stale-members'
 import { quickPlans, recommend, roleOrder, suggestFlow, suggestTitle, teamLimits, usable } from './quick-task'
 
 export function WorkflowSetup({ unavailable, initialGoal = '', changed, saved, remember, assistance, draft: template, list, off, pending, create, cancel, notice, agents }: {
@@ -226,6 +227,7 @@ export function WorkflowRun({ focus, view, tasks, data, off, notice, open, submi
       </div>
       {focus && <ReplyQuestions task={parent} view={view} open={open} disabled={off || !!preview} />}
       {parent.issue && <p role="alert">{parent.issue}</p>}
+      <StaleMembers team={team} view={view} off={off || !!preview} submit={submit} />
       {active.map((x) => <button key={x.id} disabled={off} onClick={() => open(x.task, 'chat')}>
         {member(x.role).title} · {x.pending ? '处理审批' : /未知|核实|失联/.test(x.phase) ? '核实执行结果' : x.phase + ' · 查看或停止'}<ArrowUpRight /></button>)}
       {next.length > 0 && <>

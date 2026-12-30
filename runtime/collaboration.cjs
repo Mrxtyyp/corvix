@@ -90,22 +90,53 @@ function materials(v, selected) {
   return parts.join('\n') || '无可分享的文件差异'
 }
 
-function create({ store, roster, target, text, conditions, exposed, refresh, createTask, start, destination, finish }) {
+function create({ store, roster, target, text, conditions, exposed, refresh, createTask, start, destination, finish, event }) {
   const previews = new Map()
   const prep = preparation.create({ store, check, destination, unsafe: exposed, finish })
   function participant(role, agent) {
     const dest = target(agent)
     guard(dest.ok, dest.reason)
+    // 同一个服务换一把 Key 不算换了接收方，内容还是发给同一个地址；每批派发另有预览和批准。
     return { role, id: agent.id, version: agent.version, rev: agent.rev, title: agent.name,
       access: role === 'dev' ? agent.access : 'read', project: !!agent.directory,
-      receiver: sha(JSON.stringify([dest.bind, dest.model, dest.host])), detail: dest.host + ' · ' + dest.model }
+      receiver: sha(JSON.stringify([dest.who ?? dest.bind, dest.model, dest.host])), detail: dest.host + ' · ' + dest.model }
   }
   function check(p) {
-    const a = roster.available(p)
+    const a = roster.usable(p.id)
+    guard(a.version === p.version, '“' + a.name + '”的岗位设置已更新，请先在任务里重新核对岗位')
     const fresh = participant(p.role, a)
-    guard(fresh.receiver === p.receiver, '模型或接收方已变化，请重新制定计划')
+    if (fresh.receiver !== p.receiver) {
+      // 旧任务记的接收方里带着 Key 的编号：Key 没换过就认得，顺便换成新写法。
+      const dest = target(a)
+      guard(p.receiver === sha(JSON.stringify([dest.bind, dest.model, dest.host])), '“' + a.name + '”的模型或接收方已变化，请先在任务里重新核对岗位')
+      p.receiver = fresh.receiver
+    }
     return a
   }
+  // 按岗位现在的设置重新登记。项目和权限的要求与新建任务时相同，不能借此把任务换到别的目录。
+  function renewed(t, p) {
+    const a = roster.usable(p.id)
+    const same = p.project ? a.directory === t.repo.source && a.sourceId === t.repo.sourceId && !a.plain : !a.directory
+    guard(same, '“' + a.name + '”现在的工作目录和这个任务不同，请改回原来的目录，或终止任务后重新创建')
+    return participant(p.role, a)
+  }
+  // 设置变了、暂时不能派发的岗位。next：可以直接改用的新设置；没有就说明要先处理什么。
+  function stale(t) {
+    return t.team.people.flatMap((p) => {
+      try {
+        check(p)
+        return []
+      } catch (e) {
+        try {
+          const { title, detail, access, rev } = renewed(t, p)
+          return [{ role: p.role, reason: e.message, next: { title, detail, access, rev } }]
+        } catch (x) {
+          return [{ role: p.role, reason: x.message }]
+        }
+      }
+    })
+  }
+  const binds = (t, packets) => packets.map(({ role }) => target(roster.usable(t.team.people.find((p) => p.role === role).id)).bind)
   function plan(req, cmd) {
     const title = text(req.title, 80, '任务标题')
     const goal = text(req.goal, 2000, '任务目标')
@@ -200,6 +231,23 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
       return
     }
     guard(!t.team.closed, '任务已结束')
+    if (req.action === 'rebind') {
+      const changed = stale(t).filter((x) => x.next)
+      // 只接受界面上列出来的那几项设置；期间又改过就要重新看一遍。
+      const seen = (list) => JSON.stringify(list.map(({ role, rev }) => [role, rev]))
+      guard(changed.length && Array.isArray(req.people) && req.people.every((x) => x) &&
+        seen(req.people) === seen(changed.map((x) => ({ role: x.role, rev: x.next.rev }))), '岗位设置又有变化，请重新核对')
+      t.team.people = t.team.people.map((p) => (changed.some((x) => x.role === p.role) ? renewed(t, p) : p))
+      const own = t.team.people.find((p) => p.id === t.chat.agent?.id)
+      if (own) {
+        t.chat.agent = { id: own.id, version: own.version, title: own.title }
+        t.chat.executor = roster.usable(own.id).executor
+      }
+      event(t, '重新核对岗位 · ' + changed.map((x) => labels[x.role] + ' ' + x.next.title + '（' + x.next.detail + '）').join('、'))
+      previews.delete(t.id)
+      store.save(t, cmd)
+      return
+    }
     if (t.team.flow && req.action !== 'close') {
       guard(!t.issue && !t.scanError, '请先核实工作树')
       if (req.action === 'confirm-node' || req.action === 'restart-flow') {
@@ -211,7 +259,7 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
       if (req.action === 'prepare') {
         const packets = workflow.packets(t, view, req, { check, text, exposed, materials })
         previews.set(t.id, { id: randomUUID(), rev: view.rev, kind: view.write ? 'dev' : 'check',
-          round: view.round, packets, ...pin(t) })
+          round: view.round, packets, binds: binds(t, packets), ...pin(t) })
         return
       }
       guard(['approve', 'cancel'].includes(req.action), '请按工作流处理当前节点')
@@ -226,7 +274,8 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
     }
     guard(!t.issue && !t.scanError, '请先核实工作树')
     if (['prepare', 'ask', 'return'].includes(req.action)) {
-      previews.set(t.id, prepare(t, view, req))
+      const next = prepare(t, view, req)
+      previews.set(t.id, { ...next, binds: binds(t, next.packets) })
       return
     }
     const preview = previews.get(t.id)
@@ -234,6 +283,8 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
     previews.delete(t.id)
     if (req.action === 'cancel') return
     guard(req.action === 'approve', '未知的协作操作')
+    // 预览之后换过 Key 或授权：费用可能记到别的账户，要重新看一遍再批准。
+    guard(JSON.stringify(binds(t, preview.packets)) === JSON.stringify(preview.binds), '接收方的设置或密钥已变化，请重新预览')
     const batch = preview.packets.map((packet, i) => {
       const p = t.team.people.find((x) => x.role === packet.role)
       const a = check(p)
@@ -262,7 +313,9 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
       const view = board(t, tasks)
       const preview = previews.get(t.id)
       if (preview && preview.rev !== view.rev) previews.delete(t.id)
-      return { ...view, id: t.id, preview: previews.get(t.id) }
+      const { binds: _, ...shown } = previews.get(t.id) ?? {}
+      const changed = t.team.closed || view.turns.some((o) => o.active) ? [] : stale(t)
+      return { ...view, id: t.id, preview: shown.id ? shown : undefined, ...(changed.length ? { stale: changed } : {}) }
     })
   }
   // 接收方停用又恢复后，路径和模型可能完全相同。配置写盘时即撤销相关预览，不能等到批准时只比对最终值。

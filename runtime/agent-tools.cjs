@@ -6,6 +6,7 @@
 // - 命令：不经过 shell，只在工作树里运行，最小环境变量（不含代理、密钥），有超时和输出上限。
 const fs = require('node:fs')
 const path = require('node:path')
+const { isUtf8 } = require('node:buffer')
 const { createHash, randomUUID } = require('node:crypto')
 const { spawn } = require('node:child_process')
 
@@ -103,7 +104,8 @@ function readText(abs) {
   if (st.size > LIMITS.file) return { error: `文件过大（${st.size} 字节，上限 ${LIMITS.file}）` }
   const buf = fs.readFileSync(abs)
   if (buf.includes(0)) return { error: '二进制文件，跳过' }
-  return { text: buf.toString('utf8'), sha: sha(buf) }
+  // lossy：不是 UTF-8（例如 GBK）。解出来的文字里已有字符被换成 U+FFFD，只能看，写回去会损坏原文件。
+  return { text: buf.toString('utf8'), sha: sha(buf), ...(isUtf8(buf) ? {} : { lossy: true }) }
 }
 
 function readFile(workspace, rel, start, end) {
@@ -119,7 +121,11 @@ function readFile(workspace, rel, start, end) {
   const lines = x.text.split('\n')
   const from = Math.max(1, Number(start) || 1)
   const to = Math.min(lines.length, Number(end) || lines.length)
-  return { path: r.rel, totalLines: lines.length, from, to, content: lines.slice(from - 1, to).join('\n') }
+  return {
+    path: r.rel, totalLines: lines.length, from, to,
+    ...(x.lossy ? { note: '这个文件不是 UTF-8 编码，部分文字显示为乱码。只能查看，不能用补丁修改' } : {}),
+    content: lines.slice(from - 1, to).join('\n'),
+  }
 }
 
 function walk(root, dir, out, budget) {
@@ -193,6 +199,8 @@ function planPatch(workspace, files) {
     if (action !== 'create') {
       const x = readText(r.abs)
       if (x.error) return { error: `${r.rel}：${x.error}` }
+      // 补丁给的是整个文件的新内容。原文解不出来时，没改的部分也会变成乱码，而差异里看不出来。
+      if (action === 'modify' && x.lossy) return { error: `${r.rel}：文件不是 UTF-8 编码，写入会损坏原有文字，不能修改。请用户先转换编码` }
       before = x.text
       beforeSha = x.sha
     }
@@ -344,6 +352,8 @@ async function killGroup(pgid) {
   return wait(2000)
 }
 
+// 进程组清空后再等多久（每次 100 毫秒）输出管道还不关，就当作有脱离的后代。
+const DRAIN_TICKS = 15
 // 运行已批准的命令：argv 形式，不经 shell；只在工作树里；最小环境；自成进程组，超时或取消时结束整个组并核实。
 function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout = LIMITS.timeout, deadline = Infinity, redact = (s) => s, onStart } = {}) {
   return new Promise((resolve) => {
@@ -355,6 +365,7 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
     let out = ''
     let err = ''
     let timedOut = false
+    let settled = false
     let child
     try {
       const start = process.platform === 'win32' ? require('./windows-host.cjs').run : spawn
@@ -382,18 +393,32 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
     }, left)
     child.on('error', (e) => {
       clearTimeout(timer)
+      if (settled) return
+      settled = true
       resolve({ code: null, error: '无法启动 · ' + (e.code || e.message), startedAt, endedAt: Date.now(), durationMs: Date.now() - startedAt, groupGone: true })
     })
-    child.on('close', async (code, signal) => {
+    const finish = async (code, signal, detached) => {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
+      if (detached) {
+        // 不再等那个后台进程，否则命令永远不算结束，停止和超时也都没有作用。
+        child.stdout.destroy()
+        child.stderr.destroy()
+      }
       // 主进程退出后，同组的后代可能还在：超时时等结束流程，否则再确认一次组已清空。
       const groupGone = killing ? await killing : !groupAlive(child.pid) || (await killGroup(child.pid))
       const endedAt = Date.now()
+      const notes = [
+        timedOut && byDeadline && '本次运行的总时长已到，命令被终止，可能只完成了一部分',
+        detached && '命令已经结束，但它启动的后台进程脱离了进程组，可能还在运行，请自行核实',
+      ].filter(Boolean)
       resolve({
         code,
         signal,
         timedOut,
-        ...(timedOut && byDeadline ? { note: '本次运行的总时长已到，命令被终止，可能只完成了一部分' } : {}),
+        ...(notes.length ? { note: notes.join('。') } : {}),
+        ...(detached ? { detached: true } : {}),
         groupGone,
         startedAt,
         endedAt,
@@ -401,6 +426,18 @@ function runCommand(workspace, { cmd, args = [] }, { path: PATH, home, timeout =
         stdout: redact(out).slice(0, LIMITS.output),
         stderr: redact(err).slice(0, LIMITS.output),
       })
+    }
+    child.on('close', (code, signal) => void finish(code, signal, false))
+    // 命令和整个进程组都退出了，输出管道却还开着：有后代另起会话，仍拿着管道。留一点时间读完输出就收尾。
+    child.on('exit', (code, signal) => {
+      let quiet = 0
+      const watch = setInterval(() => {
+        if (settled) return clearInterval(watch)
+        quiet = groupAlive(child.pid) ? 0 : quiet + 1
+        if (quiet < DRAIN_TICKS) return
+        clearInterval(watch)
+        void finish(code, signal, true)
+      }, 100)
     })
   })
 }

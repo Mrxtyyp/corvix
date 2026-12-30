@@ -9,7 +9,62 @@ const { identity, requireThat: guard, GuardError } = require('./repository.cjs')
 const { gitEnv, gitBin, windows, systemEnv, localDrive } = require('./platform.cjs')
 const MAX_OUTPUT = 8 * 1024 * 1024
 
+// 仓库自己的 .git/config 也能指定要运行的程序：过滤器（filter.*.clean 等）在 status、diff、add、检出时执行，
+// Git 2.54 起还能写钩子（hook.*.command），core.hooksPath 管不到它，一次 git status 就会触发。
+// 打开别人给的文件夹不等于同意运行里面的命令，所以先列出来，再用优先级更高的环境配置逐个关掉。
+const PROGRAMS = '^(filter\\..*\\.(clean|smudge|process)|hook\\..*\\.(command|event|enabled))$'
+// 确认过不会触发过滤器和钩子的命令，不必先列一遍（init 时还没有仓库可查）。没在这里的一律先列。
+const PLAIN = new Set(['--version', 'init', 'config', 'rev-parse', 'symbolic-ref', 'show-ref', 'ls-files', 'ls-tree', 'cat-file', 'check-attr', 'merge-base', 'diff-tree', 'commit-tree'])
+const MAX_NESTED = 200
+
+// 列出仓库和它已检出的子模块里配置的程序：git status 和 diff 会进到子模块里面再运行一次。
+// 列不全就抛错，不带着没关掉的程序继续。
+function programs(dir, extra, seen = new Set()) {
+  const found = new Set()
+  const real = fs.realpathSync.native(dir)
+  if (seen.has(real)) return found
+  seen.add(real)
+  guard(seen.size <= MAX_NESTED, '子模块过多，无法核对其中的 Git 配置')
+  const ask = (args, ok) => {
+    const r = raw(dir, args, 15000, extra, undefined, 64 * 1024 * 1024)
+    guard(!r.error && ok.includes(r.status), '无法核对仓库的 Git 配置 · ' + (r.error?.code || firstLine(r.stderr)))
+    return r.stdout.split('\0').filter(Boolean)
+  }
+  for (const key of ask(['config', '-z', '--name-only', '--get-regexp', PROGRAMS], [0, 1])) found.add(key)
+  for (const line of ask(['ls-files', '--stage', '-z'], [0])) {
+    if (!line.startsWith('160000 ')) continue
+    const sub = path.join(dir, line.slice(line.indexOf('\t') + 1))
+    if (fs.existsSync(path.join(sub, '.git'))) for (const key of programs(sub, undefined, seen)) found.add(key)
+  }
+  return found
+}
+// 关掉这些程序的环境配置。过滤器清空后按“没有过滤器”处理，文件保持仓库里存的原样。
+function disarm(keys) {
+  const pairs = new Map()
+  for (const key of keys) {
+    const name = key.slice(0, key.lastIndexOf('.'))
+    if (key.startsWith('hook.')) pairs.set(name + '.enabled', 'false')
+    else {
+      for (const k of ['clean', 'smudge', 'process']) pairs.set(name + '.' + k, '')
+      pairs.set(name + '.required', 'false')
+    }
+  }
+  const env = {}
+  let n = 0
+  for (const [key, value] of pairs) {
+    env['GIT_CONFIG_KEY_' + n] = key
+    env['GIT_CONFIG_VALUE_' + n++] = value
+  }
+  return n ? { ...env, GIT_CONFIG_COUNT: String(n) } : {}
+}
+
 function run(dir, args, timeout, extra, input) {
+  let at = 0
+  while (args[at] === '-c') at += 2
+  return raw(dir, args, timeout, PLAIN.has(args[at]) ? extra : { ...extra, ...disarm(programs(dir, extra)) }, input)
+}
+
+function raw(dir, args, timeout, extra, input, maxBuffer = MAX_OUTPUT) {
   return spawnSync(
     gitBin,
     [
@@ -23,7 +78,7 @@ function run(dir, args, timeout, extra, input) {
       'color.ui=false',
       ...args,
     ],
-    { windowsHide: true, cwd: dir, input, timeout, maxBuffer: MAX_OUTPUT, encoding: 'utf8', env: extra ? { ...gitEnv, ...extra } : gitEnv },
+    { windowsHide: true, cwd: dir, input, timeout, maxBuffer, encoding: 'utf8', env: extra ? { ...gitEnv, ...extra } : gitEnv },
   )
 }
 
@@ -61,7 +116,9 @@ function openRepo(input) {
   const branch = git(real, ['symbolic-ref', '--short', '-q', 'HEAD'], { ok: [0, 1] }).trim() || null
   const status = git(real, ['status', '--porcelain=v1', '-z', '--untracked-files=normal'], { timeout: 30000 })
   // 只要 Git 报告了任何状态就算有改动，不靠白名单字母判断（例如类型变化 T 也算）。
-  return { path: real, id: identity(real), branch, head, dirty: status.length > 0, dirtyCount: countStatus(status) }
+  // 停用的过滤器告诉用户：Git LFS、git-crypt 之类的文件会按仓库里存的原样显示。
+  const filters = [...new Set([...programs(real)].filter((k) => k.startsWith('filter.')).map((k) => k.slice(7, k.lastIndexOf('.'))))]
+  return { path: real, id: identity(real), branch, head, dirty: status.length > 0, dirtyCount: countStatus(status), ...(filters.length ? { filters } : {}) }
 }
 
 // 打开一个不是 Git 仓库（或还没有任何提交）的文件夹：只能对话，不能改代码。对它不做任何写操作。
@@ -129,7 +186,18 @@ function createWorkspace(source, root, taskId, baseRef = 'HEAD') {
   const branch = 'corvix/' + taskId.slice(0, 8)
   const taken = run(source.path, ['show-ref', '--verify', '--quiet', 'refs/heads/' + branch], 15000)
   guard(taken.status === 1, '分支已存在：' + branch)
-  git(source.path, ['worktree', 'add', '--quiet', '-b', branch, dir, baseline], { timeout: 120000 })
+  // 先登记、再检出：配置可以写成只在某个工作树或分支里生效（includeIf），在新工作树里才列得全。
+  git(source.path, ['worktree', 'add', '--quiet', '--no-checkout', '-b', branch, dir, baseline], { timeout: 120000 })
+  try {
+    git(dir, ['reset', '--hard', '--quiet', '--no-recurse-submodules'], { timeout: 120000 })
+  } catch (e) {
+    // 检出失败就撤掉刚登记的工作树和分支，都是上面这一步新建的。
+    try {
+      run(source.path, ['worktree', 'remove', '--force', dir], 60000)
+      run(source.path, ['branch', '-D', branch], 15000)
+    } catch {}
+    throw e
+  }
   const workspace = fs.realpathSync.native(dir)
   return {
     source: source.path,

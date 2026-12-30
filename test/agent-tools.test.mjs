@@ -177,3 +177,53 @@ test('R 第二次复审反例：命令只能用剩余时长，不向上补足；
   assert.equal(ok.timedOut, false)
   assert.equal(fs.existsSync(mark), true)
 })
+
+test('非 UTF-8 文件：可以查看并注明，不能修改；原文件逐字节不变，仍可删除', (t) => {
+  const { ws } = workspace(t)
+  // “中文”的 GBK 编码，后面跟一行 ASCII。
+  const gbk = Buffer.concat([Buffer.from([0xd6, 0xd0, 0xce, 0xc4]), Buffer.from('\nconst a = 1\n')])
+  const file = path.join(ws, 'src', 'gbk.js')
+  fs.writeFileSync(file, gbk)
+  const seen = tools.readFile(ws, 'src/gbk.js')
+  assert.match(seen.note, /不是 UTF-8/)
+  const r = tools.planPatch(ws, [{ path: 'src/gbk.js', action: 'modify', content: seen.content.replace('1', '2') }])
+  assert.match(r.error, /不是 UTF-8.*不能修改/)
+  assert.equal(r.plan, undefined)
+  assert.deepEqual(fs.readFileSync(file), gbk)
+  assert.equal(tools.readFile(ws, 'src/a.js').note, undefined)
+  const gone = tools.planPatch(ws, [{ path: 'src/gbk.js', action: 'delete' }])
+  assert.equal(gone.error, undefined)
+  // 正常的 UTF-8 中文文件照常能改。
+  fs.writeFileSync(path.join(ws, 'src', 'zh.js'), '// 中文\n')
+  assert.equal(tools.planPatch(ws, [{ path: 'src/zh.js', action: 'modify', content: '// 中文二\n' }]).error, undefined)
+})
+
+test('命令留下脱离进程组的后台进程时，命令照常结束并说明，不等后台进程退出', { skip: process.platform === 'win32' && '进程组只在 macOS 和 Linux 上有' }, async (t) => {
+  const { ws } = workspace(t)
+  const pidFile = path.join(ws, 'pid')
+  const code = `const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { detached: true, stdio: 'inherit' })
+    require('fs').writeFileSync('pid', String(c.pid)); c.unref(); console.log('主命令输出')`
+  t.after(() => { try { process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 'SIGKILL') } catch {} })
+  const started = Date.now()
+  const r = await tools.runCommand(ws, { cmd: process.execPath, args: ['-e', code] }, { path: process.env.PATH, home: ws, timeout: 15000 })
+  assert.ok(Date.now() - started < 8000, '不等后台进程')
+  assert.equal(r.code, 0)
+  assert.equal(r.timedOut, false)
+  assert.equal(r.detached, true)
+  assert.match(r.note, /后台进程/)
+  assert.match(r.stdout, /主命令输出/)
+})
+
+test('超时的命令即使有脱离进程组的后代，也按时结束', { skip: process.platform === 'win32' && '进程组只在 macOS 和 Linux 上有' }, async (t) => {
+  const { ws } = workspace(t)
+  const pidFile = path.join(ws, 'pid')
+  const code = `const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { detached: true, stdio: 'inherit' })
+    require('fs').writeFileSync('pid', String(c.pid)); setInterval(() => {}, 1000)`
+  t.after(() => { try { process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 'SIGKILL') } catch {} })
+  const started = Date.now()
+  const r = await tools.runCommand(ws, { cmd: process.execPath, args: ['-e', code] }, { path: process.env.PATH, home: ws, timeout: 1000 })
+  assert.ok(Date.now() - started < 9000)
+  assert.equal(r.timedOut, true)
+  assert.equal(r.detached, true)
+  assert.equal(r.groupGone, true)
+})
