@@ -92,6 +92,44 @@ async function check(theme, stage) {
       assert.ok(commands[0].note)
       return
     }
+    if (stage.endsWith('revise')) {
+      // 后台存了一个文件或收到咨询答复：版本号变了，输入不能丢；内容变了的材料要重新选。
+      const picked = () => run(() => [...document.querySelectorAll('.ho-grid input')].map(x => x.checked))
+      const before = await picked()
+      post({ data: { ...data, serial: 2, handoff: { ...handoff, rev: 2 } } })
+      await frame()
+      assert.deepEqual(await fields(), { copy: true, locked: false, value: note, changed: true })
+      assert.deepEqual(await picked(), before)
+      const busy = { ...data, serial: 3, handoff: { ...handoff, rev: 3, rows: [], blocked: '原任务仍在执行或等待确认，请先处理' } }
+      post({ data: busy })
+      await until(() => run(() => !document.querySelector('#ho-note')))
+      const rows = [{ ...handoff.rows[0], text: '核对步骤，已更新' }]
+      const targets = [{ ...target, rev: 2 }]
+      post({ data: { ...data, serial: 4, handoff: { ...handoff, rev: 4, rows, targets } } })
+      await until(() => run(() => !!document.querySelector('#ho-note')))
+      assert.deepEqual(await fields(), { copy: true, locked: false, value: note, changed: true })
+      assert.ok((await picked()).every(x => !x), '变过的材料和岗位要重新选')
+      assert.match(await run(() => document.querySelector('.ho-frame [role=status]').textContent), returning ? /1 项材料的内容有变化/ : /1 项材料的内容和接手岗位的设置有变化/)
+      assert.ok(await run(s => document.querySelector(s).disabled, primary))
+      await click('.ho-grid input[type=checkbox]')
+      if (!returning) await click('.ho-grid input[type=radio]')
+      assert.equal(await run(() => !!document.querySelector('.ho-frame [role=status]')), false)
+      await click(primary)
+      await until(() => commands.length === 1)
+      assert.deepEqual([commands[0].action, commands[0].note], ['prepare', true])
+      // 批准成功后这份说明已经用掉，不能带进下一次。
+      post({ id: commands[0].id, data: { ...data, serial: 5, handoff: { ...handoff, rev: 4, rows, targets, preview } } })
+      await until(() => run(() => document.querySelector('.ho-scroll pre')?.textContent === '预览稿'))
+      await click(primary)
+      await until(() => commands.length === 2)
+      const failed = { ...item, id: 'next', status: 'failed', error: '服务返回 HTTP 500' }
+      post({ id: commands[1].id, data: { ...data, serial: 6, handoff: { ...handoff, rev: 5, rows, targets, returning: false, records: [failed], total: 1 } } })
+      await until(() => run(() => !document.querySelector('.ho-scroll pre') || !!document.querySelector('.ho-records')))
+      if (returning) await click('.ho-toolbar button')
+      await until(() => run(() => !!document.querySelector('#ho-note')))
+      assert.equal((await fields()).value, '')
+      return
+    }
     const expected = []
     if (stage === 'back-history') await click('.ho-toolbar button')
     if (['pending', 'preview', 'back-preview', 'approve', 'reject', 'cancel', 'back-approve', 'outage-pending'].includes(stage)) {
@@ -178,7 +216,7 @@ app.whenReady().then(async () => {
   const failed = []
   for (const theme of ['blade', 'ink']) for (const stage of [
     'edit', 'back', 'back-history', 'pending', 'preview', 'back-preview', 'approve', 'back-approve', 'outage', 'outage-pending', 'reject', 'cancel',
-    'paste', 'back-paste',
+    'paste', 'back-paste', 'revise', 'back-revise',
   ]) {
     try {
       await check(theme, stage)

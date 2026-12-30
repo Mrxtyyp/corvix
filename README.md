@@ -124,6 +124,7 @@ For a unique match on the same account and model, choose 更新旧版授权 (Upd
 1. Select 画布 → 新建画布 (Canvas → New canvas). Choose 放一组示例 (Add example cards), drag in a local image or add a text card. You can arrange, connect and save cards without a model.
 2. Drag from the dot on the right of a card to 生成图片 (Generate image) or 生成视频 (Generate video). Choose the service, model and parameters in the right panel. Check the prompt, reference images, recipient and cost before submitting.
 3. Results are kept as versions. Choose 用这个 (Use this) to select the result for connected cards. When a video job has a remote ID, Corvix can resume checking it after a restart. Stopping local polling may leave the remote job running and billable. If the submission status is unclear, check the provider's records before submitting again.
+4. Deleting a card that is still generating asks whether to stop it first. Results and costs from deleted cards are listed under 没有卡片的生成记录 (Runs without a card) in the canvas overview. Select 放回卡片 (Put card back) to view them again.
 
 ### Start a project conversation
 
@@ -330,7 +331,8 @@ After delivery, select any new files to include with the diff and approve the pa
 | 等待进程组退出 · Waiting for the process group to exit | The exit receipt is saved and the worktree stays locked. Corvix checks the version when the group exits. No new dispatch is needed. |
 | 执行结果待核实 · Verification needed | Open the role, confirm the processes have exited and select 核实进程与磁盘 (Check processes and disk). Restarting does not resend work. An interrupted CLI turn, a missing receipt or a changed version prevents acceptance of an earlier verdict. |
 | 交付待复验 · Ready for review | Check the version and diff before approving parallel reviews. You can allow zero to three rework rounds. Each new delivery needs fresh checks. |
-| 复验通过 · 待验收 · Ready for acceptance | Inspect the output and test evidence before recording your decision. Acceptance stays local and does not commit, merge or push code. |
+| 已到返工上限 · Rework limit reached | Review the request. Select 追加一轮返工 (Add a rework round) if it is valid, or 不采纳返工意见 (Do not adopt) and give a reason, then accept the delivery yourself. Neither step dispatches work. |
+| 复验通过 · 待验收 · Ready for acceptance | Inspect the output and test evidence before recording your decision. Acceptance stays local and does not commit, merge or push code. Committing the same content yourself later keeps the task completed. |
 
 Retrying a developer run that did not deliver requires fresh approval and stays in the same round. Parallel checks share one approval and can succeed or fail independently. Keep older builds without the task center away from the new data directory.
 

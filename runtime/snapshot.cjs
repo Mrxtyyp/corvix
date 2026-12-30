@@ -107,6 +107,31 @@ function snapshot(dir, baseline, criteria) {
   return { hash, head, ref, index, layers, untracked }
 }
 
+// 只看文件现在的内容，不管改动有没有暂存、提交。验收后只是把同一份内容提交进去，版本哈希会变，这个指纹不变。
+// 提交时钩子改过文件、又动了别的文件，指纹都会变。
+function content(dir, baseline) {
+  const changed = git(dir, ['diff', ...DIFF_OPTIONS, '--name-only', '-z', baseline, '--']).split('\0')
+  const fresh = git(dir, ['ls-files', '--others', '--exclude-standard', '-z']).split('\0')
+  const files = [...new Set([...changed, ...fresh])].filter(Boolean).sort()
+  return sha(JSON.stringify([baseline, files.map((file) => {
+    const full = path.join(dir, file)
+    const stat = fs.lstatSync(full, { bigint: true, throwIfNoEntry: false })
+    if (!stat) return [file, 'gone']
+    if (stat.isSymbolicLink()) return [file, 'link', sha(fs.readlinkSync(full, { encoding: 'buffer' }))]
+    // 子模块：内容由 Git 记录的提交和“有没有改动”表示。
+    if (stat.isDirectory()) return [file, 'dir', git(dir, ['diff', ...DIFF_OPTIONS, baseline, '--', file], { env: { GIT_LITERAL_PATHSPECS: '1' } })]
+    if (!stat.isFile()) return [file, 'type:' + stat.mode]
+    return [file, !!(stat.mode & 0o100n), fileDigest(full, stat)]
+  })]))
+}
+// 协作任务验收过的是不是现在这份内容。版本相同，或者只是提交了验收时的那份内容，都算。
+function accepted(t) {
+  const closed = t.team?.closed
+  const tip = t.versions.at(-1)
+  if (!closed?.accepted || !tip) return false
+  return (closed.version === t.versions.length && closed.hash === tip.hash) || (!!closed.content && closed.content === tip.content)
+}
+
 // 转成任务记录里的版本。正文超过上限时只保留前面的部分，哈希仍是完整正文的哈希。
 // redact 用于在正文落盘、进入界面之前遮蔽已知密钥（例如用户文件里恰好写着复核密钥）。版本判断不受影响。
 function version(snap, criteria, redact = (s) => s) {
@@ -143,4 +168,4 @@ function version(snap, criteria, redact = (s) => s) {
 // 不是 Git 仓库的文件夹没有版本可言，只对话不改动：用一个固定的空快照占位。
 const plain = (criteria) => ({ hash: sha(JSON.stringify(['plain', criteria])), head: '', ref: '', index: '', layers: [], untracked: [] })
 
-module.exports = { newFileDiff, snapshot, plain, version, sha }
+module.exports = { newFileDiff, snapshot, content, accepted, plain, version, sha }

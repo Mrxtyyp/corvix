@@ -377,7 +377,7 @@ test('工作流 · 已获批写入后开发提问允许同轮续答，不消耗�
   assert.equal(seen.length, 5)
 })
 
-test('工作流 · 已写入但无交付的续答许可不接受退出后漂移，达到上限明确失败', async (t) => {
+test('工作流 · 已写入但无交付的续答许可不接受退出后漂移，达到上限只能追加一轮', async (t) => {
   const { w, create, seen } = await setup(t, (_, n) => n === 1
     ? call('propose_patch', { summary: '草稿', files: [{ path: 'notes.txt', action: 'create', content: '草稿' }] })
     : { content: '本次未完成' })
@@ -391,17 +391,19 @@ test('工作流 · 已写入但无交付的续答许可不接受退出后漂移�
   const preview = board(w).preview.id
   fs.appendFileSync(path.join(w.task().repo.workspace, 'notes.txt'), '其他改动')
   await team(w, 'approve', { preview }, /已变化|失效/)
-  assert.equal(board(w).status, '失败')
+  assert.equal(board(w).status, '待审批')
+  assert.equal(board(w).stage, 'limit')
   assert.match(board(w).label, /已到返工上限/)
   assert.deepEqual(board(w).next, [])
   assert.equal(seen.length, 2)
 })
 
-test('工作流 · 岗位要求返工且上限为零时不挂在待审批', async (t) => {
+test('工作流 · 岗位要求返工且上限为零时等负责人决定', async (t) => {
   const { w, create, people } = await setup(t, () => ({ content: '请修正\n[返工]' }))
   await create({ workflow: template(step('test', 'qa'), gate('done', 'test')), people: { qa: people.qa }, limit: 0 })
   await run(w)
-  assert.equal(board(w).status, '失败')
+  assert.equal(board(w).status, '待审批')
+  assert.equal(board(w).stage, 'limit')
   assert.match(board(w).label, /已到返工上限/)
   await team(w, 'restart-flow', { confirm: true, text: '重做' }, /上限/)
 })
@@ -670,7 +672,7 @@ test('不安排返工也能在网络失败后同轮重试，首次交付后才�
   assert.equal(board(w).round, 1)
   assert.equal(board(w).stage, 'check')
   await run(w)
-  assert.equal(board(w).label, '已到返工上限')
+  assert.equal(board(w).label, '有问题待返工 · 已到返工上限')
   await team(w, 'prepare', {}, /没有待派发/)
 })
 

@@ -1,0 +1,91 @@
+// 协作任务验收后提交代码：内容没变就仍是已完成。
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import test from 'node:test'
+import { git, makeRepo, until } from './helpers/harness.mjs'
+import { board, commit, run, setup, task, team } from './helpers/team.mjs'
+import snapshots from '../runtime/snapshot.cjs'
+
+for (const workflow of [false, true]) {
+  const kind = workflow ? '工作流 · ' : '普通协作 · '
+  test(kind + '验收后提交代码仍是已完成，回收预览也认；再改内容就不算', async (t) => {
+    const { h, w, dir, accept } = await setup(t, { workflow })
+    await run(w)
+    await run(w)
+    await accept()
+    assert.equal(board(w).status, '已完成')
+    commit(dir)
+    await w.command('refresh')
+    assert.equal(task(w).versions.at(-1).diff.every((x) => x.layer === '已提交'), true)
+    assert.equal(board(w).status, '已完成')
+    await w.command('parallel', { action: 'scan' })
+    await until(() => w.data.parallel && !w.data.parallel.loading, 30000)
+    const { reasons } = w.data.parallel.trees.find((x) => x.id === board(w).id)
+    assert.deepEqual(reasons, ['当前提交未合入来源 HEAD'])
+    await w.close()
+    const next = h.launch()
+    await next.ready()
+    assert.equal(board(next).status, '已完成', '重启后仍然认得')
+    await next.command('select', { task: board(next).id, history: 0 })
+    fs.appendFileSync(path.join(dir, 'export.md'), '验收后又改')
+    await next.command('refresh')
+    assert.equal(board(next).status, '失败')
+    assert.equal(board(next).label, '验收后版本变化')
+    commit(dir)
+    await next.command('refresh')
+    assert.equal(board(next).label, '验收后版本变化', '改过再提交也不算')
+  })
+}
+
+test('旧任务没有内容指纹：还停在验收的版本时补上', async (t) => {
+  const { h, w, dir } = await setup(t)
+  await run(w)
+  await run(w)
+  await team(w, 'accept')
+  const { id } = board(w)
+  await w.close()
+  const db = new DatabaseSync(path.join(h.root, 'state.db'))
+  const body = JSON.parse(db.prepare('SELECT body FROM tasks WHERE id=?').get(id).body)
+  assert.match(body.team.closed.content, /^[0-9a-f]{64}$/)
+  delete body.team.closed.content
+  db.prepare('UPDATE tasks SET body=? WHERE id=?').run(JSON.stringify(body), id)
+  db.close()
+  const next = h.launch()
+  await next.ready()
+  await next.command('select', { task: id, history: 0 })
+  commit(dir)
+  await next.command('refresh')
+  assert.equal(board(next).status, '已完成')
+})
+
+test('内容指纹：暂存、提交、删除、链接和权限', (t) => {
+  const dir = makeRepo(t)
+  const base = git(dir, 'rev-parse', 'HEAD').trim()
+  const now = () => snapshots.content(dir, base)
+  const empty = now()
+  const old = git(dir, 'ls-files').trim().split('\n')[0]
+  fs.rmSync(path.join(dir, old))
+  fs.writeFileSync(path.join(dir, '新 文件.sh'), 'echo')
+  if (process.platform !== 'win32') fs.symlinkSync('甲', path.join(dir, 'link'))
+  const work = now()
+  assert.notEqual(work, empty)
+  git(dir, 'add', '-A')
+  assert.equal(now(), work)
+  git(dir, 'commit', '-qm', 'x')
+  assert.equal(now(), work)
+  if (process.platform !== 'win32') {
+    fs.chmodSync(path.join(dir, '新 文件.sh'), 0o755)
+    assert.notEqual(now(), work)
+    fs.chmodSync(path.join(dir, '新 文件.sh'), 0o644)
+    fs.unlinkSync(path.join(dir, 'link'))
+    fs.symlinkSync('乙', path.join(dir, 'link'))
+    assert.notEqual(now(), work)
+    fs.unlinkSync(path.join(dir, 'link'))
+    fs.symlinkSync('甲', path.join(dir, 'link'))
+  }
+  assert.equal(now(), work)
+  git(dir, 'checkout', base, '--', old)
+  assert.notEqual(now(), work)
+})

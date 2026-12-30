@@ -924,10 +924,15 @@ function scanRepo(t, force) {
     if (!force && !t.issue && !t.scanError && prev?.hash === snap.hash) return
     if (t.scanError || prev?.hash !== snap.hash) {
       // 条件和基线后来都可能变，随版本各存一份，回看历史时才对得上。
-      t.versions.push({ ...snapshots.version(snap, t.criteria, redactAll()), conditions: t.conditions, baseline: t.repo.baseline, time: Date.now() })
+      const version = { ...snapshots.version(snap, t.criteria, redactAll()), conditions: t.conditions, baseline: t.repo.baseline, time: Date.now() }
+      // 验收之后的新版本要能认出“只是把验收过的内容提交了”。
+      if (t.team?.closed?.content) version.content = snapshots.content(t.repo.workspace, t.repo.baseline)
+      t.versions.push(version)
       event(t, '记录版本 v1.' + t.versions.length)
       delete t.preview
     }
+    // 旧任务验收时没有记内容指纹：只要还停在验收的那个版本，就补上。
+    else if (t.team?.closed?.accepted && !t.team.closed.content && !t.repo.plain && snapshots.accepted(t)) t.team.closed.content = snapshots.content(t.repo.workspace, t.repo.baseline)
     delete t.scanError
     t.issue = ''
   } catch (e) {

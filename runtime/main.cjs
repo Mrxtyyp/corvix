@@ -6,6 +6,7 @@ const path = require('node:path')
 const fs = require('node:fs')
 const { locations, ownDir, maySwitch, mayRestart } = require('./install-data.cjs')
 const media = require('./media-files.cjs')
+const gate = require('./command-gate.cjs')
 const { parse, argsFor } = require('./faults.cjs')
 const { profile, fault } = parse(process.argv, true)
 const { proxyEnv } = require('./review.cjs')
@@ -136,11 +137,13 @@ function buildMenu() {
   ])
 }
 
-// 用户确认后先冻结入口。已排队的请求由调度器核实，超时、失联和缺少回执都不允许替换。
+// 用户确认后先让界面存完画布，再冻结入口。已排队的请求由调度器核实，超时、失联和缺少回执都不允许替换。
 async function commitUpdate(stage) {
   const { requireThat: guard } = require('./repository.cjs')
   const reason = '请先结束运行中的任务、生成与检测，核实未知结果后再更新。'
   const safe = () => !pendingLocation && !accountPending && worker?.connected && !mediaBusy && mayRestart(latest, lost)
+  guard(!swapping && safe(), reason)
+  guard(await gate.flushCanvases({ ipcMain, contents: win.webContents }), '画布还没有保存好，没有更新。请回到画布确认显示“已保存”，再更新。')
   guard(!swapping && safe(), reason)
   swapping = true
   try {
@@ -318,10 +321,15 @@ async function start() {
     try { return await account(op, input) } finally { accountPending-- }
   })
   ipcMain.on('command', async (event, req) => {
-    if (!localFrame(event) || swapping) return
-    // 真实任务要带目标和验收条件，上限 8 KB；对话消息最长 2 万字，单独放宽。
-    if (!req || !allowed.has(req.type) || JSON.stringify(req).length > (req.type === 'terminal-io' ? 400000 : req.type === 'canvas' ? (req.kind === 'paste' ? 36 * 1024 * 1024 : 4.5 * 1024 * 1024) : req.type === 'skills' ? 600000 : ['chat-send', 'next-turn', 'chat-plan', 'agent-profile', 'team', 'plan-advice', 'consult', 'handoff', 'settings'].includes(req.type) ? 65536 : 8192)) return
+    if (!localFrame(event)) return
+    if (!req || !allowed.has(req.type)) return
     if (lost) return post({ lost })
+    const refused = gate.refusal(req, swapping)
+    if (refused) {
+      const answer = gate.reply(req, refused)
+      if (answer) post(answer)
+      return
+    }
     if (req.type === 'read' && latest) return post({ data: latest })
     if (!isolated) delete req.alias
     // 官方换绑只能经上面的账号接口签发，普通设置命令无权声明授权来源。
@@ -373,7 +381,11 @@ async function start() {
         req = { ...req, to: picked.filePath }
       }
     }
-    if (!swapping) forward(req)
+    // 系统对话框开着时可能已经开始更新，发出前再看一次。
+    const late = gate.refusal(req, swapping)
+    if (!late) return forward(req)
+    const answer = gate.reply(req, late)
+    if (answer) post(answer)
   })
   // 调度器自身仍以数据档为 HOME。Codex 需要用户真实的 HOME 和 PATH 才能找到登录信息，单独传入。
   // 测试档允许显式隔离用户目录，正式档始终使用宿主 HOME，避免测试凭据或技能目录串入正式运行。

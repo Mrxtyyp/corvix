@@ -8,7 +8,8 @@ import { ModelCatalog, modelsFor, type Catalog } from './canvas-models'
 import { createCanvasSave } from './canvas-save'
 import { CanvasOffline, useCanvasOffline } from './canvas-offline'
 import { Batch, knownModel, Panel } from './canvas-panel'
-import { boxOf, busy, change, depthsOf, duplicate, fit, freeSpot, fresh, generationDefaults, HEIGHT, isGen, link, linkTargets, notMade, overlap, remember, roomOf, spentText, srcOf, step, toBoard, WIDTH, whyNot, wire, without, zoomAt, type Past } from './canvas-view'
+import { RemoveBusy } from './canvas-remove'
+import { boxOf, busy, busyIn, change, depthsOf, duplicate, fit, freeSpot, fresh, generationDefaults, HEIGHT, isGen, link, linkTargets, notMade, overlap, remember, revived, roomOf, runsOf, spentText, srcOf, step, toBoard, WIDTH, whyNot, wire, without, zoomAt, type Past } from './canvas-view'
 import { Boundary } from './boundary'
 import { useCanvasPasteLimit } from './canvas-paste'
 import { when } from './sidebar'
@@ -219,6 +220,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   const { lookup: knownModel, current: currentModel, catalog } = useCardModels(profiles)
   const [batch, setBatch] = useState(false)
+  const [removing, setRemoving] = useState<Set<string>>()
   const [past, setPast] = useState<Past>(fresh)
   const [saved, setSaved] = useState<'yes' | 'no' | 'bad'>('yes')
   const [side, setSide] = useState(window.innerWidth > 940)
@@ -305,6 +307,8 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   const travel = (back: boolean) => {
     const r = doc && step(past, doc, back)
     if (!r) return
+    const gone = new Set(doc.cards.filter((c) => !r.doc.cards.some((x) => x.id === c.id)).map((c) => c.id))
+    if (busyIn(runs, gone).length) return warn('这一步会移走正在生成的卡片，请先停止生成，或等它结束。')
     setPast(r.past)
     setDoc(r.doc)
     select(new Set([...sel].filter((x) => r.doc.cards.some((c) => c.id === x))))
@@ -312,8 +316,19 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
   const write = useCallback((card: string, text: string) => edit((d) => change(d, card, { text }), 'text ' + card), [edit])
   const remove = (ids: Set<string>) => {
     if (!ids.size) return
+    if (busyIn(runs, ids).length) return setRemoving(ids)
     edit((d) => without(d, ids))
     select(NONE)
+  }
+  // 删掉的卡片用原编号放回来，之前的版本、花费和停止按钮就都接上了。
+  const revive = (card: string) => {
+    const mine = runsOf(runs, card)
+    if (!mine.length || !now.current) return
+    const r = rect()
+    const mid = toBoard(live.current, r.width / 2, r.height / 2)
+    const back = revived(mine, { x: 0, y: 0 })
+    Object.assign(back, freeSpot(now.current.cards, sizes, { x: mid.x - back.w / 2, y: mid.y - HEIGHT[back.kind] / 2 }, { w: back.w, h: roomOf(back, sizes) }))
+    if (edit((d) => (d.cards.some((c) => c.id === card) ? d : { ...d, cards: [...d.cards, back] }))) select(new Set([card]))
   }
 
   // ---------- 视图 ----------
@@ -851,6 +866,7 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
             edit={edit}
             flush={flush}
             remove={() => remove(sel)}
+            revive={revive}
             leave={back}
             configure={configure}
             close={() => setSide(false)}
@@ -858,6 +874,11 @@ function Board({ id, back, profiles, blocked, notice, menu, configure }: Shared 
           />
         </ModelCatalog></Boundary>
       )}
+      {removing && <RemoveBusy id={id} runs={busyIn(runs, removing)} blocked={blocked} close={() => setRemoving(undefined)} done={() => {
+        setRemoving(undefined)
+        edit((d) => without(d, removing))
+        select(NONE)
+      }} />}
       {batch && <Batch id={id} doc={doc} runs={runs} cards={left} flush={flush} notice={notice} close={() => setBatch(false)} />}
     </>
   )

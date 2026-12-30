@@ -9,7 +9,7 @@ import { build } from 'esbuild'
 const require = createRequire(import.meta.url)
 const store = require('../runtime/canvas-store.cjs')
 const out = await build({
-  stdin: { contents: `export { addressError, ProfileForm, catalogAuthorization } from './model-service'\nexport { createCanvasSave } from './canvas-save'\nexport * from './canvas-view'\nexport { suited, Panel } from './canvas-panel'\nexport { sendAll, sendOne, batchSummary, lookupIntent, askCanvas, reconcile } from './canvas-api'\nexport { Card } from './canvas-cards'\nexport { createElement } from 'react'\nexport { renderToStaticMarkup } from 'react-dom/server'`, resolveDir: path.resolve(import.meta.dirname, '../src'), loader: 'ts' },
+  stdin: { contents: `export { addressError, ProfileForm, catalogAuthorization } from './model-service'\nexport { createCanvasSave, flushAll } from './canvas-save'\nexport * from './canvas-view'\nexport { suited, Panel } from './canvas-panel'\nexport { sendAll, sendOne, batchSummary, lookupIntent, askCanvas, reconcile } from './canvas-api'\nexport { Card } from './canvas-cards'\nexport { createElement } from 'react'\nexport { renderToStaticMarkup } from 'react-dom/server'`, resolveDir: path.resolve(import.meta.dirname, '../src'), loader: 'ts' },
   bundle: true, format: 'cjs', platform: 'node', jsx: 'automatic', write: false, loader: { '.svg': 'dataurl', '.css': 'empty' },
 })
 const mod = { exports: {} }
@@ -380,6 +380,21 @@ function closeWindow(t) {
   return { close, closed: () => closed, prompts: () => prompts }
 }
 
+test('更新前存完所有画布：没有修改直接算好；有修改就写完；写不进去算没存好', async (t) => {
+  closeWindow(t)
+  assert.equal(await v.flushAll(), true)
+  let error
+  const save = v.createCanvasSave(async (rev) => (error ? { error } : { rev: rev + 1 }), () => {})
+  save.open(1, doc([]))
+  save.change(doc([card('t', 'text', { text: '一' })]))
+  assert.equal(await v.flushAll(), true)
+  error = '不可写'
+  save.change(doc([card('t', 'text', { text: '二' })]))
+  assert.equal(await v.flushAll(), false)
+  error = ''
+  assert.equal(await v.flushAll(), true)
+})
+
 test('关闭时等待第一笔回执，再保存最后的文字、位置和连线，重复关闭不产生并发写入', async (t) => {
   const win = closeWindow(t)
   const first = later(), last = later()
@@ -487,4 +502,14 @@ test('读取对话目录的确认与实际授权一致，未绑定服务不会�
   assert.deepEqual(v.catalogAuthorization({}, base, ''), {})
   assert.equal(v.catalogAuthorization(service, base + '/new', ''), null)
   assert.deepEqual(v.catalogAuthorization(service, base + '/new', 'temporary'), { key: 'temporary' })
+})
+
+test('卡片删掉以后：没结束的生成要先停；记录按卡片归在一起，放回来还是原来的编号', () => {
+  const d = doc([card('a', 'gen-image')])
+  const runs = [run('1', 'a', { status: 'working', at: 1 }), run('2', 'gone', { at: 2 }), run('3', 'film', { kind: 'video', status: 'queued', at: 3, prompt: '平移', profile: 'p', model: 'm', params: { duration: 6 } }), run('4', 'gone', { at: 4 })]
+  assert.deepEqual(v.busyIn(runs, new Set(['a', 'gone'])).map((r) => r.id), ['1'])
+  assert.deepEqual(v.orphans(d, runs).map((g) => g.map((r) => r.id)), [['2', '4'], ['3']])
+  const back = v.revived([runs[2]], { x: 5, y: 6 })
+  assert.deepEqual([back.id, back.kind, back.text, back.profile, back.model, back.params, back.x, back.y], ['film', 'gen-video', '平移', 'p', 'm', { duration: 6 }, 5, 6])
+  assert.deepEqual(v.orphans({ ...d, cards: [...d.cards, back] }, runs).length, 1)
 })

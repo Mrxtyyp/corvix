@@ -590,3 +590,7 @@ video.cv-media {
 @media (max-width: 1370px) {
   main > header .cv-service span { display: none; }
 }
+.cv-lone li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.cv-lone li > span { min-width: 0; overflow-wrap: anywhere; }
+.cv-lone li > button { flex: none; }
+.cv-lone-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }

@@ -760,3 +760,19 @@ for (const mode of ['恢复可写后停止', '仍只读时停止', '补存前再
     assert.equal(b.last().files.length, 1)
   })
 }
+
+test('排队期间删掉卡片：不发送、不计费；把卡片放回来能看到原因', async (t) => {
+  const held = []
+  const b = await bench(t, { hook: ({ method, at }, end) => method === 'POST' && at === '/images' && !!held.push(() => end(200, { data: [{ b64_json: png().toString('base64') }] })) })
+  const all = ['a', 'b', 'c', 'd'].map((id) => paint({ id }))
+  b.put(all)
+  for (const { id } of all) await b.go(id)
+  await until(() => held.length === 3)
+  b.put(all.slice(0, 3))
+  held.splice(0).forEach((f) => f())
+  await b.ended(4)
+  const d = b.runs.runs(b.id).find((r) => r.card === 'd')
+  assert.deepEqual([d.status, d.sent], ['failed', false])
+  assert.match(d.error, /卡片已经删掉，没有发送/)
+  assert.equal(b.posts().length, 3)
+})

@@ -77,3 +77,6 @@
 }
 .tc-next .tc-stale { display: grid; justify-items: start; gap: 8px; overflow-wrap: anywhere; }
 .tc-next .tc-stale p { margin: 0; }
+.tc-next .tc-limit { display: grid; justify-items: start; gap: 8px; overflow-wrap: anywhere; }
+.tc-next .tc-limit .row { flex-wrap: wrap; }
+.tc-item > small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -45,10 +45,11 @@ test('目录在前、按名称排；依赖和凭据类文件不列出，如实�
   for (let i = 0; i < 510; i++) fs.writeFileSync(path.join(wt, 'lib', 'f' + i), '')
   const big = await ask('list', 'lib')
   assert.deepEqual([big.entries.length, big.more], [500, 10])
-  // 查询本身不留档。
-  const rev = w.task().rev
+  // 查询本身不留档。后台轮询可能正好在这时记录上面写的新文件，每记一个版本修订号加一，要扣掉。
+  const saved = () => w.task().rev - w.task().versions.length
+  const before = saved()
   await ask('read', 'src/a.js')
-  assert.equal(w.task().rev, rev)
+  assert.equal(saved(), before)
 })
 
 test('越界、版本库内部、凭据、指向外面的链接、二进制和过大的文件都打不开', async (t) => {

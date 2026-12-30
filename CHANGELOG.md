@@ -92,6 +92,13 @@ Updated 2026-12-30. Source version `0.2.0-beta.1` is unreleased. The published t
 - If a run's process fails to start, or Corvix quits before recording it, the task is released and can be started again. Records from older versions still need manual verification.
 - Renaming a member or editing its description no longer blocks ongoing team tasks. After changing instructions, model or permissions, review the difference in the task and continue with the current settings. Restoring earlier settings also works.
 - Replacing an API key no longer blocks ongoing team tasks or fetching a video that was already submitted. Dispatch previews opened before the change must be reviewed again.
+- Committing exactly what you accepted keeps a team task marked as completed. It is flagged only if the content changed after acceptance.
+- Team tasks that use up their rework rounds no longer end as failed. Add another round, or record why you are not adopting the rework request and then accept the delivery yourself. The original verdict and your reason stay in the history.
+- Handoff notes and unchanged selections are kept when the worktree or another role updates. Materials whose content changed need to be selected again.
+- Unsaved member details are restored when you leave or cancel the form and open it again, with an option to start over. They are not kept after you quit.
+- Corvix saves every canvas before restarting to install an update. If a canvas can't be saved, the update stops and asks you to check it first.
+- Deleting a canvas card that is still generating now asks whether to stop it. Runs and costs from deleted cards are listed in the canvas overview, where you can put the card back.
+- A canvas that exceeds the size limit now shows the reason instead of staying on "saving". It saves again automatically once you trim it.
 - When a model service URL changes, the canvas updates card names and the side panel together. Links and imported images use the current model’s frame and reference options. Late replies no longer replace the current catalog.
 
 - Dragging a connection on a large canvas now reuses the valid targets for the same source, keeping highlights responsive as the pointer moves.

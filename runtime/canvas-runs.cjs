@@ -210,6 +210,8 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
       guard(!exposes(run.prompt), '提示词里出现了已保存的密钥，没有发送')
       let body = null
       if (!run.job) {
+        // 排队期间卡片被删掉了：结果没有地方放，就不发，也不花钱。
+        guard(store.doc(id).cards.some((c) => c.id === run.card), '卡片已经删掉，没有发送')
         let total = 0
         const pictures = run.images.map((x) => {
           // 发出去的必须是确认时看到的那几张：按内容指纹重新核对，用的就是核对过的这份数据。

@@ -15,6 +15,7 @@ import { useReplyDraft, type Submit } from './use-reply-draft'
 import { ReplyQuestions } from './reply-questions'
 import { ReviewFiles } from './task-center-files'
 import { StaleMembers } from './stale-members'
+import { Overrules, RoundLimit } from './round-limit'
 import { quickPlans, recommend, roleOrder, suggestFlow, suggestTitle, teamLimits, usable } from './quick-task'
 
 export function WorkflowSetup({ unavailable, initialGoal = '', changed, saved, remember, assistance, draft: template, list, off, pending, create, cancel, notice, agents }: {
@@ -215,6 +216,7 @@ export function WorkflowRun({ focus, view, tasks, data, off, notice, open, submi
       <ol>{parent.conditions?.map((c) => <li key={c.id}>{c.text}</li>)}</ol>
       {team.people.map((p) => <p key={p.id}>{roleNames[p.role]} · {p.title} · {p.detail}</p>)}
       {flow.resets.map((x) => <p key={x.round}>第 {x.round} 轮退回 · {x.reason}</p>)}
+      <Overrules task={parent} />
     </details>
   </>
   return <div className="ac-scroll"><div className={'ac-details tc-detail wf-execution' + (focus ? ' answer-focus' : '')}>
@@ -228,6 +230,7 @@ export function WorkflowRun({ focus, view, tasks, data, off, notice, open, submi
       {focus && <ReplyQuestions task={parent} view={view} open={open} disabled={off || !!preview} />}
       {parent.issue && <p role="alert">{parent.issue}</p>}
       <StaleMembers team={team} view={view} off={off || !!preview} submit={submit} />
+      <RoundLimit task={parent} view={view} off={off || !!preview} outage={data.outage} notice={notice} submit={submit} />
       {active.map((x) => <button key={x.id} disabled={off} onClick={() => open(x.task, 'chat')}>
         {member(x.role).title} · {x.pending ? '处理审批' : /未知|核实|失联/.test(x.phase) ? '核实执行结果' : x.phase + ' · 查看或停止'}<ArrowUpRight /></button>)}
       {next.length > 0 && <>
@@ -266,7 +269,7 @@ export function WorkflowRun({ focus, view, tasks, data, off, notice, open, submi
           const run = op(x)
           const price = money(run?.usage)
           return <div className="wf-attempt" key={x.id}>
-            <b>第 {x.round} 轮 · {member(x.role).title} · {x.verdict || x.phase}</b>
+            <b>第 {x.round} 轮 · {member(x.role).title} · {x.verdict || x.phase}{x.overruled && ' · 未采纳'}</b>
             <small>{when(x.at)} · {x.skipped ? '未派发' : run?.ended ? ((run.ended - (run.consumed ?? x.at)) / 1000).toFixed(1) + ' 秒' : x.phase}</small>
             {!x.skipped && <small title={price?.title}>输入 {tokens(run?.usage?.input, run?.usage?.estimated)} / 输出 {tokens(run?.usage?.output, run?.usage?.estimated)} tokens · {price?.text ?? '金额未知'}</small>}
             {x.summary && <p className="tc-copy">{x.summary}</p>}
@@ -302,7 +305,7 @@ export function WorkflowRun({ focus, view, tasks, data, off, notice, open, submi
         dialog === 'close' ? <p>停止后续步骤，保留工作树和历史记录。</p> :
           <div className="tc-consent"><p>通过最后一个确认点将结束并验收本任务。</p>
             {turns.filter((x) => x.round === round && !x.skipped).map((x) =>
-              <div key={x.id}><b>{name(x.node!)} · {member(x.role).title} · {x.verdict || x.phase}</b><p className="tc-copy">{x.summary}</p></div>)}
+              <div key={x.id}><b>{name(x.node!)} · {member(x.role).title} · {x.verdict || x.phase}{x.overruled && ' · 未采纳 · ' + x.overruled}</b><p className="tc-copy">{x.summary}</p></div>)}
           </div>}
     </TeamDecision>}
   </div></div>

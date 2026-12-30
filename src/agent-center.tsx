@@ -10,6 +10,7 @@ import { askSkills } from './skills'
 import { mark, when } from './sidebar'
 import { memberActivity, ProgressLine, type Progress } from './role-progress'
 import { Avatar } from './avatar'
+import { dropDraft, dropOnReceipt, useFormDraft, useSavedDraft } from './form-drafts'
 
 const icons = { bot: Bot, code: Code2, check: ShieldCheck, compass: Compass, pen: PenTool, layers: Layers }
 const labels = { bot: '助手', code: '开发', check: '审查', compass: '调研', pen: '写作', layers: '架构' }
@@ -58,6 +59,13 @@ function newExecutor(data: Data, preferred?: Role | { kind: 'invalid' }) {
 
 type Editing = { needsProject?: boolean; draft: Omit<Draft, 'executor'> & { executor?: Role }; original?: AgentProfile; copying?: boolean }
 
+// 草稿按“从哪份资料开始改”区分：同一个成员、同一个模板再打开时接着填；成员资料在别处改过，旧草稿就不再套上去。
+// 新建时不看默认模型，去设置里加了模型再回来，草稿还在。
+function draftKey({ draft, original }: Editing) {
+  const { name, description, icon, prompt, directory, access, commands, skills, executor } = draft
+  return 'agent ' + JSON.stringify([original?.id, name, description, icon, prompt, directory, access, commands, skills, original && executor])
+}
+
 export function AgentCenter({ developerFor, resume, data, send, blocked, notice, menu, chosen, choose, select, started, settings }: Props) {
   const list = data.agents ?? []
   const [query, search] = useState('')
@@ -104,9 +112,10 @@ export function AgentCenter({ developerFor, resume, data, send, blocked, notice,
       warn(blocked ? '' : '岗位或当前选择已变化，请重新核对后操作。')
     }
   }, [question, confirm, blocked])
-  const update = (type: string, extra: object, success: (next: Data) => void) => {
+  const update = (type: string, extra: object, success: (next: Data) => void, draft?: string) => {
     if (off) return
     const id = crypto.randomUUID()
+    if (draft) dropOnReceipt(draft, id)
     wait(true)
     warn('')
     unsub.current = window.workbench.subscribe((m) => {
@@ -131,12 +140,14 @@ export function AgentCenter({ developerFor, resume, data, send, blocked, notice,
   const start = (a: AgentProfile, dirty = false) => update('agent-start', { ...refOf(a), withoutChanges: dirty }, started)
   const save = (profile: Draft) => {
     const original = editor?.original
+    const key = editor && draftKey(editor)
     update('agent-profile', { action: 'save', profile, ...(original ? refOf(original) : {}) }, (next) => {
       const id = original?.id ?? next.agents?.find((a) => !list.some((prev) => prev.id === a.id))?.id
       if (id) choose(id)
       search('')
+      if (key) dropDraft(key)
       edit(undefined)
-    })
+    }, key)
   }
   return (
     <main className="ac">
@@ -246,13 +257,21 @@ function Details({ a, data, activity, state, chats, running, disabled, onEdit, c
   )
 }
 
+type EditorForm = { form: Editing['draft']; sel: ReturnType<typeof pick.initial>; custom: boolean }
 function AgentEditor({ editor, data, send, pending, blocked, cancel, save, settings }: {
   editor: Editing; data: Data; send: Command; pending: boolean; blocked: boolean; cancel: () => void; save: (profile: Draft) => void; settings: (cliId?: string) => void
 }) {
   const busy = pending || blocked
-  const [form, set] = useState(editor.draft)
-  const [sel, setSel] = useState(() => pick.initial(form.directory))
-  const [custom, useFolder] = useState(!!form.directory || !!editor.needsProject)
+  // 返回、取消或切到别的页面都不清空，再打开同一份资料时接着填。
+  const [key] = useState(() => draftKey(editor))
+  const { saved, forget } = useSavedDraft<EditorForm>(key)
+  const [initial] = useState<EditorForm>(() => ({ form: editor.draft, sel: pick.initial(editor.draft.directory), custom: !!editor.draft.directory || !!editor.needsProject }))
+  const start = saved ?? initial
+  const [form, set] = useState(start.form)
+  const [sel, setSel] = useState(start.sel)
+  const [custom, useFolder] = useState(start.custom)
+  useFormDraft<EditorForm>(key, { form, sel, custom }, initial)
+  const clear = () => { set(initial.form); setSel(initial.sel); useFolder(initial.custom); forget() }
   const [query, filter] = useState('')
   const [pool, setPool] = useState<Skill[]>([])
   const [loading, load] = useState(true)
@@ -306,6 +325,7 @@ function AgentEditor({ editor, data, send, pending, blocked, cancel, save, setti
     <>
       <div className="ac-scroll">
         <div className="ac-editor">
+          {saved && <p className="row" role="status">已恢复上次没有保存的内容。<button className="link" disabled={busy} onClick={clear}>{editor.original ? '恢复为已保存的资料' : '清空重填'}</button></p>}
           <section>
             <h3>岗位信息</h3>
             <div className="ac-icons" role="group" aria-label="岗位图标">
