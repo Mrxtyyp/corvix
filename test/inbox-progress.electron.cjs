@@ -5,23 +5,39 @@ const path = require('node:path')
 const { app, BrowserWindow, ipcMain, session } = require('electron')
 const { setTimeout: wait } = require('node:timers/promises')
 const manual = process.argv.includes('--manual')
+const runnerCleanup = process.argv.includes('--runner-cleanup')
+if (runnerCleanup) {
+  assert.equal(process.platform, 'win32')
+  assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted')
+  assert.match(path.basename(require('node:os').tmpdir()), /^cx-inbox-[a-f0-9-]{36}$/i)
+}
 const root = path.resolve(__dirname, '..')
 const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'cx-inbox-'))
+const started = Date.now()
+const trace = stage => console.log('Inbox', Date.now() - started, 'ms', stage)
+const timer = manual ? null : setTimeout(() => {
+  trace('等待收件箱测试超时')
+  app.exit(1)
+}, 150000)
 for (const key of ['userData','sessionData','crashDumps']) app.setPath(key, dir)
 app.setAppLogsPath(dir)
 app.commandLine.appendSwitch('disable-background-networking')
 app.commandLine.appendSwitch('use-mock-keychain')
 app.enableSandbox()
 app.on('window-all-closed', () => {})
-process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
+if (!runnerCleanup) process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
 
 async function run() {
+  trace('初始化回环服务')
   const { openChat } = await import('./helpers/chat.mjs')
-  const { until } = await import('./helpers/harness.mjs')
+  const { until, makeRepo } = await import('./helpers/harness.mjs')
   session.defaultSession.enableNetworkEmulation({ offline: true })
   session.defaultSession.webRequest.onBeforeRequest((r, cb) => cb({ cancel: !/^(file|data):/.test(r.url) }))
   ipcMain.handle('account', () => ({}))
   const cleanup = []
+  // Windows CI 用本步骤独享的 TEMP，退出后由外层回收整个目录。调度器与服务仍由 openChat 关闭。
+  const sample = runnerCleanup ? makeRepo({ after() {} }) : undefined
+  if (sample) assert.equal(path.dirname(path.dirname(sample)), fs.realpathSync.native(require('node:os').tmpdir()))
   let win
   try {
     const { w, h, seen, repo, profile } = await openChat({ after: f => cleanup.push(f) }, b => {
@@ -33,7 +49,7 @@ async function run() {
         if (text.includes('分页')) return { content: '已核对最后一页的导出顺序。\n[通过]' }
       }
       return new Promise(() => {})
-    }, { env: { ELECTRON_RUN_AS_NODE: '1', CORVIX_CLAUDE_PATH: path.join(dir,'missing.exe') } })
+    }, { repo: sample, env: { ELECTRON_RUN_AS_NODE: '1', CORVIX_CLAUDE_PATH: path.join(dir,'missing.exe') } })
     const first = w.data.selected
     const people = {}
     for (const [role,name,icon] of [['dev','客户端开发','code'],['qa','测试工程师','check'],['arch','技术架构师','layers']]) {
@@ -48,6 +64,7 @@ async function run() {
       { id:'end', title:'人工验收', kind:'approval', roles:[], needs:['check'] },
     ] }
     for (const title of ['导出分页 · 核对行序','旧模板 · 空备注兼容','批量导出 · 核对筛选条件']) {
+      trace('创建样例 ' + title)
       const view = () => w.data.teams.find(x => x.id === w.data.selected)
       const send = (action, extra) => w.command('team', { teamId:view()?.id, teamRev:view()?.rev, action, ...extra })
       const start = async () => {
@@ -62,6 +79,7 @@ async function run() {
       await start()
       await until(() => seen.length === before + 3 && view().turns.filter(x => x.active).length === (title.startsWith('批量') ? 2 : 1))
     }
+    trace('中断并重启调度器')
     await w.close()
     const live = h.launch()
     await live.ready()
@@ -83,6 +101,7 @@ async function run() {
       unexpected.push(r.type)
     })
     live.child.on('message',post)
+    trace('加载收件箱')
     await win.loadFile(path.join(root,'dist/index.html'))
     const js = fn => wc.executeJavaScript('('+fn+')()', true)
     async function see(test) {
@@ -115,6 +134,7 @@ async function run() {
       await see(() => innerWidth <= 720)
       assert.ok(await js(() => [...document.querySelectorAll('.inbox-review')].every(el => el.scrollWidth <= el.clientWidth)))
       for (const turn of active) {
+        trace('核实 ' + turn.role)
         await js(() => [...document.querySelectorAll('.desk-inbox section button')].find(x => x.innerText.includes('批量导出')).click())
         await see(() => [...document.querySelectorAll('button')].some(b => b.innerText.includes('核实进程与磁盘')))
         assert.equal(live.data.selected, turn.task)
@@ -131,8 +151,13 @@ async function run() {
     assert.deepEqual(unexpected,[])
     console.log('收件箱无重复派发', process.platform, '回环请求', seen.length, '已核实', live.data.teams.flatMap(x => x.turns).filter(t => t.phase === '已核实退出 · 原结果未知').length)
   } finally {
+    trace('关闭窗口和测试档')
     if (win && !win.isDestroyed()) win.destroy()
     for (const close of cleanup) await close()
   }
 }
-app.whenReady().then(run).then(() => app.exit(0), e => { console.error(e); app.exit(1) })
+app.whenReady().then(run).then(() => {
+  clearTimeout(timer)
+  trace('结束')
+  app.quit()
+}, e => { console.error(e); app.exit(1) })
