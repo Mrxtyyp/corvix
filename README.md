@@ -368,6 +368,8 @@ Open **交接中心** in a project conversation or on the parent task in Task ce
 3. Pick individual lines from the reply, preview and confirm the return. Corvix saves it in the source task’s local handoff records. This step sends no second request, changes no code and leaves acceptance to the owner.
 4. A changed source version makes old results historical. Restarting discards pending approvals. If delivery is uncertain, check the provider’s records and charges before archiving. Archiving never resends the request. Closed team tasks only allow viewing records. The panel loads ten records at a time. Local history is retained until you remove the associated data.
 
+**When switching projects**, check the conversation title and handoff preview. Unsent text and selected skills stay with each conversation in the current window. To keep text across restarts, put it in 下一轮 (Next turn) and confirm before sending. The queue never sends automatically. Project skills have separate permissions for attachments. Selecting a file for handoff shares only its relative path and change status. [Example](docs/assets/desk-project-isolation.png) · [Isolation checks](docs/product/acceptance.en.md#a26-isolation)
+
 Earlier interface example — [The handoff center lets you select goals, steps and relative paths on the left, then choose a receiving agent and add a note on the right.](docs/assets/corvix-alpha-handoff-center.png)
 
 ### Using skills

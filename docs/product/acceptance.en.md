@@ -4,6 +4,34 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a26-isolation"></a>
+
+## Isolation between projects with the same name
+
+[#265](https://github.com/iquhe/corvix/issues/265) · [d241a94](https://github.com/iquhe/corvix/commit/d241a94dfd420f7ae1728189bce4134918c4211a) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52909910271) · [Draft and skill selection](../assets/desk-project-isolation.png)
+
+Two temporary Git repositories named orders share a test profile, a model name and one local loopback service. The checks inspect actual request bodies, decisions and files in the worktrees. The sidebar index and role directory are shared within the app.
+
+| Check | What the tests verified |
+| --- | --- |
+| Conversations | Resume both threads in reverse order after restart. A late reply only updates its original thread. |
+| Drafts and next turns | Switching preserves draft text and skill choices in the same window. A stale send is rejected. Queued text stays with its conversation across restarts. Canceled and stale previews send nothing. Ordinary drafts have no restart guarantee. |
+| Skill attachments | Identically named project skills with the same relative attachment path require separate activation. Each read_skill_file call returns its own content. A selection from another project is rejected before dispatch. |
+| Handoffs and consultation | The handoff body matches the preview. File selection shares a relative path and status only. No file body, draft or conversation history was included. Cancellation and partial return issue no additional request. Parallel consultation rejects a role bound to another project. Late replies stay with the original consultation. |
+| Approvals | Two patches for the same file name wait concurrently. An operation or approval ID from the other project is rejected. One approval and one rejection are verified against both source repositories, both worktrees and the saved decisions after restart. |
+| Recovery | Restart during an in-flight handoff or pending patch. Old approvals are invalid. Verification and archival do not resend or consume the other project's queued message. |
+
+Computer Use on a Mac checked drafts, project skills and the complete handoff preview before cancellation. There were no additional loopback requests after setup. A separate automated window check delayed and rejected a stale request. macOS passed 1,224 tests with eight Windows-only skips. Windows x64 CI passed 138 Node tests and seven packaging checks. Both independent reviews passed.
+
+The [first Windows run](https://github.com/iquhe/corvix/actions/runs/52907697370) passed the window assertions but failed with EPERM when deleting temporary Git repositories. The runner now performs and verifies that cleanup after Electron exits. The [second run](https://github.com/iquhe/corvix/actions/runs/52908485759) stalled during MSI installation for an unconfirmed reason. It was canceled after the same commit passed a complete rerun.
+
+These checks cover the listed local flows. Live models, provider-side retention, physical Windows hardware and arbitrary file uploads were outside this run. Build first, then run the commands below. Add `--manual` to the second command to explore the isolated sample and cancel a preview.
+
+```sh
+node --test test/project-isolation.test.mjs
+node scripts/start.cjs test/project-isolation.electron.cjs
+```
+
 <a id="a26-overview"></a>
 
 ## Find team tasks by project in the inbox
