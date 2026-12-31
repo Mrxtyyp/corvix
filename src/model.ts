@@ -310,7 +310,9 @@ export type Preparation = {
     status: 'sending' | 'ready' | 'failed' | 'unknown'; summary?: string; error?: string; usage?: Usage | null
   }[]
 }
+export type ReviewScope = 'retry' | 'reply' | 'first'
 export type TeamView = {
+  reviewGroups?: { kind: ReviewScope; roles: Job[] }[]
   roles?: Job[] // 普通协作本批将要派发的岗位，工作流使用 next。
   rows?: { id: string; status: 'blocked' | 'ready' | 'running' | 'approval' | 'retry' | 'rework' | 'done'; pending: Job[] }[]
   next?: { node: string; role: Job; retry: boolean }[]
@@ -323,6 +325,7 @@ export type TeamView = {
   capped?: boolean; disputed?: string[]
   preview?: {
     id: string; round: number; kind: 'ask' | 'dev' | 'check'
+    reviewScope?: ReviewScope
     packets: { role: Job; node?: string; text: string; access: string; bytes: number }[]
     preparation?: { requests: { role: 'qa' | 'arch'; title: string; detail: string; body: string; bytes: number }[] }
   }

@@ -4,6 +4,7 @@ const { requireThat: guard, sha, identity } = require('./repository.cjs')
 const { excludedDir, excludedFile } = require('./agent-tools.cjs')
 const preparation = require('./preparation.cjs')
 const workflow = require('./workflow.cjs')
+const { reviewGroups, reviewPlan } = require('./review-scope.cjs')
 const snapshots = require('./snapshot.cjs')
 const labels = { dev: '开发', qa: '测试', arch: '架构复核', analyst: '需求分析' }
 const tip = (t) => t.versions.at(-1)
@@ -294,9 +295,10 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
         return
       }
       if (req.action === 'prepare') {
-        const packets = workflow.packets(t, view, req, { check, text, exposed, materials })
+        const plan = reviewPlan(view, req)
+        const packets = workflow.packets(t, plan, req, { check, text, exposed, materials })
         previews.set(t.id, { id: randomUUID(), rev: view.rev, kind: view.write ? 'dev' : 'check',
-          round: view.round, packets, binds: binds(t, packets), ...pin(t) })
+          round: view.round, reviewScope: plan.reviewScope, packets, binds: binds(t, packets), ...pin(t) })
         return
       }
       guard(['approve', 'cancel'].includes(req.action), '请按工作流处理当前节点')
@@ -312,8 +314,9 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
     }
     guard(!t.issue && !t.scanError, '请先核实工作树')
     if (['prepare', 'ask', 'return'].includes(req.action)) {
-      const next = prepare(t, view, req)
-      previews.set(t.id, { ...next, binds: binds(t, next.packets) })
+      const plan = req.action === 'prepare' ? reviewPlan(view, req) : view
+      const next = prepare(t, plan, req)
+      previews.set(t.id, { ...next, reviewScope: plan.reviewScope, binds: binds(t, next.packets) })
       return
     }
     const preview = previews.get(t.id)
@@ -353,7 +356,7 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
       if (preview && preview.rev !== view.rev) previews.delete(t.id)
       const { binds: _, ...shown } = previews.get(t.id) ?? {}
       const changed = t.team.closed || view.turns.some((o) => o.active) ? [] : stale(t)
-      return { ...view, id: t.id, preview: shown.id ? shown : undefined, ...(changed.length ? { stale: changed } : {}) }
+      return { ...view, id: t.id, reviewGroups: reviewGroups(view), preview: shown.id ? shown : undefined, ...(changed.length ? { stale: changed } : {}) }
     })
   }
   // 接收方停用又恢复后，路径和模型可能完全相同。配置写盘时即撤销相关预览，不能等到批准时只比对最终值。

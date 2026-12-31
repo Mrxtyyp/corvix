@@ -12,6 +12,7 @@ import { TeamDecision } from './team-decision'
 import { when } from './sidebar'
 import { partialReply } from './reply-draft'
 import { useReplyDraft, type Submit } from './use-reply-draft'
+import { ReviewChoices, ReviewNotice, useReviewScope } from './review-scope'
 import { ReplyQuestions } from './reply-questions'
 import { ReviewFiles } from './task-center-files'
 import { StaleMembers } from './stale-members'
@@ -168,11 +169,12 @@ export function WorkflowRun({ focus, view, tasks, data, off, notice, open, submi
   const team = parent.team!
   const flow = team.flow!
   const { nodes } = flow
-  const { preview, round, turns, gate, next = [], rows = [] } = view
+  const scope = useReviewScope(view)
+  const { preview, round, turns, gate, next = [], rows = [] } = scope.plan
   const [selected, select] = useState('')
-  const reply = useReplyDraft(view, tasks, data, submit)
+  const reply = useReplyDraft(scope.plan, tasks, data, submit)
   const { text: message, change: type } = reply
-  const partial = partialReply(parent, view)
+  const partial = partialReply(parent, scope.plan)
   const longMessage = message.length > 1200
   const [reason, changeReason] = useState('')
   const [dialog, decide] = useState<'confirm-node' | 'restart-flow' | 'close'>()
@@ -182,7 +184,7 @@ export function WorkflowRun({ focus, view, tasks, data, off, notice, open, submi
   const files = [...tip.diff, ...(tip.untracked ?? []).map((x) => ({ ...x, layer: '新文件' }))]
   const chosen = choice?.version === version ? choice.files : tip.diff.map((_, i) => i)
   const active = turns.filter((x) => x.active)
-  const replying = action === '待答复'
+  const replying = scope.kind ? scope.kind === 'reply' : action === '待答复'
   const currentId = selected || gate || active[0]?.node || next[0]?.node || rows.find((r) => r.status === 'rework')?.id
   const current = nodes.find((n) => n.id === currentId) ?? nodes.at(-1)!
   const name = (id: string) => labelOf(nodes, nodes.find((n) => n.id === id)!)
@@ -194,7 +196,10 @@ export function WorkflowRun({ focus, view, tasks, data, off, notice, open, submi
     const unknown = operations.some((x) => /未知|核实|失联/.test(x.phase))
     const status = unknown ? '待核实' : operations.some((x) => x.pending) ? '待审批' :
       team.closed?.accepted === false && r.status !== 'done' ? '已终止' :
-      replying && r.status === 'retry' ? '待答复' : labels[r.status]
+      r.status === 'retry' && view.reviewGroups && !view.write
+        ? view.reviewGroups.filter(g => g.roles.some(role => r.pending.includes(role)))
+          .map(g => g.kind === 'reply' ? '待答复' : g.kind === 'retry' ? '需重试' : '待派发').join(' / ') || labels[r.status]
+        : replying && r.status === 'retry' ? '待答复' : labels[r.status]
     return [r.id, status]
   }))
   const reset = () => { changeReason(''); decide(undefined); select(''); pick(undefined) }
@@ -203,7 +208,7 @@ export function WorkflowRun({ focus, view, tasks, data, off, notice, open, submi
   const finished = team.closed
   const attempts = turns.filter((x) => x.node === current.id).reverse()
   const history = flow.approvals.filter((a) => a.node === current.id)
-  const input = <textarea rows={2} aria-label="本批补充" placeholder="仅发送给本批岗位" readOnly={off} aria-invalid={longMessage}
+  const input = <textarea rows={2} aria-label="本批补充" placeholder={replying ? '填写给提问岗位的答复' : '仅发送给本批岗位'} readOnly={off} aria-invalid={longMessage}
             aria-describedby={longMessage ? 'batch-limit' : undefined} value={message} onChange={(e) => type(e.target.value)} />
   const background = <>
     <div className="row"><small>{flow.title} · 第 {round} 轮 · v1.{version}</small>
@@ -224,10 +229,11 @@ export function WorkflowRun({ focus, view, tasks, data, off, notice, open, submi
     <div className="tc-next">
       <div className="row" role="status">
         {focus ? <><b className="focus-name" title={parent.title}>{parent.title}</b><small>待答复 · 第 {round} 轮 · v1.{version}</small></> :
-          <><b>{replying ? '等待你答复' : view.label}</b><small>{rows.filter((r) => r.status === 'done').length} / {nodes.length} 个节点</small></>}
+          <><b>{scope.mixed ? '分开确认本轮复验' : replying ? '等待你答复' : view.label}</b><small>{rows.filter((r) => r.status === 'done').length} / {nodes.length} 个节点</small></>}
         <button className="quiet end" disabled={off} onClick={() => open(parent.id)}>工作区<ArrowUpRight /></button>
       </div>
-      {focus && <ReplyQuestions task={parent} view={view} open={open} disabled={off || !!preview} />}
+      {(!focus || scope.mixed) && <ReviewChoices task={parent} view={view} scope={scope} disabled={off || !!preview} />}
+      {replying && (focus || scope.kind === 'reply') && <ReplyQuestions task={parent} view={scope.plan} open={open} disabled={off || !!preview} />}
       {parent.issue && <p role="alert">{parent.issue}</p>}
       <StaleMembers team={team} view={view} off={off || !!preview} submit={submit} />
       <RoundLimit task={parent} view={view} off={off || !!preview} outage={data.outage} notice={notice} submit={submit} />
@@ -235,13 +241,13 @@ export function WorkflowRun({ focus, view, tasks, data, off, notice, open, submi
         {member(x.role).title} · {x.pending ? '处理审批' : /未知|核实|失联/.test(x.phase) ? '核实执行结果' : x.phase + ' · 查看或停止'}<ArrowUpRight /></button>)}
       {next.length > 0 && <>
         {(!focus || next.some(x => !x.retry)) && <small>{next.map((x) => name(x.node) + ' · ' + member(x.role).title).join('，')}</small>}
-        {replying ? <small>{view.write && view.status === '待审批' ? '已写入但尚未交付，请先核对工作区的改动和提问。' : focus ? '' : '请核对节点里的提问。'}确认后答复会发给本批全部岗位，可能再次计费。</small> :
-          next.some((x) => x.retry) && <small>先核实上次输出和账单。重试只包含未完成的岗位，可能再次计费。</small>}
+        {replying ? <small>{view.write && view.status === '待审批' ? '已写入但尚未交付，请先核对工作区的改动和提问。' : focus ? '' : '请核对节点里的提问。'}确认后仅发给本批提问岗，可能再次计费。</small> :
+          scope.kind !== 'first' && next.some((x) => x.retry) && <small>请核对上次输出和账单。仅重试上述岗位，确认后可能再次计费。</small>}
         {!view.write && files.length > 0 && <ReviewFiles files={files} tracked={tip.diff.length} selected={chosen}
           change={(files) => pick({ version, files })} />}
         {partial && <details><summary>查看上次并行答复（仅供复制）</summary><p className="tc-copy">{partial}</p></details>}
-        {focus ? input : <details key={next.some((x) => x.retry) ? 'retry' : 'new'} open={next.some((x) => x.retry)}>
-          <summary>{message ? '已填写补充说明' : '补充说明或答复（可选）'}</summary>
+        {focus ? input : <details key={scope.kind ?? (next.some((x) => x.retry) ? 'retry' : 'new')} open={next.some((x) => x.retry)}>
+          <summary>{replying ? '填写答复' : message ? '已填写补充说明' : '补充说明（可选）'}</summary>
           {input}
         </details>}
         {longMessage && <p className="conflict" role="alert" id="batch-limit">请将本批补充缩短到 1200 个字符以内再预览。</p>}
@@ -250,8 +256,8 @@ export function WorkflowRun({ focus, view, tasks, data, off, notice, open, submi
         <button className="quiet" disabled={off} onClick={() => decide('close')}>终止任务</button>
         {view.back && <button className="end" disabled={off} onClick={() => decide('restart-flow')}><RotateCcw />退回返工</button>}
         {gate && <button className="primary wf-gate" disabled={off} onClick={() => decide('confirm-node')}><Check /><span>核对 · {name(gate)}</span></button>}
-        {next.length > 0 && <button className={'primary' + (view.back ? '' : ' end')} disabled={off || longMessage}
-          onClick={() => reply.prepare('prepare', { text: message, files: chosen })}><Send />预览派发 · {next.length} 岗</button>}
+        {next.length > 0 && <button className={'primary' + (view.back ? '' : ' end')} disabled={off || longMessage || (replying && !message.trim())}
+          onClick={() => reply.prepare('prepare', { text: message, files: chosen, reviewScope: scope.kind })}><Send />{scope.kind === 'reply' ? '预览复验答复' : scope.kind === 'retry' ? '预览复验重试' : '预览派发'} · {next.length} 岗</button>}
       </div>}
       {finished && <small>{when(finished.at)} · {finished.accepted ? '人工验收，代码尚未合并' : '已终止，保留历史记录'}</small>}
     </div>
@@ -280,7 +286,7 @@ export function WorkflowRun({ focus, view, tasks, data, off, notice, open, submi
     </div>
     {preview && <Modal title="核对工作流派发" close={cancel}>
       <div className="tc-consent">
-        <p>本次仅批准以下 {preview.packets.length} 个岗位各运行一轮，可能多次请求模型，费用未知。</p>
+        <p><ReviewNotice task={parent} view={view} />本次仅批准以下 {preview.packets.length} 个岗位各运行一轮，可能多次请求模型，费用未知。</p>
         {preview.packets.map((p) => {
           const person = member(p.role)
           const agent = data.agents?.find((a) => a.id === person.id)

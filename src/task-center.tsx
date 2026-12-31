@@ -16,6 +16,7 @@ import { taskQueue } from './task-queue'
 import { inboxDescription } from './task-inbox'
 import { partialReply } from './reply-draft'
 import { useReplyDraft, type Submit } from './use-reply-draft'
+import { ReviewChoices, ReviewNotice, useReviewScope } from './review-scope'
 import { ReplyQuestions } from './reply-questions'
 import { ReviewFiles } from './task-center-files'
 import { StaleMembers } from './stale-members'
@@ -429,14 +430,15 @@ function Detail({ focus, view, tasks, data, submit, open, off, send, action }: {
   const [selection, pick] = useState<{ version: number; files: number[] }>()
   const selected = selection?.version === parent.versions.length ? selection.files : v.diff.map((_, i) => i)
   const { stage, turns, preview } = view
-  const followUp = stage === 'check' && (action === '待核实' || action === '待答复')
-  const replying = followUp && action === '待答复'
-  const reply = useReplyDraft(view, tasks, data, submit, to)
+  const scope = useReviewScope(view)
+  const followUp = stage === 'check' && scope.kind !== 'first' && (action === '待核实' || action === '待答复')
+  const replying = scope.kind === 'reply' || (followUp && action === '待答复')
+  const reply = useReplyDraft(scope.plan, tasks, data, submit, to)
   const { text, change } = reply
-  const partial = !to && partialReply(parent, view)
+  const partial = !to && partialReply(parent, scope.plan)
   const needsText = !!to || stage === 'reply' || replying
-  const checkHint = followUp && Array.isArray(view.roles)
-    ? '本次复验仅发给' + view.roles.map(role => names[role]).join('、') + '。' +
+  const checkHint = followUp && Array.isArray(scope.plan.roles)
+    ? '本次复验仅发给' + scope.plan.roles.map(role => names[role]).join('、') + '。' +
       (replying ? (focus ? '' : '有提问待答复，请在下方补充说明。') : '请先核对上次对话和账单。') + '确认后可能再次计费。'
     : ''
   const stepLabel = followUp ? (replying ? '预览复验答复' : '预览复验重试') : stages[stage]
@@ -458,7 +460,7 @@ function Detail({ focus, view, tasks, data, submit, open, off, send, action }: {
   const box = useRef<HTMLTextAreaElement>(null)
   const prepare = () => {
     if (!to && stage === 'accept') decide('accept')
-    else reply.prepare(to ? 'ask' : 'prepare', { role: to, text, files: selected, prepareRoles })
+    else reply.prepare(to ? 'ask' : 'prepare', { role: to, text, files: selected, prepareRoles, reviewScope: to ? undefined : scope.kind })
   }
   const disabled = off || !!live.length
   const tooLong = text.length > 1600
@@ -493,7 +495,7 @@ function Detail({ focus, view, tasks, data, submit, open, off, send, action }: {
   const confirm = () => reply.approve(reset)
   const cancel = () => !off && submit('cancel', { preview: preview!.id }, () => setChosen({}))
   const background = <>
-    <div className="row"><span className={'mark ' + color(view.status)}>{followUp ? action : view.status}</span><small>第 {view.round} 轮 · 最多返工 {team.limit} 轮</small>
+    <div className="row"><span className={'mark ' + color(view.status)}>{replying ? '待答复' : followUp ? action : view.status}</span><small>第 {view.round} 轮 · 最多返工 {team.limit} 轮</small>
       <Delivery task={parent} view={view} disabled={off} sendBack={(body, teamRev) =>
         submit(stage === 'accept' ? 'return' : 'prepare', { text: body, teamRev, feedback: { version: parent.versions.length, hash: v.hash, round: view.round } })} />
       <HandoffButton task={parent} send={send} disabled={off || !!preview} />
@@ -513,10 +515,11 @@ function Detail({ focus, view, tasks, data, submit, open, off, send, action }: {
     {!focus && background}
     <div className="tc-next">
       <div className="row" role="status">
-        {focus ? <b className="focus-name" title={parent.title}>{parent.title}</b> : <b>{inboxDescription(view, action)}</b>}
+        {focus ? <b className="focus-name" title={parent.title}>{parent.title}</b> : <b>{scope.mixed ? '分开确认本轮复验' : inboxDescription(view, action)}</b>}
         <small className="end" title={v.hash}>{focus && '待答复 · 第 ' + view.round + ' 轮 · '}v1.{parent.versions.length} · {v.hash.slice(0, 8)}</small>
       </div>
-      {focus && <ReplyQuestions task={parent} view={view} open={open} disabled={disabled || !!preview} />}
+      {!focus && !to && <ReviewChoices task={parent} view={view} scope={scope} disabled={disabled || !!preview} />}
+      {(focus || (!to && scope.kind === 'reply')) && <ReplyQuestions task={parent} view={scope.plan} open={open} disabled={disabled || !!preview} />}
       {parent.issue && <p>{parent.issue}</p>}
       <StaleMembers team={team} view={view} off={off || !!preview} submit={submit} />
       <RoundLimit task={parent} view={view} off={disabled || !!preview} outage={data.outage} submit={submit} />
@@ -602,7 +605,8 @@ function Detail({ focus, view, tasks, data, submit, open, off, send, action }: {
     </section>
     {preview && <Modal title={'核对派发 · 第 ' + preview.round + ' 轮'} close={cancel}>
       <div className="tc-consent">
-        <p>{preview.kind === 'check' && followUp && <strong>这是本轮补验，可能再次计费。请核对上次结果和账单。</strong>}
+        <p><ReviewNotice task={parent} view={view} />
+          {!preview.reviewScope && preview.kind === 'check' && followUp && <strong>这是本轮补验，可能再次计费。请核对上次结果和账单。</strong>}
           费用未知，按各自服务计费。本次授权 {preview.packets.length} 个岗位各运行一轮，每轮可能多次请求模型。
           {requests.length > 0 && <strong>另有 {requests.length} 次只读准备请求，随开发启动，可能单独计费。</strong>}</p>
         {preview.packets.map((p) => {

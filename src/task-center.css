@@ -80,3 +80,13 @@
 .tc-next .tc-limit { display: grid; justify-items: start; gap: 8px; overflow-wrap: anywhere; }
 .tc-next .tc-limit .row { flex-wrap: wrap; }
 .tc-item > small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.review-choices, .review-choices > div { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.review-choices { flex-direction: column; align-items: stretch; }
+.review-states { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.review-choices button { min-width: 0; max-width: 100%; font-size: 13px; white-space: normal; overflow-wrap: anywhere; }
+.review-choices button[aria-pressed=true] { color: var(--pick-text); background: var(--pick); border-color: currentColor; }
+.tc-consent .review-notice { margin-bottom: 6px; }
+.tc-detail:not(.answer-focus) .tc-next .reply-questions {
+  margin: 0; padding: 10px 0 0; max-height: min(24dvh, 180px); overflow: auto; overflow-wrap: anywhere;
+}
