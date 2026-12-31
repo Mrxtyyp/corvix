@@ -8,6 +8,23 @@ permissions:
   contents: read
 
 jobs:
+  project-isolation:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22.14.0'
+          package-manager-cache: false
+      - name: 验证同名项目的对话、附件、交接、审批和异常恢复
+        run: |
+          node scripts/windows/build-host.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test test/project-isolation.test.mjs
+
   cli-continuity:
     runs-on: windows-2025
     timeout-minutes: 8
@@ -148,6 +165,17 @@ jobs:
             if ($LASTEXITCODE) { throw "收件箱测试失败 $LASTEXITCODE" }
             node scripts/start.cjs test/project-overview.electron.cjs --runner-cleanup
             if ($LASTEXITCODE) { throw "项目概览测试失败 $LASTEXITCODE" }
+          } finally {
+            Remove-Item -LiteralPath $scratch.FullName -Recurse -Force -ErrorAction Stop
+          }
+      - name: 验证同名项目切换、草稿保护和迟到请求
+        timeout-minutes: 3
+        run: |
+          $scratch = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ("cx-isolation-" + [guid]::NewGuid()))
+          try {
+            $env:TEMP = $env:TMP = $scratch.FullName
+            node scripts/start.cjs test/project-isolation.electron.cjs --runner-cleanup
+            if ($LASTEXITCODE) { throw "项目隔离测试失败 $LASTEXITCODE" }
           } finally {
             Remove-Item -LiteralPath $scratch.FullName -Recurse -Force -ErrorAction Stop
           }
