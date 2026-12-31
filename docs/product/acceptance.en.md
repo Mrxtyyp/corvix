@@ -4,6 +4,25 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a25-scope"></a>
+
+## Review replies and retries separately
+
+[#257](https://github.com/iquhe/corvix/issues/257) · [004dad2](https://github.com/iquhe/corvix/commit/004dad2f301bc2a678cff8c5a7f1c679015b26ba) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52914610100) · [Team task](../assets/desk-review-scope-standard.png) · [Workflow](../assets/desk-review-scope-flow.png)
+
+1. Verify an interrupted process before starting another batch. Checking local exit never starts another run or confirms provider billing.
+2. When one reviewer asks a question and another has no conclusion, switch between 答复 (Reply) and 重试 (Retry). Each group retains its own window draft. A reply requires text. First-time recipients are also kept separate when batches differ.
+3. Inspect recipients, text and possible additional charges for each preview. A confirmation covers only the roles shown. Roles that passed are excluded. After either batch finishes, check the remaining roles again. A retry may raise another question. Independent @ consultations do not replace formal reviews.
+4. Loopback tests covered both approval orders, cancellation, stale approvals, restarts and previous nodes. Actual recipients and messages were compared with previews. Computer Use on a Mac checked one passing analyst, a tester asking a question and a failed architecture review. Both previews were canceled without new requests. The scheduler tests separately approved both groups.
+
+macOS passed 1,301 tests with eight Windows-only skips. Windows x64 CI passed 160 Node tests and seven packaging checks. Both independent reviewers cleared the candidate. These synthetic tests used no live providers or billing. Build first. Append `--manual --flow` to the second command for the three-role demo.
+
+```sh
+node --test test/review-scope.test.mjs
+node scripts/start.cjs test/review-scope.electron.cjs
+node scripts/start.cjs test/inbox-progress.electron.cjs
+```
+
 <a id="pr253"></a>
 
 ## Checking accepted deliveries against Git

@@ -345,7 +345,9 @@ Retrying a developer run that did not deliver requires fresh approval and stays 
 
 **When one reviewer has no verdict**, open 待我处理 (Needs my attention) in a task created with 新建协作. If testing timed out and the architecture review passed, the task shows 待核实 (Verify first). Check the test conversation and the provider’s bill, or the credit ledger for a hosted model. Select 预览复验重试 (Preview retry) to verify that only the tester will run again this round. Reopening the task or cancelling the preview sends nothing. Confirming another run may incur another charge.
 
-If all remaining reviewers explicitly asked questions, the task shows 待答复 (Reply needed). Choose 当前步骤 (Current step), enter the answer and preview it. All reviewers in this batch receive the same note. An individual @ consultation does not count as a formal review.
+**When one reviewer asks a question and another is interrupted**, verify the interrupted process and workspace first. In the task details choose 答复 (Reply) or 重试 (Retry). The drafts are separate. Check the recipients and potential charges before approving each group. Approving one group never dispatches the other group or a reviewer who already passed. [Team task](docs/assets/desk-review-scope-standard.png) · [Workflow](docs/assets/desk-review-scope-flow.png) · [Acceptance checks](docs/product/acceptance.en.md#a25-scope)
+
+If all remaining reviewers asked questions, the task shows 待答复 (Reply needed). Enter your answer and preview it. All recipients in that reply group receive the same text. A separate @ consultation cannot replace a formal review.
 
 ![The architecture review passed. The task center identifies the tester as the only retry recipient and asks the user to check the previous charge.](docs/assets/desk-review-retry.png)
 

@@ -4,6 +4,25 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="a25-scope"></a>
+
+## 分开确认复验答复与重试
+
+[#257](https://github.com/iquhe/corvix/issues/257) · [004dad2](https://github.com/iquhe/corvix/commit/004dad2f301bc2a678cff8c5a7f1c679015b26ba) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52914610100) · [普通协作](../assets/desk-review-scope-standard.png) · [工作流](../assets/desk-review-scope-flow.png)
+
+1. 确认执行中断的岗位仍为待核实。未核实退出前不能发起下一批。核实退出不会自动派发，也不能推断服务端是否计费。
+2. 同一轮出现提问和缺少结论时，分别切换「答复」与「重试」。输入一条答复，再切回重试。两组独立保留当前窗口草稿，答复需要填写文字。复验中另有第一次派发的岗位时也分开确认。
+3. 填写不同内容并逐组打开预览，检查收件人、正文和可能再次计费的提示。仅本组列出的岗位接收同一份补充文字，已通过的岗位不重发。先处理任意一组后，重新核对当前余下岗位。重试本身也可能产生新问题。独立 @ 咨询仍不会替代正式复验。
+4. 本地回环回归覆盖先答复、先重试、切换后取消、过期批准、重启与旧节点。按实际请求核对正文与接收方。Computer Use 在 Mac 隔离工作流中核对需求分析通过、测试提问、架构失败的组合。只预览并取消，额外请求为 0。分别批准两组的行为在调度器自动测试中验证。
+
+Mac 全量通过 1,301 项，8 项仅适用于 Windows。Windows x64 CI 通过 160 项 Node 检查与 7 项打包测试。测试和架构两岗独立复核通过。使用合成项目，未调用真实模型或核验真实费用。构建后可执行以下命令。给第二条追加 `--manual --flow` 以查看三岗演示。
+
+```sh
+node --test test/review-scope.test.mjs
+node scripts/start.cjs test/review-scope.electron.cjs
+node scripts/start.cjs test/inbox-progress.electron.cjs
+```
+
 <a id="pr253"></a>
 
 ## 协作验收与 Git 提交一致性
