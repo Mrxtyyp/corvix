@@ -188,6 +188,10 @@ async function main() {
       } catch {
         continue
       }
+      if (m?.stop === true) {
+        cancel('已收到停止请求')
+        continue
+      }
       if (m?.skill?.id) replies.get(m.skill.id)?.(m.skill.reply)
       if (Array.isArray(m?.secrets)) for (const k of m.secrets) if (typeof k === 'string' && k && !known.includes(k)) known.push(k)
       if (typeof m?.user?.text === 'string') steer(m.user)

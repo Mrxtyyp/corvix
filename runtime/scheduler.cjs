@@ -1008,7 +1008,10 @@ function stop(t, cmd) {
     // 即使数据库拒写，也只向二次核对过的本次受控进程发信号。
     if (matches(target, op)) {
       const active = running.get(op.id)?.child
-      if (isTextChat(op) && active?.stdin.writable) {
+      // Windows 直接 kill 会先销毁整个作业，Codex 来不及发 turn/interrupt。
+      // 用现有的控制管道通知本轮包装进程，仍由下方身份复查和进程树超时回收兜底。
+      const codexOnWindows = windows && op.kind === 'chat' && op.tool?.name === 'codex'
+      if ((isTextChat(op) || codexOnWindows) && active?.stdin.writable) {
         active.stdin.write(JSON.stringify({ stop: true }) + '\n')
         // Windows 由 Job Object 回收整个调用树；macOS 仍只信任当前操作的进程身份。
         setTimeout(() => {

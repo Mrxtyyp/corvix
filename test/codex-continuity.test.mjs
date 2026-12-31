@@ -4,8 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import codex from '../runtime/codex.cjs'
-import { items, say } from './helpers/chat.mjs'
-import { fakeCodex, harness, makeRepo } from './helpers/harness.mjs'
+import { idle, items, say } from './helpers/chat.mjs'
+import { fakeCodex, harness, makeRepo, until } from './helpers/harness.mjs'
 
 test('重建背景在代理对中间截断时不留下半个字符，也不挤掉当前问题和中断提醒', () => {
   const ask = '本轮😀'.padEnd(20000, '末')
@@ -92,4 +92,31 @@ test('同址升级后登录失效不消耗消息，恢复并降级时只重建�
   assert.deepEqual(last.task().operations.map(o => o.tool.version),
     ['1.0.0-test','1.0.0-test','2.0.0-test','2.0.0-test'].map(v => 'codex-cli '+v))
   assert.equal(h.calls().filter(c => c.rpc).length, 0)
+})
+
+test('旧接口拒绝中断时，重复停止只请求一次，退出后仍可继续对话', async t => {
+  const h = harness(t)
+  const w = h.launch()
+  await w.ready()
+  const repo = makeRepo(t)
+  await w.command('open-repo', {path:repo})
+  await w.command('new', {item:'chat', path:repo})
+  await w.command('chat-grant', {bind:w.data.chatTarget.bind})
+  const control = path.join(h.dir, 'app-mode')
+  fs.writeFileSync(control, 'replay:{"deny":["turn/interrupt"]}')
+  await w.command('chat-send', {text:'慢'})
+  await until(() => w.task().op?.step?.includes('sleep'))
+  const active = w.task().op
+  await w.command('stop')
+  await w.command('stop')
+  assert.equal(w.task().op?.id, active.id)
+  assert.equal(w.task().op?.stopping, true)
+  await idle(w)
+  assert.equal(w.task().operations.at(-1).phase, '已停止')
+  assert.equal(h.calls().filter(c => c.rpc === 'turn/interrupt').length, 1)
+  assert.equal(h.calls().filter(c => c.rpc === 'turn/start').length, 1)
+  fs.writeFileSync(control, '')
+  await say(w, '记住青柠')
+  assert.equal(items(w,'assistant').at(-1).text, '好了')
+  assert.equal(h.calls().filter(c => c.rpc === 'turn/start').length, 2)
 })
