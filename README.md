@@ -25,7 +25,7 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 - Press **⌘K** (**Ctrl+K** on Windows) and start typing. Use ↑ or ↓ to select a task, conversation, member, Skill or changed file name. Press Return to open it or Esc to cancel. [See search in action](docs/assets/desk-search.png). Use **⌘B** (**Ctrl+B** on Windows) to toggle the list or use the menu at the top left in a narrow window.
 - Browse runs by project in 会话 (Sessions). Inspect files and changes in 工作区 (Workspace), look up versions in 资料库 (Library) and edit templates in 自动化 (Automation).
 - The inbox separates pending, running, failed and unresolved work. The latest delivery shows formal results. Open the task center to read replies to separate questions.
-- Each task has one inbox card showing progress by role during parallel review. If several reviews stop, follow the arrow to check the first one, then return to the inbox for the next. A process can exit with its result still unknown. Opening a card or checking an exit never resends a request.
+- If parallel reviews stop, follow the [inbox arrow](docs/assets/desk-inbox-recovery.png) to check each role. A process can exit with its result still unknown. Check the original conversation, worktree and bill before previewing who will retry. Canceling sends nothing. Confirming may incur another charge. [Recovery checks](docs/product/acceptance.en.md#a25-recovery)
 - Usage covers local runs, preparation requests and independent reviews. Missing charges are marked unknown. Check each canvas for generation costs and your account for official credit transactions.
 
 ![Parallel reviews and the next role to check in the inbox](docs/assets/desk-inbox-progress.png)

@@ -4,6 +4,23 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a25-recovery"></a>
+
+## Resuming interrupted reviews
+
+[#258](https://github.com/iquhe/corvix/issues/258) · [5792d20](https://github.com/iquhe/corvix/commit/5792d206ebcd1668e8ee4233cba2a14369e797a2) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52886855786) · [Inbox screenshot](../assets/desk-inbox-recovery.png)
+
+The final run included the full idle timeout. macOS passed 1,194 Node tests and skipped eight Windows-only cases. Windows passed 103 Node tests and seven packaging checks. Both testing and architecture reviews passed.
+
+1. Open the interrupted role from the inbox. Check that the process and its children have exited, then choose 核实进程与磁盘. If the result remains unknown, check the original conversation, files and service bill.
+2. Return to the task and preview the retry. Check the role, version and read-only scope. If the version is unchanged, a reviewer who already passed can sit out the retry. Canceling sends nothing. Confirming may incur another charge.
+
+Both platforms tested two consecutive interruptions in a team task and a workflow. Each used a temporary repository and a loopback service. The tests checked operation IDs, lease generations, the previous verdict and the delivery version. Each case made three initial task requests and two explicitly approved retries for the missing role. Restarts and stale approvals caused no extra requests. When the loopback service released an old response, its verdict stayed out of the next request and the task board. The original connection may have closed. This test cannot establish whether a provider processed or billed the request. Counts exclude service setup probes.
+
+In a separate workflow, the fifth request stayed idle after two interruptions. The lease was still held at every 30-second sample through 150 seconds. Timeout was observed after about 180.13 seconds on macOS and 180.25 seconds on Windows x64. The sixth request followed fresh approval. The task remained complete after acceptance and a scheduler restart. Computer Use on a Mac also verified the single-role read-only preview and cancellation. Windows ran on a hosted runner. Physical power loss and real provider billing were outside scope.
+
+**Offline reproduction** — On Windows, run `node scripts/windows/build-host.cjs` first. Run `node --test test/inbox-progress-recovery.test.mjs`. Set `CORVIX_TEST_LONG_RECOVERY=1` for this command to include the full 180-second wait. The desktop check follows below. See the [existing upgrade checks](install-checklist.en.md) for older builds.
+
 <a id="a25-inbox"></a>
 
 ## Parallel reviews in the inbox

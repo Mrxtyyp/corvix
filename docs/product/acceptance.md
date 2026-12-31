@@ -4,6 +4,23 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="a25-recovery"></a>
+
+## 连续中断后如何补验
+
+[#258](https://github.com/iquhe/corvix/issues/258) · [5792d20](https://github.com/iquhe/corvix/commit/5792d206ebcd1668e8ee4233cba2a14369e797a2) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52886855786) · [收件箱截图](../assets/desk-inbox-recovery.png)
+
+最终回归包含长等待专项。Mac 通过 1,194 项 Node 测试，跳过 8 项 Windows 专项。Windows 通过 103 项 Node 测试和 7 项打包测试。测试与架构两岗均复核通过。
+
+1. 在收件箱打开待核实的岗位。检查进程和子进程确实退出后，点「核实进程与磁盘」。结果未知时，先看原对话、文件和服务账单。
+2. 回到同一任务，查看补验预览。核对岗位、版本和只读权限。原来通过的岗位在版本没变时无需重跑。取消不发请求，重新确认可能产生费用。
+
+普通协作和工作流各连续中断两次。测试使用临时仓库和本机回环服务，对照操作编号、占用代次、已通过的结论和版本。两端每组都是 3 次初始任务请求加 2 次确认后的单岗补验。重开和过期批准没有增加请求。回环服务放行旧回复后，后续请求和看板均未混入旧结论。原连接可能已经关闭，无法据此判断服务端是否处理或计费。计数不含配置服务的固定检测样例。
+
+另一次工作流在两次中断后继续等待第 5 次任务请求。每 30 秒查一次占用，直到 150 秒仍持有。macOS 约 180.13 秒、Windows x64 约 180.25 秒观察到超时退出。第 6 次请求在重新确认后才发出，最终人工验收并重开。双端测试中的重启指调度器重开。Mac 另用 Computer Use 核对单岗只读预览和取消，Windows 使用标准云运行器。未测试真实服务的迟到结算或整机断电。
+
+**离线复现**　Windows 先执行 `node scripts/windows/build-host.cjs`。常规检查运行 `node --test test/inbox-progress-recovery.test.mjs`。要实等默认 180 秒超时，在本次命令的环境中设置 `CORVIX_TEST_LONG_RECOVERY=1`。按下节方法运行桌面测试。跨版本样本复用[既有升级检查](install-checklist.md)。
+
 <a id="a25-inbox"></a>
 
 ## 收件箱中的并行复验
