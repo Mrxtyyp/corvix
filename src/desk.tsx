@@ -9,13 +9,14 @@ import { Modal } from './views'
 import { consultationState } from './role-progress'
 import { inboxTarget, type taskQueue } from './task-queue'
 import { inboxDescription } from './task-inbox'
+import { extraTeams, paletteLimit } from './palette-search'
 import { inboxProgress } from './inbox-progress'
 import { money, tokens, totalMoney, totalTokens, type Usage } from './usage'
 
 type Queue = ReturnType<typeof taskQueue>
 export type Inspector = 'inbox' | 'usage'
 type Visit = (dest: Destination, id?: string) => void
-type Action = { name: string; group: string; go: () => void }
+type Action = { name: string; group: string; go: () => void; hint?: string }
 
 export function TitleBar({ collapse, search, inbox, lost, back, origin }: {
   origin?: { go: () => void; disabled: boolean }
@@ -71,22 +72,30 @@ export function Palette({ tasks, data, queue, skills, visit, select, configure, 
   const [cursor, point] = useState(0)
   const entries: Action[] = []
   const text = q.toLowerCase().trim()
+  const directIds = new Set<string>()
   const add = (group: string, name: string, go: () => void) => {
-    if (entries.length < 80 && (name + ' ' + group).toLowerCase().includes(text)) entries.push({ group, name, go })
+    if (entries.length >= paletteLimit || !(name + ' ' + group).toLowerCase().includes(text)) return false
+    entries.push({ group, name, go })
+    return true
   }
   for (const [dest, name, , label] of sections) add('前往', name + ' · ' + label, () => visit(dest))
   if (!blocked) add('设置', '模型与工具', configure)
-  for (const t of queue.teams) add('协作任务', queue.tasks.get(t.id)!.title, () => visit('teams', t.id))
+  for (const { id } of queue.teams) {
+    if (!directIds.has(id) && add('协作任务', queue.tasks.get(id)!.title, () => visit('teams', id))) directIds.add(id)
+  }
   for (const a of data.agents ?? []) add('成员', a.name, () => visit('agents', a.id))
   for (const t of tasks) if (!t.team && !t.parentTeam && (!blocked || t.id === data.selected)) add(t.mode ? '对话' : '任务', t.title, () => select(t.id))
   for (const s of skills) add('Skills', s.name, () => visit('skills', s.id))
   // 只查当前投影已公开的变更文件名，搜索不触发文件扫描或模型请求。
   if (text && !blocked) for (const t of tasks) {
-    if (entries.length >= 80) break
+    if (entries.length >= paletteLimit) break
     const version = t.versions.at(-1)
     if (!version?.diff || t.team || t.parentTeam || t.repo.plain) continue
     const paths = new Set([...version.diff, ...(version.untracked ?? [])].map(x => x.file))
     for (const path of paths) if (path.toLowerCase().includes(text)) add('变更 · ' + t.title, path, () => select(t.id, true))
+  }
+  for (const { id, title, hint } of extraTeams(queue, text, directIds, paletteLimit - entries.length)) {
+    entries.push({ group: '协作任务', name: title, hint, go: () => visit('teams', id) })
   }
   const index = Math.min(cursor, entries.length - 1)
   const results = useRef<HTMLDivElement>(null)
@@ -95,7 +104,7 @@ export function Palette({ tasks, data, queue, skills, visit, select, configure, 
   return <Modal title="全局搜索" close={close}>
     <div className="desk-palette">
       {blocked && <p role="status">连接异常，已隐藏设置和其他会话入口。</p>}
-      <label><Search /><input data-initial-focus type="search" placeholder="搜索会话、任务、成员、技能或变更文件" aria-label="搜索工作台"
+      <label><Search /><input data-initial-focus type="search" placeholder="搜索会话、任务、成员、技能或文件，试试「导出 架构」" aria-label="搜索工作台"
         value={q} onChange={e => { query(e.target.value); point(0) }}
         onKeyDown={e => {
           if (e.nativeEvent.isComposing || e.keyCode === 229 || !entries.length) return
@@ -103,7 +112,7 @@ export function Palette({ tasks, data, queue, skills, visit, select, configure, 
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); point((index + (e.key === 'ArrowDown' ? 1 : -1) + entries.length) % entries.length) }
         }} /></label>
       <div ref={results}>{entries.map((item, i) => <button key={i} aria-current={index === i || undefined} onClick={() => run(item)}>
-        <span>{item.name}</span><small>{item.group}</small>
+        <span>{item.name}</span><small title={item.hint || undefined}>{item.group}{item.hint && ' · ' + item.hint}</small>
       </button>)}</div>
       <p>{entries.length ? '↑ ↓ 选择　 ↵ 打开　 Esc 关闭' : '没有匹配的项目'}　·　仅搜索本机已加载的内容</p>
     </div>

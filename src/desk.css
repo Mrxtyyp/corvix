@@ -189,7 +189,7 @@
 .desk-palette label { padding: 16px 54px 16px 18px; border-bottom: var(--line); font-size: 17px }
 .desk-palette > div { max-height: 47vh; overflow-y: auto; padding: 8px }
 .desk-palette button { width: 100%; border: none; background: none; justify-content: space-between; padding: 12px 14px }
-.desk-palette small { color: var(--muted); max-width: 42%; overflow: hidden; text-overflow: ellipsis }
+.desk-palette small { color: var(--muted); max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .desk-palette p { padding: 11px 20px; margin: 0; border-top: var(--line); color: var(--muted); font-size: 12px }
 .shell .account-box .account-login button { min-height: 37px }
 .shell dialog:has(.service-tabs) { width: min(950px, 92vw) }
