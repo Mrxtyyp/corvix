@@ -9,6 +9,7 @@ import { Modal } from './views'
 import { consultationState } from './role-progress'
 import { inboxTarget, type taskQueue } from './task-queue'
 import { inboxDescription } from './task-inbox'
+import { inboxProgress } from './inbox-progress'
 import { money, tokens, totalMoney, totalTokens, type Usage } from './usage'
 
 type Queue = ReturnType<typeof taskQueue>
@@ -208,10 +209,20 @@ export function InboxPanel({ queue, team, close, blocked, notice }: TeamActions 
           const t = queue.tasks.get(view.id)!
           const action = queue.items.get(t.id)
           const dest = inboxTarget(queue, t.id, view)!
+          const review = inboxProgress(t, view)
+          const verifying = action?.label === '待核实' && !!review?.waiting
+          const badge = verifying ? review.waiting + ' 个岗位待核实' : action?.label || view.status
           return <button key={t.id} disabled={blocked} onClick={() => team(t.id)}>
-            <div><span className={'badge ' + (action ? 'yellow' : view.status === '已完成' ? 'green' : '')}>{action?.label || view.status}</span><small>{when(t.team!.closed?.at ?? view.turns.at(-1)?.at ?? t.team!.at)}</small></div>
-            <b>{t.title}</b><span>第 {dest.round} 轮 · v1.{dest.version} · {inboxDescription(view, action?.label)}</span>
-            {!!dest.people.length && <span className="inbox-people">{dest.people.join('、')}<ArrowUpRight /></span>}
+            <div><span className={'badge ' + (action ? 'yellow' : view.status === '已完成' ? 'green' : '')}>{badge}</span><small>{when(t.team!.closed?.at ?? view.turns.at(-1)?.at ?? t.team!.at)}</small></div>
+            <b>{t.title}</b><span>第 {dest.round} 轮 · v1.{dest.version} · {verifying ? '并行复验' : inboxDescription(view, action?.label)}</span>
+            {review ? review.rows.map(({ turn, title, state }) => {
+              const focus = !blocked && dest.direct && turn.active && turn.task === dest.task
+              const next = state === '待批准' ? '去审批' : review.waiting > 1 ? '先核实' : '核实结果'
+              return <span key={turn.id} className="inbox-review" data-state={state}>
+                <span title={title}>{title}</span>
+                <span className={focus ? 'inbox-next' : undefined}>{focus ? <>{next}<ArrowUpRight /></> : state}</span>
+              </span>
+            }) : !!dest.people.length && <span className="inbox-people">{dest.people.join('、')}<ArrowUpRight /></span>}
           </button>
         })}
       </section>)}

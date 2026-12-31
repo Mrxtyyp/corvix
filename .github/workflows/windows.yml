@@ -82,6 +82,12 @@ jobs:
       - name: 在桌面工作台验证交互终端
         timeout-minutes: 3
         run: node scripts/start.cjs test/interactive.electron.cjs --cx-test=desktop-terminal
+      - name: 验证收件箱并行复验、中断重开和逐岗核实
+        timeout-minutes: 3
+        run: |
+          node --test test/inbox-progress.test.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/start.cjs test/inbox-progress.electron.cjs
       - name: 构建 Windows MSI 和 ZIP 并两次启动
         timeout-minutes: 5
         run: |

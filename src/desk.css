@@ -421,6 +421,18 @@
 .inbox-return svg { transform: rotate(180deg) }
 .desk-inbox section button .inbox-people { display: flex; align-items: center; color: var(--violet); white-space: normal; overflow-wrap: anywhere; gap: 5px }
 .desk-inbox .inbox-people svg { width: 13px; height: 13px; flex: none }
+.desk-inbox section button .inbox-review {
+  display: flex; align-items: center; gap: 7px; color: var(--cx-text-secondary);
+  font-weight: 400; line-height: 1.6;
+}
+.inbox-review::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--cx-text-muted) }
+.inbox-review[data-state="已通过"]::before { background: var(--cx-success-text) }
+.inbox-review:is([data-state="待核实"],[data-state="待批准"],[data-state="结果未知"],[data-state="需返工"])::before { background: var(--cx-warning-text) }
+.inbox-review:is([data-state="有提问"],[data-state="进行中"])::before { background: var(--violet) }
+.inbox-review > :first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.inbox-review > :last-child { display: inline-flex; align-items: center; flex: none; gap: 3px }
+.inbox-review .inbox-next { color: var(--violet); font-weight: 550 }
+.inbox-review svg { width: 13px; height: 13px }
 @media (max-width: 1080px) {
   .desk-top:has(.inbox-return) > b { display: none }
   .desk-top .inbox-return { font-size: 12px; padding-inline: 4px }
