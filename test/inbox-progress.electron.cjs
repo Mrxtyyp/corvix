@@ -141,6 +141,14 @@ async function run() {
         await until(() => !live.task().op)
         await open()
       }
+      // 四个待核实岗位属于三项任务。展开项目时不发请求，点击第一项沿用原来的岗位定位。
+      await js(() => [...document.querySelectorAll('.desk-inbox nav button')].find(b => b.textContent === '项目').click())
+      await see(() => !!document.querySelector('.project-line [data-status="异常"]'))
+      assert.deepEqual(await js(() => [...document.querySelectorAll('.project-line button')].map(b => b.textContent)), ['3'])
+      await js(() => document.querySelector('.project-line [data-status="异常"]').click())
+      await see(() => document.querySelectorAll('.project-group section button').length === 3)
+      assert.equal(seen.length, before)
+      trace('重开后按项目定位三项异常')
       for (const turn of active) {
         trace('核实 ' + turn.role)
         await js(() => [...document.querySelectorAll('.desk-inbox section button')].find(x => x.innerText.includes('批量导出')).click())

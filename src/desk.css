@@ -577,3 +577,26 @@
 .desk-inbox .desk-project { margin-left: 8px; max-width: calc(100% - 8px) }
 .ac .ac-person .grow > .desk-version { display: flex; align-items: center; gap: 8px; white-space: nowrap }
 .desk-version .desk-project { max-width: calc(100% - 68px) }
+
+/* 收件箱列宽固定，数字沿列对齐。窄窗口中项目名可以换行。 */
+.project-overview { margin-top: 16px }
+.project-line {
+  display: grid; grid-template-columns: minmax(0,1fr) repeat(3,minmax(44px,17%)); align-items: center;
+  gap: 3px; text-align: center; min-height: 54px; font-variant-numeric: tabular-nums;
+}
+.project-head { min-height: 32px; font-size: 12px; color: var(--muted); border-bottom: var(--line) }
+.project-head > :first-child { text-align: left }
+.project-group { border-bottom: var(--line) }
+.project-line b { display: flex; gap: 7px; align-items: center; font-size: 13px; text-align: left; font-weight: 550; overflow-wrap: anywhere; padding: 10px 0 }
+.project-line bdi { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+.project-line svg { flex: none; color: var(--muted) }
+.project-line button {
+  margin: 0 auto; min-height: 30px; min-width: 34px; padding: 4px 6px;
+  background: var(--pick); color: var(--pick-text); border: 1px solid transparent; font-size: 13px; font-weight: 600;
+}
+.project-line button[data-status="执行中"] { color: #205ba9; background: #ecf4ff }
+.project-line button[data-status="异常"] { color: #aa451a; background: #fff0e6 }
+.project-line button:is(:hover:not(:disabled),[aria-expanded=true]) { border-color: currentColor }
+.project-zero { color: var(--cx-text-muted); font-size: 12px }
+.project-group section { margin: 0 0 12px; padding: 0 12px; background: var(--card); border-radius: 10px }
+.project-group section button:last-child { border-bottom: 0 }
