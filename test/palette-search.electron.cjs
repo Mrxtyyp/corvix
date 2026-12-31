@@ -90,18 +90,22 @@ async function run() {
   })
   const js = (fn, ...args) => wc.executeJavaScript('('+fn+')(...'+JSON.stringify(args)+')', true)
   const tick = () => js(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))
-  async function see(fn) {
-    for (let n=0;n<120;n++) { if (await js(fn)) return; await wait(50) }
+  async function see(fn,...args) {
+    for (let n=0;n<120;n++) { if (await js(fn,...args)) return; await wait(50) }
     throw Error('等待超时 '+fn)
   }
   const open = async () => {
     await js(() => document.querySelector('.desk-global').click())
     await see(() => !!document.activeElement?.matches('.desk-palette input'))
   }
-  const query = async text => {
-    await js(() => document.querySelector('.desk-palette input').select())
+  // Windows 隐藏窗口的动画帧可能被限速。等待输入事件生效，结果仍由各场景逐项核对。
+  const filter = async (selector,text) => {
+    await js(s => document.querySelector(s).select(),selector)
     await wc.insertText(text)
-    await tick()
+    await see((s,value) => document.querySelector(s)?.value===value,selector,text)
+  }
+  const query = async text => {
+    await filter('.desk-palette input',text)
     return js(() => [...document.querySelectorAll('.desk-palette button')].map(b => b.innerText))
   }
   try {
@@ -164,9 +168,7 @@ async function run() {
       await click('[data-section=library]')
       await see(()=>!!document.querySelector('.desk-record'))
       const library = async text => {
-        await js(()=>document.querySelector('.ac-search input').select())
-        await wc.insertText(text)
-        await tick()
+        await filter('.ac-search input',text)
         return rows('.ac-list .ac-person')
       }
       const records = await library('导出')
