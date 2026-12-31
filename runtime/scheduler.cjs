@@ -167,13 +167,20 @@ function rereadSecrets() {
   if (secretCache.length > before) sweepSoon()
 }
 const lockedKey = (p) => !!p?.keyRef && unreadable.has(p.keyRef)
-// 要把内容发给模型服务之前问这一句：还有从没读到过的密钥，或这次要用的密钥读不到时，返回原因，不发送。
+// 从没读到过、现在也读不到的条目：不知道它是什么，就遮不住、查不出，也清不掉已经留下的原文。
+const unknownKey = (ref) => unreadable.has(ref) && !seenRefs.has(ref)
+// 已经解绑、还等着删除的条目同样算：它的原文可能还留在任务和对话里。
+const unknownTrash = () => (settings.trash ?? []).filter(unknownKey)
+// 要把内容交出去之前都问这一句，不论是模型服务、远程检测还是本机 CLI（CLI 也会把内容发给它自己的服务）：
+// 还有从没读到过的密钥，或这次要用的密钥读不到时，返回原因，不发送。
 // 只看缓存，不在这里重读：钥匙串锁着时每读一次系统都可能弹一次解锁窗口，由用户点按钮重读。
 function sendingBlocked(use) {
   if (!secretCache) refreshSecrets()
-  const names = settings.profiles.filter((p) => lockedKey(p) && (p.id === use?.id || !seenRefs.has(p.keyRef))).map((p) => '“' + p.name + '”')
-  if (!names.length) return ''
-  return names.slice(0, 3).join('、') + (names.length > 3 ? '等 ' + names.length + ' 个服务' : '') + '的密钥暂时从' + vaultName + '读不到，已停止发送。请解锁后到设置里点“重新读取密钥”，或重新输入、解除绑定'
+  const names = settings.profiles.filter((p) => lockedKey(p) && (p.id === use?.id || unknownKey(p.keyRef))).map((p) => '“' + p.name + '”')
+  const old = unknownTrash().length
+  if (!names.length && !old) return ''
+  const who = [names.length && names.slice(0, 3).join('、') + (names.length > 3 ? '等 ' + names.length + ' 个服务' : ''), old && old + ' 个已解除绑定的旧服务'].filter(Boolean).join('和')
+  return who + '的密钥暂时从' + vaultName + '读不到，已停止发送。请解锁后到设置里点“重新读取密钥”'
 }
 // ---------- 事后清理 ----------
 // 刚认识的密钥可能早就作为普通文字留在历史、任务和执行日志里。“已知”（立即遮蔽）和“存量已清理完”分开记：
@@ -300,7 +307,8 @@ function sweepSoon() {
 // 取某个模型服务的密钥：必须有绑定条目，且绑定时的主机就是当前地址的主机；否则不给，调用方停止。
 function profileKey(p) {
   if (!p?.keyRef || !p.keyHost || p.keyHost !== p.host || legacyOfficial(p)) return null
-  const key = readKey(p.keyRef, new Set())
+  // 运行中途才锁上的，这时才发现：记下来，后面才会说“读不到”，而不是“没有绑定”。
+  const key = readKey(p.keyRef, unreadable)
   // 启动时读不到、现在能读了：先让遮蔽认得它，再交给调用方去用。
   if (key && (!knownSecrets().includes(key) || unreadable.has(p.keyRef))) rereadSecrets()
   return key
@@ -355,6 +363,8 @@ function settingsShape(bound, tasks) {
       : { ...p, checkBind: profileBind({ ...p, keyRef }), keySet: !!bound[p.id], keyLocked: lockedKey({ keyRef }) || undefined }),
     // 解除绑定后没能从钥匙串删除、等待重试的旧密钥个数。
     pendingDelete: (settings.trash ?? []).length,
+    // 其中读不到、还不知道内容的条目名。它们没确认之前不外发。
+    lockedDelete: unknownTrash(),
     // 启动命令里带的复核配置（不含密钥）；只在设置里没选复核者时使用。
     envReviewer: envReviewer(),
     // 登录身份摘要仅用于派发前核对，界面只需要连接状态和模型。
@@ -626,10 +636,11 @@ function applySettings(req) {
       next.keyRef = undefined
       next.keyHost = undefined
     }
-    const old = existing?.keyRef
+    const old = existing?.keyRef !== next.keyRef && existing?.keyRef
+    if (old) retireKey(old)
     settings.profiles = existing ? settings.profiles.map((p) => (p.id === id ? next : p)) : [...settings.profiles, next]
     commitSettings(fresh)
-    if (old && old !== next.keyRef) settleDrops(dropKey(old))
+    if (old) settleDrops(dropKey(old))
     return
   }
   const profile = () => {
@@ -640,6 +651,7 @@ function applySettings(req) {
   if (a === 'unbind-key') {
     const p = profile()
     const old = p.keyRef
+    if (old) retireKey(old)
     p.keyRef = undefined
     p.keyHost = undefined
     p.check = undefined
@@ -654,6 +666,7 @@ function applySettings(req) {
       .map((r, i) => (r?.kind === 'api' && r.profile === p.id ? ['开发执行者', '独立复核者'][i] : null))
       .filter(Boolean)
     guard(!used.length, '正在被' + used.join('、') + '使用，先改用别的配置再删除')
+    if (p.keyRef) retireKey(p.keyRef)
     settings.profiles = settings.profiles.filter((x) => x.id !== p.id)
     commitSettings()
     if (p.keyRef) settleDrops(dropKey(p.keyRef))
@@ -661,10 +674,11 @@ function applySettings(req) {
   }
   if (a === 'read-keys') {
     rereadSecrets()
-    guard(!settings.profiles.some(lockedKey), '还有密钥读不到。请先解锁' + vaultName + '并允许 Corvix 访问，或重新输入、解除绑定')
+    guard(!settings.profiles.some(lockedKey) && !unknownTrash().length, '还有密钥读不到。请先解锁' + vaultName + '并允许 Corvix 访问')
     return
   }
   if (a === 'purge-keys') {
+    if (unknownTrash().length) rereadSecrets()
     const results = [...(settings.trash ?? [])].map(dropKey)
     commitSettings()
     guard(results.every(Boolean), '还有旧密钥没能从' + vaultName + '删除，或无法核实是否已删除，请稍后再试')
@@ -691,7 +705,10 @@ function applySettings(req) {
     guard(!legacyOfficial(p), '旧版官方模型已暂停，请在账号与积分中更新授权')
     guard(req.confirm === true, '远程检测会向这个服务发送一条样例请求，可能产生少量费用，请先确认')
     const key = profileKey(p)
-    guard(key, lockedKey(p) ? sendingBlocked(p) : '这个模型服务还没有绑定 API Key，或绑定时的主机与现在的地址不一致')
+    // 和对话、复核同一个检查：别的服务有密钥读不到时，检测也不发。
+    const blocked = sendingBlocked(p)
+    guard(!blocked, blocked)
+    guard(key, '这个模型服务还没有绑定 API Key，或绑定时的主机与现在的地址不一致')
     // 每个模型分开检测，不指定就检测默认模型。
     const model = req.model ?? p.model
     const slot = (x) => (x.model === model ? x : (x.extra ?? []).find((y) => y.model === model))
@@ -751,12 +768,23 @@ function commitSettings(fresh) {
   }
   refreshSecrets()
 }
+// 换掉、解绑或移除服务之前先调用：从没读到过的先读一次，读到了就会去清理留下的原文；
+// 同时把旧条目记进待删除清单，和配置一起落盘。中途退出也不会丢掉它，它是重启后继续清理的唯一依据。
+function retireKey(ref) {
+  if (!seenRefs.has(ref)) rereadSecrets()
+  settings.trash = [...new Set([...(settings.trash ?? []), ref])]
+}
 // 删除不再引用的密钥条目。失败时记进待删除清单（只记条目名），返回 false，由调用方如实告诉用户。
 function dropKey(ref) {
   // 旧记录还没清理完：先留在钥匙串里，记进待删除清单，清理完自动删除。
   if (unfinished(ref)) {
     settings.trash = [...new Set([...(settings.trash ?? []), ref])]
     return true
+  }
+  // 还不知道它的内容，就无法确认旧记录里有没有原文：不删，留到能读到、清理完，或确认它已经不存在。
+  if (unknownKey(ref)) {
+    settings.trash = [...new Set([...(settings.trash ?? []), ref])]
+    return false
   }
   try {
     store.forgetPurged(ref)
@@ -771,6 +799,7 @@ function dropKey(ref) {
 // 删除后如有失败：把待删除清单写盘，并告诉用户“绑定已解除，但旧密钥还在钥匙串里”。
 function settleDrops(ok) {
   commitSettings()
+  guard(!unknownTrash().length, '绑定已解除，但旧密钥暂时从' + vaultName + '读不到，无法确认旧记录里有没有它。已记下，确认之前暂停发送。请解锁后到设置里点“重新读取密钥”')
   guard(ok, '绑定已解除，但旧密钥没能从' + vaultName + '删除，或无法核实是否已删除。已记下，可在设置里点“重试删除旧密钥”')
 }
 const running = new Map()
@@ -926,13 +955,13 @@ function scanRepo(t, force) {
       // 条件和基线后来都可能变，随版本各存一份，回看历史时才对得上。
       const version = { ...snapshots.version(snap, t.criteria, redactAll()), conditions: t.conditions, baseline: t.repo.baseline, time: Date.now() }
       // 验收之后的新版本要能认出“只是把验收过的内容提交了”。
-      if (t.team?.closed?.content) version.content = snapshots.content(t.repo.workspace, t.repo.baseline)
+      if (t.team?.closed?.content) Object.assign(version, snapshots.seal(t.repo.workspace, t.repo.baseline))
       t.versions.push(version)
       event(t, '记录版本 v1.' + t.versions.length)
       delete t.preview
     }
     // 旧任务验收时没有记内容指纹：只要还停在验收的那个版本，就补上。
-    else if (t.team?.closed?.accepted && !t.team.closed.content && !t.repo.plain && snapshots.accepted(t)) t.team.closed.content = snapshots.content(t.repo.workspace, t.repo.baseline)
+    else if (t.team?.closed?.accepted && !t.team.closed.content && !t.repo.plain && snapshots.accepted(t)) Object.assign(t.team.closed, snapshots.seal(t.repo.workspace, t.repo.baseline))
     delete t.scanError
     t.issue = ''
   } catch (e) {
@@ -1746,6 +1775,8 @@ const consoleSession = interactive.create({
     checkRoot(launch.profile, root)
     refresh(t)
     guard(!t.issue && !t.scanError && !view(t).readOnly, '请先核实工作树')
+    const blocked = sendingBlocked()
+    guard(!blocked, blocked)
     const role = chatRole(t)
     const c = settings.cliCatalog.find(c=>c.id===role?.cliId && !c.disabled)
     guard(c && !cliUsage(store.all())[c.id], '工具不可用或正在使用')
@@ -1783,6 +1814,10 @@ function chatTarget(t, e = chatRole(t), { textOnly = false } = {}) {
   const as = (who) => {
     const bind = sha(JSON.stringify(who)).slice(0, 24)
     return { bind, granted: !!t?.chat && (t.chat.grants ?? []).includes(bind) }
+  }
+  if (e?.kind === 'cli') {
+    const blocked = sendingBlocked()
+    if (blocked) return { ok: false, reason: blocked }
   }
   if (e?.kind === 'cli' && terminal.isText(e.tool)) {
     const kind = e.tool, name = clis_.NAMES[kind]
@@ -2282,6 +2317,14 @@ function dispatch(id, token, prepare) {
     store.save(t, null, 'release')
     return
   }
+  // 真实仓库的每一种执行都从这里发出，最后再核对一次。
+  const blocked = t.type === 'repo' && sendingBlocked(op.tool?.name === 'agent' ? { id: op.tool.profile } : undefined)
+  if (blocked) {
+    op.phase = '授权失效'
+    event(t, '派发已取消 · ' + blocked)
+    store.save(t, null, 'release', op.kind === 'chat' ? [note(t, '未发送。' + blocked, 'error')] : [])
+    return
+  }
   const v = t.versions[op.version - 1]
   let instructions = ''
   let beginPreparation
@@ -2610,6 +2653,8 @@ function ensureExecutor(e = settings.executor) {
   }
   guard(e?.kind !== 'invalid', '设置里原来选的开发执行者已失效，请在设置里重新选择')
   guard(e?.kind === 'cli', '请在设置里选择开发执行者')
+  const blocked = sendingBlocked()
+  guard(!blocked, blocked)
   if (e.tool === 'claude') {
     const d = clis_.detect('claude', process.env, e.path)
     guard(d.status !== 'missing', '未找到 Claude Code。请在设置里重新检测或手选路径')
@@ -3148,6 +3193,10 @@ function action(req) {
     if (type === 'approve' && p.tool?.name === 'agent') {
       const a = agentTarget(p.tool)
       guard(a.ok, a.reason)
+    } else if (type === 'approve' && ['implement', 'rework'].includes(p.kind)) {
+      // 预览会跨重启保留，批准时再问一次。
+      const blocked = sendingBlocked()
+      guard(!blocked, blocked)
     }
     // 上面先报具体原因；这里兜底，凡是改选过执行者的旧预览都作废。
     if (type === 'approve' && ['implement', 'rework'].includes(p.kind)) guard(p.bind === executorBind(), '开发执行者的设置已变化，请重新预览')

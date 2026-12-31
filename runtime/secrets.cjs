@@ -112,7 +112,7 @@ function windowsVault(run) {
   }
 }
 
-// 测试用：一个 0600 的 JSON 文件。
+// 测试用：一个 0600 的 JSON 文件。值不是文字的条目表示“在，但读不出来”。
 function fileStore(file) {
   const read = () => {
     try {
@@ -125,7 +125,11 @@ function fileStore(file) {
   }
   const write = (all) => fs.writeFileSync(file, JSON.stringify(all), { mode: 0o600 })
   return {
-    get: (id) => read()[check(id)] ?? null,
+    get(id) {
+      const value = read()[check(id)] ?? null
+      if (value !== null && typeof value !== 'string') throw Error('读不到这个条目')
+      return value
+    },
     has: (id) => Object.hasOwn(read(), check(id)),
     set(id, value) {
       guardValue(value)

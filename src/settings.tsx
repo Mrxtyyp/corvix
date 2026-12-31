@@ -119,7 +119,7 @@ function describe(r: AnyRole, data: Data): string {
 function Profiles({ data, send, error, close, saving, setSaving, mediaFirst, useHere }: ServiceContext & {
   data: Data; send: Command; error: string; close: () => void; saving: boolean; setSaving: (on: boolean) => void
 }) {
-  const { profiles, pendingDelete } = data.settings!
+  const { profiles, pendingDelete, lockedDelete = [] } = data.settings!
   // 最后一个服务删掉后，仍可能需要从列表重试删除旧密钥。
   const showList = profiles.length > 0 || !!pendingDelete
   const [editing, edit] = useState<Partial<Profile> | null>(showList ? null : {})
@@ -144,9 +144,15 @@ function Profiles({ data, send, error, close, saving, setSaving, mediaFirst, use
         </button>
       </h3>
       {!profiles.length && <p className="muted">兼容 Chat Completions 的服务，例如 OpenRouter、DeepSeek、本机 Ollama。</p>}
-      {profiles.some((p) => p.keyLocked) && (
+      {(profiles.some((p) => p.keyLocked) || !!lockedDelete.length) && (
         <p className="conflict" role="alert">
-          有已保存的密钥暂时从{vaultName}读不到，无法检查外发内容里有没有它，已停止向模型服务发送。请先解锁并允许访问，再点重新读取。
+          有已保存的密钥暂时从{vaultName}读不到，无法检查外发内容里有没有它，已停止向模型服务和本机 CLI 发送。请先解锁并允许访问，再点重新读取。
+          {!!lockedDelete.length && (
+            <>
+              其中 {lockedDelete.length} 个已解除绑定，读到并清理完旧记录后会自动删除。如果一直读不到，可在{vaultName}里删掉这些条目再重新读取，此后 Corvix 无法再查出旧记录里的原文：
+              {lockedDelete.map((ref) => <code key={ref}>local.quhor.corvix.{ref} </code>)}
+            </>
+          )}
           <button className="end" onClick={() => send('settings', { action: 'read-keys' })}>
             重新读取密钥
           </button>

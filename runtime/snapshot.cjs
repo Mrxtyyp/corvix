@@ -124,12 +124,34 @@ function content(dir, baseline) {
     return [file, !!(stat.mode & 0o100n), fileDigest(full, stat)]
   })]))
 }
-// 协作任务验收过的是不是现在这份内容。版本相同，或者只是提交了验收时的那份内容，都算。
+// 暂存区或提交里有没有另一份内容：和基线不同，又和工作区不同。只看工作区发现不了，
+// 例如暂存了 B，再把工作区改回验收过的 A，提交进去的就是 B。每处记一个指纹，不记文件名。
+// 内容经过过滤程序（Git LFS 等）才进提交的文件，这里不运行过滤程序，无法证明是同一份，也算在内。
+function strays(dir, baseline) {
+  const list = (...args) => git(dir, ['diff', ...DIFF_OPTIONS, '-z', ...args, '--']).split('\0').filter(Boolean)
+  const find = (layer, now, then) => {
+    const differs = new Set(list('--name-only', ...then))
+    const raw = differs.size ? list('--raw', '--no-abbrev', ...now) : []
+    const out = []
+    // 每项两段：“:旧权限 新权限 旧对象 新对象 状态” 和文件名。
+    for (let i = 0; i + 1 < raw.length; i += 2) {
+      const [, mode, , blob] = raw[i].split(' ')
+      if (differs.has(raw[i + 1])) out.push(sha(JSON.stringify([layer, raw[i + 1], mode, blob])).slice(0, 24))
+    }
+    return out
+  }
+  return [...find('提交', [baseline, 'HEAD'], ['HEAD']), ...find('暂存', ['--cached', baseline], [])].sort()
+}
+// 验收时和验收后各记一次，用来判断是不是同一份内容。
+const seal = (dir, baseline) => ({ content: content(dir, baseline), strays: strays(dir, baseline) })
+// 协作任务验收过的是不是现在这份内容。版本相同，或者只是暂存、提交了验收时的那份内容，都算。
+// 暂存区或提交里多出验收时没有的另一份内容，就不算。
 function accepted(t) {
   const closed = t.team?.closed
   const tip = t.versions.at(-1)
   if (!closed?.accepted || !tip) return false
-  return (closed.version === t.versions.length && closed.hash === tip.hash) || (!!closed.content && closed.content === tip.content)
+  return (closed.version === t.versions.length && closed.hash === tip.hash) || (!!closed.content && closed.content === tip.content &&
+    !!tip.strays && tip.strays.every((x) => closed.strays?.includes(x)))
 }
 
 // 转成任务记录里的版本。正文超过上限时只保留前面的部分，哈希仍是完整正文的哈希。
@@ -168,4 +190,4 @@ function version(snap, criteria, redact = (s) => s) {
 // 不是 Git 仓库的文件夹没有版本可言，只对话不改动：用一个固定的空快照占位。
 const plain = (criteria) => ({ hash: sha(JSON.stringify(['plain', criteria])), head: '', ref: '', index: '', layers: [], untracked: [] })
 
-module.exports = { newFileDiff, snapshot, content, accepted, plain, version, sha }
+module.exports = { newFileDiff, snapshot, content, seal, accepted, plain, version, sha }

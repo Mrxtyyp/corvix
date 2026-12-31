@@ -4,20 +4,10 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
-import { harness, implement, makeRepo, newTask, tempDir, until } from './helpers/harness.mjs'
+import { fakeClaude } from './helpers/claude.mjs'
+import { harness, implement, makeRepo, newTask, until } from './helpers/harness.mjs'
 
 const FINDINGS = { findings: [{ id: 'F1', file: 'notes.txt', line: 1, severity: 'major', title: '缺少说明', detail: '补一行用途说明' }] }
-
-function fakeClaude(t, vars = {}) {
-  const dir = tempDir(t, 'cx-fc-')
-  const record = path.join(dir, 'claude-calls.ndjson')
-  const file = path.join(dir, 'claude')
-  const lines = Object.entries({ FAKE_CLAUDE_RECORD: record, ...vars }).map(([k, v]) => `export ${k}='${v}'`)
-  const script = path.join(import.meta.dirname, 'fixtures', 'fake-claude.mjs')
-  fs.writeFileSync(file, ['#!/bin/sh', ...lines, `exec '${process.execPath}' '${script}' "$@"`, ''].join('\n'), { mode: 0o755 })
-  const calls = () => (fs.existsSync(record) ? fs.readFileSync(record, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [])
-  return { file, calls }
-}
 
 async function setup(t, role, { env = {}, vars = {} } = {}) {
   const repo = makeRepo(t)

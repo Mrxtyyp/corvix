@@ -420,6 +420,8 @@ export type Settings = {
   connectingAgy?: boolean
   connecting?: string | null
   pendingDelete?: number
+  // 已解绑、但还没读到过内容的旧密钥条目名：确认之前不外发
+  lockedDelete?: string[]
   clis: Partial<Record<string, CliStatus>> | null
 }
 export type AgentProfile = {

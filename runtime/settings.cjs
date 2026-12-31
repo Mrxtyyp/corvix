@@ -114,7 +114,7 @@ function normalize(raw) {
     }
   }
   // 删除失败、等待重试的旧密钥条目名（非敏感）。
-  s.trash = [...new Set((Array.isArray(raw?.trash) ? raw.trash : []).filter((r) => /^p-[a-f0-9]{8}-k-[a-f0-9]{8}$/.test(r)))].slice(0, 100)
+  s.trash = [...new Set((Array.isArray(raw?.trash) ? raw.trash : []).filter((r) => /^p-[a-f0-9]{8}-k-[a-f0-9]{8}$/.test(r)))]
   // 只有明确写着 null 才是“没选复核者”；字段缺失或认不出来都算失效。执行者必须有一个，不能为空。
   // 在路径还没被编辑时一次绑定两个旧角色。之后即使主备路径短暂相同，也按编号独立更新。
   const restore = (v) => {

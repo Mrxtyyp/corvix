@@ -225,10 +225,10 @@ function create({ store, roster, target, text, conditions, exposed, refresh, cre
   // 算完再核对一次版本：这期间文件又变了，就不能把没看过的内容记成验收过的。
   function seal(t) {
     if (t.repo.plain) return
-    const content = snapshots.content(t.repo.workspace, t.repo.baseline)
+    const mark = snapshots.seal(t.repo.workspace, t.repo.baseline)
     const now = snapshots.snapshot(t.repo.workspace, t.repo.baseline, t.criteria).hash
     guard(now === t.team.closed.hash, '任务状态或版本已变化，请重新确认')
-    t.team.closed.content = content
+    Object.assign(t.team.closed, mark)
   }
   function action(req, cmd) {
     if (req.action === 'create') return plan(req, cmd)
