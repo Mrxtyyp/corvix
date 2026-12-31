@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { setTimeout: wait } = require('node:timers/promises')
 const { app, BrowserWindow, ipcMain, session } = require('electron')
+const projects = process.argv.includes('--projects')
 const manual = process.argv.includes('--manual')
 const runnerCleanup = process.argv.includes('--runner-cleanup')
 if (runnerCleanup) {
@@ -49,14 +50,39 @@ async function run() {
   const long = sample('5','报表 · ' + '兼容性回归'.repeat(12),['dev','qa'])
   long.team.people[1].title = '跨平台' + '客户端'.repeat(12)
   tasks.push(long)
+  if (projects) {
+    const cases = [
+      ['f015b6a9','订单导出','/Users/demo/工作/商城','商城订单 · 核对金额'],
+      ['02ad23e2','订单导出','C:\\Users\\demo\\工作\\门店','门店订单 · 核对行序'],
+      ['da245718','发票校验','D:\\工作\\门店','核对发票字段'],
+      ['15c209a2','同步库存','/Users/demo/工作/华东/orders','华东仓库'],
+      ['15c209b4','同步库存','/Users/demo/工作/华南/orders','华南仓库'],
+      ['880a0203','报表导入','/Users/demo/'+'演示项目'.repeat(18),'长名称'],
+    ]
+    tasks.length = 0
+    for (const [id, title, source, goal] of cases) {
+      const row = sample(id, title, ['dev','qa','arch'])
+      row.repo.source = source
+      row.team.at = now - tasks.length * 60000
+      row.goal = goal
+      tasks.push(row)
+    }
+  }
   const data = { epoch:1, serial:1, history:0, tasks, agents, settings:{ profiles:[], executor, cliCatalog:[{ ...executor,id:'codex',models:[] }] },
     teams:tasks.map(t => ({ id:t.id, rev:'1', status:'待开始', stage:'dev', roles:['dev'], round:1, label:'等待确认计划', turns:[] })) }
-  const unexpected = []
+  const unexpected = [], selections = []
   ipcMain.handle('account', () => ({}))
   ipcMain.on('command',(e,r) => {
     if (e.sender !== wc) return
     if (r.type === 'read') return wc.send('projection',{ data })
     if (['canvas','skills'].includes(r.type) && r.kind === 'list') return wc.send('projection',{ [r.type]:{ id:r.id,kind:r.kind,list:[] } })
+    if (projects && r.type === 'select') {
+      selections.push(r.task)
+      data.serial++
+      data.selected = r.task
+      data.history = r.history
+      return wc.send('projection',{id:r.id,data})
+    }
     unexpected.push(r.type)
   })
   const js = (fn, ...args) => wc.executeJavaScript('('+fn+')(...'+JSON.stringify(args)+')', true)
@@ -81,6 +107,69 @@ async function run() {
     if (manual) {
       console.log('本地样例已就绪',process.pid)
       await new Promise(r => win.once('closed',r))
+    } else if (projects) {
+      const rows = selector => js(s => [...document.querySelectorAll(s)].map(el => el.innerText),selector)
+      const click = async (selector,i=0) => {
+        await js((s,n)=>document.querySelectorAll(s)[n].click(),selector,i)
+        await tick()
+      }
+      const shot = async name => {
+        if (!process.env.CX_SHOTS) return
+        await wait(250)
+        fs.writeFileSync(path.join(process.env.CX_SHOTS,'desk-project-'+name+'.png'),(await wc.capturePage()).toPNG())
+      }
+      await open()
+      const both = await query('导出 架构')
+      assert.equal(both.length,2)
+      assert.match(both[0],/商城/)
+      assert.match(both[1],/门店/)
+      await shot('search')
+      assert.deepEqual(await query('订单导出').then(a=>a.map(s=>s.includes('门店'))),[false,true])
+      assert.deepEqual(await query('  架构　商城 导出 '),[both[0]])
+      assert.equal((await query('门店')).length,2)
+      assert.equal((await query('商城 发票')).length,0)
+      for (const deny of ['demo','工作/商城','华东','核对行序','C:']) assert.deepEqual(await query(deny),[])
+      const twins = await query('同步库存')
+      assert.equal(new Set(twins).size,2)
+      assert.match(twins[0],/#15c209a/)
+      assert.deepEqual(await query('#15c209b'),[twins[1]])
+      await query('门店 架构 订单')
+      await js(()=>document.querySelector('.desk-palette input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})))
+      await see(()=>document.querySelector('.tc-copy')?.textContent==='门店订单 · 核对行序')
+      if (!await js(()=>!!document.querySelector('.desk-inbox'))) await click('[aria-label="收件箱"]')
+      await see(()=>document.querySelectorAll('.desk-inbox section button').length===6)
+      const inbox = await rows('.desk-inbox section button')
+      assert.ok(inbox[0].includes('商城') && inbox[1].includes('门店'))
+      assert.ok(!inbox[2].includes('门店'),'不重名时不增加项目提示')
+      assert.ok(inbox[3].includes('#15c209a') && inbox[4].includes('#15c209b'))
+      await shot('inbox')
+      await click('.desk-inbox section button')
+      await see(()=>document.querySelector('.tc-copy')?.textContent==='商城订单 · 核对金额')
+      assert.deepEqual(selections,[tasks[0].id])
+      await click('[data-section=library]')
+      await see(()=>!!document.querySelector('.desk-record'))
+      const library = async text => {
+        await js(()=>document.querySelector('.ac-search input').select())
+        await wc.insertText(text)
+        await tick()
+        return rows('.ac-list .ac-person')
+      }
+      const records = await library('导出')
+      assert.ok(records[0].includes('商城') && records[1].includes('门店'))
+      await click('.ac-list .ac-person',1)
+      assert.doesNotMatch((await rows('.desk-record > small'))[0],/Users|demo|C:/)
+      await shot('library')
+      assert.deepEqual(await library('商城 发票'),[])
+      assert.deepEqual(await library('架构 门店 订单'),[records[1]])
+      assert.deepEqual(await library('华南'),[])
+      win.setContentSize(720,620)
+      await see(()=>innerWidth<=720)
+      await library('演示项目')
+      assert.ok(await js(()=>document.querySelector('.desk-version')?.scrollWidth <= document.querySelector('.desk-version')?.clientWidth))
+      await open()
+      assert.equal((await query('演示项目 架构')).length,1)
+      assert.ok(await js(()=>[...document.querySelectorAll('.desk-palette button')].every(b=>b.scrollWidth<=b.clientWidth)))
+      console.log('跨项目搜索、收件箱、资料库和窄窗口检查通过')
     } else {
       await open()
       const matches=await query('导出 架构')

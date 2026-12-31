@@ -132,6 +132,8 @@ jobs:
             $env:TEMP = $env:TMP = $scratch.FullName
             node scripts/start.cjs test/palette-search.electron.cjs --runner-cleanup
             if ($LASTEXITCODE) { throw "全局搜索测试失败 $LASTEXITCODE" }
+            node scripts/start.cjs test/palette-search.electron.cjs --projects --runner-cleanup
+            if ($LASTEXITCODE) { throw "跨项目搜索测试失败 $LASTEXITCODE" }
           } finally {
             Remove-Item -LiteralPath $scratch.FullName -Recurse -Force -ErrorAction Stop
           }

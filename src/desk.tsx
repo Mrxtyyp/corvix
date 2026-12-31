@@ -1,5 +1,5 @@
 import { modKey, windows } from './platform'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowUp, ArrowUpRight, ChartNoAxesColumn, ChevronRight, CircleCheck, CodeXml, FileCheck2, Files, FolderGit2, FolderSearch, GitBranch, Inbox, ListChecks, Monitor, PanelLeft, PanelRight, PlusCircle, Search, ShieldCheck, Sparkles, SquareTerminal, Users, X } from 'lucide-react'
 import type { Data, Skill, Task, Turn } from './model'
 import type { Pane } from './panes'
@@ -9,14 +9,22 @@ import { Modal } from './views'
 import { consultationState } from './role-progress'
 import { inboxTarget, type taskQueue } from './task-queue'
 import { inboxDescription } from './task-inbox'
-import { extraTeams, paletteLimit } from './palette-search'
+import { extraTeams, matchTask, paletteLimit, projectName, searchWords, teamProjects, type Project } from './palette-search'
 import { inboxProgress } from './inbox-progress'
 import { money, tokens, totalMoney, totalTokens, type Usage } from './usage'
 
 type Queue = ReturnType<typeof taskQueue>
 export type Inspector = 'inbox' | 'usage'
 type Visit = (dest: Destination, id?: string) => void
-type Action = { name: string; group: string; go: () => void; hint?: string }
+type Action = { name: string; group: string; go: () => void; hint?: string; project?: Project }
+
+function ProjectHint({ project }: { project?: Project }) {
+  if (!project) return null
+  const name = project.name || '独立空间'
+  return <span className="desk-project" title={name}>
+    <FolderGit2 size={13} aria-hidden="true" /><bdi>{name}</bdi>{project.code && <code>#{project.code}</code>}
+  </span>
+}
 
 export function TitleBar({ collapse, search, inbox, lost, back, origin }: {
   origin?: { go: () => void; disabled: boolean }
@@ -72,16 +80,18 @@ export function Palette({ tasks, data, queue, skills, visit, select, configure, 
   const [cursor, point] = useState(0)
   const entries: Action[] = []
   const text = q.toLowerCase().trim()
+  const projects = useMemo(() => teamProjects(queue), [queue])
   const directIds = new Set<string>()
-  const add = (group: string, name: string, go: () => void) => {
+  const add = (group: string, name: string, go: () => void, project?: Project) => {
     if (entries.length >= paletteLimit || !(name + ' ' + group).toLowerCase().includes(text)) return false
-    entries.push({ group, name, go })
+    entries.push({ group, name, go, project })
     return true
   }
   for (const [dest, name, , label] of sections) add('前往', name + ' · ' + label, () => visit(dest))
   if (!blocked) add('设置', '模型与工具', configure)
   for (const { id } of queue.teams) {
-    if (!directIds.has(id) && add('协作任务', queue.tasks.get(id)!.title, () => visit('teams', id))) directIds.add(id)
+    const p = projects.get(id)
+    if (!directIds.has(id) && add('协作任务', queue.tasks.get(id)!.title, () => visit('teams', id), p?.repeat ? p : undefined)) directIds.add(id)
   }
   for (const a of data.agents ?? []) add('成员', a.name, () => visit('agents', a.id))
   for (const t of tasks) if (!t.team && !t.parentTeam && (!blocked || t.id === data.selected)) add(t.mode ? '对话' : '任务', t.title, () => select(t.id))
@@ -94,8 +104,9 @@ export function Palette({ tasks, data, queue, skills, visit, select, configure, 
     const paths = new Set([...version.diff, ...(version.untracked ?? [])].map(x => x.file))
     for (const path of paths) if (path.toLowerCase().includes(text)) add('变更 · ' + t.title, path, () => select(t.id, true))
   }
-  for (const { id, title, hint } of extraTeams(queue, text, directIds, paletteLimit - entries.length)) {
-    entries.push({ group: '协作任务', name: title, hint, go: () => visit('teams', id) })
+  for (const { id, title, hint, byProject } of extraTeams(queue, text, directIds, paletteLimit - entries.length, projects)) {
+    const p = projects.get(id)
+    entries.push({ group: '协作任务', name: title, hint, project: p?.repeat || byProject ? p : undefined, go: () => visit('teams', id) })
   }
   const index = Math.min(cursor, entries.length - 1)
   const results = useRef<HTMLDivElement>(null)
@@ -104,7 +115,7 @@ export function Palette({ tasks, data, queue, skills, visit, select, configure, 
   return <Modal title="全局搜索" close={close}>
     <div className="desk-palette">
       {blocked && <p role="status">连接异常，已隐藏设置和其他会话入口。</p>}
-      <label><Search /><input data-initial-focus type="search" placeholder="搜索会话、任务、成员、技能或文件，试试「导出 架构」" aria-label="搜索工作台"
+      <label><Search /><input data-initial-focus type="search" placeholder="搜索项目、任务或岗位，试试「商城 导出 架构」" aria-label="搜索工作台"
         value={q} onChange={e => { query(e.target.value); point(0) }}
         onKeyDown={e => {
           if (e.nativeEvent.isComposing || e.keyCode === 229 || !entries.length) return
@@ -112,7 +123,7 @@ export function Palette({ tasks, data, queue, skills, visit, select, configure, 
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); point((index + (e.key === 'ArrowDown' ? 1 : -1) + entries.length) % entries.length) }
         }} /></label>
       <div ref={results}>{entries.map((item, i) => <button key={i} aria-current={index === i || undefined} onClick={() => run(item)}>
-        <span>{item.name}</span><small title={item.hint || undefined}>{item.group}{item.hint && ' · ' + item.hint}</small>
+        <span>{item.name}</span>{item.project && <ProjectHint project={item.project} />}<small title={item.hint || undefined}>{item.group}{item.hint && ' · ' + item.hint}</small>
       </button>)}</div>
       <p>{entries.length ? '↑ ↓ 选择　 ↵ 打开　 Esc 关闭' : '没有匹配的项目'}　·　仅搜索本机已加载的内容</p>
     </div>
@@ -192,6 +203,7 @@ export function Assistant({ queue, team, value, change, plan, open, visit, block
 
 export function InboxPanel({ queue, team, close, blocked, notice }: TeamActions & { notice?: ReactNode; close: () => void; blocked: boolean }) {
   const [todo, filter] = useState(false)
+  const projects = useMemo(() => teamProjects(queue), [queue])
   const rows = queue.teams
   const rest = rows.filter(t => !queue.items.has(t.id))
   const groups = [
@@ -216,6 +228,7 @@ export function InboxPanel({ queue, team, close, blocked, notice }: TeamActions 
         <h3>{group.title}</h3>
         {group.list.map(view => {
           const t = queue.tasks.get(view.id)!
+          const project = projects.get(t.id)
           const action = queue.items.get(t.id)
           const dest = inboxTarget(queue, t.id, view)!
           const review = inboxProgress(t, view)
@@ -223,7 +236,7 @@ export function InboxPanel({ queue, team, close, blocked, notice }: TeamActions 
           const badge = verifying ? review.waiting + ' 个岗位待核实' : action?.label || view.status
           return <button key={t.id} disabled={blocked} onClick={() => team(t.id)}>
             <div><span className={'badge ' + (action ? 'yellow' : view.status === '已完成' ? 'green' : '')}>{badge}</span><small>{when(t.team!.closed?.at ?? view.turns.at(-1)?.at ?? t.team!.at)}</small></div>
-            <b>{t.title}</b><span>第 {dest.round} 轮 · v1.{dest.version} · {verifying ? '并行复验' : inboxDescription(view, action?.label)}</span>
+            <b>{t.title}{project?.repeat && <ProjectHint project={project} />}</b><span>第 {dest.round} 轮 · v1.{dest.version} · {verifying ? '并行复验' : inboxDescription(view, action?.label)}</span>
             {review ? review.rows.map(({ turn, title, state }) => {
               const focus = !blocked && dest.direct && turn.active && turn.task === dest.task
               const next = state === '待批准' ? '去审批' : review.waiting > 1 ? '先核实' : '核实结果'
@@ -315,24 +328,35 @@ export function DeliveryLibrary({ queue, team, tasks, select, menu, blocked }: T
 }) {
   const [q, query] = useState('')
   const [picked, pick] = useState('')
-  const ids = new Set(queue.teams.map(x => x.id))
-  const items = tasks.filter(t => !t.parentTeam && (!t.team || ids.has(t.id)) && t.versions?.length &&
-    t.title.toLowerCase().includes(q.trim().toLowerCase()))
-  const t = items.find(t => t.id === picked) || items[0]
+  const projects = useMemo(() => teamProjects(queue), [queue])
+  const words = searchWords(q)
+  const items = tasks.flatMap(task => {
+    if (task.parentTeam || !task.versions?.length || (task.team && !projects.has(task.id))) return []
+    const project = projects.get(task.id) ?? { name: projectName(task), repeat: false }
+    const match = matchTask(task, words, project)
+    return match ? [{ task, project, show: project.repeat || match.byProject }] : []
+  })
+  const selected = items.find(row => row.task.id === picked) ?? items[0]
+  const t = selected?.task
   const view = queue.teams.find(v => v.id === t?.id)
   return <main className="ac">
     <header>{menu}<h1>资料库</h1></header>
     {blocked && <div role="alert">连接异常，只能查看当前已加载的资料。</div>}
     <div className="ac-body">
       <div className="ac-list">
-        <label className="ac-search"><Search /><input value={q} placeholder="搜索记录" aria-label="搜索记录" onChange={e => query(e.target.value)} /></label>
+        <label className="ac-search"><Search /><input value={q} placeholder="搜索项目、标题或岗位" aria-label="搜索记录" onChange={e => query(e.target.value)} /></label>
         <div className="ac-group">项目与交付 <span>{items.length}</span></div>
-        {items.map(item => <button className="ac-person" key={item.id} aria-current={t === item || undefined} onClick={() => pick(item.id)}>
-          <Files /><span className="grow"><b>{item.title}</b><small>{item.versions.length} 个版本</small></span></button>)}
+        {items.map(({ task: item, project, show }) => (
+          <button className="ac-person" key={item.id} aria-current={t === item || undefined} onClick={() => pick(item.id)}>
+            <Files /><span className="grow"><b>{item.title}</b><small className="desk-version">
+              {show && <ProjectHint project={project} />}{item.versions.length} 个版本
+            </small></span>
+          </button>
+        ))}
       </div>
       <div className="ac-scroll" key={t?.id}>
         {t ? <div className="ac-details desk-record">
-          <small>{view ? '协作记录' : '项目记录'}　/　{t.repo.source?.split('/').pop()}</small>
+          <small>{view ? '协作记录' : '项目记录'}　/　{selected.project.name || '独立空间'}{selected.project.code && ' · #' + selected.project.code}</small>
           <h2>{t.title}</h2>
           <div className="row"><span className="badge">{view?.status || t.state}</span>
             <button className="primary end" disabled={blocked} onClick={() => view ? team(t.id) : select(t.id, 0)}>打开原任务<ArrowUpRight /></button></div>

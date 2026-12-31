@@ -562,3 +562,18 @@
 .talk .rate-limit { margin: 14px auto; width: min(100%, 700px); overflow-wrap: anywhere }
 .talk .rate-limit summary { cursor: pointer; color: var(--cx-text-primary); font-size: 14px; line-height: 1.6 }
 .talk .rate-limit .note { text-align: left; white-space: pre-wrap; user-select: text }
+
+/* 保留短编号和版本，过长的项目名只在本行省略。 */
+.desk-palette button > span:first-child { min-width: 0 }
+.desk-palette button > small { margin-left: auto; flex-shrink: 0 }
+.desk-palette button > .desk-project, .desk-inbox .desk-project, .desk-version .desk-project {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 50%;
+  font-size: 12px; font-weight: 500; color: var(--muted); vertical-align: middle;
+}
+.desk-project bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.desk-project svg, .desk-project code { flex: none }
+.desk-project code { color: inherit; font-size: 11px; background: transparent; padding: 0 }
+.desk-palette button[aria-current] .desk-project { color: inherit }
+.desk-inbox .desk-project { margin-left: 8px; max-width: calc(100% - 8px) }
+.ac .ac-person .grow > .desk-version { display: flex; align-items: center; gap: 8px; white-space: nowrap }
+.desk-version .desk-project { max-width: calc(100% - 68px) }
