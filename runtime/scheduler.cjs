@@ -813,15 +813,17 @@ const logRow = (t, kind, extra = {}) => ({
   pid: t.op?.pid,
   ...extra,
 })
-// 批准、启动这类要先留档才能继续的，用 log：写不进去就不往下做。
-const log = (t, kind, extra) => audit(root, logRow(t, kind, extra))
-// 事情已经发生、只是补一笔的（退出、停止、出错），用 jot：磁盘写满时不能因为记不下来就让调度器自己退出，
-// 那样正在跑的任务没人停、没人收尾。后面跟着写库的，库也写不进去时自然转成“停止派发”。
+// 本机日志只是旁证，任务状态以数据库为准。记日志时，状态已经入库，或者决定已经交给执行进程：
+// 这时因为日志写不进去就中断，会留下没启动的占用，或者把做过的事说成没做。所以写不进去只少记一笔，不打断后面的步骤，
+// 也不会让调度器退出。数据库自己写不进去时，另由 fail 停止派发。
 function jot(x) {
   try {
     audit(root, x)
   } catch {}
 }
+const log = (t, kind, extra) => jot(logRow(t, kind, extra))
+const why = (e) => (e.code === 'ENOSPC' ? '磁盘空间不足，请腾出空间后重试' : e.code || e.message)
+const dbError = (e) => !!outage || !!e.code?.startsWith?.('ERR_SQLITE')
 const channelErrors = new Set(['EPIPE', 'ECONNRESET', 'ERR_IPC_CHANNEL_CLOSED', 'ERR_IPC_DISCONNECTED'])
 let closing = false
 let ipcFailed = false
@@ -944,7 +946,7 @@ function fail(e, id) {
     outage = '数据库写入失败 · 结果未知，已停止派发。请检查磁盘空间。可安全停止，退出重开后核实。'
     if (first) jot({ event: 'sqlite-error', code: e.code, message: e.message })
   }
-  send(id, outage || (e.code === 'ENOSPC' ? '磁盘空间不足，这一步没有完成。请腾出空间后重试' : e.code ? '现场不可用 · ' + e.code : e.message), !outage && !e.code && e.refused === true)
+  send(id, outage || (e.code === 'ENOSPC' ? '磁盘空间不足，这一步可能没有全部完成。请先腾出空间，核对当前状态后再决定是否重试' : e.code ? '现场不可用 · ' + e.code : e.message), !outage && !e.code && e.refused === true)
 }
 function freeze(t, reason) {
   if (t.issue !== reason) {
@@ -1060,7 +1062,7 @@ function processes({ pid, child, groups = [] }) {
 }
 function observe(t) {
   const obs = processes(t.op)
-  jot(logRow(t, 'observe', obs))
+  log(t, 'observe', obs)
   return obs
 }
 function stop(t, cmd) {
@@ -1069,7 +1071,7 @@ function stop(t, cmd) {
   if (op.stopping && t.type === 'repo') {
     // 重复停止保持幂等：首次停止时间、当前阶段（包括“状态未知”）和占用都不变，只记一笔。
     event(t, '收到重复的停止请求 · 保持原状态（' + op.phase + '）')
-    jot(logRow(t, 'stop-repeat'))
+    log(t, 'stop-repeat')
     store.save(t, cmd)
     return
   }
@@ -1104,13 +1106,13 @@ function stop(t, cmd) {
           else {
             // 只在本轮包装进程身份仍匹配时清理所属组，不按历史 PID 回收。
             try { process.kill(-target, 'SIGKILL') } catch (e) {
-              if (e.code !== 'ESRCH') jot(logRow(t, 'stop-failed', { code: e.code }))
+              if (e.code !== 'ESRCH') log(t, 'stop-failed', { code: e.code })
             }
           }
         }, 7500).unref()
       } else if (windows) active.kill()
       else process.kill(target, 'SIGTERM')
-      jot(logRow(t, 'stop', { target }))
+      log(t, 'stop', { target })
     }
   }
   // 重开时数据库中的旧故障只作历史记录，不能再次中断当前调度器。
@@ -1289,7 +1291,7 @@ function reconcile(t, receipt, cmd) {
     if (op.turnInfo) collaboration.record(t, store.chat(t.id, op.sent))
   }
   event(t, receipt ? '进程组退出，已核对磁盘' : '进程组与磁盘已核实，原结果未知')
-  jot(logRow(t, 'reconciled', { hash: v.hash, exit: op.exit, wrote }))
+  log(t, 'reconciled', { hash: v.hash, exit: op.exit, wrote })
   store.save(t, cmd, 'release', rows)
   if (t.parentTeam) {
     const parent = store.get(t.parentTeam)
@@ -1318,12 +1320,12 @@ function handleRepoOutput(t, msg, receipt) {
     const safe = shown(op.pending)
     if (JSON.stringify(safe) !== JSON.stringify(op.pending)) op.masked = op.pending.id
     op.pending = safe
-    jot(logRow(t, 'agent-pending', { kind: msg.pending.kind, pending: msg.pending.id }))
+    log(t, 'agent-pending', { kind: msg.pending.kind, pending: msg.pending.id })
   }
   // 对应的步骤已经结束：撤回还在等待的请求，迟到的决定会因为编号对不上被拒绝。
   if (typeof msg.withdrawn === 'string' && op.pending?.id === msg.withdrawn) {
     delete op.pending
-    jot(logRow(t, 'agent-withdrawn', { pending: msg.withdrawn }))
+    log(t, 'agent-withdrawn', { pending: msg.withdrawn })
   }
   // 命令的进程组：记下来，核实退出时一并检查。
   if (Number.isSafeInteger(msg.group) && msg.group > 1) op.groups = [...new Set([...(op.groups ?? []), msg.group])].slice(-50)
@@ -2046,7 +2048,7 @@ function startChats(batch, cmd, prepare) {
   for (const { t } of batch) {
     const op = t.op
     setImmediate(() => {
-      if (process.connected && !outage) wrap(() => dispatch(t.id, op, prepare))
+      if (process.connected && !outage) wrap(() => launchOp(t.id, op, prepare))
     })
   }
 }
@@ -2306,7 +2308,7 @@ function acpText(t, op) {
 // 执行进程没有启动成功，或者调度器在记下进程号之前就退出了：里面什么都没有执行，释放占用，可以重新发起。
 function unstarted(t, why) {
   const op = t.op
-  jot(logRow(t, 'spawn-failed'))
+  log(t, 'spawn-failed')
   op.end = t.versions.length
   op.ended = Date.now()
   op.phase = '启动失败 · 未执行'
@@ -2315,6 +2317,17 @@ function unstarted(t, why) {
   delete op.handoff
   event(t, why)
   store.save(t, null, 'release', op.kind === 'chat' ? [note(t, why + '。消息没有发出，可以重试', 'error')] : [])
+}
+// 派发途中出错、执行进程还没有创建：什么都没执行，释放占用并写明原因。数据库出错或进程已经创建的，不在这里下结论。
+function launchOp(id, token, prepare) {
+  try {
+    dispatch(id, token, prepare)
+  } catch (e) {
+    if (dbError(e) || running.has(token.id)) throw e
+    const t = current(id, token)
+    if (t.op.pid) throw e
+    unstarted(t, '没有启动 · ' + why(e))
+  }
 }
 function dispatch(id, token, prepare) {
   const t = current(id, token)
@@ -2414,11 +2427,11 @@ function dispatch(id, token, prepare) {
       env: { HOME: root, TMPDIR: root, PATH: windows ? process.env.PATH : '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' },
     })
   } catch (e) {
-    return unstarted(t, '执行进程没有启动 · ' + (e.code || e.message))
+    return unstarted(t, '执行进程没有启动 · ' + why(e))
   }
   if (!child.pid) {
     // 系统拒绝创建进程时没有进程号，原因随后由 error 事件给出，这里要接住它。
-    child.on('error', (e) => jot(logRow({ ...t, op }, 'spawn-error', { code: e.code })))
+    child.on('error', (e) => log({ ...t, op }, 'spawn-error', { code: e.code }))
     return unstarted(t, '执行进程没有启动，请检查系统资源后重试')
   }
   const receipt = {}
@@ -2439,19 +2452,22 @@ function dispatch(id, token, prepare) {
     // 运行期间保存过密钥：现在日志不再写入，可以清理了。
     if (todo.dirs.has(op.id) && sweepDir(op.id)) sweepDone()
     // 断连后只留真实退出旁证，不再提交结果、释放占用或回发投影。
-    if (closing) return jot(logRow(t, 'exit', { code, signal }))
+    if (closing) return log(t, 'exit', { code, signal })
     wrap(() => {
       const latest = current(id, op)
       if (left) latest.op.left = true
-      jot(logRow(latest, 'exit', { code, signal }))
+      log(latest, 'exit', { code, signal })
       if (op.fault === 'orphan' && latest.op.child && alive(latest.op.child)) interrupt(latest, 'orphan')
-      if (!outage) reconcile(latest, receipt.failed ? null : { ...receipt, code, signal })
+      if (outage) return
+      if (receipt.unsent && !latest.op.stopping) return unstarted(latest, receipt.unsent)
+      reconcile(latest, receipt.failed ? null : { ...receipt, code, signal })
     })
   })
   op.pid = child.pid
   delete op.handoff
   op.phase = '执行中'
   event(t, '进程启动 · PID ' + child.pid)
+  let handed = false
   try {
     store.save(t)
     log(t, 'spawn')
@@ -2533,11 +2549,14 @@ function dispatch(id, token, prepare) {
             },
       ),
     )
+    handed = true
     // 开发已启动才允许并行外发。准备请求独立收尾，不等候开发交付，也不会触发正式验证。
     beginPreparation?.()
   } catch (e) {
     child.stdin.end()
-    throw e
+    if (handed || dbError(e)) throw e
+    // 进程在等任务内容，没有等到就会退出，什么都不执行。等它退出后再释放占用。
+    receipt.unsent = '任务内容没有交给执行进程，没有执行 · ' + why(e)
   }
 }
 function wrap(fn, id) {
@@ -2817,8 +2836,14 @@ function approveReview(t, p, cmd) {
   guard(again.body === p.body && again.bodySha === p.bodySha, '请求内容与预览不一致，已停止发送')
   guard(!redaction.exposes(p.body, knownSecrets()), '待发正文里出现了已保存的密钥，已停止发送')
   const dir = path.join(root, 'runs', 'review-' + p.id)
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-  fs.writeFileSync(path.join(dir, 'request.json'), p.body, { mode: 0o600, flag: 'wx' })
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    fs.writeFileSync(path.join(dir, 'request.json'), p.body, { mode: 0o600, flag: 'wx' })
+  } catch (e) {
+    // 写了一半的文件要拿掉，否则腾出空间后再批准会被当成“已经存在”。
+    if (e.code !== 'EEXIST') fs.rmSync(dir, { recursive: true, force: true })
+    throw Error('复核请求没有发出，预览仍然保留 · ' + why(e))
+  }
   t.reviews ??= []
   t.reviews.push({
     id: p.id,
@@ -2838,8 +2863,9 @@ function approveReview(t, p, cmd) {
   event(t, '复核请求已发送 · ' + p.host + ' · ' + p.totalBytes + ' 字节')
   store.save(t, cmd)
   log(t, 'review-sent', { review: p.id, host: p.host, bytes: p.totalBytes, bodySha: p.bodySha })
-  const sending =
-    cfg.kind === 'cli'
+  let sending
+  try {
+    sending = cfg.kind === 'cli'
       ? cliReview.run({
           tool: cfg.tool,
           bin: cfg.bin,
@@ -2851,6 +2877,10 @@ function approveReview(t, p, cmd) {
           redact: redactAll(),
         })
       : review.send({ url: p.url, body: p.body, model: p.model, env: reviewEnv() })
+  } catch (e) {
+    // 本机工具启动前就出错：没有发送任何内容，不能一直停在“发送中”。
+    return finishReview(t.id, p.id, { status: 'failed', error: '复核工具没有启动，内容没有发出 · ' + why(e) })
+  }
   sending.then((result) => {
     if (!closing) wrap(() => finishReview(t.id, p.id, result))
   })
@@ -2873,7 +2903,7 @@ function finishReview(taskId, reviewId, result) {
   const detail =
     r.status === 'done' ? ' · ' + r.findings.length + ' 个问题' : r.status === 'failed' ? ' · ' + r.error : ''
   event(t, (REVIEW_LABELS[r.status] ?? r.status) + detail + unsaved, { kind: 'review' })
-  jot(logRow(t, 'review-' + r.status, { review: reviewId, findings: r.findings?.length ?? null }))
+  log(t, 'review-' + r.status, { review: reviewId, findings: r.findings?.length ?? null })
   store.save(t)
 }
 // 调度器重启时还在途的复核：请求可能已经发出并计费，但结果收不到了，如实标为未知。
@@ -3240,7 +3270,7 @@ function action(req) {
       log(t, 'approved', { alias: !!req.alias })
       if (t.op.fault === 'approved') interrupt(t, 'approved')
       setImmediate(() => {
-        if (process.connected) wrap(() => dispatch(t.id, t.op))
+        if (process.connected) wrap(() => launchOp(t.id, t.op))
       })
       return
     }
@@ -3573,7 +3603,7 @@ function stopTimeouts() {
     op.stopTimedOut = true
     op.phase = '状态未知 · 停止未确认'
     event(t, '停止请求已超过 ' + Math.round(STOP_TIMEOUT / 1000) + ' 秒仍未确认退出，状态未知，保留占用，请人工核实')
-    jot(logRow(t, 'stop-timeout'))
+    log(t, 'stop-timeout')
     store.save(t)
     changed = true
   }

@@ -395,6 +395,9 @@ test('状态写不进去：如实说技能已经装好，只是来源没记下�
   assert.deepEqual([r.error, r.done.map((d) => d.error)], [undefined, [undefined]])
   assert.match(r.note, /已经装好，但来源没有记下来/)
   only(mine, 'one')
+  assert.deepEqual([(await find(w, 'one')).enabled, (await find(w, 'one')).unsaved], [false, true], '装好时的内容没存上，先停用')
+  fs.rmdirSync(path.join(h.root, 'skills.json'))
+  assert.equal((await find(w, 'one')).enabled, true)
 })
 
 test('自己放进来的技能：第一次见到时记下内容，之后在别处改过就停用；只改 SKILL.md 不等于看过其他文件', async (t) => {
@@ -412,4 +415,36 @@ test('自己放进来的技能：第一次见到时记下内容，之后在别�
   assert.deepEqual([edited.enabled, edited.changed], [false, true], '保存后仍要看过再启用')
   assert.equal((await ask(w2, 'toggle', { skill: edited.id, on: true, hash: edited.hash })).error, undefined)
   assert.equal((await find(w2, 'own')).enabled, true)
+})
+
+test('自己放进来的技能：指纹没存上就先停用，能写了补存当时那一份；中途改过、重开都认得出来', async (t) => {
+  const { h, w, mine } = await open(t)
+  const file = path.join(h.root, 'skills.json')
+  // 让状态文件写不进去，不写满真实磁盘。
+  fs.mkdirSync(file)
+  put(mine, 'kept', { 'a.txt': '1' })
+  put(mine, 'moved', { 'a.txt': '1' })
+  for (const name of ['kept', 'moved']) {
+    const s = await find(w, name)
+    assert.deepEqual([s.enabled, s.changed, s.unsaved], [false, false, true])
+  }
+  assert.deepEqual(fs.readdirSync(h.root).filter((f) => f.startsWith('skills.json.')), [], '不留下写了一半的临时文件')
+  const id = (await find(w, 'moved')).id
+  assert.match((await ask(w, 'toggle', { skill: id, on: true, hash: (await find(w, 'moved')).hash })).error, /./, '写不进去时不能启用')
+  assert.equal((await find(w, 'moved')).enabled, false)
+
+  // 还没存上时附件变了，中间 SKILL.md 还坏过一次：能写以后补存的是原来那份，不是现在这份。
+  fs.writeFileSync(path.join(mine, 'moved', 'a.txt'), '2')
+  fs.writeFileSync(path.join(mine, 'moved', 'SKILL.md'), '写到一半')
+  assert.ok((await ask(w, 'list')).list.find((s) => s.id === id).error)
+  fs.writeFileSync(path.join(mine, 'moved', 'SKILL.md'), md('moved'))
+  fs.rmdirSync(file)
+  const state = async (w) => Promise.all(['kept', 'moved'].map(async (n) => { const s = await find(w, n); return [s.enabled, s.changed, !!s.unsaved] }))
+  assert.deepEqual(await state(w), [[true, false, false], [false, true, false]])
+  await w.close()
+  const w2 = h.launch()
+  await w2.ready()
+  assert.deepEqual(await state(w2), [[true, false, false], [false, true, false]])
+  fs.writeFileSync(path.join(mine, 'kept', 'a.txt'), '2')
+  assert.deepEqual((await state(w2))[0], [false, true, false])
 })

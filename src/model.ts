@@ -174,6 +174,8 @@ export type Skill = {
   origin: 'mine' | 'project'
   enabled: boolean
   changed?: boolean
+  // 内容指纹还没存进磁盘，存上之前停用
+  unsaved?: boolean
   linked?: boolean
   // error：不能用；closed：连内容都不能看，只有原因
   error?: string

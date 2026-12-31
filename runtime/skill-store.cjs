@@ -45,15 +45,24 @@ function create({ root, home, exposes, clean, env = process.env }) {
   }
   function save(next) {
     const temp = file + '.' + randomUUID()
-    fs.writeFileSync(temp, JSON.stringify(next, null, 2), { mode: 0o600, flag: 'wx' })
-    fs.renameSync(temp, file)
+    try {
+      fs.writeFileSync(temp, JSON.stringify(next, null, 2), { mode: 0o600, flag: 'wx' })
+      fs.renameSync(temp, file)
+    } catch (e) {
+      fs.rmSync(temp, { force: true })
+      throw e
+    }
     state = next
   }
+  // 第一次见到、内容指纹还没存进磁盘的技能：路径 → 当时的指纹。存上之前一律停用，之后每次读取都用这份原来的指纹补存，
+  // 不拿后来的内容顶替。只记在内存里的不算数，重开就没有了。
+  const unsaved = new Map()
   // 文件已经装好或移走之后再记状态。记不下来时如实说明，不能说成整件事失败了。
   function remember(next, lost) {
     try {
       save(next)
     } catch (e) {
+      for (const [at, hash] of Object.entries(next.approved)) if (!state.approved[at] && !state.from[at]) unsaved.set(at, hash)
       return { note: lost + '（' + (e.code || e.message) + '）' }
     }
     return {}
@@ -66,20 +75,22 @@ function create({ root, home, exposes, clean, env = process.env }) {
     const found = kit.scan(mineRoot)
     // 用户自己放进来的技能第一次见到时记下内容，之后变了才认得出来，和装进来的一样会自动停用。
     const fresh = found.filter((s) => !s.error && s.hash && !state.approved[s.at] && !state.from[s.at])
+    // 移走了或已经存上的才忘掉。暂时读不了的（例如 SKILL.md 正写到一半）要留着原来的指纹。
+    for (const at of unsaved.keys()) if (state.approved[at] || state.from[at] || !found.some((s) => s.at === at)) unsaved.delete(at)
     if (fresh.length) {
-      const next = { ...state, approved: { ...state.approved, ...Object.fromEntries(fresh.map((s) => [s.at, s.hash])) } }
+      for (const s of fresh) if (!unsaved.has(s.at)) unsaved.set(s.at, s.hash)
       try {
-        save(next)
+        save({ ...state, approved: { ...state.approved, ...Object.fromEntries(unsaved) } })
+        unsaved.clear()
       } catch {
-        // 写不进磁盘时本次运行内照样有效，不挡住查看技能。
-        state = next
+        // 写不进磁盘时仍能查看技能，但不能选用，见下面的 unsaved。
       }
     }
     const mine = found.map((s) => {
       const from = state.from[s.at]
-      const baseline = state.approved[s.at] ?? from?.hash
+      const baseline = state.approved[s.at] ?? from?.hash ?? unsaved.get(s.at)
       const changed = !!baseline && baseline !== s.hash
-      return { ...s, origin: 'mine', id: idOf('mine', s.at), enabled: !s.error && !state.off.includes(s.at) && !changed, changed, from }
+      return { ...s, origin: 'mine', id: idOf('mine', s.at), enabled: !s.error && !state.off.includes(s.at) && !changed && !unsaved.has(s.at), changed, ...(unsaved.has(s.at) ? { unsaved: true } : {}), from }
     })
     if (!project?.dir) return mine
     let real
@@ -116,6 +127,7 @@ function create({ root, home, exposes, clean, env = process.env }) {
     origin: s.origin,
     enabled: s.enabled,
     changed: s.changed,
+    unsaved: s.unsaved,
     linked: s.linked,
     error: s.error,
     closed: s.closed,
@@ -137,7 +149,7 @@ function create({ root, home, exposes, clean, env = process.env }) {
     return ids.map((id) => {
       const s = list.find((x) => x.id === id) ?? fail('选用的技能已经不在了，请重新选择')
       guard(!s.error, s.name + '：' + s.error)
-      guard(s.enabled, s.changed ? s.name + ' 的内容变了，请重新看过再启用' : s.name + ' 已停用，请先启用')
+      guard(s.enabled, s.changed ? s.name + ' 的内容变了，请重新看过再启用' : s.unsaved ? s.name + ' 的启用状态没能存进磁盘，暂时停用。请检查磁盘空间后刷新' : s.name + ' 已停用，请先启用')
       const text = main(grab(s))
       guard(!exposes(text), s.name + ' 里出现了已保存的密钥，不能发出')
       return s

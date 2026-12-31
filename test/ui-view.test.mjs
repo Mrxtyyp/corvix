@@ -902,6 +902,9 @@ test('Skills 页面：内容只当文字显示；坏的说明原因且不能启�
   assert.match(plainText(html), /缺少用途说明/)
   assert.match(plainText(html), /内容变了/)
   assert.match(plainText(html), /这个项目 1/)
+  const paused = plainText(page({ chosen: 'own' }, { list: [skill('own', { enabled: false, unsaved: true })] }))
+  assert.match(paused, /暂时停用/)
+  assert.match(paused, /请检查磁盘空间，存上后会自动恢复/)
   assert.doesNotMatch(plainText(page({}, { project: '', list: [list[0]] })), /这个项目/)
   // 失联时都不能点。
   assert.match(toggle(page({ blocked: true }), 'good'), /disabled/)

@@ -180,3 +180,29 @@ test('用户自己的 Git 忽略规则：打开、快照、提交步骤都认；
   fs.writeFileSync(path.join(own, 'notes.log'), 'x')
   assert.equal(repos.openRepo(own).dirty, true)
 })
+
+test('刚换过忽略规则：状态、未跟踪列表和提交树立刻按新规则走，不沿用旧的', { skip }, (t) => {
+  const home = tempDir(t, 'cx-home-')
+  const had = process.env.CORVIX_USER_HOME
+  process.env.CORVIX_USER_HOME = home
+  t.after(() => (had === undefined ? delete process.env.CORVIX_USER_HOME : (process.env.CORVIX_USER_HOME = had)))
+  for (const x of ['a', 'b']) fs.writeFileSync(path.join(home, x), `${x}.tmp\n`)
+  const indexes = tempDir(t, 'cx-index-')
+  for (const scope of ['本地', '全局']) {
+    const source = repos.openRepo(makeRepo(t))
+    const repo = repos.createWorkspace(source, tempDir(t, 'cx-root-'), randomUUID())
+    const use = (x) =>
+      scope === '本地'
+        ? git(repo.workspace, 'config', 'core.excludesFile', path.join(home, x))
+        : fs.writeFileSync(path.join(home, '.gitconfig'), `[core]\n\texcludesFile = ~/${x}\n`)
+    for (const f of ['a.tmp', 'b.tmp']) fs.writeFileSync(path.join(repo.workspace, f), 'x')
+    // 同一个目录里连续切换，每次都马上核对。
+    for (const [rule, left] of [['a', 'b.tmp'], ['b', 'a.tmp'], ['a', 'b.tmp']]) {
+      use(rule)
+      assert.equal(repos.git(repo.workspace, ['status', '--porcelain']), '?? ' + left + '\n', scope)
+      assert.deepEqual(snapshot(repo.workspace, repo.baseline, 1).untracked.map((u) => u.file), [left], scope)
+      const tree = repos.worktreeTree(repo.workspace, path.join(indexes, randomUUID()))
+      assert.equal(git(repo.workspace, 'diff-tree', '--no-commit-id', '--name-only', '-r', repo.baseline, tree), left, scope)
+    }
+  }
+})

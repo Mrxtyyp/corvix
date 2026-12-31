@@ -423,19 +423,38 @@ function capture(limit) {
   }
 }
 // 工具结果转成发给模型的文字：总长有上限，放不下就缩短内容并写明，始终是完整的 JSON。
+// 先逐个字段遮蔽再转成 JSON：反过来做，带引号或反斜杠的密钥会连 JSON 自己的转义一起解开，模型收到的就不是合法 JSON。
+const CUT = { content: '内容太长，中间有省略。请缩小行范围再读', stdout: '输出太长，只给出开头和结尾', stderr: '输出太长，只给出开头和结尾' }
 function pack(result, redact = (s) => s) {
-  const write = (x) => redact(JSON.stringify(x))
+  const mask = (x) =>
+    typeof x === 'string' ? redact(x) : Array.isArray(x) ? x.map(mask) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, mask(v)])) : x
+  // 转成 JSON 后再核一遍，还认得出密钥就整份不给，不去改动 JSON 本身。
+  const write = (x) => {
+    const text = JSON.stringify(x)
+    return redact(text) === text ? text : JSON.stringify({ error: '结果里有已保存的密钥，没有给出' })
+  }
   const fits = (s) => s.length <= LIMITS.result
-  let text = write(result)
+  const clean = mask(result)
+  let text = write(clean)
   if (fits(text)) return text
   for (let n = LIMITS.output; n >= 512; n = Math.floor(n / 2)) {
-    const less = { ...result }
-    for (const key of ['stdout', 'stderr', 'content']) if (typeof less[key] === 'string') less[key] = middle(redact(less[key]), n)
+    const less = { ...clean }
+    const notes = new Set(clean.note ? [clean.note] : [])
+    for (const key of ['stdout', 'stderr', 'content']) {
+      if (typeof less[key] !== 'string' || less[key].length <= n) continue
+      less[key] = middle(less[key], n)
+      const one = key === 'content' && less.from && less.from === less.to
+      notes.add(one ? `第 ${less.from} 行太长，只给出开头和结尾。中间省略的部分按行读不到，读下一行也补不上，可以用命令按字符位置截取` : CUT[key])
+    }
     for (const key of ['hits', 'entries'])
-      if (Array.isArray(less[key])) Object.assign(less, { truncated: true, note: '结果太长，只给出前一部分，请缩小范围', [key]: less[key].slice(0, Math.floor(n / 64)) })
+      if (Array.isArray(less[key]) && less[key].length > Math.floor(n / 64)) {
+        less[key] = less[key].slice(0, Math.floor(n / 64))
+        notes.add('结果太长，只给出前一部分，请缩小范围')
+      }
+    if (notes.size) Object.assign(less, { truncated: true, note: [...notes].join('。') })
     if (fits((text = write(less)))) return text
   }
-  return write({ note: '结果太长，没有完整给出', partial: write(result).slice(0, LIMITS.result / 4) })
+  return write({ truncated: true, note: '结果太长，没有完整给出', partial: write(clean).slice(0, LIMITS.result / 4).toWellFormed() })
 }
 
 // 进程组清空后再等多久（每次 100 毫秒）输出管道还不关，就当作有脱离的后代。

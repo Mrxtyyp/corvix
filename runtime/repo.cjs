@@ -61,18 +61,13 @@ function disarm(keys) {
 // 用户自己的忽略规则（core.excludesFile，没设时是 ~/.config/git/ignore）。不认它，.DS_Store 之类的文件会让
 // 用户眼里干净的仓库变成“有未提交改动”，还会被提交进任务分支。只取这一项，全局配置里的别名、程序照旧不读。
 const IGNORING = new Set(['status', 'ls-files', 'add'])
-const excludes = new Map()
 function excludesFile(dir) {
   const home = process.env.CORVIX_USER_HOME
   if (!home) return ''
-  const had = excludes.get(dir)
-  if (had && Date.now() - had.at < 10000) return had.file
   // 按用户在这个目录里实际生效的设置取，仓库自己的设置优先，和用户直接运行 git status 一致。
+  // 每次都重新取，不缓存：规则刚换过时，用旧规则会把已忽略的文件算进快照，甚至提交进任务分支。
   const r = userConfig(dir, home, ['--type=path', '--get', 'core.excludesFile'])
-  const file = r.status === 0 ? r.stdout.replace(/\n$/, '') : r.status === 1 ? path.join(home, '.config', 'git', 'ignore') : ''
-  if (excludes.size > 200) excludes.clear()
-  excludes.set(dir, { at: Date.now(), file })
-  return file
+  return r.status === 0 ? r.stdout.replace(/\n$/, '') : r.status === 1 ? path.join(home, '.config', 'git', 'ignore') : ''
 }
 // 用用户的主目录读 Git 配置。只读配置，不执行别的。
 const userConfig = (dir, home, args) =>

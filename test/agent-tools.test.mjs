@@ -8,6 +8,7 @@ import { tempDir } from './helpers/harness.mjs'
 
 const require = createRequire(import.meta.url)
 const tools = require('../runtime/agent-tools.cjs')
+const { exposes, scrubber } = require('../runtime/redact.cjs')
 
 function workspace(t) {
   const ws = tempDir(t, 'cx-ws-')
@@ -253,6 +254,8 @@ test('截断要说清楚：读文件只报实际给出的行，并能按提示�
   const min = JSON.parse(text)
   assert.equal(min.to, 1)
   assert.match(min.content, /中间省略约 \d+ 个字符/)
+  assert.equal(min.truncated, true)
+  assert.match(min.note, /start_line=2 继续读.*第 1 行太长，只给出开头和结尾.*读下一行也补不上/)
   assert.ok(!text.includes('zzz'))
   assert.equal(tools.readFile(ws, 'src/min.js', 2).content, '尾行')
 })
@@ -302,4 +305,32 @@ test('命令输出太长时保留开头和结尾；中文不乱码，裁口上�
   assert.ok(sent.length <= tools.LIMITS.result)
   assert.equal(JSON.parse(sent).code, 0)
   assert.equal((await run('console.log("短")')).stdout, '短\n')
+})
+
+test('最后打包时裁掉的内容要标明；密钥带引号或反斜杠时，遮蔽后仍是合法 JSON', (t) => {
+  const { ws } = workspace(t)
+  fs.writeFileSync(path.join(ws, 'one.js'), 'a'.repeat(90000))
+  const one = JSON.parse(tools.pack(tools.readFile(ws, 'one.js')))
+  assert.deepEqual([one.from, one.to, one.totalLines, one.truncated], [1, 1, 1, true])
+  assert.match(one.note, /第 1 行太长/)
+  assert.match(JSON.parse(tools.pack({ code: 0, stdout: '\u0001'.repeat(60000), stderr: '' })).note, /输出太长/)
+  // 没裁过的不加标记。
+  assert.deepEqual(JSON.parse(tools.pack({ code: 0, stdout: '短', stderr: '' })), { code: 0, stdout: '短', stderr: '' })
+  for (const key of ['synth"mark-0123456789', 'synth\\mark-0123456789', 'a"\\"b-0123456789', 'synth\nmark-0123456789']) {
+    const redact = scrubber([key])
+    for (const result of [
+      { path: 'x', content: `他说 "你好" ${key} \\d+ 结束\n下一行` },
+      { code: 1, stdout: `"q" ${key}`, stderr: JSON.stringify({ k: key }) },
+      { query: 'q', hits: [{ path: 'x', line: 1, text: `"${key}"` }] },
+      { content: ('"x" ' + key + ' ').repeat(9000) },
+    ]) {
+      const text = tools.pack(result, redact)
+      const got = JSON.parse(text)
+      assert.ok(text.length <= tools.LIMITS.result)
+      assert.equal(exposes(text, [key]), false, key)
+      assert.ok(!JSON.stringify(got).includes(JSON.stringify(key).slice(1, -1)), key)
+    }
+  }
+  const kept = JSON.parse(tools.pack({ content: '他说 "你好" synth"mark-0123456789 结束' }, scrubber(['synth"mark-0123456789'])))
+  assert.equal(kept.content, '他说 "你好" *** 结束')
 })

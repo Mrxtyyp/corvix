@@ -172,7 +172,7 @@ export function SkillsPage({ library, task, blocked, chosen, choose, use, menu, 
                   <button className="line" aria-current={x.id === chosen || undefined} onClick={() => choose(x.id)}>
                     <code>{x.name}</code>
                     <span className="use">{x.error ? <span className="conflict">{x.error}</span> : x.description}</span>
-                    <span className={'mark ' + (x.changed ? 'yellow' : '')}>{x.changed ? '内容变了' : originText(x)}</span>
+                    <span className={'mark ' + (x.changed || x.unsaved ? 'yellow' : '')}>{x.changed ? '内容变了' : x.unsaved ? '暂时停用' : originText(x)}</span>
                   </button>
                   <Switch label={'启用 ' + x.name} on={x.enabled} disabled={blocked || !!x.error} flip={() => flip(x)} />
                 </li>
@@ -265,10 +265,11 @@ function Detail({ s, task, blocked, open, use, flip, close }: { s: Skill; task: 
             <section className="block">
               <div className="title">
                 <h3 className="mono">{s.name}</h3>
-                <span className={'mark ' + (s.error ? 'red' : s.changed ? 'yellow' : '')}>{s.error ? '不能用' : s.changed ? '内容变了' : s.enabled ? '已启用' : '已停用'}</span>
+                <span className={'mark ' + (s.error ? 'red' : s.changed || s.unsaved ? 'yellow' : '')}>{s.error ? '不能用' : s.changed ? '内容变了' : s.unsaved ? '暂时停用' : s.enabled ? '已启用' : '已停用'}</span>
               </div>
               {s.error ? <p className="conflict">{s.error}</p> : <p>{s.description}</p>}
               {s.changed && <p className="warn">启用之后内容变过，已经自动停用。看过再启用。</p>}
+              {!s.changed && s.unsaved && <p className="warn">当前内容没能记进磁盘，以后变了会认不出来，所以暂时停用。请检查磁盘空间，存上后会自动恢复。</p>}
               {s.warnings.map((w) => (
                 <p className="small" key={w}>
                   {w}
