@@ -339,6 +339,8 @@ After delivery, select any new files to include with the diff and approve the pa
 | 已到返工上限 · Rework limit reached | Review the request. Select 追加一轮返工 (Add a rework round) if it is valid, or 不采纳返工意见 (Do not adopt) and give a reason, then accept the delivery yourself. Neither step dispatches work. |
 | 复验通过 · 待验收 · Ready for acceptance | Inspect the output and test evidence before recording your decision. Acceptance stays local and does not commit, merge or push code. Committing the same content yourself later keeps the task completed. |
 
+If a file tracked at the task baseline disappears from the index or commit but a copy remains on disk, check the new version before accepting. A teammate checking out that commit will be missing the file. [Acceptance checks](docs/product/acceptance.en.md#pr253) · [Rework options](docs/assets/desk-rework-limit.png)
+
 Retrying a developer run that did not deliver requires fresh approval and stays in the same round. Parallel checks share one approval and can succeed or fail independently. Keep older builds without the task center away from the new data directory.
 
 **When one reviewer has no verdict**, open 待我处理 (Needs my attention) in a task created with 新建协作. If testing timed out and the architecture review passed, the task shows 待核实 (Verify first). Check the test conversation and the provider’s bill, or the credit ledger for a hosted model. Select 预览复验重试 (Preview retry) to verify that only the tester will run again this round. Reopening the task or cancelling the preview sends nothing. Confirming another run may incur another charge.

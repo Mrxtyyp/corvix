@@ -4,6 +4,19 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="pr253"></a>
+
+## Checking accepted deliveries against Git
+
+[PR #253](https://github.com/iquhe/corvix/pull/253) · [00746ff](https://github.com/iquhe/corvix/commit/00746ff75c112dc54fc21823f5cc756d860ea8d6) · [b8bbe00](https://github.com/iquhe/corvix/commit/b8bbe009325e6feb09df33d8fa39228d668ce89e) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52911730607) · [Rework options](../assets/desk-rework-limit.png)
+
+- In both team tasks and workflows, committing the accepted contents preserves acceptance. Removing a tracked file from the index and committing that deletion while keeping a local copy invalidates acceptance at both steps. Committing the original content again restores it.
+- This check covers files tracked at the task baseline. If a new file was first committed during the task before acceptance, removing it from Git while retaining a local copy can still preserve acceptance. Verify the committed file list before delivery.
+- Separate checks cover ignored copies, case-only renames and 201 files crossing a batch boundary. When stored credentials are unreadable, changing bindings or removing a service preserves the reference needed to clean old records. Unresolved entries block CLI dispatch and service checks.
+- On a Mac, Computer Use verified zero completed tasks, one failed task and one inbox exception after reopening the sample. A pending unreadable entry blocked both the reread and the service check. The loopback service received no new requests.
+- The PR head passed 114 targeted checks. The integrated candidate passed 1,294 macOS tests and skipped eight Windows-only cases. All seven Windows x64 CI jobs passed, including 153 Node tests and seven packaging checks. The tests used synthetic data without live models or the system keychain.
+- Run `node --test test/acceptance-index-removal.test.mjs test/acceptance-batch.test.mjs test/team-ending.test.mjs` to repeat the Git checks.
+
 <a id="a26-isolation"></a>
 
 ## Isolation between projects with the same name

@@ -4,6 +4,19 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="pr253"></a>
+
+## 协作验收与 Git 提交一致性
+
+[PR #253](https://github.com/iquhe/corvix/pull/253) · [00746ff](https://github.com/iquhe/corvix/commit/00746ff75c112dc54fc21823f5cc756d860ea8d6) · [b8bbe00](https://github.com/iquhe/corvix/commit/b8bbe009325e6feb09df33d8fa39228d668ce89e) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52911730607) · [返工次数用完后的操作](../assets/desk-rework-limit.png)
+
+- 普通协作和工作流先验收再提交相同内容，仍显示已验收。仅从索引删除基线里的文件，保留本地副本。暂存删除和提交删除后都提示“验收后版本变化”。重新提交原内容后恢复已验收。
+- 上述结论只覆盖任务基线中已跟踪的文件。若文件在任务开始后新增且在验收前已提交，之后仅从 Git 删除而磁盘仍保留副本，任务可能仍显示已验收。交付前请另外核对提交文件清单。
+- 单独覆盖忽略文件、大小写改名和 201 个文件分批处理。启动时读不到已保存凭据，解绑、换绑或删除时须保留清理依据。模拟凭据仍不可读时，CLI 与回环检测不能发送。
+- Mac 通过 Computer Use 重开临时工作流，核对任务中心显示已完成 0、失败 1，项目收件箱显示异常 1。待删条目仍锁定时，重新读取和跨服务检测都被拒绝，回环端新增请求 0。
+- 作者提交定向测试 114 项通过。集成候选 Mac 全量 1,294 项通过，8 项 Windows 专属跳过。Windows x64 CI 的 7 个作业通过，含 153 项 Node 测试与 7 项打包检查。使用合成样例，没有访问真实模型或系统钥匙串。
+- 复测可执行 `node --test test/acceptance-index-removal.test.mjs test/acceptance-batch.test.mjs test/team-ending.test.mjs`。
+
 <a id="a26-isolation"></a>
 
 ## 同名项目的上下文隔离
