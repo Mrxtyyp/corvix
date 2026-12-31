@@ -4,6 +4,18 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="a25-inbox"></a>
+
+## 收件箱中的并行复验
+
+[#255](https://github.com/iquhe/corvix/issues/255) · [#256](https://github.com/iquhe/corvix/issues/256) · [桌面截图](../assets/desk-inbox-progress.png) · [9c80270](https://github.com/iquhe/corvix/commit/9c80270e66d08f1d98fe6a2eeca392167b769631) · [Windows 验证](https://github.com/iquhe/corvix/actions/runs/52881465825)
+
+- 收件箱角标按任务计数。卡片上的数字只统计仍需核实进程的岗位，箭头沿用原有的审批或核实目标。不把历史轮次、其他节点和独立咨询当作本轮复验通过。
+- 多个独立工作流节点的结果无法可靠归为同一批时，卡片保留原来的简要显示和跳转目标。
+- Mac 使用 Computer Use 查看调度器重开后的三个离线任务。双岗中断时先定位测试岗，核实后箭头移到架构岗。两岗均确认退出后，原结果仍未知。其他两张卡片保留提问和通过结论，已通过的岗位不在补验预览名单中。四次人工核实前后，回环服务的任务请求均为九次。
+- 构建并准备好 Electron 后，Windows 先运行 `node scripts/windows/build-host.cjs`。运行 `node --test test/inbox-progress.test.mjs` 和 `node scripts/start.cjs test/inbox-progress.electron.cjs`。Windows 工作流使用独立临时目录，在 Electron 退出后清理。
+- macOS 的 1,191 项 Node 测试和 34 个 Electron 窗口脚本通过，跳过 8 项 Windows 专用用例。Windows x64 运行器的 100 项 Node 测试、7 项打包测试通过，另验证收件箱重开和 MSI 回滚。测试与架构两岗独立复核通过。客户端使用合成数据，未联调真实模型、生产凭据或计费。
+
 <a id="claude-agent-teams"></a>
 
 ## Claude Agent Teams 可行性评估

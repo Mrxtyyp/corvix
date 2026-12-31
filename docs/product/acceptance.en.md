@@ -4,6 +4,18 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a25-inbox"></a>
+
+## Parallel reviews in the inbox
+
+[#255](https://github.com/iquhe/corvix/issues/255) · [#256](https://github.com/iquhe/corvix/issues/256) · [Desktop screenshot](../assets/desk-inbox-progress.png) · [9c80270](https://github.com/iquhe/corvix/commit/9c80270e66d08f1d98fe6a2eeca392167b769631) · [Windows checks](https://github.com/iquhe/corvix/actions/runs/52881465825)
+
+- The inbox counts tasks. The number on each review card counts roles whose processes still need checking. The arrow follows the existing approval or verification target. An earlier round, an unrelated workflow step or a separate consultation cannot supply a passing result for the current review.
+- When results from separate workflow nodes cannot be grouped reliably, the card keeps its compact summary. It still opens the same task.
+- On a Mac, Computer Use opened three offline tasks after the scheduler restarted. Checking the first of two interrupted reviews moved the arrow from testing to architecture. Checking both left both results unknown. The other cards kept the question and the passing verdict. The task with a passing review offered a preview for only one role. The loopback service still had nine task requests after four manual checks.
+- To reproduce, build the client and prepare Electron. On Windows run `node scripts/windows/build-host.cjs` first. Run `node --test test/inbox-progress.test.mjs` and `node scripts/start.cjs test/inbox-progress.electron.cjs`. The Windows workflow isolates temporary files and removes them after Electron exits.
+- macOS passed 1,191 Node tests and 34 Electron scripts, with eight Windows-only cases skipped. The Windows x64 runner passed 100 Node tests and seven packaging checks, including separate coverage of restart and MSI rollback. Testing and architecture both approved the candidate. The desktop used synthetic data. No real model service, production credentials or billing were tested.
+
 <a id="claude-agent-teams"></a>
 
 ## Claude Agent Teams feasibility
