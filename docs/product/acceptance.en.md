@@ -4,6 +4,28 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a26-projects"></a>
+
+## Identifying team tasks across projects
+
+[#262](https://github.com/iquhe/corvix/issues/262) · [#263](https://github.com/iquhe/corvix/issues/263) · [c684e60](https://github.com/iquhe/corvix/commit/c684e60ee9abb424edc690750f197f6b09313513) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52902162171)
+
+- In [global search](../assets/desk-project-search.png), type `导出 架构` to see two export tasks with an architect. Add `门店` to find the store task, press Return and check the goal. Project names, titles and role names can appear in any order. All terms must match one record. Direct matches come first and share the 80-result limit.
+- In the [inbox](../assets/desk-project-inbox.png), select the other export task and check its goal and the pending count. Unique titles stay compact. If both names match, a short task code distinguishes the records. Navigation and approval continue to use the original identity.
+- In the [library](../assets/desk-project-library.png), try `门店`, then `商城 发票`. The latter returns nothing because the invoice belongs to the other project. Search for `架构 #15c209b` to locate a specific task. Project search uses the last folder name from loaded data. It excludes parent directories, full paths, message text and task descriptions.
+- Task center search still uses titles and role names. Workflows, permissions, dispatch, approvals and billing are unchanged.
+- Computer Use on a Mac verified the above interactions in an isolated Electron client using synthetic tasks and selection receipts. Automated checks covered a narrow window, composition events, navigation, draft retention and unexpected commands. Physical Windows hardware and live models were outside this run.
+- macOS passed 1,209 tests with eight Windows-specific skips. Windows x64 CI passed 123 Node tests and seven packaging checks. Both independent reviewers cleared the candidate. The [initial Windows run](https://github.com/iquhe/corvix/actions/runs/52900894636) stalled during the MSI step. It was canceled after the same commit passed a complete rerun.
+- 独立空间 (independent space) is a fallback label. Search by title, role or displayed short code instead. Filtering or reordering preserves codes. If duplicate tasks are added or removed, use the current display.
+
+After building, run these checks. Append `--manual` to the last command to explore the isolated sample.
+
+```sh
+node --test test/palette-search.test.mjs
+node scripts/start.cjs test/palette-search.electron.cjs
+node scripts/start.cjs test/palette-search.electron.cjs --projects
+```
+
 <a id="a25-search"></a>
 
 ## Find a team task by title and assigned role

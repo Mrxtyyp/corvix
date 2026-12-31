@@ -4,6 +4,28 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="a26-projects"></a>
+
+## 同名协作任务与跨项目搜索
+
+[#262](https://github.com/iquhe/corvix/issues/262) · [#263](https://github.com/iquhe/corvix/issues/263) · [c684e60](https://github.com/iquhe/corvix/commit/c684e60ee9abb424edc690750f197f6b09313513) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52902162171)
+
+- [全局搜索](../assets/desk-project-search.png)中输入 `导出 架构`，区分商城和门店的两个“订单导出”。加入 `门店` 后仅保留对应任务，回车打开后核对需求。项目、标题和岗位的词序不限，关键词必须来自同一任务。直接匹配优先，共用 80 条上限。
+- 在[收件箱](../assets/desk-project-inbox.png)选择商城的同名任务，核对显示内容和待办总数。标题不重复时保留原来的行高和信息。项目也同名时，显示足以区分的任务编号前缀。它用于查找和识别，实际跳转和批准仍绑定原任务。
+- 在[资料库](../assets/desk-project-library.png)输入 `门店` 查看该项目的记录。输入 `商城 发票` 无结果，不能用另一个项目的发票记录拼接匹配。输入 `架构 #15c209b` 定位同名目录下的任务。项目短名取自已加载的源目录末段。此功能不索引父目录、完整路径、对话或任务正文。
+- 本次只调整全局搜索、协作收件箱和资料库。任务中心内部搜索仍按标题和岗位查找。未更改工作流、权限、确认步骤、派发或计费。
+- Mac Computer Use 在隔离的 Electron 客户端操作上述流程。任务、项目和选择回执均为合成样例。另用自动化脚本核对窄窗口、输入法组合态、跳转、草稿保留及无意外命令。没有实测 Windows 物理设备或真实模型。
+- Mac 全量 1,209 项通过，8 项 Windows 专属跳过。Windows x64 运行器通过 123 项 Node 测试和 7 项打包检查。测试开发工程师和技术架构师独立复核通过。[首轮 Windows 运行](https://github.com/iquhe/corvix/actions/runs/52900894636)在 MSI 安装步骤未返回，已于相同提交完整复跑通过后取消。
+- “独立空间”是没有可显示项目名时的提示，查找时使用标题、岗位或显示的短编号。任务列表重新排序或筛选不改变标记。新增、移除同名任务时请以当前显示为准。
+
+复测时在构建后运行以下命令。加入 `--manual` 可手动操作同一份隔离演示数据。
+
+```sh
+node --test test/palette-search.test.mjs
+node scripts/start.cjs test/palette-search.electron.cjs
+node scripts/start.cjs test/palette-search.electron.cjs --projects
+```
+
 <a id="a25-search"></a>
 
 ## 按标题与岗位组合搜索协作任务
