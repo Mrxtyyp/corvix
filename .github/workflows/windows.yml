@@ -8,6 +8,25 @@ permissions:
   contents: read
 
 jobs:
+  recovery:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22.14.0'
+          package-manager-cache: false
+      - name: 验证连续中断和默认请求超时后的单岗恢复
+        env:
+          CORVIX_TEST_LONG_RECOVERY: '1'
+        run: |
+          node scripts/windows/build-host.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test test/inbox-progress-recovery.test.mjs
+
   dialog:
     runs-on: windows-2025
     timeout-minutes: 4

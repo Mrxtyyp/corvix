@@ -1,4 +1,4 @@
-// 调度器关闭时真实保留在途操作。重开后只允许选中对话和手工核实，不能补发任何岗位请求。
+// 重开后允许选中对话、手工核实和取消补验预览。界面不能批准或补发任何岗位请求。
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -98,6 +98,7 @@ async function run() {
       if (r.type === 'read') return post({ data:live.data })
       if (r.type === 'skills' || r.type === 'canvas') return post({ [r.type]:{ id:r.id,kind:r.kind,list:[] } })
       if (['select','verify','refresh'].includes(r.type)) return live.child.send(r)
+      if (r.type === 'team' && ['prepare','cancel'].includes(r.action)) return live.child.send(r)
       unexpected.push(r.type)
     })
     live.child.on('message',post)
@@ -133,19 +134,56 @@ async function run() {
       win.setContentSize(720,680)
       await see(() => innerWidth <= 720)
       assert.ok(await js(() => [...document.querySelectorAll('.inbox-review')].every(el => el.scrollWidth <= el.clientWidth)))
-      for (const turn of active) {
-        trace('核实 ' + turn.role)
-        await js(() => [...document.querySelectorAll('.desk-inbox section button')].find(x => x.innerText.includes('批量导出')).click())
+      const verify = async turn => {
         await see(() => [...document.querySelectorAll('button')].some(b => b.innerText.includes('核实进程与磁盘')))
         assert.equal(live.data.selected, turn.task)
         await js(() => [...document.querySelectorAll('button')].find(b => b.innerText.includes('核实进程与磁盘')).click())
         await until(() => !live.task().op)
         await open()
+      }
+      for (const turn of active) {
+        trace('核实 ' + turn.role)
+        await js(() => [...document.querySelectorAll('.desk-inbox section button')].find(x => x.innerText.includes('批量导出')).click())
+        await verify(turn)
         const remaining = await js(() => [...document.querySelectorAll('.desk-inbox section button')].find(x => x.innerText.includes('批量导出')).innerText)
         assert.match(remaining,/结果未知/)
-        if (turn === active[0]) assert.match(remaining,/1 个岗位待核实[\s\S]*技术架构师[\s\S]*核实结果/)
-        else assert.doesNotMatch(remaining,/岗位待核实|先核实|核实结果/)
+        if (turn === active[0]) {
+          assert.match(remaining,/1 个岗位待核实/)
+          const name = live.data.agents.find(a => a.id === people[active[1].role].id).name
+          assert.ok(remaining.replace(/\s/g,'').includes(name+'核实结果'))
+          if (process.env.CX_SHOTS) {
+            // 只截收件箱，原对话可能含本机路径和临时进程号。
+            win.setContentSize(720,860)
+            await see(() => innerHeight >= 840 && document.querySelector('.desk-inbox .desk-scroll').scrollHeight <= document.querySelector('.desk-inbox .desk-scroll').clientHeight)
+            await wait(250)
+            const rect = await js(() => {
+              const { x,y,width,height } = document.querySelector('.desk-inbox').getBoundingClientRect()
+              return { x:Math.ceil(x), y:Math.ceil(y), width:Math.floor(width), height:Math.floor(height) }
+            })
+            fs.writeFileSync(path.join(process.env.CX_SHOTS,'desk-inbox-recovery.png'), (await wc.capturePage(rect)).toPNG())
+            win.setContentSize(720,680)
+          }
+        } else assert.doesNotMatch(remaining,/岗位待核实|先核实|核实结果/)
       }
+      // 另一任务中测试已经通过。核实架构退出后，从同一卡片打开补验，只有原架构岗可以被选中。
+      const row = () => live.data.teams.find(x => x.turns.some(t => t.verdict === '通过'))
+      const pending = row().turns.find(x => x.active)
+      assert.equal(pending.role, 'arch')
+      const pick = () => js(() => [...document.querySelectorAll('.desk-inbox section button')].find(x => x.innerText.includes('导出分页')).click())
+      await pick()
+      await verify(pending)
+      await pick()
+      await see(() => [...document.querySelectorAll('button')].some(b => b.innerText.includes('预览派发 · 1 岗')))
+      await js(() => [...document.querySelectorAll('button')].find(b => b.innerText.includes('预览派发 · 1 岗')).click())
+      await see(() => !!document.querySelector('dialog[open] .tc-consent'))
+      assert.deepEqual(row().preview.packets.map(p => [p.role,p.access]), [['arch','read']])
+      const labels = await js(() => [...document.querySelectorAll('dialog[open] .tc-consent b')].map(b => b.innerText))
+      assert.equal(labels.length, 1)
+      assert.ok(labels[0].includes(live.data.agents.find(a => a.id === people.arch.id).name) && labels[0].includes('只读'))
+      await js(() => [...document.querySelectorAll('dialog[open] button')].find(b => b.innerText.trim()==='取消').click())
+      await until(() => !row().preview)
+      await see(() => !document.querySelector('dialog[open]'))
+      trace('单岗补验预览已取消')
     }
     assert.equal(seen.length,before)
     assert.deepEqual(unexpected,[])
