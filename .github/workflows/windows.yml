@@ -8,6 +8,29 @@ permissions:
   contents: read
 
 jobs:
+  acceptance:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22.14.0'
+          package-manager-cache: false
+      - name: 编译离线宿主
+        id: host
+        run: node scripts/windows/build-host.cjs
+      - name: 验证直接换绑、待删除和跨服务检测保护
+        run: node --test --test-name-pattern="解锁后直接|读不到时解除绑定|待删除的旧条目|只有另一个服务" test/locked-keys.test.mjs
+      - name: 验证普通协作与工作流的验收状态
+        if: ${{ !cancelled() && steps.host.outcome == 'success' }}
+        run: node --test --test-name-pattern="暂存或提交的是另一份内容|验收时暂存区就有另一份内容|Git 里已经删掉" test/team-ending.test.mjs
+      - name: 验证提交中删除文件但磁盘保留同名文件
+        if: ${{ !cancelled() && steps.host.outcome == 'success' }}
+        run: node --test test/acceptance-index-removal.test.mjs test/acceptance-batch.test.mjs
+
   project-isolation:
     runs-on: windows-2025
     timeout-minutes: 10
