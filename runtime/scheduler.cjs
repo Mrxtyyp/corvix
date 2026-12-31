@@ -1042,14 +1042,18 @@ function blockDB(t, point) {
 }
 // 包装进程正常结束不代表整个进程组都已退出。只保存本轮核实所需的标识和退出码，
 // 不把模型原文、stdout、命令参数等额外写进任务。协作结论仍要由最后一条完整回复给出。
-function canSettleTeam(t) {
+function canSettleChat(t) {
   const op = t.op
-  return op.turnInfo && op.consumed && !op.stopping && !op.unverified && !t.issue && !t.scanError &&
+  // 普通 Codex 对话也会遇到辅助进程晚退。只复用本轮已受理且已结束的同一会话回执，
+  // 不根据回答文字或进程消失推断成功；重启仍需人工核实。
+  const conversation = op.kind === 'chat' && op.tool?.name === 'codex' &&
+    op.turn && op.session && op.session === t.chat?.thread?.id
+  return (op.turnInfo || conversation) && op.consumed && !op.stopping && !op.unverified && !t.issue && !t.scanError &&
     (op.tool.name !== 'codex' || (op.delivered && op.settled))
 }
 function teamExit(t, receipt) {
   const op = t.op
-  if (!canSettleTeam(t)) return
+  if (!canSettleChat(t)) return
   const done = receipt?.done
   if (receipt?.code !== 0 || receipt.signal || done?.code !== 0 || done.signal || done.failed || done.stopped) return
   return {
@@ -1059,7 +1063,7 @@ function teamExit(t, receipt) {
 }
 function sameDelivery(t, saved) {
   const op = t.op
-  if (!canSettleTeam(t) ||
+  if (!canSettleChat(t) ||
       saved.task !== t.id || saved.id !== op.id || saved.generation !== op.generation ||
       saved.version !== t.versions.length || saved.hash !== t.versions.at(-1)?.hash ||
       saved.code !== 0 || saved.signal || saved.toolExit !== 0) return false

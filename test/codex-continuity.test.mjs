@@ -120,3 +120,46 @@ test('旧接口拒绝中断时，重复停止只请求一次，退出后仍可�
   assert.equal(items(w,'assistant').at(-1).text, '好了')
   assert.equal(h.calls().filter(c => c.rpc === 'turn/start').length, 2)
 })
+
+// Windows 作业宿主会等待整棵树退出。这里针对 macOS 包装进程先退出的窗口，用既有替身精确控制收尾时机。
+for (const scene of ['正常收尾','重启待核实','版本变化','失败回执']) {
+  test('普通对话进程组晚退 · ' + scene, { skip: process.platform === 'win32' }, async t => {
+    const h = harness(t, {vars:{ FAKE_CODEX_APP: scene === '失败回执' ? 'team-drain-fail' : 'team-drain' }})
+    const repo = makeRepo(t)
+    let w = h.launch()
+    await w.ready()
+    await w.command('open-repo', {path:repo})
+    await w.command('new', {item:'chat', path:repo})
+    await w.command('chat-grant', {bind:w.data.chatTarget.bind})
+    const release = () => fs.writeFileSync(path.join(h.dir,'release-check'), '')
+    try {
+      await w.command('chat-send', {text:'只读核对'})
+      await until(() => w.task().op?.observation?.group === true)
+      const { id, generation, teamExit } = w.task().op
+      const valid = scene !== '失败回执'
+      assert.equal(!!teamExit, valid)
+      assert.equal(w.task().operations.length, 0)
+      if (scene === '重启待核实') {
+        await w.close()
+        w = h.launch()
+        await w.ready()
+        await w.command('verify', { generation:generation+1 }, /占用已改变/)
+        await w.command('verify')
+        assert.equal(w.task().op.id, id)
+      }
+      if (scene === '版本变化') fs.appendFileSync(path.join(w.task().repo.workspace, 'orders.csv'), 'B,2\n')
+      release()
+      if (scene !== '正常收尾') {
+        await until(() => w.task().op?.observation?.group === false)
+        assert.equal(w.task().operations.length, 0)
+        await w.command('verify')
+      }
+      await idle(w)
+      const ok = scene === '正常收尾' || scene === '重启待核实'
+      assert.equal(w.task().operations.length, 1)
+      assert.equal(w.task().operations[0].phase, ok ? '正常退出' : '已核实退出 · 原结果未知')
+      if (ok) assert.equal(w.task().operations[0].toolExit, 0)
+      assert.equal(h.calls().filter(c => c.rpc === 'turn/start').length, 1)
+    } finally { release() }
+  })
+}
