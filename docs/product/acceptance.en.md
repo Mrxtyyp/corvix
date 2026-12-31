@@ -4,6 +4,26 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a26-overview"></a>
+
+## Find team tasks by project in the inbox
+
+[#264](https://github.com/iquhe/corvix/issues/264) · [f760f18](https://github.com/iquhe/corvix/commit/f760f18d5adc8bf416c108a0f2b4ca2cff35d516) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52905205083) · [Expanded project tasks](../assets/desk-project-overview.png)
+
+- Open 收件箱 → 项目 (Inbox → Projects). Each team task counts once even when several roles run in parallel. Approvals take priority. Tasks awaiting verification appear under Exceptions. The existing 待我处理 (Needs my attention) tab includes these, so its total may differ from the Pending column.
+- Completed, closed and manually terminated tasks are excluded. An accepted task that the scheduler flags as changed still appears under Exceptions. Projects with identical names are grouped by source and numbered for display. Records without a project name are grouped under 独立空间 (Independent space).
+- Click a nonzero count. A single match opens through the existing inbox navigation checks. Multiple matches expand in place. Opening a task requires a current selection receipt and does not approve, retry or dispatch work. Navigation is disabled while disconnected. Finish or cancel a new team form before switching tasks.
+- On a Mac, Computer Use opened identically named tasks from two projects, an exception and a running task, and verified draft protection. A separate loopback test restarted the scheduler with four roles awaiting verification across three tasks. Checking the roles and canceling the retry preview sent no duplicate requests.
+- macOS passed 1,216 tests and skipped eight Windows-specific tests. Windows x64 CI passed 130 Node tests and seven packaging checks. Both independent reviewers cleared the candidate. Client validation used synthetic projects without paid model calls or physical Windows hardware. Exceptions follow task creation order. Older records that lack a source directory identity use their path and may appear separately.
+
+Run these after building. Add `--manual` to the last command to interact with the sample window.
+
+```sh
+node --test test/project-overview.test.mjs test/inbox-progress.test.mjs test/task-inbox.test.mjs
+node scripts/start.cjs test/inbox-progress.electron.cjs
+node scripts/start.cjs test/project-overview.electron.cjs
+```
+
 <a id="a26-projects"></a>
 
 ## Identifying team tasks across projects

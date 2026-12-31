@@ -4,6 +4,26 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="a26-overview"></a>
+
+## 在收件箱按项目定位协作任务
+
+[#264](https://github.com/iquhe/corvix/issues/264) · [f760f18](https://github.com/iquhe/corvix/commit/f760f18d5adc8bf416c108a0f2b4ca2cff35d516) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52905205083) · [展开项目待办](../assets/desk-project-overview.png)
+
+- 打开右侧「收件箱 → 项目」。同一任务有多个岗位时只计一次。优先处理等待批准的操作，待核实单列在异常中，其他待办归入待处理。待核实也属于「待我处理」，因此该页签的总数可能与“待处理”列的总和不同。
+- 已完成、已关闭和主动终止的任务不计入。已验收后版本发生变化且调度器报告失败的任务仍显示在异常列。按来源区分同名项目，列表中的序号只用于本次区分。没有项目名的记录统一列为独立空间。
+- 点击非零数字，单项直接进入原有收件箱定位流程，多项先原地展开，再选任务。切换期间仍核对任务和版本。工作台断连时入口禁用，查看或展开不会审批、重试或派发。编辑新协作计划时，先完成或取消当前表单。
+- 在 Mac 隔离窗口用 Computer Use 从商城的两项待办选中订单导出，再点击门店的唯一待办。核对这两项同名任务、异常任务和执行中任务，检查新建草稿仍保留。独立调度器回环测试重开后将四个待核实岗位归入三项任务，逐岗核实并取消补验预览，未重复派发。
+- Mac 全量通过 1,216 项，跳过 8 项 Windows 专属测试。Windows x64 CI 通过 130 项 Node 测试和 7 项打包检查。测试开发工程师和技术架构师分别独立复核通过。窗口样例使用合成数据，未使用真实用户项目、付费模型或实体 Windows 设备。异常按任务创建时间排列。缺少源目录身份的旧记录使用路径归组，可能与同项目的新记录分列。
+
+构建后运行以下命令。给最后一条追加 `--manual` 可以手动操作演示窗口。
+
+```sh
+node --test test/project-overview.test.mjs test/inbox-progress.test.mjs test/task-inbox.test.mjs
+node scripts/start.cjs test/inbox-progress.electron.cjs
+node scripts/start.cjs test/project-overview.electron.cjs
+```
+
 <a id="a26-projects"></a>
 
 ## 同名协作任务与跨项目搜索

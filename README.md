@@ -27,10 +27,11 @@ Corvix is a local-first desktop workbench. Set up a service or CLI once and pick
 - For duplicate task titles, the [inbox](docs/assets/desk-project-inbox.png), search results and library show the project name. When project names also match, search for the displayed code such as `#15c209b`. Filtering never dispatches a task. [Acceptance checks](docs/product/acceptance.en.md#a26-projects)
 - Browse runs by project in 会话 (Sessions). Inspect files and changes in 工作区 (Workspace), look up versions in 资料库 (Library) and edit templates in 自动化 (Automation).
 - The inbox separates pending, running, failed and unresolved work. The latest delivery shows formal results. Open the task center to read replies to separate questions.
+- **Inbox → Projects (收件箱 → 项目).** See running tasks, items awaiting action and exceptions by project. Click a count to open a single task or choose from several. A parallel review counts once. Items awaiting verification appear under exceptions. [Counting rules and checks](docs/product/acceptance.en.md#a26-overview)
 - If parallel reviews stop, follow the [inbox arrow](docs/assets/desk-inbox-recovery.png) to check each role. A process can exit with its result still unknown. Check the original conversation, worktree and bill before previewing who will retry. Canceling sends nothing. Confirming may incur another charge. [Recovery checks](docs/product/acceptance.en.md#a25-recovery)
 - Usage covers local runs, preparation requests and independent reviews. Missing charges are marked unknown. Check each canvas for generation costs and your account for official credit transactions.
 
-![Parallel reviews and the next role to check in the inbox](docs/assets/desk-inbox-progress.png)
+![Open the two pending tasks for one project in the inbox](docs/assets/desk-project-overview.png)
 
 *Screenshots use the macOS desktop build and isolated demo data. Model responses, costs and reviews are illustrative.*
 
