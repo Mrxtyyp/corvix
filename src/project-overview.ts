@@ -44,12 +44,14 @@ export function projectOverview(queue: Queue) {
 
   // 同名目录分开显示，编号不依赖最新任务的先后顺序。编号不用于选择或派发。
   const names = new Map<string, ProjectRow[]>()
+  const exceptionPriority = (view: TeamView) => queue.items.get(view.id)?.label === '待核实' ? 0 : 1
   for (const row of rows.values()) {
     const name = row.name.normalize('NFC').toLowerCase()
     const group = names.get(name) ?? []
     group.push(row)
     names.set(name, group)
     row.待处理.sort((a,b) => queue.items.get(a.id)!.priority - queue.items.get(b.id)!.priority)
+    row.异常.sort((a,b) => exceptionPriority(a) - exceptionPriority(b))
   }
   for (const group of names.values()) {
     if (group.length < 2) continue

@@ -58,6 +58,7 @@ async function run() {
       ['15c209a2','同步库存','/Users/demo/工作/华东/orders','华东仓库'],
       ['15c209b4','同步库存','/Users/demo/工作/华南/orders','华南仓库'],
       ['880a0203','报表导入','/Users/demo/'+'演示项目'.repeat(18),'长名称'],
+      ['794ff8a3','发布前检查','/Users/demo/agent-spaces/hidden123','逐项核对更新清单'],
     ]
     tasks.length = 0
     for (const [id, title, source, goal] of cases) {
@@ -124,6 +125,12 @@ async function run() {
       assert.match(both[0],/商城/)
       assert.match(both[1],/门店/)
       await shot('search')
+      const spaces = await query('独立空间 架构 检查')
+      assert.equal(spaces.length,1)
+      assert.ok(['发布前检查','独立空间','技术架构师'].every(s=>spaces[0].includes(s)))
+      await shot('independent')
+      assert.deepEqual(await query('独立空间 订单'),[])
+      assert.deepEqual(await query('hidden123'),[])
       assert.deepEqual(await query('订单导出').then(a=>a.map(s=>s.includes('门店'))),[false,true])
       assert.deepEqual(await query('  架构　商城 导出 '),[both[0]])
       assert.equal((await query('门店')).length,2)
@@ -137,7 +144,7 @@ async function run() {
       await js(()=>document.querySelector('.desk-palette input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})))
       await see(()=>document.querySelector('.tc-copy')?.textContent==='门店订单 · 核对行序')
       if (!await js(()=>!!document.querySelector('.desk-inbox'))) await click('[aria-label="收件箱"]')
-      await see(()=>document.querySelectorAll('.desk-inbox section button').length===6)
+      await see(()=>document.querySelectorAll('.desk-inbox section button').length===7)
       const inbox = await rows('.desk-inbox section button')
       assert.ok(inbox[0].includes('商城') && inbox[1].includes('门店'))
       assert.ok(!inbox[2].includes('门店'),'不重名时不增加项目提示')
@@ -162,6 +169,11 @@ async function run() {
       assert.deepEqual(await library('商城 发票'),[])
       assert.deepEqual(await library('架构 门店 订单'),[records[1]])
       assert.deepEqual(await library('华南'),[])
+      const independent = await library('架构 检查 独立空间')
+      assert.equal(independent.length,1)
+      assert.match(independent[0],/发布前检查/)
+      assert.match((await rows('.desk-record > small'))[0],/独立空间/)
+      assert.deepEqual(await library('hidden123'),[])
       win.setContentSize(720,620)
       await see(()=>innerWidth<=720)
       await library('演示项目')

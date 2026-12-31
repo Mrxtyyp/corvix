@@ -51,10 +51,10 @@ export function teamProjects(queue: Queue) {
   return projects
 }
 
-// 只允许同一条记录的标题、项目短名及已分配岗位名参与匹配。
+// 只在匹配时回退到展示名，避免改变同名项目的分组和编号。
 export function matchTask(task: Task, words: string[], project?: Project) {
   const title = fold(task.title)
-  const name = fold(project?.name ?? projectName(task))
+  const name = fold((project?.name ?? projectName(task)) || '独立空间')
   const roles = new Set<string>()
   let byProject = false
   for (const word of words) {

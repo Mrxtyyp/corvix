@@ -41,6 +41,31 @@ test('同一项目同一任务只计一次，平行岗位和重复摘要不会�
   assert.deepEqual(result[0].异常,[])
 })
 
+test('各项目异常中待核实优先，两组各自保持队列顺序，审批仍优先于核实', () => {
+  const failed = (id, source) => task(id,source,{status:'失败',stage:''})
+  function unknown(id, source) {
+    const row = task(id,source,{status:'待审批',stage:''})
+    row.active('qa','执行结果未知')
+    return row
+  }
+  const other = '/Users/demo/仓库'
+  const approval = unknown('approval')
+  approval.active('arch','等待操作审批',true)
+  const queue = taskQueue(data(
+    failed('f2'), failed('other-f',other), unknown('other-u',other),
+    unknown('u2'), task('dispatch'), failed('f1'), approval,
+    task('retry',undefined,{status:'失败',stage:'retry'}), unknown('u1'),
+  ))
+  assert.equal(queue.items.get('u2').label,'待核实')
+  assert.equal(queue.items.get('retry').label,'待核实')
+  assert.equal(queue.items.get('f2')?.label,undefined)
+  assert.equal(queue.items.get('approval').label,'待批准')
+  const rows = projectOverview(queue)
+  assert.deepEqual(rows.map(row=>ids(row.异常)),[['u2','retry','u1','f2','f1'],['other-u','other-f']])
+  assert.deepEqual(ids(rows[0].待处理),['approval','dispatch'])
+  assert.equal(inboxTarget(queue,'approval').task,'approval-arch')
+})
+
 test('审批与待核实同时出现先定位审批，核实后重新归类，旧回执不能带走新任务', () => {
   const a = task('a',undefined,{status:'待审批',stage:''})
   a.active('qa','执行结果未知')

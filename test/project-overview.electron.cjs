@@ -30,6 +30,7 @@ function samples() {
     ['商城','核对退款明细','待开始'], ['商城','订单导出','待开始'], ['商城','配送规则','执行中'], ['商城','补全发票记录','失败'],
     ['门店','订单导出','待开始'], ['门店','对账汇总','执行中'], ['门店','库存预警','执行中'],
     ['移动端','修复列表滚动','失败'], ['文档中心','整理更新日志','执行中'], ['文档中心','示例校对','已完成'],
+    ['商城','核对退款回执','失败'],
   ]
   const tasks = rows.map(([name,title],i) => ({
     id:'task-'+i, title, rev:1, type:'repo', goal:name+' · '+title,
@@ -39,8 +40,10 @@ function samples() {
   const teams = tasks.map(({id},i) => {
     const status=rows[i][2]
     return { id, status, rev:'r1', stage:status==='待开始'?'dev':'', roles:['dev'], round:1, turns:[],
-      label:{待开始:'等待确认计划',执行中:'开发进行中',失败:'工作树待核实',已完成:'已验收'}[status] }
+      label:{待开始:'等待确认计划',执行中:'开发进行中',失败:'验收后版本变化',已完成:'已验收'}[status] }
   })
+  // 较早的失败需要核实，较新的失败没有在途操作。顺序必须由待办分类决定。
+  Object.assign(teams.at(-1), {stage:'retry', label:'执行结果待核实'})
   return { epoch:1,serial:1,history:0,tasks,teams,agents,settings:{profiles:[],executor,cliCatalog:[{...executor,id:'codex',models:[]}]}}
 }
 
@@ -88,10 +91,23 @@ async function run() {
       await new Promise(done=>win.once('closed',done))
     } else {
       await show()
-      assert.deepEqual(await js(()=>[...document.querySelectorAll('.project-group')].map(row=>[...row.querySelectorAll('.project-line > :not(b)')].map(el=>el.textContent))),[['1','2','1'],['2','1','0'],['0','0','1'],['1','0','0']])
+      assert.deepEqual(await js(()=>[...document.querySelectorAll('.project-group')].map(row=>[...row.querySelectorAll('.project-line > :not(b)')].map(el=>el.textContent))),[['1','2','2'],['2','1','0'],['0','0','1'],['1','0','0']])
+      await click(cell('商城','异常'))
+      await see(()=>document.querySelectorAll('.project-group section button').length===2)
+      assert.deepEqual(await js(()=>[...document.querySelectorAll('.project-group section button')].map(b=>
+        [b.querySelector('.badge').textContent,b.querySelector('b').textContent])),[['待核实','核对退款回执'],['失败','补全发票记录']])
+      assert.deepEqual(selected,[])
+      if(process.env.CX_SHOTS) {
+        await wait(350)
+        fs.writeFileSync(path.join(process.env.CX_SHOTS,'desk-project-verify.png'),(await wc.capturePage()).toPNG())
+      }
+      await click('.project-group section button')
+      await see(()=>document.querySelector('.tc-copy')?.textContent==='商城 · 核对退款回执')
+      assert.deepEqual(selected,['task-10'])
+      await show()
       await click(cell('商城','待处理'))
       await see(()=>document.querySelectorAll('.project-group section button').length===2)
-      assert.deepEqual(selected,[])
+      assert.deepEqual(selected,['task-10'])
       assert.ok(await js(()=>[...document.querySelectorAll('.project-group section button')].every(b=>b.textContent.includes('订单导出') || b.textContent.includes('核对退款明细'))))
       if(process.env.CX_SHOTS) {
         await wait(350)
@@ -108,7 +124,7 @@ async function run() {
       await show()
       await click(cell('商城','执行中'))
       await see(()=>document.querySelector('.tc-copy')?.textContent==='商城 · 配送规则')
-      assert.deepEqual(selected,['task-1','task-4','task-7','task-2'])
+      assert.deepEqual(selected,['task-10','task-1','task-4','task-7','task-2'])
       await click('[aria-label="新建协作"]')
       await see(()=>!!document.querySelector('.tc-plan input'))
       await js(()=>document.querySelector('.tc-plan input').focus())
@@ -143,7 +159,7 @@ async function run() {
       wc.send('projection',{lost:true})
       await see(s=>[...document.querySelectorAll(s)].every(b=>b.disabled),cells)
       await click(cell('门店','待处理'))
-      assert.equal(selected.length,4)
+      assert.equal(selected.length,5)
     }
     assert.deepEqual(unexpected,[])
     console.log('项目概览窗口检查完成',process.platform,'定位次数',selected.length,'意外命令',unexpected.length)

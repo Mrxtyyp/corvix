@@ -92,6 +92,30 @@ test('项目、标题和岗位在同一任务内组合，项目可单独检索�
   assert.deepEqual(extraTeams(q,'门店',new Set([store.id]),1).map(r=>r.id),[receipts.id])
 })
 
+test('独立空间可组合标题和岗位，保留空短名与展示编号，隐藏来源和内部编号', () => {
+  const rows = [make('empty001', ''), make('home0001', '/Users/demo'), make('space001', '/data/agent-spaces/uuid')]
+  const q = group(...rows, shop, other)
+  const projects = teamProjects(q)
+  const find = text => extraTeams(q, text, new Set(), paletteLimit, projects)
+  assert.deepEqual(find('架构 独立空间 导出'), rows.map(({ id, title }) =>
+    ({ id, title, hint: '技术架构师', byProject: true })))
+  const project = projects.get('space001')
+  assert.equal(project.name, '')
+  assert.equal(project.code, 'space0')
+  assert.deepEqual(find('独立空间 #space0').map(t => t.id), ['space001'])
+  for (const word of ['商城', '产品', 'Users', 'demo', 'data', 'agent-spaces', 'uuid', 'space001', 'space0']) {
+    assert.deepEqual(find('独立空间 订单 ' + word), [], word)
+  }
+})
+
+test('资料库按独立空间匹配无短名记录，标题直接命中优先', () => {
+  const task = { ...make('record'), team: undefined }
+  assert.deepEqual(matchTask(task, ['独立空间']), { hint: '', byProject: true })
+  assert.equal(matchTask(task, ['独立空间', '架构']), undefined)
+  assert.equal(matchTask(shop, ['独立空间']), undefined)
+  assert.deepEqual(matchTask({ ...task, title: '独立空间说明' }, ['独立空间']), { hint: '' })
+})
+
 test('资料库可筛选普通项目记录，协作岗位仅匹配本条任务的已分配名称', () => {
   const t = { ...shop, team:undefined }
   assert.ok(matchTask(t, ['商城','导出']))
