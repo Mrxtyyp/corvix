@@ -2,9 +2,14 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
-const { requireThat: guard, identity } = require('./repository.cjs')
+const { requireThat: guard, identity, sha } = require('./repository.cjs')
 const { role } = require('./settings.cjs')
 const { unresolved } = require('./consult.cjs')
+
+// 决定岗位怎么工作的设置。只改名称、说明和图标不算换了岗位，进行中的任务照常继续。
+const WORK = ['prompt', 'access', 'commands', 'directory', 'sourceId', 'plain']
+const workMark = (a) => sha(JSON.stringify([...WORK.map((k) => a[k] ?? null), Object.entries(a.executor ?? {}).sort(([x], [y]) => (x < y ? -1 : 1)), (a.skills ?? []).map((s) => [s.id, s.hash])]))
+const KEEP = 20
 
 function create({ db, root, settings, skills, exposed, open }) {
   const one = db.prepare('SELECT body FROM agents WHERE id=?')
@@ -80,7 +85,12 @@ function create({ db, root, settings, skills, exposed, open }) {
       const data = normalize(req.profile)
       guard(!list.some((a) => a.id !== old?.id && a.name.toLowerCase() === data.name.toLowerCase()), '同名智能体已存在，请换一个名称')
       // 编辑不重写旧对话的上下文、模型或授权。停用再启用同一配置时可继续原会话。
-      next = { ...data, id: old?.id ?? randomUUID(), version: randomUUID(), enabled: old?.enabled ?? true }
+      // 改回以前用过的设置就沿用当时的版本号，那时开始的任务可以接着做。只存设置的摘要，不存旧提示词。
+      const mark = workMark(data)
+      const versions = old ? { ...old.versions, [workMark(old)]: old.version } : {}
+      const version = versions[mark] ?? randomUUID()
+      delete versions[mark]
+      next = { ...data, id: old?.id ?? randomUUID(), version, versions: Object.fromEntries(Object.entries(versions).slice(-KEEP)), enabled: old?.enabled ?? true }
     }
     next.rev = (old?.rev ?? 0) + 1
     next.updatedAt = Date.now()
@@ -95,11 +105,16 @@ function create({ db, root, settings, skills, exposed, open }) {
       throw e
     }
   }
-  function available(link) {
-    const a = get(link.id)
+  // 岗位现在的设置，不管任务里记的是哪个版本。
+  function usable(id) {
+    const a = get(id)
     guard(a.enabled, '智能体已停用。历史对话可查看，启用后可继续。')
-    guard(a.version === link.version, '岗位配置已更新，请从智能体中心开始新对话。原记录仍可查看。')
     guard(!exposed(JSON.stringify(a)), '智能体配置含有已保存的密钥，请先编辑')
+    return a
+  }
+  function available(link) {
+    const a = usable(link.id)
+    guard(a.version === link.version, '岗位配置已更新，请从智能体中心开始新对话。原记录仍可查看。')
     return a
   }
   function sourceFor(a) {
@@ -113,6 +128,6 @@ function create({ db, root, settings, skills, exposed, open }) {
     guard(source.id === a.sourceId && source.path === a.directory && !!source.plain === a.plain, '工作目录身份或类型已变化，请重新编辑智能体')
     return source
   }
-  return { all, change, available, checked, sourceFor }
+  return { all, change, usable, available, checked, sourceFor }
 }
 module.exports = { create }

@@ -35,9 +35,15 @@ test('传统失败重试和缺少有效记录的失败重试待核实，无可�
   const expected = { label: '待核实', priority: 1 }
   assert.deepEqual(classify({ status, stage: 'retry' }), expected)
   assert.deepEqual(classify({ status, next: [retry], turns: [] }), expected)
-  for (const label of ['进度待核实', '工作树待核实', '岗位要求返工 · 已到返工上限']) {
+  for (const label of ['进度待核实', '工作树待核实']) {
     assert.equal(classify({ status, label, back: false, next: [] }), null)
   }
+})
+
+test('返工次数用完时列入待我处理，由负责人决定', () => {
+  const view = { status: '待审批', stage: 'limit', capped: true, back: false, next: [], label: '岗位要求返工 · 已到返工上限' }
+  assert.deepEqual(classify({ ...view, rows: [{ id: 'n1', status: 'rework', pending: [] }] }), { label: '待决定', priority: 3 })
+  assert.deepEqual(classify({ ...view, label: '有问题待返工 · 已到返工上限' }), { label: '待决定', priority: 3 })
 })
 
 test('看板失败时，重试项均正常退出并提问则待答复，非重试项不参与判断', () => {

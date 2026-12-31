@@ -25,6 +25,7 @@ import { Avatar } from './avatar'
 import { settleDraft } from './chat-drafts'
 import { applyPendingPick, pickSkill, SkillsPage, useLibrary, type PendingPick, type Pick } from './skills'
 import { CanvasPage, useBoards } from './canvas'
+import { flushAll } from './canvas-save'
 import { activeApproval, modelsOf, type Task, type Data, type Live, type Model, type Command } from './model'
 import logo from '../docs/assets/corvix-logo-origami-light.svg'
 import './tokens.css'
@@ -109,6 +110,7 @@ function App() {
   const [carry, setCarry] = useState<PendingPick>()
   const library = useLibrary(data?.selected ?? null, !!data && !lost)
   const boards = useBoards(!!data)
+  useEffect(() => window.workbench.onCanvasFlush?.(flushAll), [])
   const latest = useRef({ serial: 0, epoch: 0, request: '' })
   // 只消费本次创建命令的成功回执，其他任务的切换和刷新不能接走技能。
   const creatingWith = useRef<{ id: string; pick: PendingPick } | null>(null)

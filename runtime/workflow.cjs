@@ -1,7 +1,12 @@
 // 计划是协作主任务的快照。只根据已落库的决定和操作回执推导进度，渲染、刷新和恢复都不派发。
 const { requireThat: guard } = require('./repository.cjs')
 const { analyze } = require('./workflow-plan.cjs')
-const { progress } = require('./workflow-progress.cjs')
+const workflowProgress = require('./workflow-progress.cjs')
+const { accepted } = require('./snapshot.cjs')
+
+// 负责人没有采纳的返工意见，推导进度时按通过处理；原结论仍留在记录里。
+const progress = (nodes, turns, ...rest) =>
+  workflowProgress.progress(nodes, turns.map((o) => (o.overruled ? { ...o, verdict: '通过' } : o)), ...rest)
 
 const pin = (t) => ({ version: t.versions.length, hash: t.versions.at(-1).hash })
 const same = (t, p) => t.versions.length === p.version && t.versions.at(-1).hash === p.hash
@@ -19,6 +24,9 @@ function snapshot(input, exposed) {
   return { version: 1, title: input.name, nodes, approvals: [], resets: [] }
 }
 
+// 同一节点、同一岗位在本轮最后一次的结论。
+const latest = (turns, o) => turns.findLast((x) => x.round === o.round && x.node === o.node && x.role === o.role && !x.skipped) === o
+
 function board(t, rev, turns) {
   const { flow, closed, limit } = t.team
   const round = flow.resets.length + 1
@@ -35,9 +43,12 @@ function board(t, rev, turns) {
   }
   if (closed?.accepted === false) return state('失败', '负责人已终止')
   if (t.issue || t.scanError) return state('失败', '工作树待核实')
-  if (closed) return same(t, closed) ? state('已完成', '已验收') : state('失败', '验收后版本变化')
+  if (closed) return accepted(t) ? state('已完成', '已验收') : state('失败', '验收后版本变化')
   const back = round <= limit
-  const repair = (why) => back ? state('待审批', why, { back }) : state('失败', why + ' · 已到返工上限', { back })
+  // 返工次数用完不等于失败：由负责人决定追加一轮，或核对后不采纳返工意见。
+  const capped = !back && turns.length > 0
+  const repair = (why, disputed) => back ? state('待审批', why, { back }) :
+    state('待审批', why + ' · 已到返工上限', { back, capped: true, stage: 'limit', ...(disputed ? { disputed } : {}) })
   if (!same(t, base)) {
     // 开发可能先写入获批的补丁再提问。退出时核实的版本只能用于续答该节点，
     // 不算交付；一旦此后又有改动，仍按外部漂移处理，不能放行下游。
@@ -51,9 +62,11 @@ function board(t, rev, turns) {
     }
     return repair('工作树版本已变化，请重新核实')
   }
-  if (rows.some((r) => r.status === 'rework')) return repair('岗位要求返工')
+  const rework = rows.filter((r) => r.status === 'rework').map((r) => r.id)
+  if (rework.length) return repair('岗位要求返工', turns.filter((o) => o.round === round && !o.skipped && !o.overruled &&
+    o.kind === 'check' && o.verdict === '返工' && rework.includes(o.node) && latest(turns, o)).map((o) => o.id))
   const gate = rows.find((r) => r.status === 'approval')
-  if (gate) return state('待审批', '等待人工确认', { gate: gate.id, back })
+  if (gate) return state('待审批', '等待人工确认', { gate: gate.id, back, capped })
 
   // 写入独占交付工作树。只读分支共享同一版材料，每个角色同批只执行一次。
   const ready = rows.filter((r) => r.pending.length)
@@ -73,7 +86,7 @@ function board(t, rev, turns) {
   const begun = turns.length || flow.approvals.length
   return state(retry ? '失败' : begun ? '待审批' : '待开始',
     retry ? '核实上次结果后重试' : next.length > 1 ? '可并行派发' : '等待派发',
-    { next, back: !!begun && back, write: !!write })
+    { next, back: !!begun && back, capped, write: !!write })
 }
 
 function decide(t, view, req, text, exposed) {
@@ -105,7 +118,8 @@ function context(flow, node, view) {
     if (parent.kind === 'approval') return parent.needs.forEach(add)
     for (const role of parent.roles) {
       const turn = view.turns.findLast((o) => o.round === view.round && o.node === id && o.role === role && !o.skipped)
-      if (turn?.summary) lines.push(parent.title + ' · ' + role + '\n' + turn.summary)
+      if (turn?.summary) lines.push(parent.title + ' · ' + role + '\n' + turn.summary +
+        (turn.overruled ? '\n负责人核对后没有采纳上面的返工意见 · ' + turn.overruled : ''))
     }
   }
   node.needs.forEach(add)

@@ -18,12 +18,15 @@ import { partialReply } from './reply-draft'
 import { useReplyDraft, type Submit } from './use-reply-draft'
 import { ReplyQuestions } from './reply-questions'
 import { ReviewFiles } from './task-center-files'
+import { StaleMembers } from './stale-members'
+import { Overrules, RoundLimit } from './round-limit'
 import { when } from './sidebar'
+import { dropDraft, useFormDraft, useSavedDraft } from './form-drafts'
 
 const jobs = ['dev', 'qa', 'arch'] as const
 const names = { dev: '开发', qa: '测试', arch: '架构复核', analyst: '需求分析' }
 const icons = { dev: Code2, qa: ShieldCheck, arch: Layers, analyst: ListChecks }
-const stages = { dev: '预览开发任务', repair: '预览返工要求', retry: '预览同轮重试', check: '预览复验材料', reply: '预览答复', accept: '确认验收', '': '' }
+const stages = { dev: '预览开发任务', repair: '预览返工要求', retry: '预览同轮重试', check: '预览复验材料', reply: '预览答复', accept: '确认验收', limit: '', '': '' }
 const filters = ['全部', '待开始', '执行中', '待审批', '已完成', '失败']
 const color = (v: string) => v === '已完成' ? 'green' : v === '失败' ? 'red' : v === '待审批' ? 'yellow' : ''
 
@@ -281,18 +284,31 @@ export function TaskCenter({ inboxTask, launch, consumed, goalCreated, drafts, c
   </main>
 }
 
+type PlanForm = { title: string; goal: string; note: string; checks: string; limit: number; clean: boolean; picked: Record<'dev' | 'qa' | 'arch', string> }
+const planKey = 'team-plan'
 function Plan({ list, unavailable, off, pending, hint, submit, created, cancel }: {
   unavailable: Map<string, string>
   list: AgentProfile[]; off: boolean; pending: boolean; hint: string; submit: Submit; created: (d: Data) => void; cancel: () => void
 }) {
-  const [title, setTitle] = useState('')
-  const [goal, setGoal] = useState('')
-  const [note, setNote] = useState('')
-  const [checks, setChecks] = useState('')
-  const [limit, setLimit] = useState(1)
-  const [clean, useHead] = useState(false)
+  // 切到别的页面、返回或取消都不清空，再打开时接着填。
+  const { saved, forget } = useSavedDraft<PlanForm>(planKey)
   const ready = list.filter(a => !unavailable.get(a.id))
-  const [picked, set] = useState(() => suggest(ready))
+  const [initial] = useState<PlanForm>(() => ({ title: '', goal: '', note: '', checks: '', limit: 1, clean: false, picked: suggest(ready) }))
+  const start = saved ?? initial
+  const [title, setTitle] = useState(start.title)
+  const [goal, setGoal] = useState(start.goal)
+  const [note, setNote] = useState(start.note)
+  const [checks, setChecks] = useState(start.checks)
+  const [limit, setLimit] = useState(start.limit)
+  const [clean, useHead] = useState(start.clean)
+  // 草稿里的岗位可能已经停用或移除，留空让用户重新选。
+  const [picked, set] = useState(() => Object.fromEntries(jobs.map((job) =>
+    [job, list.some((a) => a.id === start.picked[job]) ? start.picked[job] : ''])) as PlanForm['picked'])
+  useFormDraft<PlanForm>(planKey, { title, goal, note, checks, limit, clean, picked }, initial)
+  const clear = () => {
+    setTitle(''); setGoal(''); setNote(''); setChecks(''); setLimit(initial.limit); useHead(false); set(initial.picked)
+    forget()
+  }
   const dev = ready.find(a => a.id === picked.dev)
   const restricted = jobs.some(job => picked[job] && !ready.some(a => a.id === picked[job]))
   const conditions = checks.split('\n').map((s) => s.trim()).filter(Boolean)
@@ -304,10 +320,11 @@ function Plan({ list, unavailable, off, pending, hint, submit, created, cancel }
       const a = list.find((p) => p.id === picked[role])
       return a ? [[role, { id: a.id, rev: a.rev }]] : []
     }))
-    submit('create', { title, goal, note, conditions, limit, people, withoutChanges: clean }, created)
+    submit('create', { title, goal, note, conditions, limit, people, withoutChanges: clean }, (d) => { dropDraft(planKey); created(d) }, () => dropDraft(planKey))
   }
   return <>
     <div className="ac-scroll"><div className="ac-editor tc-plan">
+      {saved && <p className="row" role="status">已恢复上次没有创建的内容。<button className="link" disabled={off} onClick={clear}>清空重填</button></p>}
       <section>
         <label>任务名称<input readOnly={off} value={title} {...lengths.field('title')} onChange={(e) => setTitle(e.target.value)} placeholder="例如，订单明细导出" /></label>
         <label>需求<textarea readOnly={off} rows={3} value={goal} {...lengths.field('goal')} onChange={(e) => setGoal(e.target.value)} placeholder="让团队完成什么工作，交付哪些文件？" /></label>
@@ -501,6 +518,8 @@ function Detail({ focus, view, tasks, data, submit, open, off, send, action }: {
       </div>
       {focus && <ReplyQuestions task={parent} view={view} open={open} disabled={disabled || !!preview} />}
       {parent.issue && <p>{parent.issue}</p>}
+      <StaleMembers team={team} view={view} off={off || !!preview} submit={submit} />
+      <RoundLimit task={parent} view={view} off={disabled || !!preview} outage={data.outage} submit={submit} />
       {live.some((x) => x.phase === '等待进程组退出') && <small>回执已保存。进程全部退出后，系统会自动核对交付版本。</small>}
       {live.map((x) => <button key={x.id} disabled={off} onClick={() => open(x.task, 'chat')}>{member(x.role).title} · {
         x.pending ? '查看审批请求' : x.phase === '等待进程组退出' ? '查看收尾进度' :
@@ -529,7 +548,7 @@ function Detail({ focus, view, tasks, data, submit, open, off, send, action }: {
           </select>
           <textarea ref={box} rows={2} aria-invalid={tooLong || undefined} value={text}
             onChange={(e) => { replace(undefined); change(e.target.value) }}
-            placeholder={to ? '仅发送这条消息，独立只读咨询' : replying ? '填写给复验岗位的答复' : stage === 'reply' ? '答复开发提出的问题' : stage === 'accept' ? view.round <= team.limit ? '填写返工要求，或选择 @ 岗位单独提问' : '已到返工上限，可选择 @ 岗位单独提问' : '补充要求，或选择 @ 岗位单独提问'} />
+            placeholder={to ? '仅发送这条消息，独立只读咨询' : replying ? '填写给复验岗位的答复' : stage === 'reply' ? '答复开发提出的问题' : stage === 'accept' ? view.round <= team.limit ? '填写返工要求，或选择 @ 岗位单独提问' : '已到返工上限，可先追加一轮，或选择 @ 岗位单独提问' : stage === 'limit' ? '先在上方决定下一步，也可以选择 @ 岗位单独提问' : '补充要求，或选择 @ 岗位单独提问'} />
         </div>
         {source && replacement && <div role="alert" className="row">
           <span className="tc-copy">{replacement.forward
@@ -542,8 +561,8 @@ function Detail({ focus, view, tasks, data, submit, open, off, send, action }: {
         <div className="row">
           {!to && stage === 'accept' && view.round <= team.limit ?
             <button disabled={disabled || !!source || tooLong || !text.trim()} onClick={() => reply.prepare('return', { text, prepareRoles })}>预览返工要求</button> : <small>外发前可核对内容与接收方</small>}
-          <button className="end primary" disabled={disabled || !!source || tooLong || (!to && !stage) || (needsText && !text.trim())} onClick={prepare}>
-            {stage === 'accept' && !to ? <Check /> : <Send />}{to ? '预览消息' : stepLabel || '请选择岗位'}</button></div>
+          <button className="end primary" disabled={disabled || !!source || tooLong || (!to && (!stage || stage === 'limit')) || (needsText && !text.trim())} onClick={prepare}>
+            {stage === 'accept' && !to ? <Check /> : <Send />}{to ? '预览消息' : stepLabel || (stage === 'limit' ? '等待你决定' : '请选择岗位')}</button></div>
       </>}
       {team.closed && <small>{when(team.closed.at)} · v1.{team.closed.version} · {team.closed.accepted ? '人工验收，代码尚未合并' : '已终止，保留工作记录'}</small>}
     </div>
@@ -560,11 +579,12 @@ function Detail({ focus, view, tasks, data, submit, open, off, send, action }: {
       <div className="row"><h3>协作记录</h3><small className="end" title={total?.title}>{total?.text ?? '暂无费用记录'}</small></div>
       <div className="tc-line">
         {team.closed && <div><b>{team.closed.accepted ? '负责人验收' : '负责人终止'}</b> · {when(team.closed.at)}</div>}
+        <Overrules task={parent} />
         {[...turns].reverse().map((x) => {
           const op = ops.get(x.id)!
           const price = money(op.usage)
           return <div key={x.id}>
-            <div className="row"><b>{member(x.role).title}</b><small>第 {x.round} 轮 · {x.kind === 'ask' ? '咨询' : x.verdict || x.phase}</small>
+            <div className="row"><b>{member(x.role).title}</b><small>第 {x.round} 轮 · {x.kind === 'ask' ? '咨询' : x.verdict || x.phase}{x.overruled && ' · 未采纳'}</small>
               <button className="quiet end" disabled={off} onClick={() => open(x.task, 'chat')}>对话<ArrowUpRight /></button></div>
             {x.skipped ? <small>{when(x.at)} · v1.{x.version} · 未派发</small> :
               <small title={price?.title}>{when(x.at)} · v1.{x.version} · {op.ended ? ((op.ended - x.at) / 1000).toFixed(1) + ' 秒' : x.phase} · 输入 {tokens(op.usage?.input, op.usage?.estimated)} / 输出 {tokens(op.usage?.output, op.usage?.estimated)} tokens · {price?.text || '金额未知'}</small>}
@@ -607,6 +627,8 @@ function Detail({ focus, view, tasks, data, submit, open, off, send, action }: {
     {decision && <TeamDecision task={parent} view={view} off={disabled} outage={data.outage}
       title={decision === 'accept' ? '验收当前版本' : '终止任务'} label={decision === 'accept' ? '记录验收' : '确认终止'}
       close={() => decide(undefined)} confirm={({ teamRev }) => submit(decision, { teamRev }, reset)}>
+      {decision === 'accept' && turns.filter((x) => x.overruled && x.round === view.round).map((x) =>
+        <p key={x.id}>{member(x.role).title} 的返工意见没有采纳 · {x.overruled}</p>)}
       <p>{decision === 'accept' ? '请核实岗位报告和产物。验收只记录结论，不会提交、合并或推送代码。' : '终止后不能继续派发，工作树与历史记录会保留。'}</p>
     </TeamDecision>}
   </div></div>

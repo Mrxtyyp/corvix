@@ -12,10 +12,15 @@ function beforeClose(event: BeforeUnloadEvent) {
   void finishClose()
 }
 
+// 安装更新前先存完所有画布。没有未保存的内容也算存好了。
+export async function flushAll() {
+  return (await Promise.all([...pending].map((flush) => flush()))).every(Boolean)
+}
+
 async function finishClose() {
   let timeout = 0
   try {
-    const done = Promise.all([...pending].map((flush) => flush())).then((results) => results.every(Boolean))
+    const done = flushAll()
     const limit = new Promise<boolean>((resolve) => { timeout = window.setTimeout(() => resolve(false), 15000) })
     const ok = await Promise.race([done, limit])
     if (!ok && pending.size) {

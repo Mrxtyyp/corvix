@@ -4,7 +4,7 @@
 // 失败和停止的记录带 sent（服务可能已收到，可能已扣费）和 resumable（视频任务还能接着取）。
 const fs = require('node:fs')
 const path = require('node:path')
-const readline = require('node:readline')
+const { createLines } = require('./lines.cjs')
 const { spawn } = require('node:child_process')
 const { createHash, randomUUID } = require('node:crypto')
 const api = require('./media-api.cjs')
@@ -203,11 +203,15 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
     let started = false
     try {
       const s = connect(run.profile)
-      guard(s.bind === run.bind, '模型服务的设置变了，没有发送，请重新生成')
+      // 已经提交过的视频只是去查结果，不会重新扣费：同一个服务、同一个地址就行，换过 Key 也能接着取。
+      if (run.job) guard(s.id === run.profile && (run.base ? s.base === run.base : s.bind === run.bind), '这个模型服务的地址变了，取不到原来提交的视频。请在设置里改回原来的地址再试，不用重新生成')
+      else guard(s.bind === run.bind, '模型服务的设置变了，没有发送，请重新生成')
       guard(store.runs(id).grants.includes(run.bind), '还没有同意发给 ' + run.host + '，没有发送')
       guard(!exposes(run.prompt), '提示词里出现了已保存的密钥，没有发送')
       let body = null
       if (!run.job) {
+        // 排队期间卡片被删掉了：结果没有地方放，就不发，也不花钱。
+        guard(store.doc(id).cards.some((c) => c.id === run.card), '卡片已经删掉，没有发送')
         let total = 0
         const pictures = run.images.map((x) => {
           // 发出去的必须是确认时看到的那几张：按内容指纹重新核对，用的就是核对过的这份数据。
@@ -234,7 +238,7 @@ function create({ root, store, service, secrets, exposes, clean, emit, every, en
       tell(id, now)
       child.on('error', () => {})
       child.stdin.on('error', () => {})
-      readline.createInterface({ input: child.stdout }).on('line', (l) =>
+      createLines(child.stdout).on('line', (l) =>
         safely(() => {
           const m = JSON.parse(l)
           if (m.done) state.result = m.done

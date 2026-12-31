@@ -8,6 +8,11 @@ contextBridge.exposeInMainWorld('workbench', {
   },
   pickCli: () => ipcRenderer.invoke('pick-cli'),
   command: (request) => ipcRenderer.send('command', request),
+  onCanvasFlush: (save) => {
+    const listener = (_, id) => save().then((ok) => ok === true, () => false).then((ok) => ipcRenderer.send('canvas-flushed', id, ok))
+    ipcRenderer.on('canvas-flush', listener)
+    return () => ipcRenderer.removeListener('canvas-flush', listener)
+  },
   update: (op, input) => ipcRenderer.invoke('update', op, input),
   onUpdate: (callback) => {
     const listener = (_, value) => callback(value)

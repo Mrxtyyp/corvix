@@ -8,7 +8,7 @@ import { useCanvasPasteLimit } from './canvas-paste'
 import { askCanvas, batchSummary, sendAll, sendOne } from './canvas-api'
 import { useCanvasOffline } from './canvas-offline'
 import { Elapsed, Media } from './canvas-cards'
-import { busy, bytes, change, costText, filesOf, generationDefaults, isGen, isPicture, link, long, NAMES, nowText, paramText, quoteKey, runsOf, shownFile, sourcesOf, spentText, totalText } from './canvas-view'
+import { busy, bytes, change, costText, filesOf, generationDefaults, isGen, isPicture, link, long, NAMES, nowText, orphans, paramText, quoteKey, runsOf, shownFile, sourcesOf, spentText, totalText } from './canvas-view'
 import { dollars } from './usage'
 import { profileLabel } from './model-picker'
 import type { CanvasCard, CanvasDoc, CanvasEdge, CanvasModel, CanvasParams, CanvasQuote, CanvasRun, LinkRole, Profile } from './model'
@@ -54,7 +54,7 @@ export function suited(m: CanvasModel, had: CanvasParams = {}): CanvasParams {
 }
 
 type Edit = (next: (d: CanvasDoc) => CanvasDoc, merge?: string) => void
-type Props = { id: string; doc: CanvasDoc; runs: CanvasRun[]; chosen: CanvasCard[]; profiles: Profile[]; blocked: boolean; edit: Edit; flush: () => Promise<boolean>; remove: () => void; leave: () => void; configure: () => void; close: () => void; used: (c: CanvasCard) => void }
+type Props = { id: string; doc: CanvasDoc; runs: CanvasRun[]; chosen: CanvasCard[]; profiles: Profile[]; blocked: boolean; edit: Edit; flush: () => Promise<boolean>; remove: () => void; revive: (card: string) => void; leave: () => void; configure: () => void; close: () => void; used: (c: CanvasCard) => void }
 
 export function Panel(p: Props) {
   const lost = useCanvasOffline()
@@ -104,10 +104,11 @@ const Row = ({ name, value }: { name: string; value: string }) => (
 )
 
 // 什么都没选：整张画布的情况。
-function Whole({ id, doc, runs, leave, blocked, flush }: Props) {
+function Whole({ id, doc, runs, leave, blocked, flush, revive }: Props) {
   const [asking, ask] = useState(false)
   const [error, warn] = useState('')
   const made = runs.filter((r) => r.status === 'done')
+  const lone = orphans(doc, runs)
   return (
     <>
       <section className="block fixed">
@@ -118,6 +119,23 @@ function Whole({ id, doc, runs, leave, blocked, flush }: Props) {
         <Row name="生成" value={made.length ? '成功 ' + made.length + ' 次' : '还没有'} />
         <Row name="花费" value={spentText(runs) || '还没有'} />
       </section>
+      {lone.length > 0 && <section className="block cv-lone">
+        <div className="title">
+          <h3>没有卡片的生成记录</h3>
+          <span className="small">{lone.length}</span>
+        </div>
+        <p className="small">卡片删掉以后，生成过的结果和花费还在。放回卡片就能查看版本、停止或接着取。</p>
+        <ul className="plain">
+          {lone.map((mine) => {
+            const last = mine.at(-1)!
+            return <li key={last.card}>
+              <span title={last.prompt}>{last.name} · {nowText(last)}{mine.length > 1 && ' · 共 ' + mine.length + ' 次'}{spentText(mine) && ' · ' + spentText(mine)}
+                <small className="cv-lone-text">{last.prompt || '没有提示词'}</small></span>
+              <button disabled={blocked} onClick={() => revive(last.card)}>放回卡片</button>
+            </li>
+          })}
+        </ul>
+      </section>}
       <section className="block">
         <div className="title">
           <h3>怎么用</h3>

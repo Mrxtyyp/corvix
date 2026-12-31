@@ -810,6 +810,18 @@ test('最后一个模型服务已删除但旧密钥待清理时，重开设置�
   }
 })
 
+test('解绑后的旧密钥读不到：设置里告警，列出条目名，能重新读取', () => {
+  const page = (lockedDelete) => {
+    const d = data()
+    Object.assign(d.settings, { pendingDelete: 1, lockedDelete })
+    return render(ui.SettingsPage, { data: d, initialTab: 'profiles', send: assert.fail, close: assert.fail })
+  }
+  const html = page(['p-0a1b2c3d-k-4e5f6a7b'])
+  assert.match(plainText(html), /已停止向模型服务和本机 CLI 发送.*1 个已解除绑定.*local\.quhor\.corvix\.p-0a1b2c3d-k-4e5f6a7b/)
+  assert.ok(button(html, '重新读取密钥'))
+  for (const none of [[], undefined]) assert.equal(button(page(none), '重新读取密钥'), undefined)
+})
+
 test('只有连着三条以上的设置变更才合成一行；提醒、报错和旧记录单独显示，内容一条不少', () => {
   const note = (id, tone) => ({ id, kind: 'note', at: 1, text: '提示' + id, tone, setup: true })
   const user = { id: 'u', kind: 'user', at: 1, text: '你好' }

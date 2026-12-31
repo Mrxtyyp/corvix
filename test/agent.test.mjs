@@ -226,3 +226,23 @@ test('A5 第三批反例：任务记录写实际执行者，不写成 Codex 或 
   assert.ok(titles.some((x) => x.startsWith('内置智能体 已结束 · 退出码 0')))
   assert.deepEqual(titles.filter((x) => /undefined|Codex/.test(x)), [])
 })
+
+test('工具参数是 null、数组或读不了的目录：告诉模型出错，运行继续，不会一直停在执行中', async (t) => {
+  const { mock, w } = await setup(t, [
+    call('read_file', null),
+    call('list_dir', ['.']),
+    call('list_dir', { path: 'locked' }),
+    call('finish', { summary: '已结束' }),
+  ])
+  const locked = path.join(w.task().repo.workspace, 'locked')
+  fs.mkdirSync(locked)
+  fs.chmodSync(locked, 0)
+  t.after(() => { try { fs.chmodSync(locked, 0o755) } catch {} })
+  await w.command('preview', { item: 'implement' })
+  await w.command('approve')
+  await until(() => !w.task().op)
+  const results = toolResults(mock).map((x) => JSON.parse(x))
+  assert.equal(results.filter((r) => /必须是 JSON 对象/.test(r.error)).length >= 2, true)
+  assert.ok(results.some((r) => /无法读取 · EACCES/.test(r.error)), JSON.stringify(results))
+  assert.equal(w.task().operations.at(-1).lastMessage, '已结束')
+})

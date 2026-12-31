@@ -187,6 +187,22 @@ export function notMade(doc: CanvasDoc, runs: CanvasRun[], depths = depthsOf(doc
   const skip = new Set(runs.filter((r) => busy(r) || (r.status === 'done' && r.files?.length)).map((r) => r.card))
   return doc.cards.filter((c) => isGen(c) && !skip.has(c.id)).sort((a, b) => (depths.get(a.id) ?? 0) - (depths.get(b.id) ?? 0) || a.y - b.y)
 }
+// 删掉的卡片里，还有哪些生成没结束：不先停下，请求照常发出、照常计费，却没有地方能停、能看。
+export const busyIn = (runs: CanvasRun[], ids: Set<string>) => runs.filter((r) => ids.has(r.card) && busy(r))
+// 卡片已经不在画布上的生成记录，按卡片归在一起，最近的在前。
+export function orphans(doc: CanvasDoc, runs: CanvasRun[]): CanvasRun[][] {
+  const here = new Set(doc.cards.map((c) => c.id))
+  const groups = new Map<string, CanvasRun[]>()
+  for (const r of runs) if (!here.has(r.card)) groups.set(r.card, [...(groups.get(r.card) ?? []), r])
+  return [...groups.values()].sort((a, b) => b.at(-1)!.at - a.at(-1)!.at)
+}
+// 用原来的编号把卡片放回来，版本、花费和停止按钮就都接上了。
+export function revived(mine: CanvasRun[], place: { x: number; y: number }): CanvasCard {
+  const last = mine.at(-1)!
+  const kind = last.kind === 'image' ? 'gen-image' as const : 'gen-video' as const
+  return { id: last.card, kind, ...place, w: WIDTH[kind], text: last.prompt, profile: last.profile, model: last.model, params: last.params }
+}
+
 // 这些变了就要重新核对价格和内容；位置、宽度、视图不影响。
 export function quoteKey(doc: CanvasDoc, runs: CanvasRun[], id: string): string {
   const c = doc.cards.find((x) => x.id === id)

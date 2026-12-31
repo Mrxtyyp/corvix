@@ -21,7 +21,7 @@ async function bench(t, opts = {}) {
   const s = await studio(t, opts)
   const events = []
   const open = []
-  const service = (id) => (opts.more?.[id] ? { ok: true, id, host: id, key: KEY, ...opts.more[id], base: opts.more[id].base() } : id === 'p1' ? { ok: true, id, name: '演示服务', host: '127.0.0.1', base: opts.base ?? s.base, key: KEY, bind: 'bind-1' } : { ok: false, reason: '没有这个模型服务' })
+  const service = (id) => (opts.more?.[id] ? { ok: true, id, host: id, key: KEY, ...opts.more[id], base: opts.more[id].base() } : id === 'p1' ? { ok: true, id, name: '演示服务', host: '127.0.0.1', base: opts.moved ?? opts.base ?? s.base, key: opts.key ?? KEY, bind: opts.bind ?? 'bind-1' } : { ok: false, reason: '没有这个模型服务' })
   const exposes = (x) => String(x).includes(KEY)
   const make = () => {
     const store = canvas.create({ root, exposes })
@@ -453,6 +453,29 @@ test('接着取的视频在排队时停下：任务早就提交过，仍算已�
   assert.equal(b.posts().filter((x) => x.at === '/videos').length, 1)
 })
 
+test('提交视频后换了 Key：接着取用新 Key 查询，不重新提交；地址变了才取不到，也不叫人重新生成', async (t) => {
+  let down = true
+  const opts = { hook: ({ at }, end) => down && at === '/videos/job-1' && end(401, {}) }
+  const b = await bench(t, opts)
+  b.put([film()])
+  await b.go('v')
+  const video = await b.ended()
+  assert.equal(video.resumable, true)
+  opts.bind = 'bind-2'
+  opts.key = 'sk-second-' + randomUUID()
+  opts.moved = 'http://127.0.0.1:9/v1'
+  b.runs.resume(b.id, video.id)
+  await until(() => /地址变了/.test(b.runs.runs(b.id)[0].error ?? ''))
+  const moved = b.runs.runs(b.id)[0]
+  assert.match(moved.error, /不用重新生成/)
+  assert.equal(moved.resumable, true)
+  delete opts.moved
+  down = false
+  b.runs.resume(b.id, video.id)
+  await until(() => b.runs.runs(b.id)[0].status === 'done')
+  assert.equal(b.posts().filter((x) => x.at === '/videos').length, 1, '只提交过一次')
+})
+
 test('任务编号里混着密钥：不写磁盘、不拿去查询、不重新提交，说明结果未知', async (t) => {
   const b = await bench(t, { hook: ({ method, at }, end) => method === 'POST' && at === '/videos' && end(202, { id: 'job-' + KEY, status: 'pending' }) })
   b.put([film()])
@@ -737,3 +760,19 @@ for (const mode of ['恢复可写后停止', '仍只读时停止', '补存前再
     assert.equal(b.last().files.length, 1)
   })
 }
+
+test('排队期间删掉卡片：不发送、不计费；把卡片放回来能看到原因', async (t) => {
+  const held = []
+  const b = await bench(t, { hook: ({ method, at }, end) => method === 'POST' && at === '/images' && !!held.push(() => end(200, { data: [{ b64_json: png().toString('base64') }] })) })
+  const all = ['a', 'b', 'c', 'd'].map((id) => paint({ id }))
+  b.put(all)
+  for (const { id } of all) await b.go(id)
+  await until(() => held.length === 3)
+  b.put(all.slice(0, 3))
+  held.splice(0).forEach((f) => f())
+  await b.ended(4)
+  const d = b.runs.runs(b.id).find((r) => r.card === 'd')
+  assert.deepEqual([d.status, d.sent], ['failed', false])
+  assert.match(d.error, /卡片已经删掉，没有发送/)
+  assert.equal(b.posts().length, 3)
+})

@@ -93,6 +93,8 @@ export function inboxItem(view: TeamView, task: Task): { label: string; priority
     view.rows?.some((row) => row.status === 'rework') || /要求返工|待返工|版本已?变化/.test(view.label)
   )
   if (view.stage === 'repair' || workflowRework) return { label: '待返工', priority: 3 }
+  // 返工次数用完：追加一轮，还是不采纳返工意见，要负责人决定。
+  if (view.stage === 'limit') return { label: '待决定', priority: 3 }
   if (view.stage === 'accept') return { label: '待验收', priority: 4 }
   if (view.gate) return { label: isFinalGate(view, task) ? '待验收' : '待确认', priority: 4 }
   if (view.preview || view.stage === 'dev' || view.stage === 'check' || view.next?.length) {

@@ -4,9 +4,12 @@ const { Worker } = require('node:worker_threads')
 const { requireThat: guard } = require('./repository.cjs')
 
 const { unresolved } = require('./consult.cjs')
+const { accepted } = require('./snapshot.cjs')
 const managed = (t) => t.type === 'repo' && !t.repo.plain && !t.parentTeam
 function closed(t) {
   const last = t.team ? t.team.closed : t.decisions?.at(-1)
+  // 协作任务验收后把同一份内容提交进去，仍算已经结束。
+  if (t.team && accepted(t)) return true
   if (!last || last.version !== t.versions.length || last.hash !== t.versions.at(-1)?.hash) return false
   if (t.team) return true
   return last.label === '已验收' && !t.plan?.some((s) => s.status !== 'done')

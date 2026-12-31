@@ -235,6 +235,8 @@ export type CanvasRun = {
   intent?: string
   card: string
   kind: 'image' | 'video'
+  profile?: string
+  model?: string
   at: number
   began?: number
   status: 'queued' | 'working' | 'done' | 'failed' | 'stopped'
@@ -291,10 +293,13 @@ export type Flow = {
   approvals: (FlowRecord & { node: string })[]
   resets: (FlowRecord & { reason: string })[]
 }
-export type Team = { people: Member[]; note: string; limit: number; at: number; flow?: Flow; closed?: { accepted: boolean; at: number; version: number; hash: string } }
+export type Team = { people: Member[]; note: string; limit: number; at: number; flow?: Flow; closed?: { accepted: boolean; at: number; version: number; hash: string; content?: string }
+  // 返工次数用完后，负责人写明理由、没有采纳的返工意见。
+  overrules?: { at: number; round: number; version: number; hash: string; turns: string[]; reason: string }[] }
 export type Turn = {
   delivered?: { hash: string; version: number }
   node?: string; skipped?: boolean
+  overruled?: string // 负责人没有采纳这次返工意见的理由
   id: string; role: Job; task: string; round: number; version: number; hash: string; kind: 'dev' | 'check' | 'ask'
   active: boolean; phase: string; pending: boolean; at: number; text: string; summary?: string; verdict?: string
 }
@@ -310,8 +315,12 @@ export type TeamView = {
   rows?: { id: string; status: 'blocked' | 'ready' | 'running' | 'approval' | 'retry' | 'rework' | 'done'; pending: Job[] }[]
   next?: { node: string; role: Job; retry: boolean }[]
   gate?: string; back?: boolean; write?: boolean
+  // 设置变过、派发前要重新核对的岗位。next 是可以直接改用的新设置，没有就要先按 reason 处理。
+  stale?: { role: Job; reason: string; next?: { title: string; detail: string; access: 'read' | 'write'; rev: number } }[]
   id: string; rev: string; label: string; status: string; round: number; turns: Turn[]
-  stage: '' | 'dev' | 'repair' | 'retry' | 'check' | 'accept' | 'reply'
+  stage: '' | 'dev' | 'repair' | 'retry' | 'check' | 'accept' | 'reply' | 'limit'
+  // 返工次数已用完；disputed 是可以由负责人写明理由后不采纳的返工结论。
+  capped?: boolean; disputed?: string[]
   preview?: {
     id: string; round: number; kind: 'ask' | 'dev' | 'check'
     packets: { role: Job; node?: string; text: string; access: string; bytes: number }[]
@@ -384,6 +393,8 @@ export type Profile = {
   videoModel?: string
   host: string
   keySet: boolean
+  // 绑定过密钥，但现在从钥匙串读不到
+  keyLocked?: boolean
   check?: ModelCheck
   // 同一个服务的其他模型
   extra?: { model: string; check?: ModelCheck }[]
@@ -409,6 +420,8 @@ export type Settings = {
   connectingAgy?: boolean
   connecting?: string | null
   pendingDelete?: number
+  // 已解绑、但还没读到过内容的旧密钥条目名：确认之前不外发
+  lockedDelete?: string[]
   clis: Partial<Record<string, CliStatus>> | null
 }
 export type AgentProfile = {
@@ -489,6 +502,7 @@ declare global {
       onTerminal?: (callback: (chunk: {id:string; text:string; offset:number})=>void) => () => void
       pickCli?: () => Promise<string | undefined>
       command: (msg: object) => void
+      onCanvasFlush?: (save: () => Promise<boolean>) => () => void
       update?: (op: string, value?: unknown) => Promise<import('./updates').Update | undefined>
       onUpdate?: (receive: (state: import('./updates').Update | {open: true}) => void) => () => void
       account?: (op: string, input?: unknown) => Promise<import('./account').AccountReply>

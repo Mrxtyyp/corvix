@@ -1,13 +1,13 @@
 // 每轮独立进程。任何收尾路径都不自行重试，不向 IPC 透传原始协议帧或服务端错误。
 const { randomUUID } = require('node:crypto')
-const readline = require('node:readline')
+const { createLines } = require('./lines.cjs')
 const { scrubber } = require('./redact.cjs')
 const { holdBack } = require('./stream.cjs')
 const { errorMessage } = require('./acp.cjs')
 const terminal = require('./terminal-chat.cjs')
 
 const output = obj => process.stdout.write(JSON.stringify(obj) + '\n')
-const lines = readline.createInterface({ input: process.stdin })
+const lines = createLines(process.stdin)
 let cancel, stopped = false, submitted = false, started = false
 let secrets = []
 const stop = () => { stopped = true; cancel?.() }

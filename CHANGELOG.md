@@ -4,7 +4,7 @@
 
 ## Alpha · Unreleased
 
-Updated 2026-12-29. Source version `0.2.0-beta.1` is unreleased. The published test DMG is still `0.1.4-rc.5` (104.5.11).
+Updated 2026-12-30. Source version `0.2.0-beta.1` is unreleased. The published test DMG is still `0.1.4-rc.5` (104.5.11).
 
 - Keep Claude Agent Teams off by default for embedded Claude Code sessions. Continue using Task center for multi-role work. See the [assessment](docs/product/acceptance.en.md#claude-agent-teams).
 - Open an interactive terminal from a Git project chat on macOS or Windows using a configured local tool. Confirm each launch separately and review multiline pastes. See [desktop checks](docs/product/acceptance.en.md#interactive-terminal).
@@ -84,6 +84,22 @@ Updated 2026-12-29. Source version `0.2.0-beta.1` is unreleased. The published t
 - The canvas gallery shows how many charges are still unknown and updates as results arrive. In an open canvas, an explicit zero from the service is distinguished from no recorded cost.
 
 ### Fixed
+- Opening a repository no longer runs content filters or hooks defined in its own Git config, including those in submodules. Files that rely on such filters, such as Git LFS or git-crypt, appear as stored in the repository, and the chat says so.
+- If a saved API key can't be read at startup, Corvix stops sending to model services and local CLIs and explains why. This covers chats, implementation, rework, reviews and remote checks. Unlock the keychain and choose **Read keys again** in Settings. Any copy of the key written in the meantime is then cleaned up.
+- Unbinding or replacing a key, changing the service address or removing the service after unlocking also cleans up those copies before the old key is deleted. If the old key still can't be read, Corvix keeps it, says so in Settings and pauses sending until it is resolved.
+- Messages containing U+2028 or U+2029 no longer break a chat or task.
+- The built-in agent can view files that aren't UTF-8 but can no longer patch them, which used to corrupt the rest of the file.
+- Invalid tool arguments and unreadable folders are reported to the model instead of leaving the task running. A command that leaves a detached process behind now finishes on time and says the process may still be running.
+- If a run's process fails to start, or Corvix quits before recording it, the task is released and can be started again. Records from older versions still need manual verification.
+- Renaming a member or editing its description no longer blocks ongoing team tasks. After changing instructions, model or permissions, review the difference in the task and continue with the current settings. Restoring earlier settings also works.
+- Replacing an API key no longer blocks ongoing team tasks or fetching a video that was already submitted. Dispatch previews opened before the change must be reviewed again.
+- Committing exactly what you accepted keeps a team task marked as completed. It is flagged if the content changed after acceptance, or if you staged or committed something else, including removing a file from the repository while leaving it on disk.
+- Team tasks that use up their rework rounds no longer end as failed. Add another round, or record why you are not adopting the rework request and then accept the delivery yourself. The original verdict and your reason stay in the history.
+- Handoff notes and unchanged selections are kept when the worktree or another role updates. Materials whose content changed need to be selected again.
+- Unsaved member details are restored when you leave or cancel the form and open it again, with an option to start over. They are not kept after you quit.
+- Corvix saves every canvas before restarting to install an update. If a canvas can't be saved, the update stops and asks you to check it first.
+- Deleting a canvas card that is still generating now asks whether to stop it. Runs and costs from deleted cards are listed in the canvas overview, where you can put the card back.
+- A canvas that exceeds the size limit now shows the reason instead of staying on "saving". It saves again automatically once you trim it.
 - When a model service URL changes, the canvas updates card names and the side panel together. Links and imported images use the current model’s frame and reference options. Late replies no longer replace the current catalog.
 
 - Dragging a connection on a large canvas now reuses the valid targets for the same source, keeping highlights responsive as the pointer moves.
