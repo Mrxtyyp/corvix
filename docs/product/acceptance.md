@@ -4,6 +4,20 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="a25-search"></a>
+
+## 按标题与岗位组合搜索协作任务
+
+[#259](https://github.com/iquhe/corvix/issues/259) · [844351c](https://github.com/iquhe/corvix/commit/844351cd356e5b61ec7fc1af0ebfa219d57c6094) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52890519827) · [搜索截图](../assets/desk-search-roles.png)
+
+Mac 全量 1,198 项通过，8 项 Windows 专用用例跳过。Windows 通过 107 项 Node 检查和 7 项打包测试。测试与架构独立复核均通过。
+
+- 在全局搜索输入“导出 架构”，或按相反顺序输入。各词需在同一任务标题或其分配的岗位名称上命中。保留原有直接匹配顺序，按任务去重，共用 80 条上限。组合匹配只用已加载的任务队列，不查正文、路径或独立咨询。
+- Mac Computer Use 在隔离工作台核对正反顺序、键盘和点击定位、成员入口、未分配岗位和空结果。原任务中心筛选隐藏目标时，显式跳转会解除筛选。编辑中的计划不会被该跳转丢弃。Electron 脚本另测窄窗口、长名称、输入法组合态回车和无额外命令。
+- 任务中心的状态筛选挡住目标时，关键词也会重置。在同仓并行页选择任务后，需先退出该页面才会定位。搜索不会替你关闭正在查看的并行报告。
+- 真实自研使用无远端的客户端副本，通过 Corvix 调度器走开发、并行只读复验和人工确认。开发 1 次、测试与架构各 1 次，均收到完整回复和退出回执。两岗核对同一版 v1.4。验收后重启仍为已完成，没有重复派发。维护者另补导航修复、界面提示和窗口回归。桌面样例与真实岗位运行分开记录。
+- 构建后运行 `node --test test/palette-search.test.mjs` 和 `node scripts/start.cjs test/palette-search.electron.cjs`。桌面回归使用合成数据，不需要账号或模型。Windows x64 使用 GitHub 运行器，未覆盖实体机输入法候选选择。
+
 <a id="a25-recovery"></a>
 
 ## 连续中断后如何补验

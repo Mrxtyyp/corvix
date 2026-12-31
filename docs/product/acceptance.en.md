@@ -4,6 +4,20 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a25-search"></a>
+
+## Find a team task by title and assigned role
+
+[#259](https://github.com/iquhe/corvix/issues/259) · [844351c](https://github.com/iquhe/corvix/commit/844351cd356e5b61ec7fc1af0ebfa219d57c6094) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52890519827) · [Search screenshot](../assets/desk-search-roles.png)
+
+macOS passed 1,198 Node tests and skipped eight Windows-specific cases. Windows passed 107 Node tests and seven packaging checks. Both testing and architecture reviews passed.
+
+- Enter “导出 架构” or reverse the terms in global search. Every word must occur in the same task’s title or assigned role names. Direct matches stay first. Tasks appear once within the existing limit of 80 results. The extra matches use the loaded queue without reading messages, paths or separate consultations.
+- On a Mac, Computer Use checked word order, keyboard and mouse navigation, member results and empty results for an unassigned role. Opening a result clears a local task filter only when it hides the target. An unfinished plan remains in place. Electron also checked narrow windows, long names, Enter during composition and unexpected commands.
+- When a status filter hides the target, opening it also resets the local search text. If the parallel worktree report is open, leave that report to see the selected task.
+- For the real development trial, Corvix ran one developer and two parallel read-only reviewers in an isolated local copy. All three returned complete responses and exit records. Both reviewers checked delivery v1.4. Acceptance survived a scheduler restart without another dispatch. The maintainer added navigation fixes, search guidance and desktop regression tests. Desktop samples were separate from this live trial.
+- After building, run `node --test test/palette-search.test.mjs` and `node scripts/start.cjs test/palette-search.electron.cjs`. These tests use synthetic data and require no account or model. The Windows x64 checks used a hosted GitHub runner. Physical IME candidate selection remains untested.
+
 <a id="a25-recovery"></a>
 
 ## Resuming interrupted reviews
