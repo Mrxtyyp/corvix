@@ -124,16 +124,29 @@ function content(dir, baseline) {
     return [file, !!(stat.mode & 0o100n), fileDigest(full, stat)]
   })]))
 }
+// 给定的文件里，哪些不归 Git 管却还在磁盘上。被忽略的也算；只改了大小写的改名由 Git 自己认，不算。
+function untrackedOf(dir, files) {
+  const here = files.filter((file) => fs.lstatSync(path.join(dir, file), { throwIfNoEntry: false }))
+  const out = []
+  // 分批传，免得命令行太长。
+  for (let i = 0; i < here.length; i += 200)
+    out.push(...git(dir, ['ls-files', '--others', '-z', '--', ...here.slice(i, i + 200)], { env: { GIT_LITERAL_PATHSPECS: '1' } }).split('\0').filter(Boolean))
+  return out
+}
 // 暂存区或提交里有没有另一份内容：和基线不同，又和工作区不同。只看工作区发现不了，
 // 例如暂存了 B，再把工作区改回验收过的 A，提交进去的就是 B。每处记一个指纹，不记文件名。
 // 内容经过过滤程序（Git LFS 等）才进提交的文件，这里不运行过滤程序，无法证明是同一份，也算在内。
+// 基线里就有的文件，提交或暂存区里已经删掉、磁盘上却还有同名文件的，同样算：别人检出时会缺这个文件。
+// 普通的新文件不在此列，它们在基线里没有。
 function strays(dir, baseline) {
   const list = (...args) => git(dir, ['diff', ...DIFF_OPTIONS, '-z', ...args, '--']).split('\0').filter(Boolean)
   const find = (layer, now, then) => {
     const differs = new Set(list('--name-only', ...then))
-    const raw = differs.size ? list('--raw', '--no-abbrev', ...now) : []
+    const raw = list('--raw', '--no-abbrev', ...now)
     const out = []
     // 每项两段：“:旧权限 新权限 旧对象 新对象 状态” 和文件名。
+    const gone = raw.filter((_, i) => i % 2 && raw[i - 1].endsWith(' D'))
+    for (const file of untrackedOf(dir, gone)) differs.add(file)
     for (let i = 0; i + 1 < raw.length; i += 2) {
       const [, mode, , blob] = raw[i].split(' ')
       if (differs.has(raw[i + 1])) out.push(sha(JSON.stringify([layer, raw[i + 1], mode, blob])).slice(0, 24))

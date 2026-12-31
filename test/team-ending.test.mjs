@@ -91,6 +91,39 @@ test('验收时暂存区就有另一份内容：只是补上暂存、再提交�
   assert.equal(snapshots.accepted(task()), true, '提交验收的内容')
 })
 
+test('Git 里已经删掉、磁盘上还在的文件：原来就有的算变化，新文件和改名不算', (t) => {
+  // before 在验收前改工作区，after 是验收之后的操作。返回是否仍算验收过的内容。
+  const see = (before, after) => {
+    const dir = makeRepo(t)
+    const base = git(dir, 'rev-parse', 'HEAD').trim()
+    const g = (...args) => git(dir, ...args)
+    before(dir)
+    const closed = { accepted: true, version: 1, hash: 'x', ...snapshots.seal(dir, base) }
+    after(dir, g)
+    return snapshots.accepted({ team: { closed }, versions: [{}, { hash: 'y', ...snapshots.seal(dir, base) }] })
+  }
+  const edit = (dir) => fs.appendFileSync(path.join(dir, 'orders.csv'), 'A002,2\n')
+  const drop = (g, file) => (g('rm', '-q', '--cached', '--', file), g('commit', '-qm', 'rm'))
+  assert.equal(see(edit, (dir, g) => (commit(dir), drop(g, 'orders.csv'))), false, '改过的文件')
+  assert.equal(see(() => {}, (dir, g) => drop(g, 'orders.csv')), false, '没改过的文件')
+  assert.equal(see(edit, (dir, g) => {
+    commit(dir)
+    drop(g, 'orders.csv')
+    fs.appendFileSync(path.join(dir, '.git/info/exclude'), 'orders.csv\n')
+  }), false, '又被忽略了')
+  assert.equal(see(edit, (dir, g) => (commit(dir), drop(g, 'orders.csv'), commit(dir))), true, '重新提交回来')
+  // 验收时就没纳入 Git 的新文件：提交了再移出来，和验收时一样。
+  assert.equal(see((dir) => fs.writeFileSync(path.join(dir, 'new.md'), '新'), (dir, g) => (commit(dir), drop(g, 'new.md'))), true, '新文件')
+  // 真的删掉的文件，提交后仍算同一份。
+  assert.equal(see((dir) => fs.rmSync(path.join(dir, 'orders.csv')), (dir) => commit(dir)), true, '删除')
+  // macOS 默认不分大小写：旧名字在磁盘上仍打得开，但不是“删了还留着”。
+  const dir = makeRepo(t)
+  const base = git(dir, 'rev-parse', 'HEAD').trim()
+  git(dir, 'mv', 'orders.csv', 'ORDERS.csv')
+  git(dir, 'commit', '-qm', 'rename')
+  assert.deepEqual(snapshots.seal(dir, base).strays, [], '只改大小写')
+})
+
 test('旧任务没有内容指纹：还停在验收的版本时补上', async (t) => {
   const { h, w, dir } = await setup(t)
   await run(w)
