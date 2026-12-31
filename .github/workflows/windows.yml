@@ -178,6 +178,8 @@ jobs:
             if ($LASTEXITCODE) { throw "项目隔离测试失败 $LASTEXITCODE" }
           } finally {
             Remove-Item -LiteralPath $scratch.FullName -Recurse -Force -ErrorAction Stop
+            if (Test-Path -LiteralPath $scratch.FullName) { throw '项目隔离测试目录未清理' }
+            Write-Host '跨项目隔离临时目录已清理'
           }
       - name: 构建 Windows MSI 和 ZIP 并两次启动
         timeout-minutes: 5

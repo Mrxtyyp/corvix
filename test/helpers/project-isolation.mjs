@@ -7,9 +7,9 @@ import { md, put } from './skills.mjs'
 
 export const select = (w, row) => w.command('select', { task:row.id, history:0 })
 
-export async function pair(t, answer, { skills = false, env } = {}) {
+export async function pair(t, answer, { skills = false, env, sourceScope = t } = {}) {
   const rows = ['青柠', '蓝莓'].map(tag => {
-    const source = makeRepo(t)
+    const source = makeRepo(sourceScope)
     if (skills) {
       put(path.join(source, '.agents/skills'), 'audit', {
         'SKILL.md': md('audit', { body: tag + '专用核对步骤' }),

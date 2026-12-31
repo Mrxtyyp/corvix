@@ -32,9 +32,13 @@ async function run() {
   session.defaultSession.webRequest.onBeforeRequest((r,cb)=>cb({cancel: !/^(file|data):/.test(r.url)}))
   let win
   try {
+    // Windows Electron 删除带只读 Git 对象的源目录会报 EPERM。仅 CI 临时源仓库由外层在退出后清理。
+    // 回环服务与调度器依然使用 t 的关闭钩子，桌面本机和 Node 测试也保留原有清理路径。
+    const sourceScope = runner ? { after() {} } : t
     const {a,b,w,profile,seen,mock} = await pair(t,(_,i)=>({
       content:i===1?'商城订单按支付时间排序。':'门店订单按取货时间排序。',
-    }), {skills:true,env:{ELECTRON_RUN_AS_NODE:'1',CORVIX_CLAUDE_PATH:path.join(dir,'missing.exe')}})
+    }), {skills:true,sourceScope,env:{ELECTRON_RUN_AS_NODE:'1',CORVIX_CLAUDE_PATH:path.join(dir,'missing.exe')}})
+    if (runner) for (const row of [a,b]) assert.equal(path.dirname(path.dirname(row.source)),fs.realpathSync.native(temp))
     for (const row of [a,b]) {
       await select(w,row)
       const skill=await find(w,'audit')
