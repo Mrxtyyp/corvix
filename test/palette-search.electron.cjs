@@ -5,6 +5,12 @@ const path = require('node:path')
 const { setTimeout: wait } = require('node:timers/promises')
 const { app, BrowserWindow, ipcMain, session } = require('electron')
 const manual = process.argv.includes('--manual')
+const runnerCleanup = process.argv.includes('--runner-cleanup')
+if (runnerCleanup) {
+  assert.equal(process.platform, 'win32')
+  assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted')
+  assert.match(path.basename(require('node:os').tmpdir()), /^cx-search-[a-f0-9-]{36}$/i)
+}
 const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'cx-search-'))
 for (const key of ['userData','sessionData','crashDumps']) app.setPath(key, dir)
 app.setAppLogsPath(dir)
@@ -12,7 +18,8 @@ app.commandLine.appendSwitch('disable-background-networking')
 app.commandLine.appendSwitch('use-mock-keychain')
 app.enableSandbox()
 app.on('window-all-closed', () => {})
-process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
+// Windows 上 Chromium 退出期间仍可能占用缓存，由创建临时目录的 CI 步骤在其退出后回收。
+if (!runnerCleanup) process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
 
 const now = Date.now()
 const executor = { kind: 'cli', cliId: 'codex', tool: 'codex' }
@@ -27,6 +34,7 @@ function sample(id, title, roles) {
   }
 }
 async function run() {
+  console.log('开始验证全局搜索', process.platform)
   session.defaultSession.enableNetworkEmulation({ offline:true })
   session.defaultSession.webRequest.onBeforeRequest((r,cb) => cb({ cancel: !/^(file|data):/.test(r.url) }))
   const win = new BrowserWindow({ width:1380, height:850, useContentSize:true, show:manual, titleBarStyle:'hiddenInset',
@@ -76,6 +84,7 @@ async function run() {
     } else {
       await open()
       const matches=await query('导出 架构')
+      console.log('组合查询命中数', matches.length)
       assert.deepEqual(matches.map(x=>x.split('\n')[0]),tasks.slice(1,3).map(t=>t.title))
       assert.ok(matches.every(x=>x.includes('技术架构师')))
       if (process.env.CX_SHOTS) {
@@ -97,6 +106,7 @@ async function run() {
           hint.scrollWidth > hint.clientWidth, hint.title]
       })
       assert.deepEqual(size,[true,true,true,long.team.people[1].title])
+      console.log('窄窗口长名称检查通过')
       assert.deepEqual(await query('  架构   导出 '),matches)
       assert.ok(await js(() => [...document.querySelectorAll('.desk-palette button')].every(b=>b.scrollWidth<=b.clientWidth)))
       const key = (key, composing = false) => js((key,isComposing) =>
@@ -114,4 +124,11 @@ async function run() {
     console.log('全局搜索检查完成',process.platform,'意外命令',unexpected.length)
   } finally { if (!win.isDestroyed()) win.destroy() }
 }
-app.whenReady().then(run).then(() => app.quit(), e => { console.error(e);app.exit(1) })
+const timer = manual ? null : setTimeout(() => {
+  console.error('全局搜索窗口超过 60 秒未完成')
+  app.exit(1)
+}, 60000)
+app.whenReady().then(run).then(() => {
+  clearTimeout(timer)
+  app.quit()
+}, e => { console.error(e);app.exit(1) })

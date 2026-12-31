@@ -103,12 +103,19 @@ jobs:
         run: node scripts/start.cjs test/interactive.electron.cjs --cx-test=desktop-terminal
       - name: 验证并行复验状态和收件箱定位
         run: node --test test/inbox-progress.test.mjs
-      - name: 验证全局搜索按标题和岗位定位协作任务
+      - name: 检查协作任务全局搜索匹配与上限
+        run: node --test test/palette-search.test.mjs
+      - name: 在工作台按标题和岗位定位协作任务
         timeout-minutes: 2
         run: |
-          node --test test/palette-search.test.mjs
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node scripts/start.cjs test/palette-search.electron.cjs
+          $scratch = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ("cx-search-" + [guid]::NewGuid()))
+          try {
+            $env:TEMP = $env:TMP = $scratch.FullName
+            node scripts/start.cjs test/palette-search.electron.cjs --runner-cleanup
+            if ($LASTEXITCODE) { throw "全局搜索测试失败 $LASTEXITCODE" }
+          } finally {
+            Remove-Item -LiteralPath $scratch.FullName -Recurse -Force -ErrorAction Stop
+          }
       - name: 在桌面收件箱验证中断重开和逐岗核实
         timeout-minutes: 3
         run: |
