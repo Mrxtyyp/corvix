@@ -108,6 +108,21 @@ test('独立空间可组合标题和岗位，保留空短名与展示编号，�
   }
 })
 
+test('真实目录也叫独立空间时，显示相同的任务按短编号区分，重排后仍能精确定位', () => {
+  const real = make('a321dfee','D:/开发/独立空间')
+  const space = make('a321dfaa','/data/agent-spaces/uuid')
+  const q = group(real,space)
+  const projects = teamProjects(q)
+  assert.equal(projects.get(space.id).name,'')
+  assert.equal(projects.get(real.id).name,'独立空间')
+  assert.deepEqual([real,space].map(t=>projects.get(t.id).code),['a321dfe','a321dfa'])
+  for (const task of [space,real]) {
+    const text = '独立空间 导出 #' + projects.get(task.id).code
+    const hits = extraTeams(group(space,real),text,new Set(),paletteLimit)
+    assert.deepEqual(hits.map(row=>row.id),[task.id])
+  }
+})
+
 test('资料库按独立空间匹配无短名记录，标题直接命中优先', () => {
   const task = { ...make('record'), team: undefined }
   assert.deepEqual(matchTask(task, ['独立空间']), { hint: '', byProject: true })

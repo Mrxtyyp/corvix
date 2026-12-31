@@ -17,6 +17,8 @@ export function projectName(task: Task) {
 }
 
 const fold = (text: string) => text.normalize('NFC').toLowerCase()
+// 真实目录也可能叫“独立空间”。按用户看到的名称消歧和匹配，保留原始项目身份。
+const displayKey = (name: string) => fold(name || '独立空间')
 export const searchWords = (text: string) => fold(text).match(/\S+/g) ?? []
 
 // 在筛选之前按完整协作队列分组，保证搜索、收件箱和资料库显示同一标记。
@@ -29,9 +31,10 @@ export function teamProjects(queue: Queue) {
     const title = fold(task.title.trim())
     const name = projectName(task)
     const group = titles.get(title) ?? new Map<string, string[]>()
-    const ids = group.get(fold(name)) ?? []
+    const key = displayKey(name)
+    const ids = group.get(key) ?? []
     ids.push(id)
-    group.set(fold(name), ids)
+    group.set(key, ids)
     titles.set(title, group)
     projects.set(id, { name, repeat: false })
   }
@@ -51,10 +54,10 @@ export function teamProjects(queue: Queue) {
   return projects
 }
 
-// 只在匹配时回退到展示名，避免改变同名项目的分组和编号。
+// 只允许同一条记录的标题、显示的项目短名及已分配岗位名参与匹配。
 export function matchTask(task: Task, words: string[], project?: Project) {
   const title = fold(task.title)
-  const name = fold((project?.name ?? projectName(task)) || '独立空间')
+  const name = displayKey(project?.name ?? projectName(task))
   const roles = new Set<string>()
   let byProject = false
   for (const word of words) {
