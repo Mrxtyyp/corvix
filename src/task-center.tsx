@@ -53,9 +53,10 @@ export function TeamNotice({ queue, show, visible }: { queue: ReturnType<typeof 
     <ListChecks /><span role="status">{queue.tasks.get(id)?.title} · {inboxDescription(current, queue.items.get(id)?.label)}</span><ChevronRight />
   </button>
 }
+export type CenterLaunch = import('./sidebar').Launch | { mode: 'locate'; id: string }
 type Props = {
   inboxTask?: string
-  launch?: import('./sidebar').Launch
+  launch?: CenterLaunch
   drafts?: Map<string, PlanDraft>
   canceled?: (key: string, goal: string) => void
   consumed?: () => void; goalCreated?: () => void
@@ -94,7 +95,13 @@ export function TaskCenter({ inboxTask, launch, consumed, goalCreated, drafts, c
       return
     }
     explain('')
-    if (launch.mode === 'quick') {
+    if (launch.mode === 'locate') {
+      // 仅在明确跳转的目标被筛掉时重置筛选。不要重建任务中心或让后台刷新清空搜索。
+      if (teams.some(t => t.id === launch.id)) {
+        if (!filtered.some(t => t.id === launch.id)) showAll()
+        choose(launch.id)
+      }
+    } else if (launch.mode === 'quick') {
       setSource(launch.source || 'home')
       seed(launch.goal || '')
       openQuick(true)

@@ -15,7 +15,7 @@ import { TerminalButton, TerminalDialog } from './interactive'
 import { useUpdates } from './updates'
 import { SettingsPage } from './settings'
 import { PlanAdvice, type PlanDraft } from './plan-advice'
-import { TaskCenter, TeamNotice } from './task-center'
+import { TaskCenter, TeamNotice, type CenterLaunch } from './task-center'
 import { inboxTarget, matchesInbox, taskQueue, type InboxTarget } from './task-queue'
 import { HandoffButton, HandoffCenter } from './handoff'
 import { AgentCenter } from './agent-center'
@@ -66,7 +66,7 @@ function App() {
   const [landing, land] = useState('')
   const [inboxTask, focusInbox] = useState('')
   const [switching, switchTask] = useState(false)
-  const [launch, prepare] = useState<Launch>()
+  const [launch, prepare] = useState<CenterLaunch>()
   const [goal, describe] = useState('')
   const planPage = useRef<Page>('')
   const [verification, verifyAdvice] = useState<string>()
@@ -360,7 +360,13 @@ function App() {
     toggle(false)
     inspect(undefined)
     prepare(undefined)
-    if (dest === 'teams') return toTeams(id)
+    if (dest === 'teams') {
+      if (id && page === 'teams') {
+        prepare({ mode: 'locate', id })
+        return toTeams()
+      }
+      return toTeams(id)
+    }
     if (dest === 'agents') return toAgents(id)
     if (dest === 'canvas') return toCanvas()
     if (dest === 'skills') { if (id) chooseSkill(id); return toSkills() }
