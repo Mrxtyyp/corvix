@@ -2,11 +2,28 @@
 using System;
 using System.IO;
 using System.Threading;
+using System.Diagnostics;
+using System.Reflection;
 
 class WindowsCli {
     static int Main(string[] argv) {
-        if (argv.Length==1 && argv[0]=="--version") { Console.WriteLine("codex-cli offline"); return 0; }
-        if (argv.Length==2 && argv[0]=="login" && argv[1]=="status") return 0;
+        // 多轮消息复用其他系统的同一份 JS 替身，保留标准输入输出管道和真实退出码。
+        using (var fixture = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("replay"))) {
+            string node = fixture.ReadLine(), script = fixture.ReadLine(), record = fixture.ReadLine();
+            string version = fixture.ReadLine(), login = fixture.ReadLine(), mode = fixture.ReadLine();
+            if (argv.Length==1 && argv[0]=="--version") { Console.WriteLine("codex-cli " + version); return 0; }
+            if (argv.Length==2 && argv[0]=="login" && argv[1]=="status") return login=="out" ? 1 : 0;
+            if (argv.Length==1 && argv[0]=="app-server") {
+                var start = new ProcessStartInfo(node, "\"" + script + "\" app-server");
+                start.UseShellExecute = false;
+                start.EnvironmentVariables["FAKE_CODEX_RECORD"] = record;
+                start.EnvironmentVariables["FAKE_CODEX_APP"] = mode;
+                using (var child = Process.Start(start)) {
+                    child.WaitForExit();
+                    return child.ExitCode;
+                }
+            }
+        }
         string dir = Directory.GetCurrentDirectory();
         if (argv.Length < 7 || argv[0]!="exec" || !Array.Exists(argv,x=>x=="workspace-write") ||
             Directory.GetParent(dir).Name!="worktrees" || !File.Exists("orders.csv") ||

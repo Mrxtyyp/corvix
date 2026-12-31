@@ -121,7 +121,11 @@ function conversationText(rows, broken = false, said = false) {
   const say = (rows.slice(i).map((r) => (said && r.said !== undefined ? r.said : r.text)).join('\n\n') || '请继续刚才没有完成的部分。') + (broken ? '\n\n（上一轮中途断开了，可能已经做过一部分。请先核对工作树现状，不要重复做过的事。）' : '')
   if (!i) return say
   const before = rows.slice(0, i).map((r) => (r.kind === 'user' ? '【用户】' : '【助手】') + r.text).join('\n\n')
-  return '下面是这个对话里你还没看到的部分，供你了解背景：\n\n' + (before.length > CONTEXT_MAX ? '（更早的部分已省略）…' + before.slice(-CONTEXT_MAX) : before) + '\n\n以上是背景。用户现在说：\n\n' + say
+  let start = Math.max(0, before.length - CONTEXT_MAX)
+  // 从代理对中间截断会让 JSON 接收方读到孤立的低代理项。整对略去，既不超预算也不改本轮问题。
+  if (start && before.codePointAt(start - 1) > 0xffff) start++
+  const context = start ? '（更早的部分已省略）…' + before.slice(start) : before
+  return '下面是这个对话里你还没看到的部分，供你了解背景：\n\n' + context + '\n\n以上是背景。用户现在说：\n\n' + say
 }
 
 // 复核问题的文字清单，返工提示词和项目对话共用。

@@ -64,7 +64,11 @@ export function fakeCodex(dir, vars = {}) {
   if (windows) {
     const file = path.join(dir, 'codex.exe')
     const csc = path.join(process.env.SystemRoot,'Microsoft.NET','Framework64','v4.0.30319','csc.exe')
-    const r = spawnSync(csc, ['/nologo','/target:exe','/out:'+file,path.join(import.meta.dirname,'../fixtures/WindowsCli.cs')],{encoding:'utf8'})
+    // 只把本次回放参数编进临时 exe。升级后仍从同一条路径启动，不依赖系统 Codex 或命令解释器。
+    const replay = path.join(dir, 'replay.txt')
+    fs.writeFileSync(replay, [process.execPath, fake, vars.FAKE_CODEX_RECORD || path.join(dir, 'calls.ndjson'),
+      vars.FAKE_CODEX_VERSION || 'offline', vars.FAKE_CODEX_LOGIN || 'ok', vars.FAKE_CODEX_APP || ''].join('\n') + '\n')
+    const r = spawnSync(csc, ['/nologo','/target:exe','/out:'+file,'/resource:'+replay+',replay',path.join(import.meta.dirname,'../fixtures/WindowsCli.cs')],{encoding:'utf8'})
     assert.equal(r.status,0,r.stdout)
     if (vars.FAKE_CODEX_SCENARIO === 'slow') fs.writeFileSync(path.join(dir,'codex.slow'),'')
     return file
