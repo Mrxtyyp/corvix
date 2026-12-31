@@ -4,6 +4,31 @@
 
 [Project home](../../README.md) / [Requirements](requirements.en.md) / [Modules](../architecture/modules.en.md)
 
+<a id="a26-parallel"></a>
+
+## Parallel development across two projects
+
+[#266](https://github.com/iquhe/corvix/issues/266) · [aa99cb7](https://github.com/iquhe/corvix/commit/aa99cb7135bd49767e0af4fa93936ed18f12633b) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52918656894)
+
+**Maintainer run.** One Corvix scheduler managed two isolated checkouts of the public desktop client. The local test harness selected projects, inspected previews and confirmed dispatches. One project changed exception ordering and the other enabled independent workspace search. They edited separate files. Both development runs overlapped, as did the four read-only reviews. Each project's tester and architect checked the same delivery. Canceling the first preview for each project started no work.
+
+Six project switches produced no wrong selections. Four dispatch confirmations started six subscription runs. All returned replies and exited normally. Neither workflow required rework. After manual acceptance and restart, both stayed complete without further dispatch. The maintainer also fixed a display name collision during integration. These count as two internal use cases for [#44](https://github.com/iquhe/corvix/issues/44). No external interviews were conducted.
+
+**Offline reproduction.** The windows below use synthetic records. Append `--manual` to either of the last two commands for interactive testing.
+
+1. Open 收件箱 → 项目 and expand [both exceptions under 商城](../assets/desk-project-verify.png). The older item awaiting verification comes first. Open 核对退款回执 to check the project and task. Neither action retries work.
+2. Enter [`独立空间 架构 检查`](../assets/desk-project-independent.png) in global search. Press Enter to open 发布前检查. Reverse the terms in the library and verify the same record. The hidden directory identifier must return no matches.
+3. Search for [`独立空间 统计`](../assets/desk-project-disambiguate.png). Two tasks share a display name and six initial ID characters. The seventh character distinguishes them. Append `#a321dfa` to open 个人回执. In the library use `#a321dfe` to open 项目回执.
+
+Computer Use on macOS verified ordering, navigation and duplicate names. The Mac suite passed 1,305 tests with eight Windows-only skips. Windows x64 CI passed 164 Node tests and seven packaging checks, with eight Node tests skipped. Two earlier cross-project runs hit the 60-second window limit. Waiting for the input value after each edit brought the combined search step to 22 seconds with the original timeouts and assertions. Both independent reviewers cleared the final code. The Windows checks used offline samples without live models.
+
+```sh
+npm run build
+node --test test/project-overview.test.mjs test/palette-search.test.mjs test/task-inbox.test.mjs test/inbox-progress.test.mjs
+node scripts/start.cjs test/project-overview.electron.cjs
+node scripts/start.cjs test/palette-search.electron.cjs --projects
+```
+
 <a id="a25-scope"></a>
 
 ## Review replies and retries separately

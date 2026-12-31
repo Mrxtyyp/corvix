@@ -23,11 +23,11 @@ Corvix 是本地优先的桌面工作台。模型服务和本机工具只需配�
 
 - 在「对话」里写下需求，预览协作计划。点击「项目对话」可直接打开本地项目。本机预览不调用模型。可选的助手梳理和正式派发分别确认。
 - 按 **⌘K**（Windows 用 **Ctrl+K**） 直接输入关键词，按 ↑ 或 ↓ 选择任务、对话、成员、Skills 或变更文件名，按回车打开，按 Esc 关闭。[查看搜索示例](docs/assets/desk-search.png)。按 **⌘B**（Windows 用 **Ctrl+B**）收放列表，窄窗口也可用左上角菜单。
-- **按项目找协作任务。** 在全局搜索或资料库输入 `门店`，或组合输入 `门店 导出 架构`。词序不限，项目短名、标题和岗位必须来自同一条记录。[搜索示例](docs/assets/desk-project-search.png) · [资料库](docs/assets/desk-project-library.png)
+- **按项目找协作任务。** 在全局搜索或资料库输入 `门店 导出 架构`。没有项目短名时，试试 `独立空间 架构 检查`。词序不限，所有词都要匹配同一条记录。[项目搜索](docs/assets/desk-project-search.png) · [独立空间](docs/assets/desk-project-independent.png) · [资料库](docs/assets/desk-project-library.png)
 - 任务重名时，[收件箱](docs/assets/desk-project-inbox.png)、搜索结果和资料库会显示项目名。项目名也相同时，用旁边的短编号（如 `#15c209b`）精确查找。筛选不触发派发。[验收记录](docs/product/acceptance.md#a26-projects)
 - 从「会话」按项目查找执行记录，在「工作区」查看文件和变更。「资料库」按任务索引本机版本。「自动化」打开流程模板编辑器。
 - 右侧收件箱把待办、执行中、失败与待核实的任务分开显示。最近协作只展示正式交付和复验结果。单独咨询的回复可在任务中心查看。
-- **收件箱 → 项目** 按项目查看执行中、待处理和异常任务。点击数字，只有一项时直接打开，多项时就地展开。多岗并行只计一次，待核实计入异常。[计数说明与验收](docs/product/acceptance.md#a26-overview)
+- **收件箱 → 项目** 按项目查看执行中、待处理和异常任务。点击数字，只有一项时直接打开，多项时就地展开。多岗并行只计一次。展开异常时，[待核实的任务排在前面](docs/assets/desk-project-verify.png)，点开查看不会自动重试。[计数说明](docs/product/acceptance.md#a26-overview) · [双项目并行验收](docs/product/acceptance.md#a26-parallel)
 - 并行复验中断时，按[收件箱箭头](docs/assets/desk-inbox-recovery.png)逐岗核实。确认进程退出后，没收到结论的岗位仍显示“结果未知”。先核对原对话、工作树和账单，再预览补验名单。取消不会重发，确认后可能再次计费。[查看恢复检查](docs/product/acceptance.md#a25-recovery)
 - 用量面板汇总本机任务、提前准备和独立复核。缺少金额时显示未知。画布生成费用在对应画布查看，官方积分流水在账户中查看。
 

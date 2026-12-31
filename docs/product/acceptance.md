@@ -4,6 +4,31 @@
 
 [返回项目首页](../../README.zh-CN.md)　/　[需求清单](requirements.md)　/　[模块划分](../architecture/modules.md)
 
+<a id="a26-parallel"></a>
+
+## 两个项目并行开发与定位
+
+[#266](https://github.com/iquhe/corvix/issues/266) · [aa99cb7](https://github.com/iquhe/corvix/commit/aa99cb7135bd49767e0af4fa93936ed18f12633b) · [Windows CI](https://github.com/iquhe/corvix/actions/runs/52918656894)
+
+**实际自用**　同一个 Corvix 调度器分别管理两份隔离的公开客户端源码。通过本机验收入口选择项目、检查预览和确认派发。一个项目调整异常排序，另一个项目改进独立空间搜索，交付文件没有重叠。两个开发岗同时执行，随后四个只读岗位也有重叠。每个项目的测试岗和架构岗核对同一份交付。两次取消预览均未启动岗位。
+
+两个项目共切换 6 次，没有选错目标。4 次派发确认，6 次真实订阅岗位运行，均收到答复并正常退出。工作流内没有返工，人工确认后重开仍已完成，没有重发。维护者在集成时另补了同名目录的编号处理。上述记录按两个真实自用需求计入 [#44](https://github.com/iquhe/corvix/issues/44)，不计作外部访谈。
+
+**离线复现**　以下窗口使用合成数据。可给末两条命令分别加上 `--manual`，在桌面操作。
+
+1. 在收件箱切到「项目」，展开[商城的两条异常](../assets/desk-project-verify.png)。较早的待核实任务排在普通失败之前。点击「核对退款回执」应定位商城的原任务。展开和查看均不触发重试。
+2. 在全局搜索输入 [`独立空间 架构 检查`](../assets/desk-project-independent.png)，按回车核对「发布前检查」。在资料库换序输入，应显示同一项。隐藏目录编号不能命中。
+3. 输入 [`独立空间 统计`](../assets/desk-project-disambiguate.png)。两个同名任务的编号前六位相同，界面自动显示到第七位。追加 `#a321dfa` 核对「个人回执」，在资料库追加 `#a321dfe` 核对「项目回执」。
+
+Mac 通过 Computer Use 核对排序、定位和同名任务。全量 1,305 项通过，8 项 Windows 专用跳过。Windows x64 CI 通过 164 项 Node 测试和 7 项打包检查，另有 8 项 Node 测试跳过。此前跨项目窗口测试两次超过 60 秒，改为直接等待输入值后，两组搜索共用 22 秒，超时设置和结果断言保持不变。两个独立复核岗位通过最终代码。Windows 使用离线样例，未在 Windows 上调用真实模型。
+
+```sh
+npm run build
+node --test test/project-overview.test.mjs test/palette-search.test.mjs test/task-inbox.test.mjs test/inbox-progress.test.mjs
+node scripts/start.cjs test/project-overview.electron.cjs
+node scripts/start.cjs test/palette-search.electron.cjs --projects
+```
+
 <a id="a25-scope"></a>
 
 ## 分开确认复验答复与重试
